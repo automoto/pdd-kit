@@ -1,10 +1,10 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, parse, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -16,7 +16,7 @@ import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { manifestInPlace, rootWithSpecModule, scaffoldCrate } from "../src/backends/verus/scaffold.ts";
-import { crateFolder } from "../src/backends/verus/support.ts";
+import { commandCrate, crateFolder } from "../src/backends/verus/support.ts";
 import { trustItems, trustMatches } from "../src/backends/verus/trust.ts";
 import { ghostPaths, readImplNames, readVirLog, rustName, type RustName, type VirFunction, type VirLog, type VirPathText } from "../src/backends/verus/vir.ts";
 import { runProcess } from "../src/workflows/lib/processes.ts";
@@ -707,6 +707,57 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
     assert.equal(crateFolder({ files: ["backend/src/handlers/cart.rs"] }, dir), "backend");
     assert.equal(crateFolder({ files: ["backend/Cargo.toml", "backend/src/lib.rs"] }, dir), "backend");
     assert.equal(crateFolder({ files: ["tools/x.rs"] }, dir), ".");
+    // By its absolute path, from the project or from the root of its drive, which holds every folder on it.
+    const file = join(dir, "backend", "src", "handlers", "cart.rs");
+    assert.equal(crateFolder({ files: [file] }, dir), "backend");
+    const root = parse(dir).root;
+    assert.equal(crateFolder({ files: [file] }, root), relative(root, join(dir, "backend")).split(sep).join("/"));
+    // A folder whose name starts with `..` is inside; a file outside the project names no crate of it.
+    await mkdir(join(dir, "..vendored", "src"), { recursive: true });
+    await writeFile(join(dir, "..vendored", "Cargo.toml"), "[package]\nname = \"vendored\"\n");
+    assert.equal(crateFolder({ files: ["..vendored/src/lib.rs"] }, dir), "..vendored");
+    assert.equal(crateFolder({ files: [file] }, join(dir, "..vendored")), ".", "routing still takes a unit outside the project, in its root");
+    assert.throws(() => commandCrate({ files: [file] }, join(dir, "..vendored")), { message: `${file} is outside the project at ${join(dir, "..vendored")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
+    assert.throws(() => commandCrate({ files: ["../backend/src/lib.rs"] }, join(dir, "..vendored")), /is outside the project/);
+    assert.equal(commandCrate({ files: [file] }, root), crateFolder({ files: [file] }, root), "inside, a command runs where routing says");
+    if (process.platform !== "win32") {
+        // A link in the project to a crate elsewhere: routing reads it as it always has, and a command doesn't run there.
+        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-crate-elsewhere-"));
+        t.after(() => rm(elsewhere, { recursive: true, force: true }));
+        await mkdir(join(elsewhere, "src"), { recursive: true });
+        await writeFile(join(elsewhere, "Cargo.toml"), "[package]\nname = \"elsewhere\"\n");
+        await symlink(elsewhere, join(dir, "vendor"));
+        assert.equal(crateFolder({ files: ["vendor/src/lib.rs"] }, dir), "vendor");
+        assert.throws(() => commandCrate({ files: ["vendor/src/lib.rs"] }, dir), { message: `vendor/src/lib.rs is outside the project at ${dir}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
+        assert.throws(() => commandCrate({ files: ["vendor/src/planned/new.rs"] }, dir), /is outside the project/, "a file a plan will create there too");
+        // The crate elsewhere through the link, and its source folder a link back into the project: the file is the
+        // project's, and its crate isn't, so a command doesn't run there.
+        const linked = await mkdtemp(join(tmpdir(), "pdd-kit-crate-linked-"));
+        t.after(() => rm(linked, { recursive: true, force: true }));
+        await mkdir(join(dir, "kept-source"), { recursive: true });
+        await writeFile(join(dir, "kept-source", "lib.rs"), "fn f() {}\n");
+        await writeFile(join(linked, "Cargo.toml"), "[package]\nname = \"linked\"\n");
+        await symlink(join(dir, "kept-source"), join(linked, "src"));
+        await symlink(linked, join(dir, "linked"));
+        assert.equal(crateFolder({ files: ["linked/src/lib.rs"] }, dir), "linked");
+        // A link to a folder elsewhere that isn't made yet: a file a plan will create under it lands there, not here.
+        await symlink(join(linked, "not-made-yet"), join(dir, "dangling"));
+        assert.throws(() => commandCrate({ files: ["dangling/src/planned.rs"] }, dir), /dangling\/src\/planned\.rs is outside the project/);
+        if (process.getuid?.() !== 0) {
+            // A folder that can't be read can't be placed: its file isn't taken for one a plan will create.
+            await mkdir(join(dir, "locked", "src"), { recursive: true });
+            await chmod(join(dir, "locked"), 0o000);
+            try {
+                assert.throws(() => commandCrate({ files: ["locked/src/lib.rs"] }, dir), /locked\/src\/lib\.rs is outside the project/);
+            } finally { await chmod(join(dir, "locked"), 0o700); }
+        }
+        assert.throws(() => commandCrate({ files: ["linked/src/lib.rs"] }, dir), { message: `linked/src/lib.rs is in the crate linked, which leads outside the project at ${dir} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it` });
+    }
+    if (process.platform === "win32") {
+        // A drive Windows doesn't have can't be resolved at all: the file is outside, and nothing throws but the reason.
+        assert.equal(crateFolder({ files: ["Q:\\nowhere\\x.rs"] }, dir), ".");
+        assert.throws(() => commandCrate({ files: ["Q:\\nowhere\\x.rs"] }, dir), /^Error: Q:\\nowhere\\x\.rs is outside the project at /);
+    }
 });
 
 test("setting a manifest up in place adds the vstd line, verify = true and the lint for Verus's and the proof tests' cfgs only when missing, and says what it leaves to a person", () => {

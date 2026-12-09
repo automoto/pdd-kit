@@ -101,6 +101,7 @@ test("supports() asks the installed Verus about the unit's existing .rs files, w
         const none = await verusSupports(rustUnit({ files }), project, signal());
         assert.ok(!none.ok && /names no Rust source file/.test(none.reasons.join()), files.join());
     }
+    assert.deepEqual(await verusSupports(rustUnit({ files: [join(project, stub)] }), project, signal()), accepted, "a file named by its absolute path is in the same crate");
 });
 
 test("what Verus refuses is whatever the installed Verus says, never a list in pdd-kit: a file it reports nothing for is taken, and each error it reports is a reason", async t => {
@@ -257,6 +258,22 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         assert.match(prove.argv[2]!, /pdd-kit tool verus trust --crate \. --files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/, "the unit's own files, relative to its crate, and the crate's spec module, where a build may add a spec");
         assert.equal(verus.commands.check(rustUnit({ source: "tools/new.rs::f", files: ["tools/new.rs"] })).cwd, ".", "in no crate, the project root");
     } finally { process.chdir(cwd); }
+    if (process.platform !== "win32") {
+        // A project reached through a link, and the unit's file named by its resolved path, as macOS's /tmp and
+        // /private/tmp are: the crate and the unit's files are named from the project's folder all the same.
+        const throughLink = join(dir, "through-link");
+        await symlink(dir, throughLink);
+        const unit = rustUnit({ source: `${join(dir, "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(dir, "backend", "src", "handlers", "cart.rs")] });
+        assert.equal(verus.commands.check(unit, throughLink).cwd, "backend");
+        assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+        // The other way round: the project as it is, and the file named through a link outside it.
+        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-verus-link-"));
+        t.after(() => rm(elsewhere, { recursive: true, force: true }));
+        await symlink(dir, join(elsewhere, "project-link"));
+        const aliased = rustUnit({ source: `${join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")] });
+        assert.equal(verus.commands.check(aliased, dir).cwd, "backend");
+        assert.match(verus.commands.prove(aliased, dir).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+    }
     const prove = verusProve.argv;
     assert.deepEqual(prove.slice(0, 2), ["sh", "-c"]);
     assert.match(prove[2]!, /\nif \[ -s trusted\.txt \]; then pdd-kit tool verus trust --crate \. --expect trusted\.txt; else pdd-kit tool verus trust --crate \.; fi\n/, "a crate of the earlier layout is compared with its trusted.txt, and the gate's own exit fails prove under set -e");

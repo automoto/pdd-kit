@@ -6,7 +6,9 @@ import { shellLine } from "../src/backends/knowledge.ts";
 import { registry } from "../src/backends/registry.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
-import { join } from "node:path";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, parse, relative, sep } from "node:path";
 import { skillsRoot } from "./support/repo.ts";
 
 /** What `pdd-kit tool <args…>` prints and the exit code it returns. */
@@ -45,6 +47,44 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
     assert.equal(tla.code, 0, "the source file is optional");
     assert.match(toolUsage(), /knowledge \[<source file>\]/, "the usage names it for every backend");
     assert.equal((await tool("nope", "knowledge")).code, 2);
+});
+
+test("verus knowledge names the crate of a source file given by its absolute path, run in the project or at the root of its drive, and stops for a file outside the folder it runs in", async t => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-knowledge-")));
+    const cwd = process.cwd();
+    t.after(async () => {
+        process.chdir(cwd);
+        await rm(dir, { recursive: true, force: true });
+    });
+    await mkdir(join(dir, "shop", "src"), { recursive: true });
+    await mkdir(join(dir, "other"));
+    await writeFile(join(dir, "shop", "Cargo.toml"), "[package]\nname = \"shop\"\n");
+    const file = join(dir, "shop", "src", "cart.rs");
+    process.chdir(dir);
+    const here = await tool("verus", "knowledge", file);
+    assert.equal(here.code, 0, here.err);
+    assert.match(here.out, /check `cd \.\/shop && cargo verus verify /);
+    process.chdir(parse(dir).root);
+    const fromRoot = await tool("verus", "knowledge", file);
+    assert.equal(fromRoot.code, 0, fromRoot.err);
+    const crate = relative(parse(dir).root, join(dir, "shop")).split(sep).join("/");
+    assert.ok(fromRoot.out.includes(`./${crate}`) && /check `cd '?\.\/[^`]+ && cargo verus verify /.test(fromRoot.out), fromRoot.out.slice(0, 600));
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        // A source file in a folder that can't be read: nothing says where it is, so no command is printed.
+        process.chdir(dir);
+        await mkdir(join(dir, "locked", "src"), { recursive: true });
+        await chmod(join(dir, "locked"), 0o000);
+        try {
+            const locked = await tool("verus", "knowledge", join(dir, "locked", "src", "lib.rs"));
+            assert.equal(locked.code, 1);
+            assert.equal(locked.out, "");
+            assert.match(locked.err, /^verus knowledge couldn't run: .*locked\/src\/lib\.rs is outside the project at /);
+        } finally { await chmod(join(dir, "locked"), 0o700); }
+    }
+    process.chdir(join(dir, "other"));
+    const outside = await tool("verus", "knowledge", file);
+    // knowledge names a source file with `/`, as its shell lines do, Windows' too.
+    assert.deepEqual(outside, { code: 1, out: "", err: `verus knowledge couldn't run: ${file.replaceAll("\\", "/")} is outside the project at ${join(dir, "other")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it\n` });
 });
 
 test("pdd-setup and pdd-ship cover every backend from its knowledge: each names every registered backend, a model backend's folder, and pdd-kit tool <backend> knowledge", async () => {

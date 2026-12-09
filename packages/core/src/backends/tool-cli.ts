@@ -64,6 +64,7 @@ const knowledgeHelp = (backendId: string): ToolHelp => ({
   options: [],
   exitCodes: [
     { term: "0", description: "Printed the backend's setup knowledge." },
+    { term: "1", description: "The runner commands for the source file couldn't be named, such as Verus's for a file outside the project." },
     { term: "2", description: "The backend name wasn't recognized." },
   ],
   example: `pdd-kit tool ${backendId} knowledge src/unit`,
@@ -194,7 +195,14 @@ export async function runTool(backendId: string | undefined, name: string | unde
       io.err(`${read.problem}\n`);
       return 2;
     }
-    io.out(`${backendSetupKnowledge(backend, read.args[0])}\n`);
+    let knowledge: string;
+    try {
+      knowledge = backendSetupKnowledge(backend, read.args[0]);
+    } catch (error) {
+      io.err(`${backend.id} knowledge couldn't run: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+    io.out(`${knowledge}\n`);
     return 0;
   }
   if (!Object.hasOwn(backend.tools, name)) {
