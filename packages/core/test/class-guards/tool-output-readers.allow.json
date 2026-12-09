@@ -51,6 +51,13 @@
   {
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "leanMessages",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
     "count": 3,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
@@ -59,6 +66,20 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "readExtract",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "refuteCheck",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "tail",
     "count": 1,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },

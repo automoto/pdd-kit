@@ -304,7 +304,7 @@
     "rule": "PI-3",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
-    "count": 2,
+    "count": 1,
     "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
   },
   {
@@ -395,7 +395,7 @@
     "rule": "PI-3",
     "file": "packages/core/src/workflows/lib/spec-quality.ts",
     "symbol": "judgeSpecQuality",
-    "count": 3,
+    "count": 1,
     "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
   },
   {
@@ -712,5 +712,19 @@
     "symbol": "contents.visit",
     "count": 1,
     "reason": "The setup package ships alone, with no dependencies, so it can't import core's door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-4",
+    "file": "scripts/install-matrix.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "Node's and pdd-kit's own paths, written with / for a sh line on Windows: not paths pdd-kit shows or keys a record by."
+  },
+  {
+    "rule": "PI-4",
+    "file": "scripts/install-matrix.ts",
+    "symbol": "main",
+    "count": 1,
+    "reason": "Node's and pdd-kit's own paths, written with / for a sh line on Windows: not paths pdd-kit shows or keys a record by."
   }
 ]
