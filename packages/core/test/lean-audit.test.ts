@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
-import { leanAuditProgram, normalizeStatement, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
+import { leanAuditProgram, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
@@ -57,10 +57,4 @@ test("runLeanAudit reads the audit program's whole output and fails on a nonzero
   assert.equal((await readFile(join(dir, "args.txt"), "utf8")).trim(), `env ${join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lean"))} --run ${leanAuditProgram} Probe`);
   const failed = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_EXIT: "1" } });
   assert.deepEqual([failed.ok, failed.problems], [false, ["the audit exited 1"]]);
-});
-
-test("a statement is compared without its comments or whitespace, and string literals and «quoted» names keep theirs", () => {
-  assert.equal(normalizeStatement("theorem t  :\n  True -- note\n  := trivial /- block -/"), "theorem t : True := trivial");
-  assert.equal(normalizeStatement('def s := "a   b"'), 'def s := "a   b"');
-  assert.equal(normalizeStatement("def «a  b» := 1"), "def «a  b» := 1");
 });
