@@ -5,10 +5,12 @@ import { test } from "node:test";
 
 import {
   powershellPathLine,
+  powershellPathPrefix,
   powershellQuote,
   readPowershellExpression,
   readShWord,
   shPathLine,
+  shPathPrefix,
   shQuote,
 } from "../src/shell-words.ts";
 
@@ -71,6 +73,11 @@ test("the readers read each quoted text back in JavaScript too, where an astral 
     assert.deepEqual(readShWord(shQuote(text), "/old"), { ok: true, text }, JSON.stringify(text));
     assert.deepEqual(readPowershellExpression(powershellQuote(text), ";", "/old"), { ok: true, text }, JSON.stringify(text));
   }
+});
+
+test("the PATH-prefix helpers read a folder past the end as an empty one, as the proofs' Lean does, and don't throw", () => {
+  assert.equal(shPathPrefix(["a", "b"], 3), "export PATH='a':'b':''");
+  assert.equal(powershellPathPrefix(["a", "b"], 3), "$env:PATH = 'a' + [IO.Path]::PathSeparator + 'b' + [IO.Path]::PathSeparator + '' + [IO.Path]::PathSeparator + ");
 });
 
 const posix = process.platform === "win32" ? "the sh lines run in a POSIX shell" : false;

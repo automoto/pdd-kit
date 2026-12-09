@@ -123,7 +123,7 @@ def shPathPrefix (folders : Array String) (k : Nat) : String :=
   if k = 0 then
     "export PATH="
   else
-    let folder := folders[k - 1]!
+    let folder := if k ≤ folders.size then folders[k - 1]! else ""
     shPathPrefix folders (k - 1) ++ (if k > 1 then ":" else "") ++ "'" ++ shQuotedPrefix folder folder.length ++ "'"
 termination_by k
 
@@ -131,7 +131,7 @@ def powershellPathPrefix (folders : Array String) (k : Nat) : String :=
   if k = 0 then
     "$env:PATH = "
   else
-    let folder := folders[k - 1]!
+    let folder := if k ≤ folders.size then folders[k - 1]! else ""
     powershellPathPrefix folders (k - 1) ++ "'" ++ powershellQuotedPrefix folder folder.length ++ "' + [IO.Path]::PathSeparator + "
 termination_by k
 

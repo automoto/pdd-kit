@@ -316,6 +316,14 @@ theorem shJoin_snoc (l : List String) (g : String) :
   | nil => simp [shJoin]
   | cons f fs => simp [shJoin, List.flatMap_append]
 
+/-- The guarded read of the `k`-th folder is the plain one: out of range, both are "". -/
+theorem guardedFolder (folders : Array String) (k : Nat) :
+    (if k + 1 ≤ folders.size then folders[k + 1 - 1]! else "") = folders[k]! := by
+  split
+  · simp
+  · rename_i h
+    simp [getElem!_neg, show ¬ k < folders.size by omega]
+
 theorem shPathPrefix_zero (folders : Array String) : Pure.shPathPrefix folders 0 = "export PATH=" := by
   rw [Pure.shPathPrefix]; simp
 
@@ -323,7 +331,7 @@ theorem shPathPrefix_succ (folders : Array String) (k : Nat) :
     Pure.shPathPrefix folders (k + 1) =
       Pure.shPathPrefix folders k ++ (if k + 1 > 1 then ":" else "") ++ "'" ++
         Pure.shQuotedPrefix folders[k]! folders[k]!.length ++ "'" := by
-  rw [Pure.shPathPrefix]; simp
+  rw [Pure.shPathPrefix]; simp only [guardedFolder]; simp
 
 theorem shQuotedPrefix_full (t : String) : (Pure.shQuotedPrefix t t.length).toList = shBody t.toList := by
   rw [shQuotedPrefix_eq, ← String.length_toList, List.take_length]
@@ -409,7 +417,7 @@ theorem powershellPathPrefix_succ (folders : Array String) (k : Nat) :
     Pure.powershellPathPrefix folders (k + 1) =
       Pure.powershellPathPrefix folders k ++ "'" ++ Pure.powershellQuotedPrefix folders[k]! folders[k]!.length ++
         "' + [IO.Path]::PathSeparator + " := by
-  rw [Pure.powershellPathPrefix]; simp
+  rw [Pure.powershellPathPrefix]; simp only [guardedFolder]; simp
 
 theorem powershellQuotedPrefix_full (t : String) :
     (Pure.powershellQuotedPrefix t t.length).toList = psBody t.toList := by

@@ -138,7 +138,7 @@ export function shPathPrefix(folders: string[], k: number): string {
   //@ type k nat
   //@ decreases k
   if (k === 0) return "export PATH=";
-  const folder = folders[k - 1]!;
+  const folder = k <= folders.length ? folders[k - 1]! : "";
   return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
 }
 
@@ -148,7 +148,7 @@ export function powershellPathPrefix(folders: string[], k: number): string {
   //@ type k nat
   //@ decreases k
   if (k === 0) return "$env:PATH = ";
-  const folder = folders[k - 1]!;
+  const folder = k <= folders.length ? folders[k - 1]! : "";
   return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
 }
 
