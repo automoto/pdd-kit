@@ -372,13 +372,6 @@
   },
   {
     "rule": "SL-2",
-    "file": "packages/core/src/backends/spec-quality-tools.ts",
-    "symbol": "ownPddKit.quoted",
-    "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
-  },
-  {
-    "rule": "SL-2",
     "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "shellWord",
     "count": 1,

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Check } from "typebox/value";
 
 import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
+import { shQuote } from "../shell-words.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
     differentialReportSchemaId, gateReportSchemaId, judgeSpecQuality, mutationKinds, mutationReportSchemaId, mutationScore, readReport, specQualityThresholds, stoppedBecause,
@@ -141,7 +142,7 @@ const pddKitEntry = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.u
  * on every system.
  */
 async function ownPddKit(folder: string): Promise<void> {
-    const quoted = (path: string) => `'${(process.platform === "win32" ? path.replaceAll("\\", "/") : path).replaceAll("'", "'\\''")}'`;
+    const quoted = (path: string) => shQuote(process.platform === "win32" ? path.replaceAll("\\", "/") : path);
     await writeFile(join(folder, "pdd-kit"), `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(pddKitEntry)} "$@"\n`, { mode: 0o700 });
 }
 
