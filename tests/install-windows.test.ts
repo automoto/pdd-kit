@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -20,7 +20,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
  * release is $LATEST, and release files come from $RELEASES\<tag>; npm leaves the marker `npm ci` leaves.
  */
 const fakeScript = `
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
@@ -33,11 +33,16 @@ if (name === "gh" && args[0] === "release" && args[1] === "download") {
   const into = args[args.indexOf("-D") + 1];
   args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
 }
-// With DENY_AND_FAIL set, npm ci denies removing package.json, which keeps the installer from removing the copy, and fails.
-if (name === "npm" && args.includes("ci") && process.env.DENY_AND_FAIL) {
+// With HOLD_AND_FAIL set, npm ci leaves a process whose current folder is the copy it readies, and fails. Windows removes
+// no folder a process is in, so the installer can't remove the copy. A denying ACL wouldn't do: a process with the restore
+// privilege enabled, as Git Bash enables it for every program it starts, removes the file anyway. The process writes its
+// id to the file $HOLD_AND_FAIL names once it is running there.
+if (name === "npm" && args.includes("ci") && process.env.HOLD_AND_FAIL) {
   const prefix = args[args.indexOf("--prefix") + 1];
-  spawnSync("icacls.exe", [join(prefix, "package.json"), "/deny", "*S-1-1-0:(DE)"]);
-  spawnSync("icacls.exe", [prefix, "/deny", "*S-1-1-0:(DC)"]);
+  const hold = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1 << 30);";
+  spawn(process.execPath, ["-e", hold, process.env.HOLD_AND_FAIL], { cwd: prefix, detached: true, stdio: "ignore", windowsHide: true }).unref();
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (const until = Date.now() + 60000; !existsSync(process.env.HOLD_AND_FAIL) && Date.now() < until;) Atomics.wait(pause, 0, 0, 50);
   process.exit(1);
 }
 if (name === "npm" && args.includes("ci")) {
@@ -337,8 +342,16 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
     const w = world();
     assert.equal(w.ps1(["-Version", "0.2.0", "-Minimal"], {}, shell).status, 0);
     const before = tree(w.app);
+    const holder = join(w.root, "holder.pid");
+    // The process the stand-in npm leaves keeps the pipes it inherits open, so the installer writes to a file here: through
+    // a pipe, the run would last until that process ends.
+    const fd = openSync(join(w.root, "rollback.log"), "w+");
     try {
-      const { status, out } = w.ps1(["-Minimal"], { DENY_AND_FAIL: "1" }, shell);
+      const { status } = spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(w.root, "install.ps1"), "-Minimal"], { cwd: w.root, env: w.env({ HOLD_AND_FAIL: holder }), stdio: ["ignore", fd, fd], timeout: 300_000 });
+      // Read back through the same open file, from its start.
+      const written = Buffer.alloc(fstatSync(fd).size);
+      readSync(fd, written, 0, written.length, 0);
+      const out = written.toString("utf8");
       assert.equal(status, 1, out);
       const aside = readdirSync(dirname(w.app)).filter(name => name.startsWith("app.old-"));
       assert.equal(aside.length, 1, out);
@@ -346,7 +359,10 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       assert.match(out, /Installing PDD Kit's dependencies failed; .+ Putting the previous PDD Kit back failed too: .+ It is in .+; move its app folder to .+ yourself\./s);
       assert.deepEqual(tree(old).map(line => line.replace(old, w.app)), before);
     } finally {
-      spawnSync("icacls.exe", [w.app, "/reset", "/T", "/C", "/Q"]);
+      closeSync(fd);
+      // The process the stand-in npm left, by the id it wrote once it ran; none when it never ran, and the file is empty.
+      const pid = Number(readFileSync(holder, { encoding: "utf8", flag: "a+" }));
+      if (pid > 0) process.kill(pid);
     }
   });
 }
