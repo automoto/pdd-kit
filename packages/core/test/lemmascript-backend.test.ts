@@ -1626,11 +1626,13 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
         "export function either(s: Shape): string {", "  switch (s.kind) {", "    case \"square\": return s.name;", "    case \"circle\": return s.name;", "  }", "}", "",
         "//@ ensures \\result === (s.kind === \"square\" && s.name === \"\")",
         "export function emptySquare(s: Shape): boolean {", "  return s.kind === \"square\" && s.name === \"\";", "}", ""].join("\n");
-    const bypassSource = [shape,
+    // A union read lsc's narrowing misses through a name declared again; the scope check refuses these before lsc is asked.
+    const shadowSource = [shape,
         "export function shadowConst(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    const s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
         "export function shadowLambda(s: Shape, xs: Shape[]): boolean {", "  return s.kind === \"square\" && xs.every(s => s.name === \"\");", "}", "",
+        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}", ""].join("\n");
+    const bypassSource = [shape,
         "export function reassigned(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
-        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}", "",
         "//@ ensures s.kind === \"square\" ==> forall(s: Shape, s.name === \"\")",
         "export function quantified(s: Shape): boolean {", "  return true;", "}", "",
         "export function destructuredParam({ name }: Shape): string {", "  return name;", "}", ""].join("\n");
@@ -1646,7 +1648,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
         "export function paired(a: Shape, b: Shape): string {", "  if (a.kind === \"square\") {", "    const n = area(b);", "    return a.name;", "  }", "  return \"\";", "}", "",
         "//@ ensures s.kind === \"square\" ==> s.name === \"ok\"", "export function ensured(s: Shape): number {", "  const n = area(s);", "  return 0;", "}", "",
         "export function recordAlias(s: Shape, r: { name: string }): string {", "  if (s.kind === \"square\") {", "    r.name = \"changed\";", "    return s.name;", "  }", "  return \"\";", "}", ""].join("\n");
-    const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
+    const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddshadow.ts": shadowSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
     const labelUnit = unit({ name: "label", source: "src/pddlabel.ts::label", files: ["src/pddlabel.ts"] });
     try {
         await inProject(cwd, async () => {
@@ -1656,16 +1658,20 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const radius = await resolveBackend(unit({ name: "radius", source: "src/pddradius.ts::radius", files: ["src/pddradius.ts"] }), {}, undefined, signal());
             assert.notEqual(radius.backend, "lemmascript");
             assert.match(radius.why, /src\/pddradius\.ts line 6: `radius`'s \/\/@ clause reads r from s, a Shape, with no test of its tag before it/);
-            const bypass = await lemmascript.supports(unit({ name: "shadowConst", source: "src/pddbypass.ts::shadowConst", files: ["src/pddbypass.ts"] }), signal());
+            const shadowed = await lemmascript.supports(unit({ name: "shadowConst", source: "src/pddshadow.ts::shadowConst", files: ["src/pddshadow.ts"] }), signal());
+            assert.ok(!shadowed.ok);
+            for (const expected of [
+                /^src\/pddshadow\.ts line 7: `s`, declared on line 7, hides the `s` declared on line 5\./m,
+                /^src\/pddshadow\.ts line 14: `s`, declared on line 14, hides the `s` declared on line 13\./m,
+                /^src\/pddshadow\.ts line 20: `s`, declared on line 20, hides the `s` declared on line 17\./m,
+            ]) assert.match(shadowed.reasons.join("\n"), expected);
+            const bypass = await lemmascript.supports(unit({ name: "reassigned", source: "src/pddbypass.ts::reassigned", files: ["src/pddbypass.ts"] }), signal());
             assert.ok(!bypass.ok);
             const said = bypass.reasons.join("\n");
             for (const expected of [
-                /^src\/pddbypass\.ts line 7: `shadowConst` binds s more than once/m,
-                /^src\/pddbypass\.ts line 14: `shadowLambda` binds s more than once/m,
-                /^src\/pddbypass\.ts line 19: `reassigned` assigns to s, a Shape/m,
-                /^src\/pddbypass\.ts line 28: `forOf` iterates over Shape values as s/m,
-                /^src\/pddbypass\.ts line 35: `quantified`'s \/\/@ clause quantifies over Shape with forall or exists, as s/m,
-                /^src\/pddbypass\.ts line 39: `destructuredParam` destructures a Shape parameter in its signature/m,
+                /^src\/pddbypass\.ts line 7: `reassigned` assigns to s, a Shape/m,
+                /^src\/pddbypass\.ts line 14: `quantified`'s \/\/@ clause quantifies over Shape with forall or exists, as s/m,
+                /^src\/pddbypass\.ts line 18: `destructuredParam` destructures a Shape parameter in its signature/m,
             ]) assert.match(said, expected);
             const forms = await lemmascript.supports(unit({ name: "ored", source: "src/pddforms.ts::ored", files: ["src/pddforms.ts"] }), signal());
             assert.ok(!forms.ok);
