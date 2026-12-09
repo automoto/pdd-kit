@@ -1,10 +1,10 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -21,12 +21,22 @@ import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type Gate
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
+import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
 
 // pulse-c's gate reads the build as $CC with $CPPFLAGS and $CFLAGS; here that is the system's cc with no flags, whatever
 // the shell running the tests sets, as the stand-in for PAL's clang is.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
+
+// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, whose nm reads its
+// objects, as Linux's cc and nm do.
+if (process.platform === "win32") {
+  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-cc-"));
+  process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+}
 
 // LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
 process.env.ELAN_HOME = await fakeElanHome();
@@ -139,7 +149,7 @@ async function fakePal(root: string): Promise<string> {
   await mkdir(join(home, "test"), { recursive: true });
   await mkdir(join(home, "target", "llvm-20-bin"), { recursive: true });
   await writeFile(join(home, "test", "pal.h"), testPalHeader);
-  await writeFile(join(home, "target", "llvm-20-bin", "clang"), "#!/bin/sh\nexec cc \"$@\"\n", { mode: 0o755 });
+  writeStandIn(join(home, "target", "llvm-20-bin", "clang"), "#!/bin/sh\nexec cc \"$@\"\n");
   return home;
 }
 
@@ -798,7 +808,7 @@ const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.vers
 
 /** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
 /** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
-const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lake");
+const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lake"));
 
 function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[] }): Run {
   return async argv => {
@@ -920,7 +930,7 @@ test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolcha
   });
   const lakeRuns: string[][] = [];
   const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] } }, audit: { a: provedAudit("a", "a") } };
-  const counting: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun(answers)(argv, cwd, env); };
+  const counting: Run = async (argv, cwd, env) => { if (/(?:^|[\\/])lake(?:\.exe)?$/.test(argv[0]!)) lakeRuns.push([...argv]); return fakeRun(answers)(argv, cwd, env); };
   const gate = () => lemmascriptTrust({ files: [join(root, "src/a.ts")], root, auditProgram: "PddKitAudit.lean", run: counting });
   const other = await gate();
   assert.equal(other.ok, false);

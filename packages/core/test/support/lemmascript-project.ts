@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { lscPin } from "../../src/backends/lemmascript/lsc.ts";
 import { writeTrustGate } from "../../src/backends/trust-kit/file.ts";
+import { writeStandIn } from "./stand-in.ts";
 
 const fixtures = fileURLToPath(new URL("../fixtures/lemmascript/", import.meta.url));
 const pddKit = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.url));
@@ -42,18 +43,15 @@ export async function fakeTools(): Promise<() => void> {
 /**
  * An ELAN_HOME with the pinned Lean toolchain's folder, as pdd-kit's pinned Lean install leaves it as far as the checks
  * look: a `bin/lean`, and a `bin/lake`, the one every lake pdd-kit runs is, which runs `lake` (by default the fake lake
- * of fixtures/lemmascript).
+ * of fixtures/lemmascript). Each is a stand-in program: on Windows, `lean.exe` and `lake.exe`, the names the checks ask
+ * for, run the script beside them.
  */
 export async function fakeElanHome(lake = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "pdd-kit-fake-elan-"));
   const bin = join(home, "toolchains", "leanprover--lean4---v4.34.0", "bin");
   await mkdir(bin, { recursive: true });
-  // This system's names for them, which the checks ask for: lean.exe and lake.exe on Windows.
-  const exe = process.platform === "win32" ? ".exe" : "";
-  await writeFile(join(bin, `lean${exe}`), "#!/bin/sh\n");
-  await writeFile(join(bin, `lake${exe}`), lake);
-  await chmod(join(bin, `lean${exe}`), 0o755);
-  await chmod(join(bin, `lake${exe}`), 0o755);
+  writeStandIn(join(bin, "lean"), "#!/bin/sh\n");
+  writeStandIn(join(bin, "lake"), lake);
   return home;
 }
 
