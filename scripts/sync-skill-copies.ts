@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,13 +6,54 @@ export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 export const coreSkillsDir = join(repoRoot, "apps", "skills", "core");
 export const launcherDir = "apps/claude-code-plugin/.plugin-root/scripts";
 export const mcpLauncher = `${launcherDir}/pdd-kit-mcp.mjs`;
-export const launcherScripts = ["pdd-kit.mjs", "pdd-kit-mcp.mjs"];
+export const agentVariablesScript = "agent-variables.mjs";
+export const launcherScripts = ["pdd-kit.mjs", "pdd-kit-mcp.mjs", agentVariablesScript];
 export const mcpStartScripts = ["pdd-kit-mcp", "pdd-kit-mcp.cmd"];
 export const sessionHookScripts = ["session-env", "session-env.cmd", "session-env.mjs"];
-export const pluginsWithSkillCopies = ["apps/amp-plugin/.plugin-root", "apps/claude-code-plugin/.plugin-root", "apps/codex/.plugin-root", "apps/copilot/.plugin-root", "apps/droid-plugin/.plugin-root", "apps/gemini/.plugin-root", "apps/kiro-cli/.plugin-root"];
-export const pluginsWithMcpLauncher = ["apps/claude-code-plugin/.plugin-root", "apps/copilot/.plugin-root", "apps/droid-plugin/.plugin-root", "apps/gemini/.plugin-root", "apps/kiro-cli/.plugin-root"];
-export const pluginsWithMcpStartScripts = ["apps/claude-code-plugin/.plugin-root", "apps/droid-plugin/.plugin-root", "apps/gemini/.plugin-root", "apps/kiro-cli/.plugin-root"];
-export const pluginsWithSessionHook = ["apps/claude-code-plugin/.plugin-root", "apps/droid-plugin/.plugin-root"];
+/** A plugin that carries copies of the core skills, what else it carries from the launcher's folder, and its agent's variables. */
+export interface Plugin {
+  readonly root: string;
+  /** Starts `pdd-kit mcp` through the launcher scripts. */
+  readonly mcpLauncher?: boolean;
+  /** Starts the launcher by the sh and .cmd start scripts, which find Node only in absolute PATH folders. */
+  readonly mcpStartScripts?: boolean;
+  /** Runs the session-start hook. */
+  readonly sessionHook?: boolean;
+  /** The variable in which the agent names the project folder, for an agent that starts the MCP server in another folder. */
+  readonly projectDirVariable?: string;
+  /** The variable that names the file the agent reads the session's environment from. */
+  readonly envFileVariable?: string;
+}
+
+export const plugins: readonly Plugin[] = [
+  { root: "apps/amp-plugin/.plugin-root" },
+  { root: "apps/claude-code-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, projectDirVariable: "CLAUDE_PROJECT_DIR", envFileVariable: "CLAUDE_ENV_FILE" },
+  { root: "apps/codex/.plugin-root" },
+  { root: "apps/copilot/.plugin-root", mcpLauncher: true, projectDirVariable: "COPILOT_SESSION_CWD" },
+  { root: "apps/droid-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, envFileVariable: "CLAUDE_ENV_FILE" },
+  { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true },
+  { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true },
+];
+
+export const pluginsWithSkillCopies = plugins.map((plugin) => plugin.root);
+export const pluginsWithMcpLauncher = plugins.filter((plugin) => plugin.mcpLauncher).map((plugin) => plugin.root);
+export const pluginsWithMcpStartScripts = plugins.filter((plugin) => plugin.mcpStartScripts).map((plugin) => plugin.root);
+export const pluginsWithSessionHook = plugins.filter((plugin) => plugin.sessionHook).map((plugin) => plugin.root);
+
+const variables = (names: (string | undefined)[]) => `[${[...new Set(names.filter((name) => name !== undefined))].map((name) => JSON.stringify(name)).join(", ")}]`;
+
+/**
+ * The launcher's table of agent variables, in the plugins' order: `pdd-kit.mjs` takes the project folder from the first
+ * of `projectDirVariables` that is set, and `session-env.mjs` writes to the file the first of `envFileVariables` names.
+ */
+export function agentVariablesModule(list: readonly Plugin[] = plugins): string {
+  return [
+    `// npm run sync:skill-copies writes this file from the plugins in scripts/sync-skill-copies.ts.`,
+    `export const projectDirVariables = ${variables(list.map((plugin) => plugin.projectDirVariable))};`,
+    `export const envFileVariables = ${variables(list.map((plugin) => plugin.envFileVariable))};`,
+    "",
+  ].join("\n");
+}
 
 export function coreSkillNames(): string[] {
   if (!existsSync(coreSkillsDir)) return [];
@@ -30,6 +71,7 @@ export function syncSkillCopies(): void {
       cpSync(join(coreSkillsDir, name), join(skills, name), { recursive: true });
     }
   }
+  writeFileSync(join(repoRoot, launcherDir, agentVariablesScript), agentVariablesModule());
   const copyScript = (plugin: string, script: string) => {
     const copy = join(repoRoot, plugin, "scripts", script);
     if (copy !== join(repoRoot, launcherDir, script)) cpSync(join(repoRoot, launcherDir, script), copy);

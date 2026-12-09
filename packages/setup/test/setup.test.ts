@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { addMarketplace, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
+import { AgentProgram, machineFor } from "../src/machine.ts";
 import { app, apps, pluginRoot, skip, world } from "./world.ts";
 
 test("sets up PDD Kit for every agent on PATH with each agent's own commands", { skip }, async () => {
@@ -145,6 +147,67 @@ test("never takes over or removes a marketplace, server, extension, power or plu
   assert.match(out, /^Codex +failed: Codex already has an MCP server named pdd-kit that runs another command/m);
   assert.ok(!w.calls().some(call => /^(claude|copilot) plugin marketplace add|^codex mcp add|^gemini extensions link|^kiro-cli powers install/.test(call)), w.calls().join("\n"));
   assert.equal(readlinkSync(ampLink), elsewhere);
+});
+
+test("a new marketplace agent brings its own marketplace reader and steps, and the shared marketplace helpers need no change", { skip }, () => {
+  const w = world([]);
+  writeFileSync(
+    join(w.bin, "tally"),
+    `#!/bin/sh
+echo "tally $*" >> "$STATE/calls.log"
+case "$*" in
+  "markets") cat "$STATE/tally" 2>/dev/null ;;
+  "markets add "*) echo "pdd-kit=$3" > "$STATE/tally" ;;
+  "markets drop pdd-kit") rm -f "$STATE/tally" ;;
+esac
+`,
+  );
+  chmodSync(join(w.bin, "tally"), 0o755);
+  const machine = machineFor({ env: w.env, platform: "linux", dryRun: false, say: () => {} });
+  const program = new AgentProgram(machine, join(w.bin, "tally"), "tally");
+  const tally: MarketplaceAgent = {
+    id: "tally",
+    label: "Tally",
+    program: "tally",
+    check: "tally markets",
+    marketplace: {
+      holder(program, machine) {
+        const line = program.query("markets").stdout.split("\n").find(row => row.startsWith("pdd-kit="));
+        if (line === undefined) return { holder: "none" };
+        return line.slice("pdd-kit=".length) === machine.app ? { holder: "ours", name: "pdd-kit" } : { holder: "other" };
+      },
+      add: (program, machine) => (program.change(["markets", "add", machine.app]) ? { name: "pdd-kit" } : { ok: false, why: "tally markets add failed" }),
+      removeCommand: ["markets", "drop", "pdd-kit"],
+    },
+    install(program, machine) {
+      const market = addMarketplace(program, machine, this);
+      return "name" in market ? { ok: true, done: `installed from ${market.name}` } : market;
+    },
+    uninstall(program, machine) {
+      return removeMarketplace(program, machine, this, name => [["markets", "drop", name]]);
+    },
+  };
+
+  assert.deepEqual(tally.install(program, machine, {}), { ok: true, done: "installed from pdd-kit" });
+  assert.deepEqual(tally.install(program, machine, {}), { ok: true, done: "installed from pdd-kit" });
+  assert.deepEqual(tally.uninstall(program, machine, {}), { ok: true, done: "removed" });
+  assert.deepEqual(tally.uninstall(program, machine, {}), { ok: true, done: "nothing to remove" });
+  writeFileSync(join(w.state, "tally"), `pdd-kit=${join(w.root, "elsewhere")}\n`);
+  assert.deepEqual(tally.install(program, machine, {}), {
+    ok: false,
+    why: "Tally already has a marketplace named pdd-kit from another source; remove it with `tally markets drop pdd-kit`, then run setup again",
+  });
+  assert.deepEqual(tally.uninstall(program, machine, {}), { ok: true, done: "kept Tally's pdd-kit marketplace: it comes from another source" });
+  assert.deepEqual(w.calls(), [
+    "tally markets",
+    `tally markets add ${app}`,
+    "tally markets",
+    "tally markets",
+    "tally markets drop pdd-kit",
+    "tally markets",
+    "tally markets",
+    "tally markets",
+  ]);
 });
 
 test("moves a Gemini CLI extension and an Amp plugin linked to an older folder of this PDD Kit to the folder they load from now", { skip }, async () => {

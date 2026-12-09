@@ -4,8 +4,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
-import { coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
+import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 
 type Json = Record<string, any>;
 
@@ -409,6 +410,35 @@ test("the session-start hook does nothing when the agent gives it no env file", 
   const result = runSessionEnv({ PATH: scratch("empty") }, project);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "");
+});
+
+test("the launcher's table of agent variables comes from the plugin entries, in their order (run npm run sync:skill-copies after editing them)", async () => {
+  const table = join(repoRoot, launcherDir, agentVariablesScript);
+  assert.equal(readFileSync(table, "utf8").replace(/\r\n/g, "\n"), agentVariablesModule());
+  const { projectDirVariables, envFileVariables } = await import(pathToFileURL(table).href);
+  assert.deepEqual([projectDirVariables, envFileVariables], [["CLAUDE_PROJECT_DIR", "COPILOT_SESSION_CWD"], ["CLAUDE_ENV_FILE"]]);
+});
+
+test("a new agent's plugin entry alone gives the launcher and the session hook its project-folder and env-file variables", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
+  const scripts = join(scratch("plugin root"), "scripts");
+  mkdirSync(scripts);
+  for (const script of ["pdd-kit.mjs", "session-env.mjs"]) copyFileSync(join(repoRoot, launcherDir, script), join(scripts, script));
+  const fake = { root: "apps/fake-agent/.plugin-root", mcpLauncher: true, sessionHook: true, projectDirVariable: "FAKE_AGENT_PROJECT_DIR", envFileVariable: "FAKE_AGENT_ENV_FILE" };
+  writeFileSync(join(scripts, agentVariablesScript), agentVariablesModule([...plugins, fake]));
+  const home = scratch("install");
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin", "pdd-kit"), `#!/bin/sh\n[ "$*" = "tool env --shell sh" ] || exit 9\necho "export FAKE_AGENT_RAN_IN='$PWD'"\n`);
+  chmodSync(join(home, "bin", "pdd-kit"), 0o755);
+  const project = scratch("project");
+  const envFile = join(home, "env.sh");
+  const result = spawnSync(process.execPath, [join(scripts, "session-env.mjs")], {
+    cwd: scratch("elsewhere"),
+    encoding: "utf8",
+    env: { PATH: join(home, "bin"), FAKE_AGENT_PROJECT_DIR: project, FAKE_AGENT_ENV_FILE: envFile },
+    timeout: 30_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(envFile, "utf8"), `export FAKE_AGENT_RAN_IN='${project}'\n`);
 });
 
 const claudeAvailable = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;

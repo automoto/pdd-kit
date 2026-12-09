@@ -44,7 +44,7 @@ pdd-kit/
 A plugin from a Git marketplace gets only its own folder, and some agents skip symbolic links out of it. So each plugin holds committed copies from `apps/skills/core` and `apps/claude-code-plugin/.plugin-root/scripts`:
 
 - **The skills:** Amp, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI. Amp registers a plugin's skills only from inside the plugin.
-- **`pdd-kit.mjs`**, which finds the installed `pdd-kit`, and **`pdd-kit-mcp.mjs`**, which starts the MCP server: Claude Code, Copilot CLI, Droid, Gemini CLI, Kiro CLI.
+- **`pdd-kit.mjs`**, **`pdd-kit-mcp.mjs`**, and **`agent-variables.mjs`**: Claude Code, Copilot CLI, Droid, Gemini CLI, Kiro CLI. `pdd-kit.mjs` finds the installed `pdd-kit`, and `pdd-kit-mcp.mjs` starts the MCP server. `npm run sync:skill-copies` writes `agent-variables.mjs` from the plugin entries in `scripts/sync-skill-copies.ts`. It holds the variable names for each agent's project folder and env file.
 - **`pdd-kit-mcp` and `pdd-kit-mcp.cmd`**, which start `pdd-kit-mcp.mjs`: Claude Code, Droid, Gemini CLI, Kiro CLI.
 - **`session-env`, `session-env.cmd` and `session-env.mjs`**, the session-start hook: Claude Code, Droid.
 

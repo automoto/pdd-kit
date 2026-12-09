@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { projectDirVariables } from "./agent-variables.mjs";
 
 export const windows = process.platform === "win32";
-export const projectDir = process.env.CLAUDE_PROJECT_DIR || process.env.COPILOT_SESSION_CWD || process.cwd();
+export const projectDir = projectDirVariables.map((name) => process.env[name]).find(Boolean) || process.cwd();
 
 const trustedDirs = (process.env.PATH ?? "").split(delimiter).filter((dir) => isAbsolute(dir));
 

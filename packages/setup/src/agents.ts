@@ -8,8 +8,10 @@ import { present, readRegularFile, realPath } from "./programs.ts";
 /** How one agent's step ended: done, with what changed, or failed, with why. */
 export type Outcome = { ok: true; done: string } | { ok: false; why: string };
 
+type Failure = Extract<Outcome, { ok: false }>;
+
 const done = (what: string): Outcome => ({ ok: true, done: what });
-const failed = (why: string): Outcome => ({ ok: false, why });
+const failed = (why: string): Failure => ({ ok: false, why });
 
 /** What setup does for one coding agent. */
 export interface Agent {
@@ -24,6 +26,8 @@ export interface Agent {
   readonly check: string;
   /** What the person still does after setup, if anything. */
   readonly afterwards?: string;
+  /** For an agent that installs PDD Kit's plugin from a marketplace: how setup reads, adds and refreshes it. */
+  readonly marketplace?: Marketplace;
   install(program: AgentProgram, machine: Machine, state: SetupState): Outcome;
   uninstall(program: AgentProgram, machine: Machine, state: SetupState): Outcome;
 }
@@ -49,45 +53,107 @@ const pluginRoot = (machine: Machine, name: string) => {
   return present(hidden) ? hidden : integration(machine, name);
 };
 
-/**
- * Who holds the marketplace named pdd-kit in Claude Code, Codex or Copilot CLI. Adding a marketplace this PDD Kit
- * doesn't hold would fail (Codex, Copilot CLI) or silently point the name at this PDD Kit (Claude Code).
- */
-function marketplaceHolder(program: AgentProgram, machine: Machine, agent: "claude" | "codex" | "copilot"): Holder {
-  const listing = agent === "codex" ? program.query("plugin", "marketplace", "list") : program.query("plugin", "marketplace", "list", "--json");
-  let found = false;
-  let root: string | undefined;
-  if (agent === "codex") {
-    const row = listing.stdout.split(/\r?\n/).map(line => line.trim()).find(line => line.split(/\s+/)[0] === "pdd-kit");
-    found = row !== undefined;
-    root = row?.slice("pdd-kit".length).trim();
-  } else {
-    let markets: unknown;
-    try {
-      markets = JSON.parse(listing.stdout);
-    } catch {
-      return "unknown";
-    }
-    if (!Array.isArray(markets)) return "unknown";
-    const market = markets.find(entry => (entry as { name?: unknown }).name === "pdd-kit") as Record<string, unknown> | undefined;
-    found = market !== undefined;
-    if (agent === "copilot") root = /^Local: (.+)$/.exec(String(market?.source))?.[1];
-    if (agent === "claude" && market?.source === "directory" && typeof market.path === "string") root = market.path;
-  }
-  if (!found) return "none";
-  return root !== undefined && samePath(root, machine.app, machine.platform) ? "ours" : "other";
+/** Who holds the marketplace that serves this PDD Kit in an agent, and its name when this PDD Kit holds it. */
+export type MarketplaceHolder = { holder: "ours"; name: string } | { holder: Exclude<Holder, "ours"> };
+
+/** How setup reads, adds and refreshes the plugin marketplace through which an agent installs PDD Kit. */
+export interface Marketplace {
+  /** Reads the agent's marketplace list, and checks who holds the marketplace that serves this PDD Kit. */
+  holder(program: AgentProgram, machine: Machine): MarketplaceHolder;
+  /** Adds this PDD Kit's folder as a marketplace: the name the agent gives it, or why adding failed. */
+  add(program: AgentProgram, machine: Machine): { name: string } | Failure;
+  /** For an agent that copies the plugin from the marketplace: brings the copy up to date with the folder. */
+  refresh?(program: AgentProgram, name: string): Failure | undefined;
+  /** For an agent whose list can hold another source's marketplace named pdd-kit: the command that removes it. */
+  readonly removeCommand?: readonly string[];
 }
 
-function addMarketplace(program: AgentProgram, machine: Machine, agent: "claude" | "codex" | "copilot", label: string): Outcome | undefined {
-  switch (marketplaceHolder(program, machine, agent)) {
+/** An agent whose entry says how setup handles the marketplace it installs PDD Kit's plugin from. */
+export interface MarketplaceAgent extends Agent {
+  readonly marketplace: Marketplace;
+}
+
+/** The marketplace named pdd-kit, as one agent's list shows it, and the folder it comes from; undefined when the list can't be read. */
+type NamedListing = { found: boolean; root?: string } | undefined;
+
+/**
+ * An agent that names PDD Kit's marketplace pdd-kit. Adding a marketplace this PDD Kit doesn't hold would fail (Codex,
+ * Copilot CLI) or silently point the name at this PDD Kit (Claude Code), so another source's pdd-kit counts as "other".
+ */
+function namedMarketplace(read: (program: AgentProgram) => NamedListing): Marketplace {
+  return {
+    holder(program, machine) {
+      const listing = read(program);
+      if (listing === undefined) return { holder: "unknown" };
+      if (!listing.found) return { holder: "none" };
+      return listing.root !== undefined && samePath(listing.root, machine.app, machine.platform) ? { holder: "ours", name: "pdd-kit" } : { holder: "other" };
+    },
+    add: (program, machine) =>
+      program.change(["plugin", "marketplace", "add", machine.app]) ? { name: "pdd-kit" } : failed(`${program.name} plugin marketplace add failed`),
+    removeCommand: ["plugin", "marketplace", "remove", "pdd-kit"],
+  };
+}
+
+/** Claude Code and Copilot CLI list their marketplaces as JSON; `root` reads the folder a marketplace comes from. */
+const jsonListing = (root: (market: Record<string, unknown>) => string | undefined) => (program: AgentProgram): NamedListing => {
+  let markets: unknown;
+  try {
+    markets = JSON.parse(program.query("plugin", "marketplace", "list", "--json").stdout);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(markets)) return undefined;
+  const market = markets.find(entry => (entry as { name?: unknown }).name === "pdd-kit") as Record<string, unknown> | undefined;
+  return market === undefined ? { found: false } : { found: true, root: root(market) };
+};
+
+/** Codex lists its marketplaces as text: a row of name and folder each. */
+function codexListing(program: AgentProgram): NamedListing {
+  const row = program.query("plugin", "marketplace", "list").stdout.split(/\r?\n/).map(line => line.trim()).find(line => line.split(/\s+/)[0] === "pdd-kit");
+  return row === undefined ? { found: false } : { found: true, root: row.slice("pdd-kit".length).trim() };
+}
+
+/** The marketplace Droid registered from this PDD Kit's folder: Droid names it after the folder, spaces and all. */
+function droidListing(program: AgentProgram, machine: Machine): string | undefined {
+  const source = ` local:${machine.app} `;
+  for (const line of program.query("plugin", "marketplace", "list").stdout.split(/\r?\n/)) {
+    const at = `${line} `.indexOf(source);
+    if (at >= 0) return line.slice(0, at).trim();
+  }
+  return undefined;
+}
+
+/**
+ * Droid names a local marketplace after its folder and copies the plugin from the folder's last commit, so setup finds
+ * the marketplace by its source and updates the copy on a later run.
+ */
+const droidMarketplace: Marketplace = {
+  holder(program, machine) {
+    const name = droidListing(program, machine);
+    return name === undefined ? { holder: "none" } : { holder: "ours", name };
+  },
+  add(program, machine) {
+    if (!program.change(["plugin", "marketplace", "add", machine.app])) return failed("droid plugin marketplace add failed");
+    return { name: droidListing(program, machine) ?? (machine.app.split(/[\\/]/).filter(Boolean).at(-1) as string) };
+  },
+  refresh: (program, name) => (program.change(["plugin", "marketplace", "update", name]) ? undefined : failed("droid plugin marketplace update failed")),
+};
+
+/** The marketplace that serves this PDD Kit in `agent`: added when the agent has none, refreshed when the agent copies from it. */
+export function addMarketplace(program: AgentProgram, machine: Machine, agent: MarketplaceAgent): { name: string } | Failure {
+  const { marketplace } = agent;
+  const held = marketplace.holder(program, machine);
+  switch (held.holder) {
     case "ours":
-      return undefined;
+      return marketplace.refresh?.(program, held.name) ?? { name: held.name };
     case "none":
-      return program.change(["plugin", "marketplace", "add", machine.app]) ? undefined : failed(`${agent} plugin marketplace add failed`);
-    case "other":
-      return failed(`${label} already has a marketplace named pdd-kit from another source; remove it with \`${agent} plugin marketplace remove pdd-kit\`, then run setup again`);
+      return marketplace.add(program, machine);
+    case "other": {
+      const command = marketplace.removeCommand && ` with \`${[agent.program, ...marketplace.removeCommand].join(" ")}\``;
+      return failed(`${agent.label} already has a marketplace named pdd-kit from another source; remove it${command ?? ""}, then run setup again`);
+    }
     case "unknown":
-      return failed(`couldn't read ${label}'s marketplaces`);
+      return failed(`couldn't read ${agent.label}'s marketplaces`);
   }
 }
 
@@ -101,14 +167,16 @@ function removeAll(program: AgentProgram, steps: string[][]): Outcome {
   return done(clean ? "removed" : "removed what was there; the output above names the step that found nothing");
 }
 
-function removeMarketplace(program: AgentProgram, machine: Machine, agent: "claude" | "codex" | "copilot", label: string, steps: string[][]): Outcome {
-  switch (marketplaceHolder(program, machine, agent)) {
+/** Removes PDD Kit's plugin and the marketplace that serves this PDD Kit from `agent` with `steps`, when this PDD Kit holds it. */
+export function removeMarketplace(program: AgentProgram, machine: Machine, agent: MarketplaceAgent, steps: (name: string) => string[][]): Outcome {
+  const held = agent.marketplace.holder(program, machine);
+  switch (held.holder) {
     case "ours":
-      return removeAll(program, steps);
+      return removeAll(program, steps(held.name));
     case "other":
-      return done(`kept ${label}'s pdd-kit marketplace: it comes from another source`);
+      return done(`kept ${agent.label}'s pdd-kit marketplace: it comes from another source`);
     case "unknown":
-      return failed(`couldn't read ${label}'s marketplaces`);
+      return failed(`couldn't read ${agent.label}'s marketplaces`);
     case "none":
       return done("nothing to remove");
   }
@@ -286,29 +354,31 @@ export const agents: readonly Agent[] = [
     program: "claude",
     check: "claude plugin details pdd-kit@pdd-kit",
     afterwards: "Restart Claude Code.",
+    marketplace: namedMarketplace(jsonListing(market => (market.source === "directory" && typeof market.path === "string" ? market.path : undefined))),
     install(program, machine) {
-      const stopped = addMarketplace(program, machine, "claude", this.label);
-      if (stopped) return stopped;
-      return program.change(["plugin", "install", "pdd-kit@pdd-kit", "--scope", "user"]) ? done("installed") : failed("claude plugin install failed");
+      const market = addMarketplace(program, machine, this);
+      if (!("name" in market)) return market;
+      return program.change(["plugin", "install", `pdd-kit@${market.name}`, "--scope", "user"]) ? done("installed") : failed("claude plugin install failed");
     },
     uninstall(program, machine) {
-      return removeMarketplace(program, machine, "claude", this.label, [
-        ["plugin", "uninstall", "pdd-kit@pdd-kit", "--scope", "user"],
-        ["plugin", "marketplace", "remove", "pdd-kit"],
+      return removeMarketplace(program, machine, this, name => [
+        ["plugin", "uninstall", `pdd-kit@${name}`, "--scope", "user"],
+        ["plugin", "marketplace", "remove", name],
       ]);
     },
-  },
+  } satisfies MarketplaceAgent,
   {
     id: "codex",
     label: "Codex",
     program: "codex",
     check: "codex mcp list",
     afterwards: "Restart Codex.",
+    marketplace: namedMarketplace(codexListing),
     install(program, machine) {
       if (!present(machine.command)) return failed(`the pdd-kit command isn't at ${machine.command}; run PDD Kit's installer first`);
-      const stopped = addMarketplace(program, machine, "codex", this.label);
-      if (stopped) return stopped;
-      if (!program.change(["plugin", "add", "pdd-kit@pdd-kit"])) return failed("codex plugin add failed");
+      const market = addMarketplace(program, machine, this);
+      if (!("name" in market)) return market;
+      if (!program.change(["plugin", "add", `pdd-kit@${market.name}`])) return failed("codex plugin add failed");
       // Codex starts a plugin's MCP servers in the plugin's cache folder, so the pdd-kit server, which searches the
       // session's folder, is one of Codex's own. It names the command by its absolute path.
       switch (codexServerHolder(program, machine)) {
@@ -323,9 +393,9 @@ export const agents: readonly Agent[] = [
       }
     },
     uninstall(program, machine) {
-      const plugin = removeMarketplace(program, machine, "codex", this.label, [
-        ["plugin", "remove", "pdd-kit@pdd-kit"],
-        ["plugin", "marketplace", "remove", "pdd-kit"],
+      const plugin = removeMarketplace(program, machine, this, name => [
+        ["plugin", "remove", `pdd-kit@${name}`],
+        ["plugin", "marketplace", "remove", name],
       ]);
       const holder = codexServerHolder(program, machine);
       if (holder === "unknown") return failed("couldn't read Codex's MCP servers");
@@ -333,54 +403,47 @@ export const agents: readonly Agent[] = [
       if (holder === "other") machine.say("  Kept Codex's pdd-kit MCP server: it runs another command.");
       return plugin;
     },
-  },
+  } satisfies MarketplaceAgent,
   {
     id: "copilot",
     label: "Copilot CLI",
     program: "copilot",
     check: "copilot plugin list",
     afterwards: "Restart Copilot CLI.",
+    marketplace: namedMarketplace(jsonListing(market => /^Local: (.+)$/.exec(String(market.source))?.[1])),
     install(program, machine) {
-      const stopped = addMarketplace(program, machine, "copilot", this.label);
-      if (stopped) return stopped;
-      return program.change(["plugin", "install", "pdd-kit@pdd-kit"]) ? done("installed") : failed("copilot plugin install failed");
+      const market = addMarketplace(program, machine, this);
+      if (!("name" in market)) return market;
+      return program.change(["plugin", "install", `pdd-kit@${market.name}`]) ? done("installed") : failed("copilot plugin install failed");
     },
     uninstall(program, machine) {
-      return removeMarketplace(program, machine, "copilot", this.label, [
+      return removeMarketplace(program, machine, this, name => [
         ["plugin", "uninstall", "pdd-kit"],
-        ["plugin", "marketplace", "remove", "pdd-kit", "--force"],
+        ["plugin", "marketplace", "remove", name, "--force"],
       ]);
     },
-  },
+  } satisfies MarketplaceAgent,
   {
     id: "droid",
     label: "Droid",
     program: "droid",
     check: "droid plugin list",
     afterwards: "Restart Droid.",
+    marketplace: droidMarketplace,
     install(program, machine) {
-      // Droid names a local marketplace after its folder and copies the plugin from the folder's last commit, so setup
-      // finds the marketplace by its source and updates the copy on a later run.
-      let name = droidMarketplace(program, machine);
-      if (name === undefined) {
-        if (!program.change(["plugin", "marketplace", "add", machine.app])) return failed("droid plugin marketplace add failed");
-        name = droidMarketplace(program, machine) ?? (machine.app.split(/[\\/]/).filter(Boolean).at(-1) as string);
-      } else if (!program.change(["plugin", "marketplace", "update", name])) {
-        return failed("droid plugin marketplace update failed");
-      }
-      const installed = program.query("plugin", "list").stdout.includes(`pdd-kit@${name}`);
-      const step = installed ? ["plugin", "update", `pdd-kit@${name}`] : ["plugin", "install", `pdd-kit@${name}`, "--scope", "user"];
+      const market = addMarketplace(program, machine, this);
+      if (!("name" in market)) return market;
+      const installed = program.query("plugin", "list").stdout.includes(`pdd-kit@${market.name}`);
+      const step = installed ? ["plugin", "update", `pdd-kit@${market.name}`] : ["plugin", "install", `pdd-kit@${market.name}`, "--scope", "user"];
       return program.change(step) ? done(installed ? "updated" : "installed") : failed(`droid ${step.slice(0, 2).join(" ")} failed`);
     },
     uninstall(program, machine) {
-      const name = droidMarketplace(program, machine);
-      if (name === undefined) return done("nothing to remove");
-      return removeAll(program, [
+      return removeMarketplace(program, machine, this, name => [
         ["plugin", "uninstall", `pdd-kit@${name}`, "--scope", "user"],
         ["plugin", "marketplace", "remove", name],
       ]);
     },
-  },
+  } satisfies MarketplaceAgent,
   {
     id: "gemini",
     label: "Gemini CLI",
@@ -518,13 +581,3 @@ export const agents: readonly Agent[] = [
     },
   },
 ];
-
-/** The marketplace Droid registered from this PDD Kit's folder: Droid names it after the folder, spaces and all. */
-function droidMarketplace(program: AgentProgram, machine: Machine): string | undefined {
-  const source = ` local:${machine.app} `;
-  for (const line of program.query("plugin", "marketplace", "list").stdout.split(/\r?\n/)) {
-    const at = `${line} `.indexOf(source);
-    if (at >= 0) return line.slice(0, at).trim();
-  }
-  return undefined;
-}

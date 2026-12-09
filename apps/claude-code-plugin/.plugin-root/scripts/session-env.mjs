@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync, readFileSync } from "node:fs";
+import { envFileVariables } from "./agent-variables.mjs";
 import { installedPddKit, runPddKit, windows } from "./pdd-kit.mjs";
 
 const endsLine = (file) => {
@@ -19,7 +20,7 @@ const writeSessionEnvironment = (envFile) => {
   if (exports) appendFileSync(envFile, `${endsLine(envFile) ? "" : "\n"}${exports}\n`);
 };
 
-const envFile = process.env.CLAUDE_ENV_FILE;
+const envFile = envFileVariables.map((name) => process.env[name]).find(Boolean);
 if (envFile && !windows) {
   try {
     writeSessionEnvironment(envFile);
