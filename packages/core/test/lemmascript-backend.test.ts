@@ -601,7 +601,7 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
 // generates proves a postcondition the TypeScript falsifies, since the default's push never happens there.
 test("real LemmaScript: a default parameter that isn't a literal keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
     const sizeSource = "//@ requires a.length === 1\n//@ ensures \\result === 1\nexport function size(a: number[], n: number = a.push(9)): number {\n  return a.length;\n}\n";
-    const cwd = await fixture(["pddsize.def", "pddsize.proof"], { "pddsize.ts": sizeSource });
+    const cwd = await fixture(["pddsize.types", "pddsize.def", "pddsize.proof"], { "pddsize.ts": sizeSource });
     try {
         await inProject(cwd, async () => {
             const sizeUnit = unit({ name: "size", source: "src/pddsize.ts::size", files: ["src/pddsize.ts"] });
@@ -611,7 +611,7 @@ test("real LemmaScript: a default parameter that isn't a literal keeps the unit 
 
             // lsc accepts it, and the postcondition proves, though node returns 2 for size([7]).
             execFileSync("lsc", ["gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
-            await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with finish").replace("prove_correct clamp", "prove_correct size"));
+            await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with (expose_names; try finish)\n  all_goals (simp_all [Pure.size])").replace("prove_correct clamp", "prove_correct size"));
             const command = ls.commands.prove(sizeUnit);
             await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
             assert.equal(execFileSync("node", ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
