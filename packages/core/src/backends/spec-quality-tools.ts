@@ -6,7 +6,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Check } from "typebox/value";
 
-import { leavesFolder } from "../leaves-folder.ts";
 import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
@@ -66,9 +65,10 @@ const linked = ["node_modules", ".venv", "venv", ".lake/packages", "verified/lem
 
 /**
  * A copy of `root` at `snapshot`, the run's own unchanging image of the project: everything but version control, build
- * output and the report, with dependency folders linked rather than copied.
+ * output and the report, with dependency folders linked rather than copied. Returns the links it made, each path in the
+ * copy with its target.
  */
-async function copyProject(root: string, snapshot: string, out: string): Promise<void> {
+async function copyProject(root: string, snapshot: string, out: string): Promise<ReadonlyMap<string, string>> {
     await rm(snapshot, { recursive: true, force: true });
     await mkdir(dirname(snapshot), { recursive: true });
     const linkedPaths = new Set(linked.map(path => resolve(root, path)));
@@ -80,32 +80,142 @@ async function copyProject(root: string, snapshot: string, out: string): Promise
             return !skipped.has(basename(path)) || path === resolve(root);
         },
     });
+    const made = new Map<string, string>();
     for (const path of linked) {
         const from = resolve(root, path);
         const exists = await lstat(from).then(() => true, () => false);
-        if (!exists) continue;
+        // The folder the link goes in is reached through folders of the copy only: a link on the way would put the link,
+        // and the folders made for it, outside the copy.
+        if (!exists || !await throughFolders(snapshot, dirname(join(path)))) continue;
         await mkdir(dirname(join(snapshot, path)), { recursive: true });
-        await symlink(from, join(snapshot, path)).catch(() => undefined);
+        if (await symlink(from, join(snapshot, path)).then(() => true, () => false)) made.set(join(path), from);
     }
+    return made;
+}
+
+/** Whether each part of `path` in `directory` that exists there is a folder, never a link or a file, so making the rest writes only in `directory`. */
+async function throughFolders(directory: string, path: string): Promise<boolean> {
+    let at = directory;
+    for (const part of path.split(sep).filter(part => part !== "" && part !== ".")) {
+        at = join(at, part);
+        const entry = await lstat(at).catch(() => undefined);
+        if (entry === undefined) return true;
+        if (!entry.isDirectory()) return false;
+    }
+    return true;
+}
+
+/** `path` with the links of the part of it that exists followed: where a folder made there would really be. */
+async function physicalPath(path: string): Promise<string> {
+    const missing: string[] = [];
+    for (let at = path; ; at = dirname(at)) {
+        const real = await realpath(at).catch(() => undefined);
+        if (real !== undefined) return join(real, ...missing.reverse());
+        if (dirname(at) === at) return path;
+        missing.push(basename(at));
+    }
+}
+
+/** Throws unless `folder`, which mutate made in --work and is about to write into, is a folder itself and not a link to one. */
+async function ownFolder(folder: string): Promise<void> {
+    if (!(await lstat(folder)).isDirectory()) throw new Error(`${basename(folder)}, which mutate made in --work, isn't a folder of its own, so mutate writes nothing into it: ${folder}.`);
+}
+
+/** `folder` in --work, which mutate keeps from run to run (its cache, a worker's Rust builds), made when it isn't there: never a link or a file left there. */
+async function keptFolder(folder: string): Promise<string> {
+    await mkdir(folder, { recursive: true });
+    await ownFolder(folder);
+    return folder;
 }
 
 /** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
     await rm(tree, { recursive: true, force: true });
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
+    await ownFolder(tree);
 }
 
 /** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
 const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
-const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+|cache)$/;
+const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+(-[0-9a-f]{12})?|git|git-\d+|cache)$/;
 
 /** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
 const inside = (directory: string, path: string) => {
     const from = relative(resolve(directory), resolve(path));
     return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
 };
+
+/** Why mutate refuses a backend's own check when the copy holds a link, `link`, that leads out of it. */
+const linkOutOfCopy = (link: string) => `${link} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
+
+/** Every symbolic link in `directory`, by its path there and its target, found without following any. */
+async function linksIn(directory: string): Promise<{ path: string; target: string }[]> {
+    const links: { path: string; target: string }[] = [];
+    const walk = async (folder: string): Promise<void> => {
+        for (const entry of await readdir(join(directory, folder), { withFileTypes: true })) {
+            const path = join(folder, entry.name);
+            if (entry.isSymbolicLink()) links.push({ path, target: await readlink(join(directory, path)) });
+            else if (entry.isDirectory()) await walk(path);
+        }
+    };
+    await walk("");
+    return links;
+}
+
+/**
+ * git's variables that name a repository or its config, which `git rev-parse --local-env-vars` lists: what mutate drops
+ * from the backend's own check's environment, with whatever that git lists besides, when it finds no git to ask.
+ */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
+
+/**
+ * The project's git as the backend's own check reads it in a copy: a git folder made at `directory` with the project's
+ * object format and its settings for reading files (line endings, case, links, file modes), its branch and commit, and
+ * an index of its entries under `root`, their paths from `root`. The project's objects are read through an alternate
+ * and never written. So `git ls-files` in a copy lists what it lists in the project, and nothing a check does in git
+ * reaches the project's repository. The folder's config is mutate's own: it includes no file, names no command, points
+ * at an empty hooks folder, turns off any file monitor, and never collects garbage. Undefined when `root` isn't in a
+ * git work tree. `git` is git's absolute path, and `env` the environment without git's variables that name a
+ * repository, so every call reads the repository at `root`.
+ */
+async function projectGit(root: string, directory: string, git: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string | undefined> {
+    const run = (args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => runProcess([git, ...args], { cwd: root, env, signal, ...options });
+    const ran = async (what: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => {
+        const result = await run(args, options);
+        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${root}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
+        return result.stdout;
+    };
+    if ((await run(["rev-parse", "--is-inside-work-tree"])).stdout.trim() !== "true") return undefined;
+    const objects = (await ran("find the project's objects", ["rev-parse", "--path-format=absolute", "--git-path", "objects"])).trim();
+    const format = (await ran("read the project's object format", ["rev-parse", "--show-object-format"])).trim();
+    // Exit 1 is no such setting.
+    const settings = await run(["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|safecrlf|ignorecase|precomposeunicode|symlinks|filemode)$"]);
+    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${root}: ${tail(settings.stderr, 2_000)}`);
+    const branch = (await run(["symbolic-ref", "-q", "HEAD"])).stdout.trim();
+    const commit = (await run(["rev-parse", "-q", "--verify", "HEAD"])).stdout.trim();
+    // Its file monitor, a command the project's config may name, never runs for mutate's read of the index.
+    const entries = await ran("read the project's index", ["-c", "core.fsmonitor=false", "ls-files", "-s", "-z"]);
+    if (!objects || !format || (!branch && !commit)) throw new Error(`git can't read the project's repository at ${root} for mutate's copies.`);
+    await rm(directory, { recursive: true, force: true });
+    for (const folder of ["objects/info", "refs/heads", "refs/tags", "hooks"]) await mkdir(join(directory, folder), { recursive: true });
+    const config = join(directory, "config");
+    await writeFile(config, "");
+    for (const [name, value] of [
+        ["core.repositoryformatversion", format === "sha1" ? "0" : "1"], ...format === "sha1" ? [] : [["extensions.objectformat", format]],
+        ["core.bare", "false"], ["core.hooksPath", join(directory, "hooks")], ["core.fsmonitor", "false"], ["gc.auto", "0"], ["maintenance.auto", "false"],
+        ...settings.stdout.split("\0").filter(Boolean).map(entry => [entry.slice(0, entry.indexOf("\n")), entry.slice(entry.indexOf("\n") + 1)]),
+    ]) await ran(`write ${name}`, ["config", "--file", config, name!, value!]);
+    await writeFile(join(directory, "objects", "info", "alternates"), `${objects}\n`);
+    if (branch && commit) {
+        await mkdir(dirname(join(directory, branch)), { recursive: true });
+        await writeFile(join(directory, branch), `${commit}\n`);
+    }
+    await writeFile(join(directory, "HEAD"), branch ? `ref: ${branch}\n` : `${commit}\n`);
+    await ran("copy the project's index", ["update-index", "-z", "--index-info"], { input: entries, env: { ...env, GIT_DIR: directory } });
+    return directory;
+}
 
 /**
  * Why `file` can't be mutated, or undefined when it can: mutate writes a mutant only to a regular file with one link,
@@ -279,18 +389,20 @@ const mutateSummary = "Runs mutation testing on spec, model, or code files in is
 
 /**
  * Each backend's example: a unit, the file to mutate with the SPOTs its check reads, and a command of the project's own
- * that `--check` runs instead of the backend's check, when the backend has a short one.
+ * that `--check` runs instead of the backend's check, when the backend has a short one. `codeInput` is set for a backend
+ * whose check doesn't verify the SPOTs, whose own command the example then runs on the code, with that file read too.
  */
-const mutateExample: Record<string, { unit: string; override?: string; source: string; file: string; input: string }> = {
+const mutateExample: Record<string, { unit: string; override?: string; source: string; file: string; input: string; codeInput?: string }> = {
     verus: { unit: "Refund", override: "cargo verus verify --test spots", source: "src/lib.rs", file: "src/lib.rs", input: "tests/spots.rs" },
     lemmascript: { unit: "LimitRange", source: "src/limit-range.ts", file: "src/limit-range.ts", input: "src/limit-range.test.ts" },
-    "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
-    "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
+    "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c", codeInput: "src/pal_specs.h" },
+    "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs", codeInput: "src/PalSpecs.cs" },
     tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },
 };
 
 const mutateHelp = (backend: string): ToolHelp => {
     const sample = mutateExample[backend] ?? mutateExample.verus!;
+    const kind = sample.codeInput === undefined ? "spec" : "code";
     return {
         summary: mutateSummary,
         usage: [
@@ -299,7 +411,8 @@ const mutateHelp = (backend: string): ToolHelp => {
         ],
         details: [
             `Copies the project into --work (outside --root), confirms that the check passes unmutated, then runs it in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone.`,
-            `The check is ${backend}'s own check command for the files, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: it verifies the contracts, which a plain build or test run never reads, so a contract's mutant can't pass it unseen. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails.`,
+            `The check is ${backend}'s own command, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: its prove command for --kind code, as after the proof, and its check for --kind spec or model, as while planning. Each reads the contracts, which a plain build or test run never reads, so a contract's mutant can't pass unseen. Each mutated file gets the command for that file alone. pulse-c and pulse-csharp, whose translators compile only the files they are given, get one over the unit's sources: the mutated files and the --input files that are neither a test nor a SPOT. Their check doesn't verify the SPOTs, which a spec mutant that weakens a contract needs, so their --kind spec needs --check. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails.`,
+
             "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
         ],
         arguments: [
@@ -307,7 +420,7 @@ const mutateHelp = (backend: string): ToolHelp => {
         ],
         options: [
             { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
-            { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own check. Must exit 0 on pass and 1 to 127 on failure.` },
+            { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own command. Must exit 0 on pass and 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
             { term: "--input <file>", description: "Repeatable. Additional file the check reads (for example, SPOTs, tests, harness manifest, or spec) so its hash is recorded." },
@@ -326,18 +439,18 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "2", description: "An argument or option was missing, or wasn't recognized." },
         ],
         example: [
-            `pdd-kit tool ${backend} mutate --kind spec \\`,
-            "  --work /tmp/mut-work --out /tmp/mut-spec.json \\",
-            `  --input ${sample.input} ${sample.file}`,
+            `pdd-kit tool ${backend} mutate --kind ${kind} \\`,
+            `  --work /tmp/mut-work --out /tmp/mut-${kind}.json \\`,
+            `  --input ${sample.codeInput ?? sample.input} ${sample.file}`,
             `pdd-kit tool ${backend} mutate --kind spec \\`,
             `  --check '${sample.override ?? "<command>"}' \\`,
             "  --work /tmp/mut-work --out /tmp/mut-spec.json \\",
             `  --input ${sample.input} ${sample.file}`,
         ].join("\n"),
         expectedOutput: [
-            "MUTATION spec: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...",
+            `MUTATION ${kind}: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...`,
             "Ran 4 at a time: ...",
-            "Report: /tmp/mut-spec.json",
+            `Report: /tmp/mut-${kind}.json`,
         ].join("\n"),
     };
 };
@@ -359,7 +472,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const files = positionals(args, options);
         if (kind === undefined || !work || !out || !files.length) throw new UsageError(`${kind === undefined ? "--kind spec, model or code is required" : !work ? "--work is required" : !out ? "--out is required" : "name the files to mutate"}.\n${usage}`);
         if (given !== undefined && !given.trim()) throw new UsageError(`--check needs a command.\n${usage}`);
-        if (given === undefined && optionValue(args, "--cwd") !== undefined) throw new UsageError(`--cwd needs --check: without --check, mutate runs the backend's own check from the project root.\n${usage}`);
+        if (given === undefined && optionValue(args, "--cwd") !== undefined) throw new UsageError(`--cwd needs --check: without --check, mutate runs the backend's own command from the project root.\n${usage}`);
+        // A spec mutant that weakens a contract still verifies against the code: only the SPOTs kill it.
+        if (given === undefined && kind === "spec" && context?.skipsSpots) throw new UsageError(`--kind spec needs --check here: this backend's own check doesn't verify the unit's SPOTs yet, so a contract a mutant weakens would still pass it. Pass --check with the command that verifies the SPOTs.\n${usage}`);
         const maxArgument = optionValue(args, "--max");
         const jobsArgument = optionValue(args, "--jobs");
         const sampleArgument = optionValue(args, "--sample");
@@ -372,52 +487,151 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) {
             if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0, not ${value}.\n${usage}`);
         }
-        const root = resolve(optionValue(args, "--root") ?? process.cwd());
-        const scratch = resolve(work);
+        // The project and --work as the file system has them, every link on the way followed, before mutate writes or
+        // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
+        const named = resolve(optionValue(args, "--root") ?? process.cwd());
+        const root = await realpath(named).catch(() => undefined);
+        if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${named} isn't a folder.\n${usage}`);
+        const scratch = await physicalPath(resolve(work));
         if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${root}: put it outside, since mutate copies the project into it.\n${usage}`);
         if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${root} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
-        // Each as written from the project, `..` and all, with / between names as the gate and the plan name files on every
-        // system, and no link followed: a file reached through one is refused below, never taken for the file it leads to.
-        const relativeFiles = files.map(file => relative(root, resolve(root, file)).split(sep).join("/"));
-        const outside = relativeFiles.filter(leavesFolder);
+        /**
+         * `file` as a path in the project: from the folder --root names when it is inside that, as a path through a link
+         * --root is reads; else from the folder that is, the project's real one; else, for a file named through another
+         * path to the project's folder (macOS's /var for /private/var, or another link to it), from the first folder on
+         * its way down from the top whose real path is the project's. All the rest of its path is kept, every link inside
+         * the project on it too, for the checks that follow. With / between names, as the gate and the plan name files on
+         * every system. Undefined when it is outside the project.
+         */
+        const inProject = async (file: string) => {
+            const path = resolve(named, file);
+            const slashes = (from: string) => relative(from, path).split(sep).join("/");
+            if (inside(named, path)) return slashes(named);
+            if (inside(root, path)) return slashes(root);
+            const above: string[] = [];
+            for (let at = dirname(path); at !== dirname(at); at = dirname(at)) above.unshift(at);
+            for (const at of above) if (await realpath(at).catch(() => undefined) === root) return slashes(at);
+            return undefined;
+        };
+        /** Where `path` really is, every link followed, or `path` when it isn't there: what tells two names of one file apart. */
+        const realPathOf = (path: string) => realpath(path).catch(() => path);
+        // Every name a file is given by must be one mutate takes on its own: inside the project, and a regular file it can
+        // write a mutant to. Then each file once, however many names it was given by: the first name of each real file.
+        const placed = await Promise.all(files.map(async file => ({ file, path: await inProject(file) })));
+        const outside = placed.filter(({ path }) => path === undefined).map(({ file }) => relative(named, resolve(named, file)).split(sep).join("/"));
+        if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${named}: name files inside it, or set --root.`);
+        const names = placed.map(({ path }) => path!);
+        for (const file of names) {
+            if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            const unsafe = await unsafeTarget(root, file);
+            if (unsafe !== undefined) throw new UsageError(`${unsafe}.`);
+        }
+        const relativeFiles: string[] = [];
+        const mutated = new Set<string>();
+        for (const path of names) {
+            const real = await realPathOf(resolve(root, path));
+            if (mutated.has(real)) continue;
+            mutated.add(real);
+            relativeFiles.push(path);
+        }
         // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
         const inputs: MutationReport["inputs"] = [];
-        for (const input of new Set(optionValues(args, "--input").map(file => resolve(root, file)))) {
+        /** The --input files in the project that aren't a SPOT (one that holds pdd_spot): with the mutated files, the unit's sources, of which a unit leaves out a test. */
+        const sources: string[] = [];
+        // Each --input once in the report, by where it really is: under a name inside the project when it was given one,
+        // else its absolute path. Each name inside the project is told a source or a SPOT on its own, whatever came first.
+        const recorded = new Map<string, number>();
+        const classified = new Set<string>();
+        for (const name of optionValues(args, "--input")) {
+            // An --input is the project's own file only when its path places it in the project and its real path is there too;
+            // else it is the file the caller named, outside.
+            const placedInput = await inProject(name);
+            const within = placedInput !== undefined && inside(root, await realPathOf(join(root, placedInput)));
+            const path = within ? placedInput : "";
+            const input = within ? join(root, path) : resolve(named, name);
             const text = await readFile(input).catch(() => undefined);
             if (text === undefined) throw new Error(`--input ${input} can't be read.`);
-            inputs.push({ path: pathFrom(root, input), sha256: sha256(text) });
+            const real = await realPathOf(input);
+            const at = recorded.get(real);
+            if (at === undefined) {
+                recorded.set(real, inputs.length);
+                inputs.push({ path: within ? path : input, sha256: sha256(text) });
+            } else if (within && isAbsolute(inputs[at]!.path)) inputs[at] = { path, sha256: inputs[at]!.sha256 };
+            // A SPOT is read by the SPOT step, never translated as one of the unit's sources (and a unit leaves out a test).
+            if (!within || classified.has(real)) continue;
+            classified.add(real);
+            if (!text.includes("pdd_spot")) sources.push(path);
         }
-        if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
-        // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run
-        // does: the sh line knowledge shows for them, its paths with forward slashes, run in sh from the tree's root on
-        // every system (Git for Windows' sh on Windows, never cmd).
-        const own = given === undefined ? context?.check(relativeFiles, root) : undefined;
-        if (given === undefined && own === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
-        const ownArgv = own === undefined ? undefined : shArgv(own.line);
-        if (own !== undefined && ownArgv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
-        /** The check as the report and its cache key read it: the command given, or the backend's own line. */
-        const check = given ?? own!.line;
-        /** How the check runs in a tree: the backend's own line in sh from the tree's root, or the given command in --cwd. */
-        const runCheck = async (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
-            if (ownArgv === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
-            // The folder its cd enters is checked in this very tree, just before it runs: a link that stays inside the
-            // snapshot can lead out of a tree copied from it.
-            if (own!.cwd !== undefined) {
-                const real = await realpath(resolve(tree, own!.cwd)).catch(() => undefined);
-                if (real === undefined || !inside(await realpath(tree), real)) throw new Error(outsideCopy(own!.cwd));
+        // Without --check, the backend's own command, which reads the contracts as no plain build or test run does: its
+        // prove command for a code run, as after the proof, and its check otherwise, as while planning. It is the sh line
+        // knowledge shows for the files, their paths with forward slashes, run in sh from the tree's root on every system
+        // (Git for Windows' sh on Windows, never cmd). A backend whose command compiles only the files it is given (PAL,
+        // palcs) gets one over the unit's sources: the mutated files, then the --input files that are neither a SPOT nor a
+        // test, unchanged, of which it takes its own language's. Any other gets the command for each mutated file alone,
+        // since one for several files is their unit's, which can read only some of them (Verus's runs in the first file's
+        // crate, LemmaScript's leaves out a test file). Files with the same command share it.
+        type OwnCheck = { line: string; cwd?: string; argv: string[] };
+        const own = new Map<string, OwnCheck>();
+        if (given === undefined) {
+            if (context === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
+            const together = context.together ? [...new Set([...relativeFiles, ...sources])] : undefined;
+            const byLine = new Map<string, OwnCheck>();
+            for (const file of relativeFiles) {
+                const command = context.command(kind === "code" ? "prove" : "check", (together ?? [file]).map(path => path.split(sep).join("/")), root);
+                const argv = shArgv(command.line);
+                if (argv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
+                if (!byLine.has(command.line)) byLine.set(command.line, { ...command, argv });
+                own.set(file, byLine.get(command.line)!);
             }
-            return await runProcess(ownArgv, { ...options, cwd: tree });
+        }
+        /** The files' distinct checks, in the files' order. */
+        const checks = [...new Set(own.values())];
+        /** The check as the report and its cache key read it: the command given, or the backend's own lines, one for each distinct check. */
+        const check = given ?? checks.map(command => command.line).join("\n");
+        /** git by its absolute path, which mutate runs to give the backend's own check the project's git in each copy. */
+        const git = given === undefined ? programOnPath("git") : undefined;
+        // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
+        // its git lists, and the ones git documents when there is no git to ask.
+        const variables = git === undefined ? undefined : await runProcess([git, "rev-parse", "--local-env-vars"], { cwd: root, signal });
+        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${tail(`${variables.stdout}${variables.stderr}`, 2_000)}`);
+        const dropped = new Set(["CDPATH", ...gitRepositoryVariables, ...variables?.stdout.split("\n").map(name => name.trim()).filter(Boolean) ?? []].map(name => name.toUpperCase()));
+        /** `env` for the backend's own check: no CDPATH, which could take a script's cd to another checkout, and none of git's variables that name a repository, whatever their case (Windows reads names in any). */
+        const ownEnv = (env: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())));
+        /**
+         * How a check runs in worker `worker`'s tree: the backend's own line in sh from the tree's root, or the given command in
+         * --cwd. Just before the backend's own runs, the folder its cd enters and every link the copy holds are checked in this
+         * very tree, since a link that stays inside the snapshot can lead out of a tree copied from it; and the tree gets a
+         * fresh copy of the project's git.
+         */
+        const runCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            const tree = treeOf(worker);
+            if (command === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
+            const real = await realpath(tree);
+            if (command.cwd !== undefined) {
+                const folder = await realpath(resolve(tree, command.cwd)).catch(() => undefined);
+                if (folder === undefined || !inside(real, folder)) throw new Error(outsideCopy(command.cwd));
+            }
+            for (const link of links) {
+                const target = await realpath(join(tree, link)).catch(() => undefined);
+                if (target !== undefined && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(link));
+            }
+            if (projectRepository !== undefined) {
+                const folder = join(scratch, `git-${worker}`);
+                await rm(folder, { recursive: true, force: true });
+                await cp(projectRepository, folder, { recursive: true });
+                await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
+            }
+            // With no git folder of its own, a tree's git stops at --work rather than finding a repository around it.
+            return await runProcess(command.argv, { ...options, cwd: tree, env: { ...ownEnv(options.env), GIT_CEILING_DIRECTORIES: realScratch } });
         };
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];
         for (const file of relativeFiles) {
             const language = mutantLanguage(file);
             if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
-            const unsafe = await unsafeTarget(root, file);
-            if (unsafe !== undefined) throw new UsageError(`${unsafe}.`);
             const text = await readFile(join(root, file), "utf8").catch(() => undefined);
             if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
             texts.set(file, text);
@@ -429,36 +643,71 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const tried = sample === undefined ? order : order.slice(0, sample);
         const deadline = budget === undefined ? undefined : begun + budget;
         const snapshot = join(scratch, "snapshot");
-        await copyProject(root, snapshot, out);
+        const ownLinks = await copyProject(root, snapshot, out);
+        await ownFolder(snapshot);
         // The backend's check enters its folder in the copy, which must be a folder of the copy itself, with its links and
         // `..` followed: a folder outside it would check files mutate never changed.
-        if (own?.cwd !== undefined) {
-            const folder = resolve(snapshot, own.cwd);
+        for (const command of checks) {
+            if (command.cwd === undefined) continue;
+            const folder = resolve(snapshot, command.cwd);
             const real = await realpath(folder).catch(() => undefined);
-            if (isAbsolute(own.cwd) || !inside(snapshot, folder) || real === undefined || !inside(await realpath(snapshot), real)) {
-                throw new Error(outsideCopy(own.cwd));
+            if (isAbsolute(command.cwd) || !inside(snapshot, folder) || real === undefined || !inside(await realpath(snapshot), real)) {
+                throw new Error(outsideCopy(command.cwd));
             }
         }
+        const realScratch = await realpath(scratch);
+        const realRoot = await realpath(root);
+        // Every link the copy holds must lead into the copy or into a dependency folder mutate links in, where no file is
+        // mutated, for any cd or read of the backend's own check: one that leads out could take it to files mutate never
+        // changed. A link that leads nowhere reads nothing. Only the links mutate made (each by its path and target) to a
+        // dependency folder that holds neither the project nor --work go unchecked.
+        const sharedOf = new Map<string, string>();
+        for (const [path, target] of ownLinks) {
+            const folder = await realpath(target).catch(() => undefined);
+            if (folder !== undefined && !inside(folder, realRoot) && !inside(folder, realScratch)) sharedOf.set(path, folder);
+        }
+        const shared = [...sharedOf.values()];
+        const links = given === undefined ? (await linksIn(snapshot)).filter(({ path, target }) => !(ownLinks.get(path) === target && sharedOf.has(path))).map(({ path }) => path) : [];
+        const projectRepository = git === undefined ? undefined : await projectGit(root, join(scratch, "git"), git, ownEnv(), signal);
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
         const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
-        /** The environment a worker's checks run in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR of its own that keeps Rust's builds between them. */
-        const workerEnv = async (worker: number, mutant: string) => {
+        /**
+         * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
+         * that keeps Rust's builds between that worker's runs of that check, in this run and later ones in --work, and no
+         * other check's, which could leave there what this one reads: its name holds the check's own digest.
+         */
+        const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
             const temporary = join(scratch, `tmp-${worker}`);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
-            return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: join(scratch, `cargo-${worker}`), PDD_KIT_MUTANT: mutant };
+            const builds = `cargo-${worker}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
+            return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
         };
-        await freshTree(snapshot, treeOf(1));
-        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runCheck(treeOf(1), { signal, env: await workerEnv(1, ""), onSpawn }));
-        if (baseline.exit_code !== 0) {
-            throw new Error([`the check fails on the unmutated files (exit ${baseline.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${check}`, tail(`${baseline.stdout}${baseline.stderr}`, 4_000)].join("\n"));
+        // Each distinct check once on the unmutated files, each in a fresh tree as a mutant's is, so none reads what another
+        // left; the first that fails stops the run. The slowest sets each mutant's time limit, and the heaviest how many
+        // run at once.
+        let baselineMs = 0;
+        const loads: CheckLoad[] = [];
+        for (const command of given === undefined ? checks : [undefined]) {
+            await freshTree(snapshot, treeOf(1));
+            const measure = await measured(async onSpawn => runCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
+            const { result } = measure;
+            if (result.exit_code !== 0) {
+                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
+            }
+            baselineMs = Math.max(baselineMs, measure.ms);
+            loads.push(measure.load);
         }
+        const load: CheckLoad = {
+            cores: Math.max(...loads.map(each => each.cores)), memory: Math.max(...loads.map(each => each.memory)),
+            idleCores: Math.min(...loads.map(each => each.idleCores)), freeMemory: Math.min(...loads.map(each => each.freeMemory)),
+        };
         const perMutant = Math.min(limit ?? Number.POSITIVE_INFINITY, Math.max(60_000, baselineMs * 10));
         const jobs = wholeNumber(jobsArgument) ?? mutantJobs(load, tried.length);
         // Only an iteration run reads the cache, under a key of everything the check reads and runs with, and how many ran beside it.
-        const cacheDirectory = join(scratch, "cache");
-        const runKey = sha256(JSON.stringify({ check, cwd: within, project: await treeDigest(snapshot), inputs, named: await namedFiles(check), toolchain: toolchainDigest(pins, process.env), jobs }));
+        const cacheDirectory = await keptFolder(join(scratch, "cache"));
+        const runKey = sha256(JSON.stringify({ check, cwd: within, project: await treeDigest(snapshot), git: projectRepository === undefined ? undefined : await treeDigest(projectRepository), inputs, named: await namedFiles(check), toolchain: toolchainDigest(pins, process.env), jobs }));
         const keys = tried.map(index => sha256(`${runKey}\n${all[index]!.file}\n${sha256(applyMutant(texts.get(all[index]!.file)!, all[index]!))}`));
         const reusable = new Map<number, "killed" | "survived">();
         if (iterating) {
@@ -497,7 +746,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                const result = await runCheck(tree, { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
+                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)) });
                 return { outcome: outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
@@ -597,7 +846,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...timedOut.length ? [`Timed out, even run alone (each counts as killed; the gate refuses a run where more than ${specQualityThresholds.timeoutShare * 100}% did, so raise --timeout if many did):`, ...timedOut.map(listed)] : [],
             ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails:", ...errors.map(listed)] : [],
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
-            `Check: ${given ?? "the backend's own check for the files, the one knowledge names"} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
+            `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
             `Report: ${resolve(out)}`,
         ].join("\n");

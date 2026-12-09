@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -55,6 +55,66 @@ async function gate(root: string, report: string) {
     const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
     return { code, printed };
 }
+
+// On macOS the temporary folder is /var/folders/…, a link to /private/var/folders/…, so a project made there is named
+// through a link: mutate records its real folder, and a file, --root or report named the other way is the same project.
+test("with the temporary folder behind a link, as on macOS, mutate takes a file named through either path to the project, and the gate reads its report", posix, async () => {
+    const real = await mkdtemp(join(tmpdir(), "mutate-runs-real-tmp-"));
+    const linked = join(await mkdtemp(join(tmpdir(), "mutate-runs-link-")), "tmp");
+    await symlink(real, linked);
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = linked;
+    try {
+        const { root, scratch } = await project(strongCheck);
+        assert.ok(root.startsWith(linked), "the project is named through the link");
+        // --root by the project's real folder, and the file through the link: one project.
+        const out = join(scratch, "through.json");
+        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "through"), "--out", out, "--root", await realpath(root), join(root, "inc.js")], signal);
+        const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+        assert.deepEqual(report.files.map(file => file.path), ["inc.js"]);
+        assert.equal(report.root, await realpath(root), "the report names the project's real folder");
+        // The gate, its --root through the link, reads that report as its project's.
+        const judged = await gate(root, out);
+        assert.equal(judged.code, 0, judged.printed);
+        // A file beside the project is outside it, named from --root as given.
+        const beside = join(root, "..", `${basename(root)}-x.js`);
+        await writeFile(beside, increment);
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "beside"), "--out", out, "--root", root, `../${basename(beside)}`], signal),
+            (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(beside)} is outside the project ${root}`),
+        );
+        // A --root through a link, beside a folder of the project's name that isn't the project: a file there stays outside,
+        // never read as the project's own file of the same name.
+        const alias = join(await mkdtemp(join(tmpdir(), "mutate-runs-alias-")), "alias");
+        await mkdir(join(alias, "project"), { recursive: true });
+        await symlink(root, join(alias, "link"));
+        await writeFile(join(alias, "project", "inc.js"), increment);
+        await writeFile(join(alias, "project", "held.txt"), "another project's cases\n");
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "../project/inc.js"], signal),
+            (error: Error) => error instanceof UsageError && error.message.startsWith(`../project/inc.js is outside the project ${join(alias, "link")}`),
+        );
+        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "--input", "../project/held.txt", "inc.js"], signal);
+        assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(alias, "project", "held.txt")], "an --input outside is named by its own path");
+        // An --input whose path is in the project but whose file, every link followed, isn't, is the file the caller named.
+        await symlink(join(alias, "project", "held.txt"), join(root, "held-link.txt"));
+        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", root, "--input", "held-link.txt", "inc.js"], signal);
+        assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(root, "held-link.txt")], "an --input that leads out is named as the caller named it");
+        // A link inside the project back to its folder, reached through the other path to the project, is still a link of
+        // the project's own on the file's way.
+        await symlink(".", join(root, "self"));
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "self"), "--out", out, "--root", await realpath(root), join(root, "self", "inc.js")], signal),
+            /reached through a symbolic link to a folder/,
+        );
+    } finally {
+        // An unset TMPDIR stays unset: assigning undefined would set it to the text "undefined".
+        if (saved === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = saved;
+        await rm(real, { recursive: true, force: true });
+        await rm(join(linked, ".."), { recursive: true, force: true });
+    }
+});
 
 test("an iteration run stops at its first survivor or its budget and says it is partial; the gate refuses it until a full run replaces it", posix, async () => {
     const { root, scratch } = await project(weakCheck);

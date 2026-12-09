@@ -75,6 +75,16 @@ export interface BackendCommands {
   prove(unit: Unit, project?: string): Command;
   /** Write the shipped source from the formal one, when the backend has to (Pulse through KaRaMeL). */
   extract?(unit: Unit): Command;
+  /**
+   * Set when `check` compiles only the files it is given, so a file that calls into another file of its unit fails
+   * alone (PAL, pal-csharp's palcs): a check then covers every file of the unit at once.
+   */
+  checksTogether?: true;
+  /**
+   * Set when `check` verifies the unit's code and contracts but not its SPOTs, which a backend's CI step alone translates
+   * (pulse-c, pulse-csharp): a spec mutant that weakens a contract passes it, so mutate's spec run needs `--check`.
+   */
+  checkSkipsSpots?: true;
 }
 
 export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
@@ -105,10 +115,14 @@ export interface BackendTool {
 /** What `pdd-kit tool` tells a backend's tool about the backend it runs for. */
 export interface ToolContext {
   /**
-   * The backend's own check command for a unit of `files` in the project at `project`: the sh line, run from the
-   * project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
+   * The backend's own check or prove command for a unit of `files` in the project at `project`: the sh line, run from
+   * the project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
    */
-  check(files: readonly string[], project: string): { line: string; cwd?: string };
+  command(name: "check" | "prove", files: readonly string[], project: string): { line: string; cwd?: string };
+  /** Whether the command covers every file of a unit at once (`BackendCommands.checksTogether`). */
+  together?: boolean;
+  /** Whether the check leaves the unit's SPOTs unverified (`BackendCommands.checkSkipsSpots`). */
+  skipsSpots?: boolean;
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */

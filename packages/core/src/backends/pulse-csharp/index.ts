@@ -141,7 +141,7 @@ export const pulseCsharp = {
         run: (unit, out) => ({ argv: [palcsPaths(palcsCheckout).palcs, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
         notes: "One Pulse module per translated member. palcs exits 0 with warnings only, and [Admit] (PALCS0900) and Pal.Assume (PALCS0902) are warnings (src/Pal.Compiler/Diagnostics/Catalog.cs:147,149 at b569258c; src/Pal.Tool/Program.cs:148 exits 1 only on an error), so read diagnostics.json, not the exit code.",
     }],
-    commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true) },
+    commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true), checksTogether: true, checkSkipsSpots: true },
     ci: {
         install: [
             { name: "Install the .NET SDK 10.0 pal-csharp builds with", run: dotnetInstall, cacheKey: ["dotnet-10.0"] },

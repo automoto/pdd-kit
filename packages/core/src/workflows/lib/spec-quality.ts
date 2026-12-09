@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { Type, type Static, type TSchema } from "typebox";
@@ -335,9 +335,14 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
     return { problem: `${path} isn't a report pdd-kit's mutate or differential tool wrote` };
 }
 
-/** Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale. */
+/**
+ * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale. Its
+ * project is the gate's when both are one folder, every link followed: mutate records the project's real folder, which
+ * a --root through a link (macOS's /var for /private/var) names otherwise.
+ */
 async function stale(root: string, cwd: string, files: readonly { path: string; sha256: string }[]): Promise<string[]> {
-    if (resolve(root) !== resolve(cwd)) return [`its project is ${root}, not ${cwd}`];
+    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    if (await real(root) !== await real(cwd)) return [`its project is ${root}, not ${cwd}`];
     const changed: string[] = [];
     for (const file of files) {
         const now = await readFile(resolve(cwd, file.path)).then(sha256, () => undefined);

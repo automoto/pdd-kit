@@ -130,7 +130,7 @@ Replace the following:
 - `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
 - `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
 
-Without `--check`, `mutate` checks each mutant with the backend's own check command, the one that `pdd-kit tool BACKEND knowledge FILE` names. That check reads the contracts. A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives.
+Without `--check`, `mutate` checks each file's mutants with the backend's own command for that file, the one that `pdd-kit tool BACKEND knowledge FILE` names. For `--kind code`, that is the prove command, as after the proof. For `--kind spec` or `--kind model`, it is the check, as while planning, which verifies the SPOTs too. Each reads the contracts. A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives.
 
 For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
 
@@ -141,6 +141,8 @@ pdd-kit tool verus mutate --kind spec \
 ```
 
 To check each mutant with a command of your own, pass it with `--check`, such as `--check 'cargo verus verify --test spots'`, which verifies only the SPOT target. With `--check`, `--cwd DIR` runs it in a folder of the project.
+
+PAL and palcs compile only the files they are given. So for pulse-c and pulse-csharp, one command covers the unit's sources. Those are the files you change, and the `--input` files that are neither a test nor a SPOT. Their check does not verify the SPOTs yet, and only the SPOTs catch a spec mutant that weakens a contract. So for these two backends, `--kind spec` needs `--check` with the command that verifies the SPOTs.
 
 The output starts with the summary:
 

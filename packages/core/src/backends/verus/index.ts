@@ -59,11 +59,30 @@ export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-v
  * decides with it.
  */
 export function verusProveFor(files: readonly string[] = []): Command {
-  const scope = files.length ? ` --files ${shellQuote(files.join(","))}` : "";
+  // The crate's spec module is named in each form the crate has when prove runs, its file, or its folder when that holds a
+  // .rs file the account reads, found as its rustSources finds them (a link to a folder is never walked), or both: the
+  // account refuses a name that holds no source it read, and a build may add the module after the line was printed.
+  const scope = files.length ? [
+    `files=${shellQuote(files.join(","))}`,
+    `for m in ${specModulePaths.map(shellQuote).join(" ")}; do`,
+    // The account walks the crate from its root and never through a link to a folder, so a form under one is none.
+    '  p="${m%/}"; [ ! -L "${p%/*}" ] || continue',
+    '  if [ "${m%/}" = "$m" ]; then [ -f "$m" ] || continue',
+    '  else',
+    '    [ -d "$m" ] && [ ! -L "${m%/}" ] || continue',
+    // The system's own find (`command -p`), never one PATH names first; a folder it can't list stops prove, which would
+    // otherwise check the spec module's comments nowhere.
+    `    rs="$(command -p find "\${m%/}" \\( -name .git -o -name target -o -name node_modules -o -name .lake \\) -prune -o -name '*.rs' ! -type d -print)" || { echo "find can't list $m, the crate's spec module, so prove stops rather than skip its TRUSTED comments" >&2; exit 1; }`,
+    '    [ -n "$rs" ] || continue',
+    "  fi",
+    '  files="$files,$m"',
+    "done",
+  ] : [];
   return { argv: ["sh", "-c", [
     "set -eu",
     "top=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"",
-    `if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .${scope}; fi`,
+    ...scope,
+    `if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .${files.length ? ' --files "$files"' : ""}; fi`,
     `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool verus trust-gate --check --dir "$top/${trustGateFolder}" ;; esac`,
   ].join("\n")] };
 }
@@ -191,20 +210,20 @@ const pins: readonly ToolPin[] = [
 ];
 
 /**
- * The files a unit's gate checks the TRUSTED comments of, relative to its crate: the unit's Rust files and the crate's
- * spec module, where a build may add the spec of an outside type only it uses. The parent's whole-crate check left every
- * spec there with its comment, so a sibling's never fails this gate; without the spec module here, a spec a build added
- * with no comment would pass every plan's gate (the fan-out model's planted L3 bug).
+ * The files a unit's gate checks the TRUSTED comments of, relative to its crate: the unit's Rust files, and the crate's
+ * spec module, where a build may add the spec of an outside type only it uses, which `verusProveFor` names in each form the
+ * crate has when prove runs. The parent's whole-crate check left every spec there with its comment, so a sibling's never
+ * fails this gate; without the spec module here, a spec a build added with no comment would pass every plan's gate (the
+ * fan-out model's planted L3 bug).
  */
 const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
   const folder = commandCrate(unit, project);
   // Each file from the crate, with the project's folder spelled as the file is placed in it: as named, or with links
   // resolved when only that puts it inside (see inProject).
-  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => {
+  return [...new Set(unit.files.filter(file => file.endsWith(".rs")).map(file => {
     const placed = inProject(project, file) ?? { top: resolve(project), path: resolve(project, file) };
     return relative(resolve(placed.top, folder), placed.path).split(sep).join("/");
-  });
-  return [...new Set([...own, ...specModulePaths])];
+  }))];
 };
 
 /** Verus: the real Rust, verified in place in the user's own crate. It has no model, so it has no translator. */

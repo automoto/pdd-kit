@@ -328,6 +328,8 @@ export const pulseC = {
         check: unit => palAndFStar(unit, false),
         prove: unit => palAndFStar(unit, true),
         extract: unit => extractorCommand(unit),
+        checksTogether: true,
+        checkSkipsSpots: true,
     },
     ci: {
         install: [

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { cp, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -242,6 +242,59 @@ test("proofs live in place: a unit's contract is on its own function, the crate 
     });
 });
 
+// The trust account refuses a --files name that holds no source it read, so prove names the crate's spec module in each
+// form the crate has when it runs: the scaffolded src/verus_specs.rs, the folder src/verus_specs/, or both. A line printed
+// before a build added the module still names it.
+test("prove names the crate's spec module in the forms the crate has when it runs, its file, its folder of Rust or both", posixLayouts, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-spec-module-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // A pdd-kit that prints what it was asked to do.
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin", "pdd-kit"), "#!/bin/sh\necho \"$*\"\n", { mode: 0o755 });
+    for (const [crate, forms, folderOnly] of [["none", [], undefined], ["file", ["src/verus_specs.rs"], undefined], ["folder", ["src/verus_specs/"], undefined], ["both", ["src/verus_specs.rs", "src/verus_specs/"], undefined], ["notes", ["src/verus_specs.rs"], "README.md"], ["empty", [], ""], ["linked", ["src/verus_specs.rs"], undefined], ["linked-src", [], undefined]] as const) {
+        // A crate whose src is a link to a folder with a spec module: the account never walks it.
+        if (crate === "linked-src") {
+            await mkdir(join(dir, "elsewhere-src", "verus_specs"), { recursive: true });
+            await writeFile(join(dir, "elsewhere-src", "verus_specs.rs"), "");
+            await writeFile(join(dir, "elsewhere-src", "verus_specs", "io.rs"), "");
+            await mkdir(join(dir, crate), { recursive: true });
+            await symlink(join(dir, "elsewhere-src"), join(dir, crate, "src"));
+        } else await mkdir(join(dir, crate, "src"), { recursive: true });
+        await writeFile(join(dir, crate, "Cargo.toml"), `[package]\nname = "${crate}"\n`);
+        const prove = verus.commands.prove(rustUnit({ source: `${crate}/src/lib.rs::f`, files: [`${crate}/src/lib.rs`] }), dir);
+        for (const form of forms) {
+            if (form.endsWith("/")) {
+                await mkdir(join(dir, crate, form), { recursive: true });
+                await writeFile(join(dir, crate, form, "io.rs"), "");
+            } else await writeFile(join(dir, crate, form), "");
+        }
+        // A link to a folder of Rust is never walked by the account, so it is no form of the module either.
+        if (crate === "linked") {
+            await mkdir(join(dir, "backup"), { recursive: true });
+            await writeFile(join(dir, "backup", "old.rs"), "");
+            await symlink(join(dir, "backup"), join(dir, crate, "src", "verus_specs"));
+        }
+        // A spec module folder that holds no Rust, empty or only notes, is no form of the module.
+        if (folderOnly !== undefined) {
+            await mkdir(join(dir, crate, "src", "verus_specs"), { recursive: true });
+            if (folderOnly) await writeFile(join(dir, crate, "src", "verus_specs", folderOnly), "");
+        }
+        const ran = spawnSync(prove.argv[0]!, prove.argv.slice(1), { cwd: join(dir, prove.cwd!), encoding: "utf8", env: { ...process.env, CI: "", PATH: `${join(dir, "bin")}${delimiter}/usr/bin${delimiter}/bin` } });
+        assert.equal(ran.status, 0, ran.stderr);
+        assert.equal(ran.stdout, `tool verus trust --crate . --files ${["src/lib.rs", ...forms].join(",")}\n`, crate);
+    }
+    // A spec module folder find can't list stops prove, which never runs the account without it (root reads any folder).
+    if (process.getuid?.() === 0) return;
+    const prove = verus.commands.prove(rustUnit({ source: "folder/src/lib.rs::f", files: ["folder/src/lib.rs"] }), dir);
+    await mkdir(join(dir, "folder", "src", "verus_specs", "locked"));
+    await chmod(join(dir, "folder", "src", "verus_specs", "locked"), 0o000);
+    const ran = spawnSync(prove.argv[0]!, prove.argv.slice(1), { cwd: join(dir, prove.cwd!), encoding: "utf8", env: { ...process.env, CI: "", PATH: `${join(dir, "bin")}${delimiter}/usr/bin${delimiter}/bin` } });
+    await chmod(join(dir, "folder", "src", "verus_specs", "locked"), 0o755);
+    assert.equal(ran.status, 1, ran.stdout);
+    assert.equal(ran.stdout, "", "the account never runs");
+    assert.match(ran.stderr, /find can't list src\/verus_specs\/, the crate's spec module, so prove stops/);
+});
+
 test("the runner commands run in the unit's own crate: check allows a plan's stubs; prove checks the whole account and the TRUSTED comments of the files the unit owns, or a crate of the earlier layout against its trusted.txt", async t => {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-crates-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -255,7 +308,7 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         assert.deepEqual(verus.commands.check(unit), { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"], cwd: "backend" }, "the member crate, not the workspace, and the file need not exist yet");
         const prove = verus.commands.prove(unit);
         assert.equal(prove.cwd, "backend");
-        assert.match(prove.argv[2]!, /pdd-kit tool verus trust --crate \. --files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/, "the unit's own files, relative to its crate, and the crate's spec module, where a build may add a spec");
+        assert.match(prove.argv[2]!, /\nfiles=src\/handlers\/cart\.rs\n[^]*pdd-kit tool verus trust --crate \. --files "\$files"; fi/, "the unit's own files, relative to its crate, then the spec module's forms the crate has when prove runs");
         assert.equal(verus.commands.check(rustUnit({ source: "tools/new.rs::f", files: ["tools/new.rs"] })).cwd, ".", "in no crate, the project root");
     } finally { process.chdir(cwd); }
     if (process.platform !== "win32") {
@@ -265,14 +318,14 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         await symlink(dir, throughLink);
         const unit = rustUnit({ source: `${join(dir, "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(dir, "backend", "src", "handlers", "cart.rs")] });
         assert.equal(verus.commands.check(unit, throughLink).cwd, "backend");
-        assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+        assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /\nfiles=src\/handlers\/cart\.rs\n/);
         // The other way round: the project as it is, and the file named through a link outside it.
         const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-verus-link-"));
         t.after(() => rm(elsewhere, { recursive: true, force: true }));
         await symlink(dir, join(elsewhere, "project-link"));
         const aliased = rustUnit({ source: `${join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")] });
         assert.equal(verus.commands.check(aliased, dir).cwd, "backend");
-        assert.match(verus.commands.prove(aliased, dir).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+        assert.match(verus.commands.prove(aliased, dir).argv[2]!, /\nfiles=src\/handlers\/cart\.rs\n/);
     }
     const prove = verusProve.argv;
     assert.deepEqual(prove.slice(0, 2), ["sh", "-c"]);
