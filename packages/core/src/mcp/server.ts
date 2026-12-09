@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Value } from "typebox/value";
@@ -78,16 +78,38 @@ function rootFolders(result: any, log: (line: string) => void): string[] {
 }
 
 /**
- * The first of `paths` that leads outside every folder of `fence`, resolved from `base`, through symbolic links where
- * the path exists, and to its walked folder when it is a glob. A URL is left to the tool, which refuses it.
+ * The real path of `path`, through every link of the part of it that exists: a path that doesn't exist is its nearest
+ * existing entry's real path with the rest appended. Undefined when that entry's real path can't be read: a link whose
+ * target doesn't exist, a link that loops, or a folder that can't be read.
+ */
+async function realPathOf(path: string): Promise<string | undefined> {
+  const rest: string[] = [];
+  let current = path;
+  for (;;) {
+    try {
+      await lstat(current);
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code !== "ENOENT" && code !== "ENOTDIR") || dirname(current) === current) return undefined;
+      rest.unshift(basename(current));
+      current = dirname(current);
+    }
+  }
+  return realpath(current).then(real => join(real, ...rest), () => undefined);
+}
+
+/**
+ * The first of `paths` that leads outside every folder of `fence`, resolved from `base` (which collapses `..` before any
+ * link is followed), through symbolic links as far as the path exists, and to its walked folder when it is a glob. A
+ * path whose real path can't be read counts as outside. A URL is left to the tool, which refuses it.
  */
 async function pathOutside(paths: readonly string[], base: string, fence: readonly string[]): Promise<string | undefined> {
   for (const entry of paths) {
     const path = entry.trim();
     if (path === "" || urlScheme.test(path)) continue;
-    const walked = globBase(resolve(base, path));
-    const real = await realpath(walked).catch(() => walked);
-    if (!fence.some(folder => isWithin(real, folder))) return path;
+    const real = await realPathOf(globBase(resolve(base, path)));
+    if (real === undefined || !fence.some(folder => isWithin(real, folder))) return path;
   }
   return undefined;
 }
