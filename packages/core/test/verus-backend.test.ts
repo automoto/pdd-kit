@@ -1249,9 +1249,10 @@ test("a developer's own cargo configuration, clang linking with mold for a nativ
     await cp(join(import.meta.dirname, "fixtures", "cargo-config", "home-config.toml"), join(dir, "cargo-home", "config.toml"));
     await writeFile(join(crate, "Cargo.toml"), '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n');
     await writeFile(join(crate, "src", "lib.rs"), "");
-    // Cargo reads the configuration from a CARGO_HOME of the test's own, which, in the temporary folder, the account
-    // would refuse as the caller's.
-    const env = { PATH: ["/usr/bin", "/bin"].join(delimiter), RUSTUP_HOME: process.env.RUSTUP_HOME! };
+    // Cargo reads the configuration from a CARGO_HOME of the test's own, as from a developer's ~/.cargo: outside the
+    // temporary folder the build is given, since the account refuses a configuration from there as the caller's.
+    await mkdir(join(dir, "tmp"));
+    const env = { PATH: ["/usr/bin", "/bin"].join(delimiter), RUSTUP_HOME: process.env.RUSTUP_HOME!, TMPDIR: join(dir, "tmp") };
     const environment = buildEnvironment(crate, verusRelease.version, env);
     const read = await buildConfigProblems(crate, (argv, options) => spawnCommand(argv, { ...options, env: { ...options.env, CARGO_HOME: join(dir, "cargo-home") } }), environment, env);
     assert.deepEqual([...environment.problems, ...read.problems], []);
