@@ -76,7 +76,7 @@ test(`installs from source with ${shell ?? "the installer"}, with a native modul
       cpSync(join(repo, "scripts", "install.ps1"), script);
       installed = spawnSync(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Minimal"], { cwd: repo, env, encoding: "utf8", timeout });
     } else {
-      installed = spawnSync("bash", ["-s", "--", "--minimal"], { cwd: home, env, input: readFileSync(join(repo, "scripts", "install.sh"), "utf8"), encoding: "utf8", timeout });
+      installed = spawnSync("bash", ["--norc", "--noprofile", "-s", "--", "--minimal"], { cwd: home, env, input: readFileSync(join(repo, "scripts", "install.sh"), "utf8"), encoding: "utf8", timeout });
     }
   } else {
     // A stable release: the one-line install takes it, so the same build from source runs another way, as on a machine
@@ -87,7 +87,7 @@ test(`installs from source with ${shell ?? "the installer"}, with a native modul
     assert.equal(cloned.status, 0, `${cloned.stdout}${cloned.stderr}`);
     installed = windows
       ? spawnSync(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(app, "scripts", "install.ps1"), "-Minimal"], { cwd: repo, env, encoding: "utf8", timeout })
-      : spawnSync("bash", [join(app, "scripts", "install.sh"), "--minimal"], { cwd: home, env, encoding: "utf8", timeout });
+      : spawnSync("bash", ["--norc", "--noprofile", join(app, "scripts", "install.sh"), "--minimal"], { cwd: home, env, encoding: "utf8", timeout });
   }
   const said = `${installed.stdout}${installed.stderr}`;
   assert.equal(installed.status, 0, said);

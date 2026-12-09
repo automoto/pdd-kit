@@ -51,10 +51,13 @@ const command = (script: string, options: ShellOptions) => {
   const shell = options.shell ?? "bash";
   const vars = Object.entries(options.vars ?? {});
   for (const [name] of vars) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`${name} isn't a shell variable's name`);
+  // BASH_ENV names a file every non-interactive bash reads first, --norc or not.
   const env = { ...options.env ?? process.env };
+  delete env.BASH_ENV;
   for (const [name, value] of vars) env[`PDD_KIT_TEST_VAR_${name}`] = value;
   if (vars.length) env.PDD_KIT_TEST_VARS = vars.map(([name]) => name).join(" ");
-  return { shell, args: [...options.options ?? [], "-c", vars.length ? startVars + script : script, shell, ...options.args ?? []], env };
+  // bash with a socket on stdin, as a Node child's default is, or under SSH, reads ~/.bashrc unless told not to.
+  return { shell, args: [...shell === "bash" ? ["--norc", "--noprofile"] : [], ...options.options ?? [], "-c", vars.length ? startVars + script : script, shell, ...options.args ?? []], env };
 };
 
 /** Runs `script` and gives its exit code and output; a script that fails or is stopped resolves with a code that isn't 0. */

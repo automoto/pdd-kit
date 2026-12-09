@@ -1,0 +1,408 @@
+[
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/install.ts",
+    "symbol": "pinnedToolHome",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/layout.ts",
+    "symbol": "crosscheckCommand",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/layout.ts",
+    "symbol": "shellWord",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "elanHomeLines",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "elanHomeLines.refuse",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "elanInstallLines",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "leanToolchainInstallLines",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "pinnedLeanLines",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "pinnedLeanPackageLines",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lean-kit/elan.ts",
+    "symbol": "pinnedLeanPackageLines.refusal",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/index.ts",
+    "symbol": "<module>",
+    "count": 8,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/index.ts",
+    "symbol": "generateAndBuild",
+    "count": 5,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/index.ts",
+    "symbol": "lemmascriptCheckoutLines",
+    "count": 33,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/index.ts",
+    "symbol": "lemmascriptCheckoutLines.stop",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/extraction.ts",
+    "symbol": "extractorCommand",
+    "count": 6,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/extraction.ts",
+    "symbol": "karamelArguments",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "<module>",
+    "count": 11,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "fstarEachModule",
+    "count": 6,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "fstarFlagsIn",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "headersRead",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "listOf",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "listed",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "palAndFStar",
+    "count": 5,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "palAndFStar.diagnostics",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "palAndFStar.fstarIn",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "palArguments",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "run",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "trustGateInputs",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/toolchain.ts",
+    "symbol": "fstarInstallCommand",
+    "count": 4,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/tools.ts",
+    "symbol": "run",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "<module>",
+    "count": 6,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "fstarEachModule",
+    "count": 6,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "lemmasErased",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "palcsAndFStar",
+    "count": 6,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/setup.ts",
+    "symbol": "<module>",
+    "count": 11,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-csharp/tools.ts",
+    "symbol": "run",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/rustup.ts",
+    "symbol": "rustupInstallLines",
+    "count": 5,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/tla/index.ts",
+    "symbol": "unitConfigs",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/tla/pins.ts",
+    "symbol": "verifiedDownload",
+    "count": 4,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/tla/tlc.ts",
+    "symbol": "<module>",
+    "count": 8,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/tla/tlc.ts",
+    "symbol": "tlcOverConfigs",
+    "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/tla/tools.ts",
+    "symbol": "run",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/trust-kit/file.ts",
+    "symbol": "retiredAdvice",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/trust-kit/file.ts",
+    "symbol": "retiredAdvice.call",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "verusInstallLines",
+    "count": 4,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/bundle.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/index.ts",
+    "symbol": "<module>",
+    "count": 7,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/index.ts",
+    "symbol": "verusProveFor",
+    "count": 4,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/scaffold.ts",
+    "symbol": "scaffoldCrate",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/session.ts",
+    "symbol": "formatSessionEnvironment",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-2",
+    "file": "packages/core/src/backends/knowledge.ts",
+    "symbol": "quote",
+    "count": 1,
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
+  },
+  {
+    "rule": "SL-2",
+    "file": "packages/core/src/backends/layout.ts",
+    "symbol": "shellWord",
+    "count": 1,
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
+  },
+  {
+    "rule": "SL-2",
+    "file": "packages/core/src/backends/pulse-c/build.ts",
+    "symbol": "showCommand",
+    "count": 1,
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
+  },
+  {
+    "rule": "SL-2",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "ownPddKit.quoted",
+    "count": 1,
+    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
+  },
+  {
+    "rule": "SL-2",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "shellWord",
+    "count": 1,
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
+  },
+  {
+    "rule": "SL-3",
+    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "apt-config shell prints its settings as assignments quoted for eval, which is its documented use; no value of pdd-kit's reaches it"
+  },
+  {
+    "rule": "SL-3",
+    "file": "packages/core/src/backends/pulse-csharp/setup.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "opam env prints the switch's environment quoted for eval, which is its documented use; the switch name is a constant"
+  },
+  {
+    "rule": "SL-3",
+    "file": "scripts/install-matrix.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "pdd-kit tool env prints sh lines quoted for eval, which is its documented use, as a person's session loads them"
+  }
+]

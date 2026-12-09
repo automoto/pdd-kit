@@ -36,7 +36,7 @@ test("a fresh checkout installs with the real npm, and the pdd-kit command it in
     PDD_KIT_SKIP_NATIVE_BUILD: "1",
   };
 
-  const install = spawnSync("bash", [join(checkout, "scripts", "install.sh")], { env, encoding: "utf8" });
+  const install = spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh")], { env, encoding: "utf8" });
   assert.equal(install.status, 0, `${install.stdout}${install.stderr}`);
   assert.match(install.stdout, /^Agent +Result +Check$/m);
   assert.match(install.stdout, /^Claude Code +not found: no claude in an absolute PATH folder$/m);

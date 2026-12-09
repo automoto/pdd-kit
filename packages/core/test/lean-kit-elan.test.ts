@@ -450,10 +450,10 @@ test("a build stops before lake when the environment's variable names can't be l
     // bash takes a function from its environment (BASH_FUNC_<name>%%), and this one stands in for the `command` builtin:
     // awk or grep then fails as a broken system's would, after writing part of its output.
     const failing = '() { if [ "$1" = -p ] && [ "$2" = "$FAILING_PROGRAM" ]; then printf \'%s\\n\' PATH pdd_kit_names_end; return "$FAILING_STATUS"; fi; builtin command "$@"; }';
-    const taken = await run("bash", ["-c", "type -t command"], { env: { PATH: "/usr/bin:/bin", HOME: root, "BASH_FUNC_command%%": failing } }).then(({ stdout }) => stdout.trim(), () => "");
+    const taken = await run("bash", ["--norc", "--noprofile", "-c", "type -t command"], { env: { PATH: "/usr/bin:/bin", HOME: root, "BASH_FUNC_command%%": failing } }).then(({ stdout }) => stdout.trim(), () => "");
     if (taken !== "function") return t.skip("this bash takes no function from its environment");
     for (const [program, status] of [["awk", "2"], ["grep", "2"]] as const) {
-      const stopped = await run("bash", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0", "BASH_FUNC_command%%": failing, FAILING_PROGRAM: program, FAILING_STATUS: status } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
+      const stopped = await run("bash", ["--norc", "--noprofile", "-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0", "BASH_FUNC_command%%": failing, FAILING_PROGRAM: program, FAILING_STATUS: status } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
       assert.equal(stopped?.code, 1, `${program} failing stops the build`);
       assert.match(stopped?.stderr ?? "", /^the environment's variable names can't be read, so elan didn't run and downloaded nothing$/m);
       assert.equal(await stat(ran).then(() => true, () => false), false, `${program} failing: no lake ran`);

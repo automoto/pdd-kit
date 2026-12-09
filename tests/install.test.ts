@@ -150,13 +150,13 @@ function world({ gh = true } = {}) {
     calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []),
     /** install.sh piped to bash, as the one-line install runs it. */
     pipe: (args: string[] = [], extra: Record<string, string> = {}, cwd = root) =>
-      result(spawnSync("bash", ["-s", "--", ...args], { cwd, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", "-s", "--", ...args], { cwd, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh piped to bash, its output and errors in one stream, in the order a person sees them. */
     inOrder: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", ["-c", 'exec 2>&1; exec bash -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh run from the checkout. */
     run: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", [join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
   };
 }
 
@@ -464,7 +464,7 @@ test("the command takes node only from an absolute PATH folder, and runs a check
   const w = world();
   const odd = join(w.root, `it's "my" $HOME pdd-kit`);
   cpSync(w.checkout, odd, { recursive: true });
-  assert.equal(spawnSync("bash", [join(odd, "scripts", "install.sh"), "--minimal"], { env: { HOME: w.home, PATH: `${w.bin}:${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).status, 0);
+  assert.equal(spawnSync("bash", ["--norc", "--noprofile", join(odd, "scripts", "install.sh"), "--minimal"], { env: { HOME: w.home, PATH: `${w.bin}:${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).status, 0);
   const project = join(w.root, "project");
   mkdirSync(join(project, "tools"), { recursive: true });
   for (const planted of [join(project, "node"), join(project, "tools", "node")]) {

@@ -37,7 +37,7 @@ test("shellQuote writes every word exactly as it did before, and a word that nee
 });
 
 const posix = process.platform === "win32" ? "the words are read by a POSIX shell" : false;
-const shells = [["/bin/sh"], ["/usr/bin/dash"], ["/bin/bash", "--norc", "--noprofile"], ["/bin/bash", "--posix", "--norc", "--noprofile"]]
+const shells = [["/bin/sh"], ["/usr/bin/dash"], ["/bin/bash", "--norc", "--noprofile"], ["/bin/bash", "--norc", "--noprofile", "--posix"]]
   .filter(([program]) => spawnSync(program!, ["-c", "exit 0"]).status === 0);
 
 test("each POSIX shell reads every word shellQuote writes, as an argument, back as exactly that word", { skip: posix }, () => {

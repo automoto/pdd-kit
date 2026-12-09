@@ -159,7 +159,7 @@ test(`install.sh installs ${which} and its pdd-kit command runs`, { skip: window
   const project = join(h.folder, "a project");
   mkdirSync(project);
   spawnSync("git", ["init", "--quiet", project]);
-  const installed = spawnSync("bash", ["-s", "--", "--version", tag, "--minimal"], { cwd: project, env: h.env, input: readFileSync(join(repo, "scripts", "install.sh"), "utf8"), encoding: "utf8", timeout: 600_000 });
+  const installed = spawnSync("bash", ["--norc", "--noprofile", "-s", "--", "--version", tag, "--minimal"], { cwd: project, env: h.env, input: readFileSync(join(repo, "scripts", "install.sh"), "utf8"), encoding: "utf8", timeout: 600_000 });
   assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
   assertVerified(h.ghLog, `${installed.stdout}${installed.stderr}`);
   const ran = spawnSync(join(h.folder, ".local", "bin", "pdd-kit"), ["--version"], { env: h.env, encoding: "utf8" });
