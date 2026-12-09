@@ -6,7 +6,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
-import { pathFrom } from "./repository-paths.ts";
+import { shownPath } from "./repository-paths.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
 
 export { equivalenceReviewSchema, mutationKinds, type EquivalenceReview, type MutationKind } from "./verdicts.ts";
@@ -318,8 +318,12 @@ const inside = (directory: string, path: string) => {
 
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
-/** A path as the gate compares and shows it: from the project as written, with / between names, else absolute. */
-const inProject = (cwd: string, path: string) => pathFrom(cwd, resolve(cwd, path));
+/**
+ * A path as the gate compares and shows it: the path from the project's real top to the file's real path, with / between
+ * names, so every way of naming one file (through a link to the project or inside it, in another case, by an 8.3 name)
+ * is one file to the gate; for a file that isn't there, from the project as written, else absolute.
+ */
+const inProject = (cwd: string, path: string) => shownPath(cwd, resolve(cwd, path));
 
 const firstErrors = (schema: TSchema, value: unknown) =>
     [...Errors(schema, value)].slice(0, 3).map(error => `${error.instancePath || "/"} ${error.message}`).join("; ");
