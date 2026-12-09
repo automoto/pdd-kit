@@ -72,7 +72,9 @@ The installer checks each release archive before it installs it. Do this check i
    gh release download vVERSION -R githubnext/pdd-kit -p 'pdd-kit-VERSION-PLATFORM.*' -p SHA256SUMS
    ```
 
-   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name. Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` or `win32-x64`. `darwin` is macOS. On macOS and Linux, use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. Windows has only `win32-x64`. The Windows archive ends in `.zip`, and the others end in `.tar.gz`.
+   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name.
+
+   Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-arm64`, `darwin-x64`, `win32-x64` or `win32-arm64`. `darwin` is macOS. Use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. On Linux with musl, such as Alpine Linux, add `-musl`. The Windows archives end in `.zip`, and the others end in `.tar.gz`.
 
 1. Check the SHA-256 of the archive. On Linux, run:
 
@@ -82,7 +84,7 @@ The installer checks each release archive before it installs it. Do this check i
 
    On macOS, run `shasum -a 256 --check --ignore-missing SHA256SUMS`. The output names the archive, followed by `OK`.
 
-   On Windows, run these commands in PowerShell. The output is `True`:
+   On Windows, run these commands in PowerShell, with `win32-arm64` in place of `win32-x64` on an ARM processor. The output is `True`:
 
    ```powershell
    $file = 'pdd-kit-VERSION-win32-x64.zip'

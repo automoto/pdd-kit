@@ -8,15 +8,20 @@ This guide is for maintainers who publish a release: one archive per platform, S
 | --- | --- |
 | `pdd-kit-VERSION-linux-x64.tar.gz` | The `pdd-kit/` folder with the native module for Linux x64 (glibc 2.17 or later) |
 | `pdd-kit-VERSION-linux-arm64.tar.gz` | The same for Linux arm64 |
+| `pdd-kit-VERSION-linux-x64-musl.tar.gz` | The same for Linux x64 with musl, such as Alpine Linux |
+| `pdd-kit-VERSION-linux-arm64-musl.tar.gz` | The same for Linux arm64 with musl |
 | `pdd-kit-VERSION-darwin-arm64.tar.gz` | The same for macOS on Apple silicon |
 | `pdd-kit-VERSION-darwin-x64.tar.gz` | The same for macOS on Intel |
 | `pdd-kit-VERSION-win32-x64.zip` | The same for Windows x64 |
+| `pdd-kit-VERSION-win32-arm64.zip` | The same for Windows arm64 |
 | `SHA256SUMS` | One `HASH  FILE` line for each archive |
 
 <details>
 <summary>What each archive holds, and what the workflow checks</summary>
 
-`pdd-kit/` holds the tagged commit's files minus tests, CI workflows and the native module's Rust and grammar sources. It adds `packages/natives/pdd-kit-natives.NAPI_PLATFORM.node`, where `NAPI_PLATFORM` is napi-rs's platform name, such as `linux-x64-gnu`. The workflow fails if a marketplace manifest (`.claude-plugin/`, `.factory-plugin/`, `.github/plugin/`, `.agents/plugins/`) or a compiled grammar's license is missing. It also fails if a file mentions the release install test's stand-in for `gh`. `scripts/release-archive.mjs` lists what the archive holds, and `tests/release-archive.test.ts` checks the same files on every pull request. There is no `node_modules`: the installer runs `npm ci --omit=dev --ignore-scripts`. Linux on musl, such as Alpine, has no archive, so the installer builds the native module from a checkout.
+`pdd-kit/` holds the tagged commit's files minus tests, CI workflows and the native module's Rust and grammar sources. It adds `packages/natives/pdd-kit-natives.NAPI_PLATFORM.node`, where `NAPI_PLATFORM` is napi-rs's platform name, such as `linux-x64-gnu`. The workflow fails if a marketplace manifest (`.claude-plugin/`, `.factory-plugin/`, `.github/plugin/`, `.agents/plugins/`) or a compiled grammar's license is missing. It also fails if a file mentions the release install test's stand-in for `gh`. `scripts/release-archive.mjs` lists what the archive holds, and `tests/release-archive.test.ts` checks the same files on every pull request. There is no `node_modules`: the installer runs `npm ci --omit=dev --ignore-scripts`.
+
+A musl or Windows arm64 archive holds the same files, byte for byte, as its glibc or x64 sibling, but its own native module. The `checksums` job checks this with `node scripts/release-archive.mjs compare`.
 
 </details>
 
@@ -45,7 +50,7 @@ This guide is for maintainers who publish a release: one archive per platform, S
 
    Replace `MERGE_SHA` with the merge commit that the pull request shows, or that `gh pr view NUMBER -R githubnext/pdd-kit --json mergeCommit -q .mergeCommit.oid` prints. Tag that commit, not the tip of `main`: another pull request can merge first, and a pushed tag cannot move.
 
-1. Follow the run under **Actions** > **release**. When it passes, the release page, `https://github.com/githubnext/pdd-kit/releases/tag/vVERSION`, lists the five archives and `SHA256SUMS`. `gh release view vVERSION -R githubnext/pdd-kit` shows the same.
+1. Follow the run under **Actions** > **release**. When it passes, the release page, `https://github.com/githubnext/pdd-kit/releases/tag/vVERSION`, lists the eight archives and `SHA256SUMS`. `gh release view vVERSION -R githubnext/pdd-kit` shows the same.
 
 ## What the release workflow does
 
@@ -57,10 +62,10 @@ The `release` workflow runs six jobs: `version`, `build`, `checksums`, `attest`,
 | Job | What it does |
 | --- | --- |
 | `version` | Checks that every file the script sets carries the root `package.json` version, and that the tag is `v` and that version. Writes the notes' **Install** section (`scripts/release-notes.mjs`) as the `release-notes` artifact. |
-| `build` | Builds the native module per platform (Linux with napi-rs's cross toolchain). Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container. |
-| `checksums` | Writes `SHA256SUMS`. |
+| `build` | Builds the native module per platform: glibc Linux with napi-rs's cross toolchain, musl Linux with zig (pinned by version and SHA-256), and Windows arm64 on its own runner. Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container, and musl Linux in Alpine containers. |
+| `checksums` | Writes `SHA256SUMS`, and checks that each musl and Windows arm64 archive holds what its glibc or x64 sibling holds, but its own native module. |
 | `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. |
-| `install-check` | Before publishing, installs the archives with the tagged commit's installers in a temporary home: `install.sh` on Linux and macOS, and `install.ps1` as a file and a script block in Windows PowerShell and PowerShell 7. Every install must run, pass and print the version; a skip fails. A `gh` stand-in first on `PATH` answers `gh release download` with the built archives, and sends other commands to the real `gh`. On a tag, each install needs `gh` to verify the run's attestation. |
+| `install-check` | Before publishing, installs the archives with the tagged commit's installers in a temporary home: `install.sh` on Linux and macOS, and in Alpine containers on x64 and arm64; and `install.ps1` on Windows x64 and arm64, as a file and a script block in Windows PowerShell and PowerShell 7. Every install must run, pass and print the version, and the installed `pdd-kit mcp` must answer an `ast_grep` call; a skip fails. A `gh` stand-in first on `PATH` answers `gh release download` with the built archives, and sends other commands to the real `gh`. On a tag, each install needs `gh` to verify the run's attestation. |
 | `release` | For a pushed tag, after every install passed, creates the GitHub Release. Only this job has `contents: write`. The notes are the **Install** section, then the generated notes. A `-` suffix makes a prerelease, never the latest release. |
 
 </details>

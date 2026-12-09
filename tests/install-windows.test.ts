@@ -101,9 +101,9 @@ function world(checkoutName = "pdd-kit") {
     const unpacked = join(root, `unpacked-${version}`, "pdd-kit");
     fakePddKit(unpacked, version);
     mkdirSync(join(releases, `v${version}`));
-    const file = join(releases, `v${version}`, `pdd-kit-${version}-win32-x64.zip`);
-    powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${file}'`);
-    writeFileSync(join(releases, `v${version}`, "SHA256SUMS"), `${createHash("sha256").update(readFileSync(file)).digest("hex")}  pdd-kit-${version}-win32-x64.zip\n`);
+    const names = ["win32-x64", "win32-arm64"].map(platform => `pdd-kit-${version}-${platform}.zip`);
+    for (const name of names) powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${join(releases, `v${version}`, name)}'`);
+    writeFileSync(join(releases, `v${version}`, "SHA256SUMS"), names.map(name => `${createHash("sha256").update(readFileSync(join(releases, `v${version}`, name))).digest("hex")}  ${name}\n`).join(""));
   }
   const fake = join(root, "fake.mjs");
   writeFileSync(fake, fakeScript);
@@ -184,6 +184,15 @@ test("installs the latest release, puts the command first on the user's PATH, an
   assert.equal(readUserPath().split("|").slice(1).join("|").split(";")[0], dirname(w.command));
   assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip -p SHA256SUMS")), w.calls().join("\n"));
+});
+
+test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  assert.equal(status, 0, out);
+  assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip -p SHA256SUMS")), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
 for (const shell of ["powershell.exe", "pwsh.exe"]) {

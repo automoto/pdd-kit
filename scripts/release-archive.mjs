@@ -7,8 +7,13 @@
 //                                                    folder, keeping their licenses
 //   node scripts/release-archive.mjs check <folder>  exits 1, naming each file, when a text file in the folder mentions
 //                                                    the release test's stand-in for gh
-import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+//   node scripts/release-archive.mjs compare <sibling> <folder>
+//                                                    exits 1, naming each difference, unless two unpacked pdd-kit
+//                                                    folders hold the same files with the same bytes, but each its own
+//                                                    native module
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
+import { basename, join, sep } from "node:path";
 
 /**
  * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, and
@@ -63,8 +68,91 @@ function filesUnder(folder, at = "") {
   });
 }
 
+/** A native module the release adds to an archive: one, built for the archive's platform. */
+const nativeModule = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
+
+/**
+ * Every entry under `folder` but its folders, as what it is: a file by the SHA-256 of its bytes, a link by its target's
+ * bytes, never followed, and anything else by its kind alone. Each is keyed by its path's own bytes relative to the
+ * folder, joined with `/` and held one byte per character (latin1), since a POSIX name or link target is bytes: two
+ * that read alike as UTF-8 stay two. Each entry's kind is the folder listing's, and a file is read through the handle
+ * it is opened with, never through a link, and only when that handle is a file; an entry that changed between the
+ * listing and its read is "changed".
+ */
+function entriesUnder(folder, at = Buffer.alloc(0)) {
+  const top = Buffer.from(`${folder}${sep}`);
+  const listed = readdirSync(at.length ? Buffer.concat([top, at]) : Buffer.from(folder), { encoding: "buffer", withFileTypes: true });
+  return listed.flatMap(entry => {
+    const path = at.length ? Buffer.concat([at, Buffer.from("/"), entry.name]) : entry.name;
+    const full = Buffer.concat([top, path]);
+    const key = path.toString("latin1");
+    if (entry.isDirectory()) return entriesUnder(folder, path);
+    if (entry.isSymbolicLink()) {
+      try {
+        return [[key, `link ${readlinkSync(full, { encoding: "buffer" }).toString("hex")}`]];
+      } catch {
+        return [[key, "changed"]];
+      }
+    }
+    if (!entry.isFile()) return [[key, "other"]];
+    // Opened without following a link where the system can, and read through that handle only if it is a file.
+    let handle;
+    try {
+      handle = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    } catch {
+      return [[key, "changed"]];
+    }
+    try {
+      if (!fstatSync(handle).isFile()) return [[key, "changed"]];
+      return [[key, `file ${createHash("sha256").update(readFileSync(handle)).digest("hex")}`]];
+    } finally {
+      closeSync(handle);
+    }
+  });
+}
+
+/** An entry's key from entriesUnder as a person reads it: its bytes as UTF-8. */
+const shown = key => Buffer.from(key, "latin1").toString("utf8");
+
+/**
+ * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each entry
+ * that is only in one of them, or that differs in its bytes, its link's target or its kind; an entry that is neither a
+ * file, a folder nor a link; and a native module that isn't one per archive, or is the same in both, by its name or by
+ * its bytes. None when they hold the same entries, but each its own native module.
+ */
+export function archiveDifferences(sibling, folder) {
+  const read = at => {
+    const files = new Map(entriesUnder(at));
+    return { files, modules: [...files].filter(([file, kind]) => nativeModule.test(file) && kind.startsWith("file ")).map(([file]) => file) };
+  };
+  const a = read(sibling);
+  const b = read(folder);
+  const problems = [];
+  for (const [at, held] of [[sibling, a], [folder, b]]) {
+    if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
+    for (const [file, kind] of held.files) {
+      if (kind === "other") problems.push(`${shown(file)} in ${at} is neither a file, a folder nor a link`);
+      else if (kind === "changed") problems.push(`${shown(file)} in ${at} changed while it was read`);
+      else if (nativeModule.test(file) && !kind.startsWith("file ")) problems.push(`${shown(file)} in ${at} is named as a native module but isn't a file`);
+    }
+  }
+  for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(shown(module))}`);
+  for (const ours of a.modules) {
+    for (const theirs of b.modules) {
+      if (ours !== theirs && a.files.get(ours) === b.files.get(theirs)) problems.push(`the native modules ${basename(shown(ours))} and ${basename(shown(theirs))} have the same bytes`);
+    }
+  }
+  for (const [file, digest] of a.files) {
+    if (nativeModule.test(file)) continue;
+    if (!b.files.has(file)) problems.push(`${shown(file)} is only in ${sibling}`);
+    else if (b.files.get(file) !== digest) problems.push(`${shown(file)} differs`);
+  }
+  for (const file of b.files.keys()) if (!nativeModule.test(file) && !a.files.has(file)) problems.push(`${shown(file)} is only in ${folder}`);
+  return problems;
+}
+
 if (import.meta.main) {
-  const [command, folder] = process.argv.slice(2);
+  const [command, folder, other] = process.argv.slice(2);
   if (command === "pathspecs") {
     process.stdout.write(`${archivePathspecs.join("\n")}\n`);
   } else if (command === "prune" && folder) {
@@ -94,8 +182,15 @@ if (import.meta.main) {
       console.error(`The archive mentions the release test's stand-in for gh: ${found.join("; ")}`);
       process.exit(1);
     }
+  } else if (command === "compare" && folder && other) {
+    const problems = archiveDifferences(folder, other);
+    if (problems.length) {
+      console.error(`${other} doesn't hold what ${folder} holds:\n${problems.map(problem => `  ${problem}`).join("\n")}`);
+      process.exit(1);
+    }
+    console.log(`${other} holds what ${folder} holds, but its own native module.`);
   } else {
-    console.error("Usage: node scripts/release-archive.mjs pathspecs | prune <folder> | check <folder>");
+    console.error("Usage: node scripts/release-archive.mjs pathspecs | prune <folder> | check <folder> | compare <sibling> <folder>");
     process.exit(2);
   }
 }

@@ -6,3 +6,5 @@ export declare const shipped: (path: string) => boolean;
 export declare const forbiddenMarkers: readonly string[];
 /** The markers `bytes` mentions, or none when it is binary. */
 export declare function mentionedMarkers(bytes: Buffer): string[];
+/** Why one unpacked archive doesn't hold what its sibling holds, but its own native module; none when it does. */
+export declare function archiveDifferences(sibling: string, folder: string): string[];

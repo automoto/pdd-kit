@@ -166,12 +166,14 @@ own_app() {
   [ ! -L "$MANAGED_APP" ] && [ -d "$MANAGED_APP" ] && { [ -f "$MANAGED_APP/$RELEASE_MARK" ] || [ -f "$MANAGED_APP/$CLONE_MARK" ]; }
 }
 
-# This machine's name in release file names, or nothing when no release is built for it: musl Linux, for one.
+# This machine's name in release file names, or nothing when no release is built for it: FreeBSD, for one. Linux with
+# musl, such as Alpine, has a release of its own, named with -musl.
 platform_name() {
-  local os arch
+  local os arch libc=""
   case "$(uname -s)" in
     Linux)
-      if ldd --version 2>&1 | grep -qi musl; then return 0; fi
+      # musl's ldd prints its version on stderr and exits 1, so its words are read, not its exit status.
+      case "$(ldd --version 2>&1 || true)" in *musl*) libc=-musl ;; esac
       os=linux
       ;;
     Darwin) os=darwin ;;
@@ -182,7 +184,7 @@ platform_name() {
     aarch64 | arm64) arch=arm64 ;;
     *) return 0 ;;
   esac
-  printf '%s-%s\n' "$os" "$arch"
+  printf '%s-%s%s\n' "$os" "$arch" "$libc"
 }
 
 sha256_of() {

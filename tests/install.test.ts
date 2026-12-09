@@ -69,7 +69,10 @@ function fakePddKit(dir: string, version: string) {
 const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 let worlds = 0;
-/** A temporary HOME, a checkout, releases v0.2.0 and v0.3.0 for linux-x64, and the fakes on a PATH with no real agent. */
+/**
+ * A temporary HOME, a checkout, releases v0.2.0 and v0.3.0 for linux-x64, linux-x64-musl and linux-arm64-musl, and the
+ * fakes on a PATH with no real agent.
+ */
 function world() {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII.
@@ -84,15 +87,16 @@ function world() {
     fakePddKit(unpacked, version);
     const tag = join(releases, `v${version}`);
     mkdirSync(tag);
-    const file = `pdd-kit-${version}-linux-x64.tar.gz`;
-    spawnSync("tar", ["-czf", join(tag, file), "-C", dirname(unpacked), "pdd-kit"]);
-    writeFileSync(join(tag, "SHA256SUMS"), `${sha256(join(tag, file))}  ${file}\n`);
+    const files = ["linux-x64", "linux-x64-musl", "linux-arm64-musl"].map(platform => `pdd-kit-${version}-${platform}.tar.gz`);
+    for (const file of files) spawnSync("tar", ["-czf", join(tag, file), "-C", dirname(unpacked), "pdd-kit"]);
+    writeFileSync(join(tag, "SHA256SUMS"), files.map(file => `${sha256(join(tag, file))}  ${file}\n`).join(""));
   }
   fakeCommand(bin, "npm", fakeNpm);
   fakeCommand(bin, "gh", fakeGh);
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
-  fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || echo "musl libc (x86_64)"`);
+  // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
+  fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
   const calls = join(root, "calls.log");
   const env = (extra: Record<string, string> = {}) => ({
     HOME: home,
@@ -249,13 +253,24 @@ test("keeps the installed PDD Kit when the new release's native module doesn't l
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
 });
 
+test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {
+  for (const [arch, platform] of [["x86_64", "linux-x64-musl"], ["aarch64", "linux-arm64-musl"]] as const) {
+    const musl = world();
+    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", FAKE_ARCH: arch });
+    assert.equal(status, 0, out);
+    assert.match(out, new RegExp(`Installing PDD Kit v0\\.3\\.0 \\(${platform}\\)`));
+    assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz -p SHA256SUMS `)), musl.calls().join("\n"));
+    assert.equal(pddKit(musl, "--version"), "pdd-kit 0.3.0 --version");
+  }
+});
+
 test("installs from source when no release is built for this machine, or none exists yet", { skip }, () => {
-  const musl = world();
-  const { status, out } = musl.pipe([], { FAKE_MUSL: "1" });
+  const riscv = world();
+  const { status, out } = riscv.pipe([], { FAKE_ARCH: "riscv64" });
   assert.equal(status, 0, out);
   assert.match(out, /No release of githubnext\/pdd-kit is built for this machine/);
-  assert.ok(musl.calls().some(call => call.startsWith(`gh repo clone githubnext/pdd-kit ${musl.app}`)), musl.calls().join("\n"));
-  assert.equal(pddKit(musl, "--version"), "pdd-kit 0.1.0 --version");
+  assert.ok(riscv.calls().some(call => call.startsWith(`gh repo clone githubnext/pdd-kit ${riscv.app}`)), riscv.calls().join("\n"));
+  assert.equal(pddKit(riscv, "--version"), "pdd-kit 0.1.0 --version");
 
   const none = world();
   const first = none.pipe([], { LATEST: "" });

@@ -96,6 +96,17 @@ function assertVerified(ghLog: string, output: string) {
 }
 
 const version = tag.replace(/^v/, "");
+
+/**
+ * With a built release, fails unless the install in home `h` answers as that release afterwards: its pdd-kit
+ * --version names it, and its pdd-kit mcp answers an ast_grep call through the native module it installed
+ * (scripts/release-smoke.mjs).
+ */
+function assertInstalledRuns(h: ReturnType<typeof home>, output: string) {
+  if (!assets) return;
+  const smoke = spawnSync(process.execPath, [join(repo, "scripts", "release-smoke.mjs"), join(h.folder, ".pdd-kit", "app"), version], { env: h.env, encoding: "utf8" });
+  assert.equal(smoke.status, 0, `${output}\n${smoke.stdout}${smoke.stderr}`);
+}
 const which = assets ? `release ${tag}, built and not yet published,` : "the newest release";
 
 /** The user's PATH as the registry holds it, `KIND|TEXT` with its %VARIABLES% unexpanded, or "" when it has none. */
@@ -137,6 +148,7 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       // As a prompt runs it: cmd.exe, with the command's path quoted.
       const ran = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${command}" --version"`], { env: h.env, encoding: "utf8", windowsVerbatimArguments: true });
       assert.equal(ran.stdout.trim(), `pdd-kit ${version}`, `${installed.stdout}${installed.stderr}\n${ran.stdout}${ran.stderr}`);
+      assertInstalledRuns(h, `${installed.stdout}${installed.stderr}`);
     });
   }
 }
@@ -152,4 +164,5 @@ test(`install.sh installs ${which} and its pdd-kit command runs`, { skip: window
   assertVerified(h.ghLog, `${installed.stdout}${installed.stderr}`);
   const ran = spawnSync(join(h.folder, ".local", "bin", "pdd-kit"), ["--version"], { env: h.env, encoding: "utf8" });
   assert.equal(ran.stdout.trim(), `pdd-kit ${version}`, `${installed.stdout}${installed.stderr}\n${ran.stdout}${ran.stderr}`);
+  assertInstalledRuns(h, `${installed.stdout}${installed.stderr}`);
 });

@@ -183,6 +183,7 @@ function New-Staging {
 function Get-PlatformName {
   $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
   if ($arch -eq 'AMD64') { return 'win32-x64' }
+  if ($arch -eq 'ARM64') { return 'win32-arm64' }
   return $null
 }
 
