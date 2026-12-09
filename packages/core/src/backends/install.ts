@@ -7,6 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
+import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import type { Command } from "./types.ts";
 
 /**
@@ -36,18 +37,30 @@ export const toolsHome = (env: NodeJS.ProcessEnv = process.env) => env.PDD_KIT_T
  */
 const toolMark = ".pdd-kit-tool.json";
 
-/** The mark an install of `tool` leaves under `id`: one line, its keys in this order, and a newline. */
-const markText = (tool: Pick<PinnedTool, "tool" | "version">, id: string) => `${JSON.stringify({ tool: tool.tool, version: tool.version, id })}\n`;
+/** Whether `tool`'s name and version are ones tool-mark.ts proves the mark for: printable ASCII without `"` or `\`, as every pin's are. */
+const plainTool = (tool: Pick<PinnedTool, "tool" | "version">) => isPlainName(tool.tool) && isPlainName(tool.version);
+
+/**
+ * The mark an install of `tool` leaves under `id`: one line, its keys in this order, and a newline. It is tool-mark.ts's
+ * `markLine` for a plain name and version, the same bytes `JSON.stringify` writes for them, and `JSON.stringify`'s own
+ * record for any other.
+ */
+const markText = (tool: Pick<PinnedTool, "tool" | "version">, id: string) =>
+  plainTool(tool) ? markLine(tool.tool, tool.version, id) : `${JSON.stringify({ tool: tool.tool, version: tool.version, id })}\n`;
 
 /**
  * Whether `file` is, byte for byte, the mark an install of `tool` leaves, under an id of lowercase hex and dashes. Only
- * that makes a folder PDD Kit's: never the same record laid out otherwise, with more in it, or inside other text. The
- * Verus install script and `pdd-kit uninstall --purge` read a mark the same way.
+ * that makes a folder PDD Kit's: never the same record laid out otherwise, with more in it, or inside other text. For a
+ * plain name and version that is tool-mark.ts's `isMarkFor` on the bytes read as latin1, where each byte is one character
+ * of the same code, so the text is the mark exactly when the bytes are its ASCII bytes. The Verus install script and
+ * `pdd-kit uninstall --purge` read a mark the same way.
  */
 async function isToolMark(file: string, tool: Pick<PinnedTool, "tool" | "version">): Promise<boolean> {
   const bytes = await lstat(file).then(stat => (stat.isFile() ? readFile(file) : undefined), () => undefined);
   if (bytes === undefined) return false;
-  const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(bytes.toString("latin1"))?.[1];
+  const text = bytes.toString("latin1");
+  if (plainTool(tool)) return isMarkFor(text, tool.tool, tool.version);
+  const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(text)?.[1];
   return id !== undefined && bytes.equals(Buffer.from(markText(tool, id)));
 }
 

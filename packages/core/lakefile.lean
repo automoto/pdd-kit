@@ -29,7 +29,7 @@ lean_lib CliRoute where
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"
-  roots := #[]
+  roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
