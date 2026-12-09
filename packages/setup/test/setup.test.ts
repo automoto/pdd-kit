@@ -322,5 +322,10 @@ test("starts each agent with only the absolute folders of PATH", { skip }, async
 test("on Windows each program setup starts gets PATH's absolute folders and one NoDefaultCurrentDirectoryInExePath, so cmd.exe never looks in the folder setup runs in first; elsewhere only the absolute folders", () => {
   assert.deepEqual(trustedEnv({ Path: "C:\\agents;tools;.;;D:\\node", nodefaultcurrentdirectoryinexepath: "0", Other: "kept" }, "win32"), { Path: "C:\\agents;D:\\node", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" });
   assert.deepEqual(trustedEnv({ PATH: "/usr/bin:tools:.::/bin", Other: "kept" }, "linux"), { PATH: "/usr/bin:/bin", Other: "kept" });
+  // An empty or missing PATH names the folder a program runs in to a shell or env, so it is never handed on.
+  assert.deepEqual(trustedEnv({ PATH: "tools:.:", Other: "kept" }, "linux"), { PATH: "/usr/bin:/bin", Other: "kept" }, "no absolute folder: the system's own");
+  assert.deepEqual(trustedEnv({ Other: "kept" }, "darwin"), { PATH: "/usr/bin:/bin", Other: "kept" });
+  assert.deepEqual(trustedEnv({ Path: "tools;.", SystemRoot: "D:\\Win" }, "win32"), { Path: "D:\\Win\\System32", SystemRoot: "D:\\Win", NoDefaultCurrentDirectoryInExePath: "1" }, "no drive or share folder: Windows' own");
+  for (const SystemRoot of ["D:\\a;tools", "D:\\\"a;b\""]) assert.equal(trustedEnv({ Path: ".", SystemRoot }, "win32").Path, "C:\\Windows\\System32", `SystemRoot ${SystemRoot}, which PATH would read as more than one folder: Windows' usual one`);
   assert.deepEqual(trustedEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.;\"E:\\a;b\"", Other: "kept" }, "win32"), { PATH: "C:\\new;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), a folder with ; still quoted");
 });

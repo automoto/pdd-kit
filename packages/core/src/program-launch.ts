@@ -1,4 +1,6 @@
-import { absolutePathFolders, programOnPath } from "./backends/path-program.ts";
+import { win32 } from "node:path";
+
+import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
 
 /**
  * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
@@ -21,14 +23,26 @@ export const notOnPath = (program: string) => `${program} isn't in any folder PA
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
  * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
- * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such
+ * folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a
+ * shell such as Git for Windows' sh runs in.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
-  const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+  const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
   const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-  const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-  return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+  const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+  return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+}
+
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
+function windowsFolder(env: NodeJS.ProcessEnv): string {
+  const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+  const root = name === undefined ? undefined : env[name];
+  return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
 }
 
 /**

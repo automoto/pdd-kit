@@ -52,6 +52,14 @@ test("a program pdd-kit starts gets an environment that keeps Windows' search ou
   assert.deepEqual(childEnv({ Path: "C:\\bin;tools;.;;\\rooted;D:relative;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept" }, "win32"), { Path: "C:\\bin;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "on Windows only PATH's drive and share folders reach the child, by PATH's own name, a folder with ; still quoted");
   const both = childEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.", Other: "kept" }, "win32");
   assert.deepEqual(both, { PATH: "C:\\new", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), with only its drive and share folders");
+  // An empty or missing PATH names the folder a shell such as Git for Windows' sh runs in, so it is never handed on.
+  assert.deepEqual(childEnv({ Path: "tools;.;", SystemRoot: "D:\\Win" }, "win32"), { Path: "D:\\Win\\System32", SystemRoot: "D:\\Win", NoDefaultCurrentDirectoryInExePath: "1" }, "no drive or share folder: Windows' own");
+  assert.deepEqual(childEnv({ Other: "kept", systemroot: "Windows" }, "win32"), { Other: "kept", systemroot: "Windows", Path: "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" }, "no PATH, and a SystemRoot that names no drive: C:\\Windows's");
+  for (const SystemRoot of ["D:\\a;tools", "D:\\\"a;b\""]) {
+    const child = childEnv({ Path: ".", SystemRoot }, "win32");
+    assert.deepEqual(absolutePathFolders(child, "win32"), ["C:\\Windows\\System32"], `SystemRoot ${SystemRoot}: PATH reads as one drive folder`);
+    assert.equal(child.Path, "C:\\Windows\\System32");
+  }
 });
 
 test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {

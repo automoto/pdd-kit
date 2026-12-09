@@ -1105,7 +1105,7 @@ return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, abso
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathFolders, programOnPath } = module_backends_path_program;
+const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
 /**
  * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
  * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
@@ -1126,15 +1126,26 @@ const notOnPath = (program) => `${program} isn't in any folder PATH names by its
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
  * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
- * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such
+ * folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a
+ * shell such as Git for Windows' sh runs in.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return env;
-    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-    const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-    return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+    const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+    return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
 }
 /**
  * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
