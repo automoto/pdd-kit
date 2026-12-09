@@ -169,6 +169,43 @@ test("a tool whose version is outside the proved names gets no install and no ma
   }
 });
 
+// The proof reads a string as Unicode characters and node as UTF-16 code units, which differ on an astral character
+// (one character, two units) and on a lone surrogate (no character at all). The installs read a mark's bytes as latin1,
+// one code unit below 256 per byte, so neither ever reaches the rule from a file, and the rule refuses both as text.
+test("a mark holding an astral character or a lone surrogate, as UTF-8, WTF-8 or UTF-16 bytes, is never PDD Kit's: read as latin1, each byte is one code unit below 256, and the rule refuses it in node as the proof does", async t => {
+  const tools = await online(t);
+  const line = markLine("widget", "1.2.3", "4e5f");
+  assert.equal(isMarkFor(Buffer.from(line).toString("latin1"), "widget", "1.2.3"), true);
+  const id = line.indexOf("4e5f");
+  const marks: Buffer[] = [];
+  for (const c of ["\u{1F600}", "\ud83d", "\ude00", "\ud800", "\udfff"]) {
+    const texts = [line.slice(0, id) + c + line.slice(id), line.slice(0, id + 2) + c + line.slice(id + 2), `${c}${line}`, `${line.slice(0, -1)}${c}\n`, line.replace("widget", `widget${c}`)];
+    for (const text of texts) {
+      assert.equal(isMarkFor(text, "widget", "1.2.3"), false, JSON.stringify(text));
+      marks.push(Buffer.from(text, "utf8"), Buffer.from(text, "utf16le"));
+    }
+    assert.equal(isMarkFor(markLine("widget", "1.2.3", `4e${c}5f`), "widget", "1.2.3"), false, JSON.stringify(c));
+    assert.equal(isMarkFor(markLine(`widget${c}`, "1.2.3", "4e5f"), `widget${c}`, "1.2.3"), false, JSON.stringify(c));
+  }
+  // WTF-8: a lone surrogate's own three bytes, which Buffer.from never writes and a file may still hold.
+  for (const surrogate of [[0xed, 0xa0, 0x80], [0xed, 0xbf, 0xbf]]) marks.push(Buffer.concat([Buffer.from(line.slice(0, id)), Buffer.from(surrogate), Buffer.from(line.slice(id))]));
+  for (const mark of marks) {
+    const text = mark.toString("latin1");
+    assert.equal(text.length, mark.length);
+    assert.ok([...text].every(c => c.length === 1 && c.charCodeAt(0) < 256), mark.toString("hex"));
+    assert.equal(isMarkFor(text, "widget", "1.2.3"), false, mark.toString("hex"));
+  }
+  // The install's own reading: a folder holding any of them is not PDD Kit's, so an install into it leaves the mark be.
+  const dir = join(tools, "widget", "1.2.3");
+  for (const mark of marks) {
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, ".pdd-kit-tool.json"), mark);
+    assert.equal(await pinnedToolHome(widget("1.2.3"), AbortSignal.timeout(60_000)), dir);
+    assert.ok((await readFile(join(dir, ".pdd-kit-tool.json"))).equals(mark), mark.toString("hex"));
+  }
+});
+
 test("a folder that was there before, with a mark laid out otherwise, stays unmarked after an install into it", async t => {
   const tools = await online(t);
   for (const version of ["1.2.3"]) {
