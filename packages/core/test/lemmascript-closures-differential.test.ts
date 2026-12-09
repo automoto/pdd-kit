@@ -298,10 +298,13 @@ for (const use of ["an exported function", "a function", "a default-exported fun
     explained[`module legacy module, used in ${use}`] = { now: "refuses", why: "`module v { }` declares a namespace as `namespace v { }` does; the old patterns knew only `namespace`, so it bound no name" };
 }
 
+/** The fake lsc the new implementation loads its compiler through is a shell script linked as npm links lsc, which the loader can't tie to its package on Windows. */
+const skipWithoutShell = process.platform === "win32" ? "the fake lsc is a shell script, and lsc's loader ties no lsc to its package on Windows" : false;
+
 /** What the check says about a case, line and kind and detail, one string per problem. */
 const said = (problems: readonly { kind: string; line: number; detail: string }[]) => problems.map(problem => `${problem.kind} ${problem.line}: ${problem.detail}`);
 
-test("closures.ts, on the TypeScript compiler lsc carries, says what the ast_grep implementation it replaced said on today's corpus and on generated cases, except where explained", { skip: needsNativeAddon, timeout: 600_000 }, async t => {
+test("closures.ts, on the TypeScript compiler lsc carries, says what the ast_grep implementation it replaced said on today's corpus and on generated cases, except where explained", { skip: needsNativeAddon || skipWithoutShell, timeout: 600_000 }, async t => {
     t.after(await fakeTools());
     const cases = { ...corpus(), ...generated() };
     assert.deepEqual(Object.keys(explained).filter(name => !(name in cases)), [], "each explanation is of a case");

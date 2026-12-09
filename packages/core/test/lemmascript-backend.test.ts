@@ -580,7 +580,7 @@ test("a unit whose types hold a discriminated union is refused when the pinned l
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", async t => {
+test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-closures-"));
@@ -605,7 +605,7 @@ test("a closure may capture only primitive const literals and primitive paramete
     assert.equal(broken!.detail, "can't be read whole by the TypeScript grammar (Parameter declaration expected, from line 4), so what its closures capture and its functions use can't be checked", "the reason is the first syntax error the compiler lsc carries reports");
 });
 
-test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", async t => {
+test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-test-callbacks-"));
@@ -622,7 +622,7 @@ test("the functions a test file hands to node:test are no closures lsc reads, an
     }
 });
 
-test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", async t => {
+test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-module-state-"));
@@ -645,7 +645,7 @@ test("a function may use only the module's functions, types and primitive const 
     for (const [name, source] of Object.entries(moduleStateAccepted)) assert.deepEqual(await problems(source), [], name);
 });
 
-test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", async t => {
+test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
@@ -670,7 +670,7 @@ test("an import is allowed when a file of the repository exports it as a statele
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
 });
 
-test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", async t => {
+test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", { skip: skipWithoutShell }, async t => {
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-scopes-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -716,7 +716,7 @@ test("the closure check refuses the file, and throws nothing, when the pinned ls
     assert.deepEqual(await closureProblems(file, signal()), [{ kind: "unreadable", line: 1, detail: "can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc failed on it: the parser broke" }], "a compiler that throws on the file");
 });
 
-test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", async t => {
+test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-"));
