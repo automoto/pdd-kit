@@ -89,7 +89,7 @@ function home() {
 /** Fails unless, where it must, the installer had the real gh verify the archive's build provenance, and gh did. */
 function assertVerified(ghLog: string, output: string) {
   if (!mustVerify) return;
-  assert.doesNotMatch(output, /can't check build provenance/, "the installer fell back to the SHA-256 alone");
+  assert.doesNotMatch(output, /build provenance wasn't checked/, "the installer fell back to the SHA-256 alone");
   const calls = existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").map(line => JSON.parse(line) as { args: string[]; status: number }) : [];
   const verified = calls.some(call => call.args[0] === "attestation" && call.args[1] === "verify" && /pdd-kit-[^\\/]+\.(tar\.gz|zip)$/.test(call.args[2] ?? "") && call.status === 0);
   assert.ok(verified, `the real gh verified no archive's build provenance: ${JSON.stringify(calls)}`);
