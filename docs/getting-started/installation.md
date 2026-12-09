@@ -1,24 +1,28 @@
 # Install PDD Kit
 
-This guide shows developers how to install, update and remove PDD Kit in their coding agents. To check an install, see [Verify your install](../reference/verifying-your-install.md).
+This guide is for developers who use a coding agent. After you follow it, PDD Kit works in each of your agents, and you can update or remove it. To check an install, see [Verify your install](../reference/verifying-your-install.md).
 
 ## What you install
 
 PDD Kit has two parts on your machine:
 
-- **The `pdd-kit` command.** The skills run it to install and check the proof tools.
-- **One integration for each agent.** It gives the agent the PDD Kit skills, `ast_grep` and the `pldb` paper search.
+- **The [`pdd-kit` command](../reference/glossary.md#pdd-kit-command).** The skills run it to install and run the [proof tools](../reference/glossary.md#proof-tool). PDD Kit downloads each proof tool the first time a request needs it.
+- **One [integration](../reference/glossary.md#integration) for each agent.** This is the plugin, extension, package or power that the agent loads. It gives the agent these parts:
+  - The PDD Kit [skills](../reference/glossary.md#skill): instructions that the agent follows to plan and prove code.
+  - [`ast_grep`](../reference/glossary.md#ast_grep): a tool that searches code by its structure, not only by its text.
+  - [`pldb`](../reference/glossary.md#pldb): an [MCP server](../reference/glossary.md#mcp-server) that searches research papers on programming languages.
 
-The installer installs the command, then runs `pdd-kit setup`. Setup adds the integration to each agent that it finds.
+The installer installs the command, then runs `pdd-kit setup`. [Setup](../reference/glossary.md#setup) adds the integration to each agent that it finds.
 
 ## Before you begin
 
 You need the following:
 
 - macOS, Linux or Windows.
-- [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`.
+- [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
-- Optional: the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The installer then downloads with your sign-in and verifies the build provenance.
+- To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
+- Optional: the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The installer then downloads with your sign-in and verifies the build provenance: a signed record that this repository built the release.
 
 ## Run the installer
 
@@ -28,13 +32,32 @@ On macOS or Linux, run:
 curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
 ```
 
-On Windows, run this command in PowerShell:
+On Windows, run this command in PowerShell. You do not need administrator rights:
 
 ```powershell
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-When the installer finishes, do the steps in the `What's left` list that setup prints. Usually, you restart each agent.
+By default, setup adds PDD Kit to each supported agent that it finds. To choose agents, see [Choose options](#choose-options).
+
+The end of the output is similar to this example, for Claude Code on macOS. A `not found` row is for an agent that you do not have:
+
+```text
+Agent        Result                                           Check
+Atomic       not found: no atomic in an absolute PATH folder
+Claude Code  installed                                        claude plugin details pdd-kit@pdd-kit
+…
+
+What's left:
+  Claude Code: Restart Claude Code.
+
+ast_grep: PDD Kit's native module loads.
+
+PDD Kit is installed in /Users/you/.pdd-kit/app; the pdd-kit command is /Users/you/.local/bin/pdd-kit.
+To remove PDD Kit, run: pdd-kit uninstall
+```
+
+Do the steps in the `What's left` list. Usually, you restart each agent. Then run the check command from your agent's row. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills. For more checks, see [Verify your install](../reference/verifying-your-install.md). To ask for a first proof, see [Try it](../../README.md#try-it).
 
 ### Choose options
 
@@ -44,8 +67,8 @@ The installer takes these options:
 | --- | --- | --- |
 | `--version TAG` | `-Version TAG` | Installs release `TAG`, such as `v0.2.0`, in place of the latest stable release. Use it to install a prerelease. |
 | `--minimal` | `-Minimal` | Installs PDD Kit, but adds it to no agent. Run `pdd-kit setup` later. Do not use it with `--agents`. |
-| `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to the agents in `LIST`, comma-separated: `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode`, `amp`. |
-| `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. |
+| `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to the agents in `LIST`: one name, or names separated by commas. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode`, `amp`. |
+| `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. To preview the changes of setup after an install, run `pdd-kit setup --dry-run`. |
 | `-h`, `--help` | | Prints the usage. |
 
 On macOS or Linux, put the options after `bash -s --`:
@@ -86,7 +109,7 @@ cd pdd-kit
 ./scripts/install.sh
 ```
 
-On Windows, run `scripts\install.cmd` in the checkout. The installer never updates a checkout. To update, run `git pull`, then the installer again.
+On Windows, run `scripts\install.cmd` in the checkout. The installer never updates a checkout. To update, run `git pull`, then the installer again. It installs the dependencies and builds the native module when needed. To work on PDD Kit itself, see [Contributing](../../CONTRIBUTING.md).
 
 ### What the installer changes
 
@@ -95,7 +118,7 @@ The installer does these steps:
 1. It finds the latest stable release, or the release that you name. It never picks a prerelease that you did not name.
 1. It downloads the build for your machine and `SHA256SUMS`, and checks the SHA-256 of the build.
 1. If the GitHub CLI is signed in, it also verifies the build provenance with `gh attestation verify`.
-1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads.
+1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. `ast_grep` needs this compiled part of PDD Kit.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.
 1. It writes the `pdd-kit` command to `~/.local/bin`. On Windows, it uses `%LOCALAPPDATA%\pdd-kit\bin` and adds it to your user `PATH`.
@@ -106,9 +129,9 @@ If `~/.local/bin` is not on your `PATH`, the installer prints the line to add to
 <details>
 <summary>When the installer builds PDD Kit from source</summary>
 
-The installer builds from source if the repository has no stable release, or no release is built for your machine. Linux with musl is an example.
+The installer builds from source if the repository has no stable release, or no release is built for your machine. Linux with musl, the C library of Alpine Linux, is an example.
 
-A source build needs `git`. To build the native module for `ast_grep`, it also needs [Rust](https://rustup.rs) and a C compiler. Without them, PDD Kit installs without `ast_grep`, and the installer tells you how to add it later.
+A source build needs `git`. To build the native module for `ast_grep`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep`, and the installer tells you how to add it later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
 
 The installer clones the `main` branch next to `~/.pdd-kit/app` and builds it. Then it replaces `~/.pdd-kit/app` with the build, without the `.git` folder.
 
@@ -129,9 +152,9 @@ The installer stops, and installs nothing, in these cases:
 
 ## What setup does for each agent
 
-Setup finds each agent's command in an absolute `PATH` folder. Then it installs PDD Kit with the agent's own commands. It prints one row for each agent, with the result and a check command.
+Setup finds each agent's command in an absolute `PATH` folder. Then it installs PDD Kit with the agent's own commands.
 
-In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout:
+In the following table, [`PDD_KIT_DIR`](../reference/glossary.md#pdd_kit_dir) is `~/.pdd-kit/app`, or your checkout. A marketplace is a list of plugins that an agent can install, and a power is the Kiro CLI name for a plugin:
 
 | Agent | What setup does | To load PDD Kit | Guide |
 | --- | --- | --- | --- |
@@ -142,7 +165,7 @@ In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout:
 | **Copilot CLI** | Adds the `pdd-kit` marketplace and installs the `pdd-kit` plugin. | Restart Copilot CLI. | [README](../../apps/copilot/README.md) |
 | **Droid** | Adds `PDD_KIT_DIR` as a marketplace. Installs the `pdd-kit` plugin for your user. | Restart Droid. | [README](../../apps/droid-plugin/README.md) |
 | **Gemini CLI** | Links the extension with `gemini extensions link --consent`. | Restart Gemini CLI. | [README](../../apps/gemini/README.md) |
-| **Kiro CLI** | On macOS and Linux, installs the power with `kiro-cli powers install`. | Start a new Kiro CLI chat. | [README](../../apps/kiro-cli/README.md) |
+| **Kiro CLI** | On macOS and Linux, installs the power with `kiro-cli powers install`. On Windows, setup skips Kiro CLI. | Start a new Kiro CLI chat. | [README](../../apps/kiro-cli/README.md) |
 | **OpenCode** | Adds the plugin's `file://` URL to the `plugin` list in `~/.config/opencode/opencode.json`. | Restart OpenCode. | [README](../../apps/opencode-plugin/README.md) |
 | **Amp** | Links the plugin into `~/.config/amp/plugins/pdd-kit`. Adds the `pldb` MCP server, unless Amp already has a server with that name. | Run **thread: reload configuration**, or restart Amp. | [README](../../apps/amp-plugin/README.md) |
 
@@ -150,7 +173,7 @@ In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout:
 <summary>Notes for each agent</summary>
 
 - **All agents.** Setup never replaces a `pdd-kit` plugin, extension, power or server from another source. The agent's row tells you how to remove it.
-- **Codex.** Codex starts plugin servers in the plugin's cache folder. So setup adds `pdd-kit` as a Codex server, which searches the folder where you run Codex:
+- **Codex.** Codex starts plugin servers in the plugin's cache folder. So setup adds `pdd-kit` as a Codex server, which searches the folder where you run Codex. Setup gives the server the full path of the installed command. On macOS and Linux, the command is:
 
   ```bash
   codex mcp add pdd-kit -- "$HOME/.local/bin/pdd-kit" mcp
@@ -193,13 +216,16 @@ To remove PDD Kit, run:
 pdd-kit uninstall
 ```
 
-Uninstall first lists what it removes, with sizes, and what it keeps. Then you type `yes` to confirm.
+Uninstall first lists what it removes, with sizes, and what it keeps. Then you type `yes` to confirm. After the uninstall, restart your agents.
 
 Uninstall removes these items:
 
 - Each agent's integration that points to this copy of PDD Kit, also one that you added by hand.
 - The `pdd-kit` command.
 - The files that the installer recorded in `~/.pdd-kit/app`, if they did not change, and then the empty folders.
+- On Windows, the folder that the installer added to your user `PATH`.
+
+On macOS and Linux, remove the `PATH` line from your shell's startup file yourself, if you added one.
 
 <details>
 <summary>What uninstall keeps</summary>
@@ -210,7 +236,9 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - Files that the installer did not put in `~/.pdd-kit/app`, or that changed.
 - A checkout that you installed from, or a copy that an older installer made without a file record.
 - Plugins, extensions, servers and settings from other sources.
-- Your plans, which stay in your projects.
+- Your [plans](../reference/glossary.md#plan), which stay in your projects.
+
+Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder. On macOS or Linux, run `rm -rf ~/.pdd-kit`. On Windows, the folder is `%USERPROFILE%\.pdd-kit`. In PowerShell, run `Remove-Item -Recurse -Force "$HOME\.pdd-kit"`.
 
 </details>
 
@@ -218,8 +246,8 @@ Uninstall takes these options:
 
 | Option | What it does |
 | --- | --- |
-| `--dry-run` | Prints what uninstall would remove, and removes nothing. |
-| `--purge` | Also removes the record of setup, and each folder that PDD Kit installed and marked in `~/.pdd-kit/tools`. It keeps unmarked folders. You type `purge` to confirm, unless you use `--yes`. |
+| `--dry-run` | Prints what uninstall would remove, and removes nothing. You can use it with `--purge`. |
+| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
 | `--yes`, `-y` | Removes without asking. Uninstall needs it if there is no terminal to ask in. |
 
 > [!CAUTION]
@@ -231,10 +259,10 @@ Uninstall takes these options:
 | --- | --- |
 | Node.js is missing or too old. | Install Node.js 24.20 or later. Check it with `node --version`, then run the installer again. |
 | The installer cannot download the release or clone the repository. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](#install-with-your-github-sign-in). |
-| The installer warns that `ast_grep` is unavailable. | Install [Rust](https://rustup.rs) and a C compiler, then run the installer again. |
+| The installer warns that `ast_grep` is unavailable. | PDD Kit works, and your agent can still use text search, but not `ast_grep`. To add `ast_grep`, install [Rust](https://rustup.rs) and a C compiler. Then run the installer again, with the same options as before, and restart your agents. To confirm the fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
 | `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
 | `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the line that the installer printed. Then open a new terminal. On Windows, open a new terminal. |
-| A setup row says `not found: no … in an absolute PATH folder`. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
+| A setup row says `not found: no … in an absolute PATH folder` for an agent that you use. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
 | A setup row says that the agent has a `pdd-kit` integration from another source. | Remove it with the command in the row. Then run `pdd-kit setup` again. |
 | An MCP integration reports that `pdd-kit` is not on `PATH`. | Start the agent from a shell where `pdd-kit --version` works. |
 
