@@ -13,7 +13,7 @@ package «pdd-kit-setup» where
 -- src/copy-plan.ts and its tests
 lean_lib CopyPlan where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«copy-plan.types», `«copy-plan.def», `«copy-plan.proof», `«copy-plan.test.types», `«copy-plan.test.def», `«copy-plan.test.proof»]
 
 -- src/removal-rules.ts and its tests
 lean_lib RemovalRules where

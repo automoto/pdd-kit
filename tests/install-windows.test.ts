@@ -64,7 +64,7 @@ function fakePddKit(dir: string, version: string) {
   );
   cpSync(join(repo, "scripts", "install.ps1"), join(dir, "scripts", "install.ps1"));
   cpSync(join(repo, "scripts", "install.cmd"), join(dir, "scripts", "install.cmd"));
-  cpSync(join(repo, "packages", "setup", "src", "installed-copy.ts"), join(dir, "packages", "setup", "src", "installed-copy.ts"));
+  for (const file of ["installed-copy.ts", "copy-plan.ts"]) cpSync(join(repo, "packages", "setup", "src", file), join(dir, "packages", "setup", "src", file));
 }
 
 /** Runs the .cmd file `file` with `args` through cmd.exe, as a prompt does: the path quoted, and each argument with a space. */

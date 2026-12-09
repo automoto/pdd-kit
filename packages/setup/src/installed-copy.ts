@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { type Found, planRemoval, recordEntries, removable } from "./copy-plan.ts";
 
-// The installers run this file with node, so it imports nothing but Node.js.
+// The installers run this file with node, so it imports nothing but Node.js and copy-plan.ts beside it, which holds the
+// decisions LemmaScript proves.
 
 const recordName = ".pdd-kit-installer";
 
@@ -15,17 +17,21 @@ export const recordFile = (copy: string): string => join(copy, recordName);
 /** Whether `path` is a folder itself, not a link to one (or a junction, on Windows). */
 const realFolder = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
-const sha256 = (file: string) => `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+/** Whether a record's text for a file says it holds a SHA-256, so the file is worth reading. */
+const listsDigest = (holds: string | undefined) => holds?.startsWith("sha256:") === true;
 
 /**
- * Every file and link in `copy` but the record, by its path in the copy with / between folders, with what it holds: a
- * link's target, and a regular file's SHA-256 when `recorded` is undefined or lists the file with one. Any other file,
- * such as a pipe, is never read: it is "file" or "other", which no record holds. A .git folder is one entry, "git",
- * which no record holds either: its stashes and commits are someone's work, and the installers record a copy only
- * after removing the .git of the clone it came from.
+ * Every file and link in `copy` but the record, once each, by its path in the copy with / between folders: two entries
+ * whose names read back as the same text, such as two names that aren't UTF-8, are one entry, the one found last.
+ * A link comes with its target, and a regular file with its SHA-256 when `recorded` is undefined or lists the file with
+ * one; any other regular file is left unread. Any other kind of file, such as a pipe, is never read. The copy's own .git
+ * folder is one entry, which no record holds: its stashes and commits are someone's work, and the installers record a
+ * copy only after removing the .git of the clone it came from.
  */
-function contents(copy: string, recorded?: Map<string, string>): Map<string, string> {
-  const found = new Map<string, string>();
+function contents(copy: string, recorded?: Map<string, string>): Found[] {
+  const found = new Map<string, Found>();
   const visit = (folder: string) => {
     // Each entry's type comes from lstat: Windows' directory listing calls an npm junction a folder, and the walk must
     // never go through one.
@@ -34,19 +40,19 @@ function contents(copy: string, recorded?: Map<string, string>): Map<string, str
       const name = relative(copy, path).split(sep).join("/");
       if (name === recordName) continue;
       const stat = lstatSync(path);
-      if (stat.isSymbolicLink()) found.set(name, `link:${readlinkSync(path)}`);
-      else if (stat.isDirectory()) name === ".git" ? found.set(name, "git") : visit(path);
-      else if (stat.isFile() && (recorded === undefined || recorded.get(name)?.startsWith("sha256:"))) found.set(name, sha256(path));
-      else found.set(name, stat.isFile() ? "file" : "other");
+      if (stat.isSymbolicLink()) found.set(name, { name, kind: "link", digestOrTarget: readlinkSync(path) });
+      else if (stat.isDirectory()) name === ".git" ? found.set(name, { name, kind: "git", digestOrTarget: "" }) : visit(path);
+      else if (stat.isFile() && (recorded === undefined || listsDigest(recorded.get(name)))) found.set(name, { name, kind: "file", digestOrTarget: sha256(path) });
+      else found.set(name, { name, kind: stat.isFile() ? "unread" : "other", digestOrTarget: "" });
     }
   };
   visit(copy);
-  return found;
+  return [...found.values()];
 }
 
 /** Records everything in `copy`, a folder the installer has just filled, as what the installer put there. */
 export function recordCopy(copy: string): void {
-  const files = [...contents(copy)].filter(([, holds]) => holds !== "other" && holds !== "git");
+  const files = recordEntries(contents(copy)).map(({ name, holds }) => [name, holds]);
   writeFileSync(recordFile(copy), `${JSON.stringify({ id: randomUUID(), files: Object.fromEntries(files) })}\n`);
 }
 
@@ -77,9 +83,7 @@ export function copyPlan(copy: string): { remove: string[]; keep: string[]; byte
   if (!realFolder(copy)) return undefined;
   const recorded = readRecord(copy);
   if (recorded === undefined) return undefined;
-  const remove: string[] = [];
-  const keep: string[] = [];
-  for (const [name, holds] of contents(copy, recorded)) (recorded.get(name) === holds ? remove : keep).push(name);
+  const { remove, keep } = planRemoval(recorded, contents(copy, recorded));
   return { remove, keep, bytes: remove.reduce((total, name) => total + sizeOf(join(copy, name)), 0) };
 }
 
@@ -91,11 +95,12 @@ function removeEmptyFolders(folder: string): void {
   if (readdirSync(folder).length === 0) rmdirSync(folder);
 }
 
-/** What `path` holds now, read the way `contents` reads it, for a file the record says holds `recorded`. */
-function holdsNow(path: string, recorded: string): string | undefined {
+/** What `path`, the entry `name` of a copy, is now, read the way `contents` reads it against the record `recorded`. */
+function foundNow(path: string, name: string, recorded: Map<string, string>): Found {
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat?.isSymbolicLink()) return `link:${readlinkSync(path)}`;
-  return stat?.isFile() && recorded.startsWith("sha256:") ? sha256(path) : undefined;
+  if (stat?.isSymbolicLink()) return { name, kind: "link", digestOrTarget: readlinkSync(path) };
+  if (stat?.isFile() && listsDigest(recorded.get(name))) return { name, kind: "file", digestOrTarget: sha256(path) };
+  return { name, kind: stat?.isFile() ? "unread" : "other", digestOrTarget: "" };
 }
 
 /**
@@ -113,7 +118,7 @@ export function removeCopy(copy: string): { kept: string[]; recorded: boolean } 
     const parts = name.split("/");
     const path = join(copy, ...parts);
     const folders = parts.slice(0, -1).map((_, at) => join(copy, ...parts.slice(0, at + 1)));
-    if (!realFolder(copy) || !folders.every(realFolder) || holdsNow(path, recorded.get(name)!) !== recorded.get(name)) {
+    if (!realFolder(copy) || !folders.every(realFolder) || !removable(recorded, foundNow(path, name, recorded))) {
       kept.push(name);
       continue;
     }

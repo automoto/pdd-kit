@@ -63,7 +63,7 @@ function fakePddKit(dir: string, version: string) {
     `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.log("pdd-kit ${version}", ...process.argv.slice(2));\n`,
   );
   cpSync(installer, join(dir, "scripts", "install.sh"));
-  cpSync(join(repo, "packages", "setup", "src", "installed-copy.ts"), join(dir, "packages", "setup", "src", "installed-copy.ts"));
+  for (const file of ["installed-copy.ts", "copy-plan.ts"]) cpSync(join(repo, "packages", "setup", "src", file), join(dir, "packages", "setup", "src", file));
 }
 
 const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
