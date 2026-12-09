@@ -96,6 +96,15 @@ node --test --test-force-exit packages/core/test/trust-gate.test.ts packages/cor
 
 Commit both files. The tests fail when a committed body differs from what the compiler writes from the code.
 
+This repository's CI also runs PDD Kit's proofs of itself, with its own copy of the gate in `.github/pdd-kit/`: `trust-gate.mjs` and `PddKitAudit.lean`. After the commands above, write that copy again from the repository root, and commit it:
+
+```bash
+node bin/pdd-kit.mjs tool lemmascript trust-gate
+node bin/pdd-kit.mjs tool verus trust-gate
+```
+
+The test job's "Check the committed trust gate" step fails when the copy differs from what the checkout writes.
+
 ### Verus trust account
 
 [`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
