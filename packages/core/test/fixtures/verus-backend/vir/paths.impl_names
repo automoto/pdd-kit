@@ -1,0 +1,2 @@
+paths::_::impl&%0   ###   core::clone::Clone   ###   paths::A   ###   src/lib.rs:10:5: 10:21 (#0)
+paths::_::impl&%0   ###   core::clone::Clone   ###   paths::B   ###   src/lib.rs:13:5: 13:21 (#0)

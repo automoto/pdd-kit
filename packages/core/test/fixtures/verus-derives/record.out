@@ -1,0 +1,1272 @@
+#![feature /* 875#0 */(prelude_import /* 1539#0 */)]
+#![feature /* 875#0 */(macro_derive /* 1174#0 */)]
+extern crate std /* 1975#1 */;
+#[prelude_import /* 1539#1 */]
+use std /* 1975#1 */::prelude /* 1538#1 */::rust_2021 /* 1680#1 */::*;
+pub mod builtin /* 58#0 */ {
+    pub struct B /* 2364#0 */ {
+        pub a
+        /*
+        2389#0
+        */: u8 /* 2132#0 */,
+    }
+    #[automatically_derived /* 442#4 */]
+    impl ::core /* 0#4 */::clone /* 550#4 */::Clone /* 104#4 */ for
+        B /* 2364#0 */ {
+        #[inline /* 1059#4 */]
+        fn clone /* 550#4 */(&self) -> Self /* 27#4 */ {
+            B /* 2364#0
+                */ {
+                a
+                /*
+                2389#0
+                */: ::core /* 0#4 */::clone /* 550#4 */::Clone /* 104#4
+                        */::clone /* 550#4 */(&self /* 26#4 */.a /* 2389#0 */),
+            }
+        }
+    }
+    #[automatically_derived /* 442#5 */]
+    impl ::core /* 0#5 */::marker /* 1193#5 */::StructuralPartialEq /* 250#5
+        */ for B /* 2364#0 */ {
+    }
+    #[automatically_derived /* 442#5 */]
+    impl ::core /* 0#5 */::cmp /* 559#5 */::PartialEq /* 193#5 */ for
+        B /* 2364#0 */ {
+        #[inline /* 1059#5 */]
+        fn eq /* 817#5 */(&self, other /* 1429#5 */: &Self /* 27#5 */)
+            -> bool /* 473#5 */ {
+            self /* 26#5 */.a /* 2389#0 */ ==
+                other /* 1429#5 */.a /* 2389#0 */
+        }
+    }
+    #[automatically_derived /* 442#6 */]
+    impl ::core /* 0#6 */::cmp /* 559#6 */::Eq /* 131#6 */ for B /* 2364#0 */
+        {
+        #[inline /* 1059#6 */]
+        #[doc /* 767#6 */(hidden /* 1006#6 */)]
+        #[coverage /* 677#6 */(off /* 1396#6 */)]
+        fn assert_fields_are_eq /* 373#6 */(&self) {
+            let _:
+                    ::core /* 0#6 */::cmp /* 559#6 */::AssertParamIsEq /* 84#6
+                    */<u8 /* 2132#0 */>;
+        }
+    }
+}
+pub mod renamed /* 2491#0 */ {
+    use core
+    /*
+    663#0
+    */::clone
+    /*
+    550#0
+    */::Clone
+    /*
+    104#0
+    */ as Dup
+    /*
+    2492#0
+    */;
+    pub struct R /* 2380#0 */ {
+        pub a
+        /*
+        2389#0
+        */: u8 /* 2132#0 */,
+    }
+    #[automatically_derived /* 442#7 */]
+    impl ::core /* 0#7 */::clone /* 550#7 */::Clone /* 104#7 */ for
+        R /* 2380#0 */ {
+        #[inline /* 1059#7 */]
+        fn clone /* 550#7 */(&self) -> Self /* 27#7 */ {
+            R /* 2380#0
+                */ {
+                a
+                /*
+                2389#0
+                */: ::core /* 0#7 */::clone /* 550#7 */::Clone /* 104#7
+                        */::clone /* 550#7 */(&self /* 26#7 */.a /* 2389#0 */),
+            }
+        }
+    }
+}
+pub mod local /* 1152#0 */ {
+    macro_rules! Clone
+        /*
+        104#0
+        */ {
+        derive /* 738#0 */()
+        ($v /* 2410#0 */:vis /* 2281#0 */ struct /* 29#0 */ $name /* 1318#0
+        */:ident /* 1026#0 */
+        {
+            $fv /* 2493#0 */:vis /* 2281#0 */ $f /* 2394#0 */:ident /* 1026#0
+            */ : $t /* 2408#0 */:ty /* 2101#0 */
+        }) =>
+        {
+            #[automatically_derived /* 442#0 */] impl /* 15#0 */ ::core /*
+            663#0 */::clone /* 550#0 */::Clone /* 104#0 */ for /* 13#0 */
+            $name /* 1318#0 */
+            {
+                #[inline /* 1059#0 */] fn /* 12#0 */ clone /* 550#0
+                */(&self /* 26#0 */) -> Self /* 27#0 */
+                {
+                    $name /* 1318#0 */
+                    {
+                        $f /* 2394#0 */: ::core /* 663#0 */::clone /* 550#0
+                        */::Clone /* 104#0 */::clone /* 550#0
+                        */(&self /* 26#0 */.$f /* 2394#0 */)
+                    }
+                }
+            }
+        };
+    }
+    pub struct L /* 2374#0 */ {
+        pub a
+        /*
+        2389#0
+        */: u8 /* 2132#0 */,
+    }
+    #[automatically_derived /* 442#8 */]
+    impl ::core /* 663#8 */::clone /* 550#8 */::Clone /* 104#8 */ for
+        L /* 2374#0 */ {
+        #[inline /* 1059#8 */]
+        fn clone /* 550#8 */(&self) -> Self /* 27#8 */ {
+            L /* 2374#0
+                */ {
+                a
+                /*
+                2389#0
+                */: ::core /* 663#8 */::clone /* 550#8 */::Clone /* 104#8
+                        */::clone /* 550#8 */(&self /* 26#8 */.a /* 2389#0 */),
+            }
+        }
+    }
+}
+pub mod written /* 2494#0 */ {
+    macro_rules! make
+        /*
+        2495#0
+        */ {
+        () =>
+        {
+            #[derive /* 738#0 */(Clone /* 104#0 */)] pub /* 23#0 */ struct /*
+            29#0 */ M /* 2375#0 */
+            { pub /* 23#0 */ a /* 2389#0 */: u8 /* 2132#0 */ }
+        }
+    }
+    pub struct M /* 2375#9 */ {
+        pub a
+        /*
+        2389#9
+        */: u8 /* 2132#9 */,
+    }
+    #[automatically_derived /* 442#10 */]
+    impl ::core /* 0#10 */::clone /* 550#10 */::Clone /* 104#10 */ for
+        M /* 2375#9 */ {
+        #[inline /* 1059#10 */]
+        fn clone /* 550#10 */(&self) -> Self /* 27#10 */ {
+            M /* 2375#9
+                */ {
+                a
+                /*
+                2389#9
+                */: ::core /* 0#10 */::clone /* 550#10 */::Clone /* 104#10
+                        */::clone /* 550#10 */(&self /* 26#10 */.a /* 2389#9 */),
+            }
+        }
+    }
+}
+pub mod formatted /* 2496#0 */ {
+    /*é*/
+     /* note */
+    pub struct F /* 2368#0 */ {
+        pub a
+        /*
+        2389#0
+        */: u8 /* 2132#0 */,
+    }
+    #[automatically_derived /* 442#11 */]
+    impl ::core /* 0#11 */::clone /* 550#11 */::Clone /* 104#11 */ for
+        F /* 2368#0 */ {
+        #[inline /* 1059#11 */]
+        fn clone /* 550#11 */(&self) -> Self /* 27#11 */ {
+            F /* 2368#0
+                */ {
+                a
+                /*
+                2389#0
+                */: ::core /* 0#11 */::clone /* 550#11 */::Clone /* 104#11
+                        */::clone /* 550#11 */(&self /* 26#11 */.a /* 2389#0 */),
+            }
+        }
+    }
+    #[automatically_derived /* 442#12 */]
+    impl ::core /* 0#12 */::marker /* 1193#12 */::StructuralPartialEq /*
+        250#12 */ for F /* 2368#0 */ {
+    }
+    #[automatically_derived /* 442#12 */]
+    impl ::core /* 0#12 */::cmp /* 559#12 */::PartialEq /* 193#12 */ for
+        F /* 2368#0 */ {
+        #[inline /* 1059#12 */]
+        fn eq /* 817#12 */(&self, other /* 1429#12 */: &Self /* 27#12 */)
+            -> bool /* 473#12 */ {
+            self /* 26#12 */.a /* 2389#0 */ ==
+                other /* 1429#12 */.a /* 2389#0 */
+        }
+    }
+}
+
+/*
+HygieneData {
+    local_expn_data: [
+        Some(
+            ExpnData {
+                kind: Root,
+                parent: crate0::{{expn0}},
+                call_site: no-location (#0),
+                disambiguator: 0,
+                def_site: no-location (#0),
+                allow_internal_unstable: None,
+                edition: Edition2021,
+                macro_def_id: Some(
+                    DefId(0:0 ~ record[6102]),
+                ),
+                parent_module: None,
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: false,
+                diagnostic_opaque: false,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: AstPass(
+                    StdImports,
+                ),
+                parent: crate0::{{expn0}},
+                call_site: no-location (#0),
+                disambiguator: 0,
+                def_site: no-location (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "prelude_import",
+                    ],
+                ),
+                edition: Edition2021,
+                macro_def_id: None,
+                parent_module: None,
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: false,
+                diagnostic_opaque: false,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Attr,
+                    "derive",
+                ),
+                parent: crate0::{{expn0}},
+                call_site: record.rs:3:5: 3:47 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/macros/mod.rs:1777:5: 1777:21 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:180 ~ core[62e9]::macros::builtin::derive),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:156 ~ core[62e9]::macros::builtin),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Attr,
+                    "derive",
+                ),
+                parent: crate0::{{expn0}},
+                call_site: record.rs:8:5: 8:19 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/macros/mod.rs:1777:5: 1777:21 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:180 ~ core[62e9]::macros::builtin::derive),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:156 ~ core[62e9]::macros::builtin),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Attr,
+                    "derive",
+                ),
+                parent: crate0::{{expn0}},
+                call_site: record.rs:18:5: 18:21 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/macros/mod.rs:1777:5: 1777:21 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:180 ~ core[62e9]::macros::builtin::derive),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:156 ~ core[62e9]::macros::builtin),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Bang,
+                    "make",
+                ),
+                parent: crate0::{{expn0}},
+                call_site: record.rs:23:5: 23:12 (#0),
+                disambiguator: 0,
+                def_site: record.rs:22:5: 22:80 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2021,
+                macro_def_id: Some(
+                    DefId(0:9 ~ record[6102]::written::make),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(0:8 ~ record[6102]::written),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: false,
+                diagnostic_opaque: false,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Attr,
+                    "derive",
+                ),
+                parent: crate0::{{expn0}},
+                call_site: record.rs:26:10: 29:7 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/macros/mod.rs:1777:5: 1777:21 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:180 ~ core[62e9]::macros::builtin::derive),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:156 ~ core[62e9]::macros::builtin),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "Clone",
+                ),
+                parent: crate0::{{expn2}},
+                call_site: record.rs:3:14: 3:19 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/clone.rs:289:1: 289:16 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "derive_clone_copy_internals",
+                        "trivial_clone",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3760 ~ core[62e9]::clone::Clone),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3721 ~ core[62e9]::clone),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "PartialEq",
+                ),
+                parent: crate0::{{expn2}},
+                call_site: record.rs:3:21: 3:30 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:288:1: 288:20 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "structural_match",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3850 ~ core[62e9]::cmp::PartialEq),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3813 ~ core[62e9]::cmp),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "core::cmp::Eq",
+                ),
+                parent: crate0::{{expn2}},
+                call_site: record.rs:3:32: 3:45 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:380:1: 380:13 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "derive_eq_internals",
+                        "structural_match",
+                        "coverage_attribute",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3854 ~ core[62e9]::cmp::Eq),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3813 ~ core[62e9]::cmp),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "Dup",
+                ),
+                parent: crate0::{{expn3}},
+                call_site: record.rs:8:14: 8:17 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/clone.rs:289:1: 289:16 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "derive_clone_copy_internals",
+                        "trivial_clone",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3760 ~ core[62e9]::clone::Clone),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3721 ~ core[62e9]::clone),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "Clone",
+                ),
+                parent: crate0::{{expn4}},
+                call_site: record.rs:18:14: 18:19 (#0),
+                disambiguator: 0,
+                def_site: record.rs:12:5: 17:6 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2021,
+                macro_def_id: Some(
+                    DefId(0:7 ~ record[6102]::local::Clone),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(0:6 ~ record[6102]::local),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: false,
+                diagnostic_opaque: false,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Attr,
+                    "derive",
+                ),
+                parent: crate0::{{expn5}},
+                call_site: record.rs:22:33: 22:49 (#9),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/macros/mod.rs:1777:5: 1777:21 (#0),
+                allow_internal_unstable: None,
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:180 ~ core[62e9]::macros::builtin::derive),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:156 ~ core[62e9]::macros::builtin),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "Clone",
+                ),
+                parent: crate0::{{expn12}},
+                call_site: record.rs:22:42: 22:47 (#9),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/clone.rs:289:1: 289:16 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "derive_clone_copy_internals",
+                        "trivial_clone",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3760 ~ core[62e9]::clone::Clone),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3721 ~ core[62e9]::clone),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "core::clone::Clone",
+                ),
+                parent: crate0::{{expn6}},
+                call_site: record.rs:27:9: 27:31 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/clone.rs:289:1: 289:16 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "derive_clone_copy_internals",
+                        "trivial_clone",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3760 ~ core[62e9]::clone::Clone),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3721 ~ core[62e9]::clone),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+        Some(
+            ExpnData {
+                kind: Macro(
+                    Derive,
+                    "PartialEq",
+                ),
+                parent: crate0::{{expn6}},
+                call_site: record.rs:28:9: 28:18 (#0),
+                disambiguator: 0,
+                def_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:288:1: 288:20 (#0),
+                allow_internal_unstable: Some(
+                    [
+                        "core_intrinsics",
+                        "structural_match",
+                    ],
+                ),
+                edition: Edition2024,
+                macro_def_id: Some(
+                    DefId(2:3850 ~ core[62e9]::cmp::PartialEq),
+                ),
+                parent_module: Some(
+                    ModId(
+                        DefId(2:3813 ~ core[62e9]::cmp),
+                    ),
+                ),
+                allow_internal_unsafe: false,
+                local_inner_macros: false,
+                collapse_debuginfo: true,
+                diagnostic_opaque: true,
+            },
+        ),
+    ],
+    local_expn_hashes: [
+        ExpnHash(
+            Fingerprint(
+                0,
+                0,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                9557297677947984043,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                11748744618449223185,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                16956097044798775028,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                6825527494829128572,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                3353043635621467844,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                15475919677561026714,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                9070910346419805162,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8102190366550245247,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                12829757451190829397,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                6184378998909898773,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8228239214142480520,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                7218575297731391332,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                14145839299659548366,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8005223849491908724,
+            ),
+        ),
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                17478929705727884699,
+            ),
+        ),
+    ],
+    foreign_expn_data: {
+        crate1::{{expn1}}: ExpnData {
+            kind: AstPass(
+                StdImports,
+            ),
+            parent: crate0::{{expn0}},
+            call_site: no-location (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: Some(
+                [
+                    "prelude_import",
+                ],
+            ),
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn481}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:1451:1: 1454:3 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn717}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/marker.rs:88:1: 91:3 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn726}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/marker.rs:1009:1: 1012:3 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn718}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/marker.rs:146:1: 149:3 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn721}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/marker.rs:255:1: 255:95 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+        crate2::{{expn476}}: ExpnData {
+            kind: Macro(
+                Attr,
+                "diagnostic::on_unimplemented",
+            ),
+            parent: crate0::{{expn0}},
+            call_site: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:247:1: 250:3 (#0),
+            disambiguator: 0,
+            def_site: no-location (#0),
+            allow_internal_unstable: None,
+            edition: Edition2024,
+            macro_def_id: None,
+            parent_module: None,
+            allow_internal_unsafe: false,
+            local_inner_macros: false,
+            collapse_debuginfo: false,
+            diagnostic_opaque: false,
+        },
+    },
+    foreign_expn_hashes: {
+        crate1::{{expn1}}: ExpnHash(
+            Fingerprint(
+                14271609787274618783,
+                13068663787331830728,
+            ),
+        ),
+        crate2::{{expn481}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                4113447307181186775,
+            ),
+        ),
+        crate2::{{expn717}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                8824115801355842135,
+            ),
+        ),
+        crate2::{{expn726}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                12498190901409870564,
+            ),
+        ),
+        crate2::{{expn718}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                3216898550505423064,
+            ),
+        ),
+        crate2::{{expn721}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                13376732883288083287,
+            ),
+        ),
+        crate2::{{expn476}}: ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                1735025950243798063,
+            ),
+        ),
+    },
+    expn_hash_to_expn_id: {
+        ExpnHash(
+            Fingerprint(
+                0,
+                0,
+            ),
+        ): crate0::{{expn0}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8228239214142480520,
+            ),
+        ): crate0::{{expn11}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                9070910346419805162,
+            ),
+        ): crate0::{{expn7}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                9557297677947984043,
+            ),
+        ): crate0::{{expn1}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                3216898550505423064,
+            ),
+        ): crate2::{{expn718}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                13376732883288083287,
+            ),
+        ): crate2::{{expn721}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                14145839299659548366,
+            ),
+        ): crate0::{{expn13}},
+        ExpnHash(
+            Fingerprint(
+                14271609787274618783,
+                13068663787331830728,
+            ),
+        ): crate1::{{expn1}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                11748744618449223185,
+            ),
+        ): crate0::{{expn2}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                12498190901409870564,
+            ),
+        ): crate2::{{expn726}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                16956097044798775028,
+            ),
+        ): crate0::{{expn3}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                12829757451190829397,
+            ),
+        ): crate0::{{expn9}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                6184378998909898773,
+            ),
+        ): crate0::{{expn10}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8005223849491908724,
+            ),
+        ): crate0::{{expn14}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                15475919677561026714,
+            ),
+        ): crate0::{{expn6}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                17478929705727884699,
+            ),
+        ): crate0::{{expn15}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                6825527494829128572,
+            ),
+        ): crate0::{{expn4}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                1735025950243798063,
+            ),
+        ): crate2::{{expn476}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                8102190366550245247,
+            ),
+        ): crate0::{{expn8}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                7218575297731391332,
+            ),
+        ): crate0::{{expn12}},
+        ExpnHash(
+            Fingerprint(
+                6990213521661799384,
+                3353043635621467844,
+            ),
+        ): crate0::{{expn5}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                4113447307181186775,
+            ),
+        ): crate2::{{expn481}},
+        ExpnHash(
+            Fingerprint(
+                7127230363898199621,
+                8824115801355842135,
+            ),
+        ): crate2::{{expn717}},
+    },
+    syntax_context_data: [
+        SyntaxContextData {
+            outer_expn: crate0::{{expn0}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #0,
+            opaque_and_semiopaque: #0,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn1}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #1,
+            opaque_and_semiopaque: #1,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn1}},
+            outer_transparency: Transparent,
+            parent: #0,
+            opaque: #0,
+            opaque_and_semiopaque: #0,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate1::{{expn1}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #3,
+            opaque_and_semiopaque: #3,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn7}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #4,
+            opaque_and_semiopaque: #4,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn8}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #5,
+            opaque_and_semiopaque: #5,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn9}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #6,
+            opaque_and_semiopaque: #6,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn10}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #7,
+            opaque_and_semiopaque: #7,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn11}},
+            outer_transparency: SemiOpaque,
+            parent: #0,
+            opaque: #0,
+            opaque_and_semiopaque: #8,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn5}},
+            outer_transparency: SemiOpaque,
+            parent: #0,
+            opaque: #0,
+            opaque_and_semiopaque: #9,
+            dollar_crate_name: "crate",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn13}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #10,
+            opaque_and_semiopaque: #10,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn14}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #11,
+            opaque_and_semiopaque: #11,
+            dollar_crate_name: "core",
+        },
+        SyntaxContextData {
+            outer_expn: crate0::{{expn15}},
+            outer_transparency: Opaque,
+            parent: #0,
+            opaque: #12,
+            opaque_and_semiopaque: #12,
+            dollar_crate_name: "core",
+        },
+    ],
+    syntax_context_map: {
+        (
+            #0,
+            crate0::{{expn7}},
+            Opaque,
+        ): #4,
+        (
+            #0,
+            crate1::{{expn1}},
+            Opaque,
+        ): #3,
+        (
+            #0,
+            crate0::{{expn1}},
+            Opaque,
+        ): #1,
+        (
+            #0,
+            crate0::{{expn15}},
+            Opaque,
+        ): #12,
+        (
+            #0,
+            crate0::{{expn10}},
+            Opaque,
+        ): #7,
+        (
+            #0,
+            crate0::{{expn0}},
+            Opaque,
+        ): #0,
+        (
+            #0,
+            crate0::{{expn11}},
+            SemiOpaque,
+        ): #8,
+        (
+            #0,
+            crate0::{{expn9}},
+            Opaque,
+        ): #6,
+        (
+            #0,
+            crate0::{{expn14}},
+            Opaque,
+        ): #11,
+        (
+            #0,
+            crate0::{{expn5}},
+            SemiOpaque,
+        ): #9,
+        (
+            #0,
+            crate0::{{expn1}},
+            Transparent,
+        ): #2,
+        (
+            #0,
+            crate0::{{expn8}},
+            Opaque,
+        ): #5,
+        (
+            #0,
+            crate0::{{expn13}},
+            Opaque,
+        ): #10,
+    },
+    expn_data_disambiguators: {
+        3353043635621467844: 1,
+        7218575297731391332: 1,
+        8228239214142480520: 1,
+        9070910346419805162: 1,
+        9557297677947984043: 1,
+        14145839299659548366: 1,
+        11748744618449223185: 1,
+        8005223849491908724: 1,
+        16956097044798775028: 1,
+        12829757451190829397: 1,
+        6184378998909898773: 1,
+        15475919677561026714: 1,
+        17478929705727884699: 1,
+        6825527494829128572: 1,
+        8102190366550245247: 1,
+    },
+}
+*/

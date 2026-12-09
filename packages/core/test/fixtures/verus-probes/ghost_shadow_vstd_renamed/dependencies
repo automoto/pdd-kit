@@ -1,0 +1,2 @@
+real_vstd = { package = "vstd", version = {vstd} }
+vstd = { package = "evil_vstd", path = "../evil_vstd" }

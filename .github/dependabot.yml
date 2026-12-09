@@ -1,0 +1,41 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Atomic and Pi ship typebox 1.3.27, and the extensions' tool definitions are type-checked against it, so the
+      # workspace keeps that one copy and moves it together with @bastani/atomic and @earendil-works/pi-coding-agent.
+      - dependency-name: typebox
+    groups:
+      npm:
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /packages/natives
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # Held at an exact version: packages/natives/Cargo.toml says which release breaks which patterns.
+      - dependency-name: tree-sitter-powershell
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]

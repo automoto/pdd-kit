@@ -1,0 +1,50 @@
+{
+  "name": "@githubnext/pdd-kit-atomic",
+  "version": "0.1.0-alpha.3",
+  "description": "PDD Kit for Atomic: plan, prove and ship formally verified code, with structural code search (ast_grep), the PDD Kit skills and the pldb research-paper MCP server.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/githubnext/pdd-kit.git",
+    "directory": "apps/atomic-extension"
+  },
+  "keywords": [
+    "atomic-package",
+    "pdd-kit",
+    "formal-verification",
+    "proof-driven-development"
+  ],
+  "atomic": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "mcpServers": {
+      "pldb": {
+        "url": "https://pldb.kirancodes.me/mcp",
+        "description": "Search titles, abstracts and citations of programming-languages research papers (POPL, PLDI, ICFP, OOPSLA, CAV, ITP, CPP and more, 1973 to today); read-only, no sign-in"
+      }
+    }
+  },
+  "files": [
+    "index.ts",
+    "skills/",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "node ../../scripts/vendor-skills.mjs"
+  },
+  "dependencies": {
+    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
+  },
+  "peerDependencies": {
+    "@bastani/atomic": "*",
+    "@bastani/atomic-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@bastani/atomic": "0.12.1",
+    "@bastani/atomic-tui": "0.12.1",
+    "typebox": "1.3.27"
+  }
+}

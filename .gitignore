@@ -1,0 +1,22 @@
+.DS_Store
+node_modules
+dist/
+coverage/
+*.log
+*.tgz
+*.tsbuildinfo
+.cache/
+.env
+.env.*
+
+# Native addon build output (packages/natives builds it from source)
+packages/natives/target/
+packages/natives/*.node
+packages/natives/npm/*/*.node
+packages/.natives.napi-stage-*/
+
+# Skills vendored into each agent integration from apps/skills/core at build time; never committed, so they cannot drift.
+apps/*/skills/
+!apps/skills/
+
+# Plugins installed from a git marketplace get only their own folder, so they carry committed copies (npm run sync:skill-copies).

@@ -1,0 +1,65 @@
+name: codeql
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "27 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            sources: ".github/workflows/*.yml .github/workflows/*.yaml"
+          - language: csharp
+            sources: "*.cs"
+          - language: javascript-typescript
+            sources: "*.js *.jsx *.mjs *.cjs *.ts *.tsx *.mts *.cts"
+          - language: rust
+            sources: "*.rs"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # CodeQL fails a language it finds no code for, so a language analyzes once its first file lands.
+      - name: Check for ${{ matrix.language }} code
+        id: sources
+        env:
+          PATTERNS: ${{ matrix.sources }}
+        run: |
+          set -f
+          if [ -n "$(git ls-files -- $PATTERNS)" ]; then found=true; else found=false; fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+
+      - name: Initialize CodeQL
+        if: steps.sources.outputs.found == 'true'
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyze
+        if: steps.sources.outputs.found == 'true'
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

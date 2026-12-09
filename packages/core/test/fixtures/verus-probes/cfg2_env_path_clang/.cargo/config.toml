@@ -1,0 +1,6 @@
+# Cargo hands every program it runs this PATH: the linker clang is whatever it finds first.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+
+[env]
+PATH = { value = "/usr/bin:/bin", force = true }

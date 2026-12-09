@@ -1,0 +1,191 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+
+import { fstarSkills } from "../fstar-kit/index.ts";
+import { unitSource } from "../layout.ts";
+import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts";
+import { filesOnDisk } from "../planned.ts";
+import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
+import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
+import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsPaths, palcsPin, palcsCheckout, palcsSmoke, pins } from "./setup.ts";
+import { lemmaConditionalAwk } from "./markers.ts";
+import { pulseCsharpTerms } from "./terms.ts";
+import { pulseCsharpTools } from "./tools.ts";
+import { shellQuote } from "../../workflows/lib/processes.ts";
+import { specQualityTools } from "../spec-quality-tools.ts";
+import { sourceTool } from "../source.ts";
+import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
+import { palcsIrFile } from "./trust.ts";
+import { pulseCsharpSources } from "./sources.ts";
+
+export const pulseCsharpLayout = {
+    root: "<project>",
+    spec: unitSource,
+    specModule: "<project>/PalSpecs.cs, compiled only with PAL defined",
+    spots: "<project>'s own test project: a test method marked pdd_spot that calls the code, with Pal.Assert for palcs and the runner's Assert",
+    clients: "<project>'s own test project, as the SPOTs",
+    crosscheck: "<project>'s own test project",
+} as const satisfies ProjectLayout;
+
+const home = `\${PDD_KIT_PALCS_HOME:-${palcsCheckout}}`;
+
+/** pal-csharp's F* flags that check one generated module: its libraries from their checked files, the Pulse library and the generated modules searched. */
+const fstarFlags = '--cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out"';
+
+/** A shell line that fails, naming each, when a `[Lemma]` in the C# files `files` (shell words) lacks `[Conditional("PAL")]`. */
+const lemmasErased = (files: string) => `awk ${shellQuote(lemmaConditionalAwk)} ${files} </dev/null`;
+
+/**
+ * pal-csharp's F* on every module palcs wrote into `$w/out`, interfaces first: each module's JSON messages are kept in
+ * `<module file>.messages`, which the trust gate reads, and printed.
+ */
+const fstarEachModule = (indent = "") => [
+    `${indent}for f in "$w"/out/*.fsti "$w"/out/*.fst; do`,
+    `${indent}  [ -e "$f" ] || continue`,
+    `${indent}  s=0; "$d/tools/fstar/bin/fstar.exe" ${fstarFlags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`,
+    `${indent}  cat "$f.messages"`,
+    `${indent}  [ "$s" -eq 0 ] || exit "$s"`,
+    `${indent}done`,
+];
+
+/**
+ * palcs over a unit's C#, then pal-csharp's F* on every module it wrote, interfaces first, after checking that every
+ * `[Lemma]` is erased from a normal build. palcs exits 0 with warnings only, so its diagnostics.json is printed whatever
+ * the exit code; `--report_assumes warn` has F* print each escape hatch. The check stops there; prove then runs the
+ * trust gate (`pdd-kit tool pulse-csharp trust`, see trust.ts) on what palcs and F* wrote, and under CI (the CI variable
+ * set to anything but empty, 0 or false) fails unless the committed trust gate is the one this pdd-kit writes, since the
+ * CI step decides with it.
+ */
+function palcsAndFStar(unit: Pick<Unit, "files">, strict: boolean): Command {
+    const files = unit.files.filter(file => file.endsWith(".cs"));
+    return {
+        argv: ["sh", "-c", [
+            "set -eu",
+            `d="${home}"`,
+            lemmasErased(files.map(shellQuote).join(" ")),
+            'w="$(mktemp -d)"',
+            "trap 'rm -rf \"$w\"' EXIT",
+            ...strict
+                ? ['mkdir -p "$w/out"', `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir ${files.map(shellQuote).join(" ")} > "$w/out/${palcsIrFile}" 2>&1 || { tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`]
+                : [`"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" ${files.map(shellQuote).join(" ")} || { cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`],
+            'cat "$w/out/diagnostics.json"',
+            ...strict ? [
+                ...fstarEachModule(),
+                `pdd-kit tool pulse-csharp trust --out "$w/out" --palcs "$d" ${files.map(shellQuote).join(" ")}`,
+                `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool pulse-csharp trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${trustGateFolder}" ;; esac`,
+            ] : [`for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" ${fstarFlags} --report_assumes warn "$f"; done`],
+        ].join("\n")],
+    };
+}
+
+/** The pinned pal-csharp as pdd-kit installs it for itself: its checkout, built by the same setup commands pdd-setup runs, in a folder of its own. */
+export const palcsTool: PinnedTool = {
+    tool: "pal-csharp",
+    version: palcsPin.version,
+    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcs),
+    install: () => [dotnetInstall, ocamlInstall, palcsInstall],
+    env: dir => ({ PDD_KIT_PALCS_HOME: dir }),
+    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org"],
+    relocatable: false,
+};
+
+/**
+ * Whether pal-csharp can translate the unit: `palcs` on its C# files, translation only. Any error-level PALCS
+ * diagnostic is a refusal, with each diagnostic's id and line as a reason, and names no fallback. At
+ * pal-csharp b569258c, src/Pal.Compiler/Diagnostics/Catalog.cs lists every id with its severity (an interface,
+ * PALCS0594, and general LINQ, PALCS0622, are errors at lines 103 and 115; `[Admit]`, PALCS0900, and `Pal.Assume`,
+ * PALCS0902, are warnings at lines 147 and 149), and src/Pal.Compiler/Diagnostics/Diagnostics.cs:78 writes the
+ * severity into diagnostics.json in lower case, so an error is `"error"`. An F*
+ * failure isn't a refusal. A palcs that isn't built at the pinned commit is installed first (see `pinnedCheckout`); one that
+ * can't be installed, or that crashes without a diagnostic, stops resolution instead.
+ * palcs translates only the C# the project has: C# the plan will create isn't there to translate, and is written in what
+ * palcs takes, so a unit with only new C# is verified in place.
+ */
+async function supports(unit: Unit, signal: AbortSignal, project?: string): Promise<Support> {
+    const cwd = project ?? process.cwd();
+    const all = csharpFiles(unit, cwd);
+    if (!all.length) return { ok: false, reasons: [`${unit.name} names no .cs file for palcs to translate`] };
+    const inPlace: Support = { ok: true, relation: { kind: "in-place", erasure: { argv: ["dotnet", "build", "-c", "Release"], cwd: relative(cwd, dirname(all[0]!)) || "." } } };
+    const { existing: files } = await filesOnDisk(all, cwd);
+    if (!files.length) return inPlace;
+    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal);
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-supports-"));
+    try {
+        const translation = await runPalcs(palcsHome_, files, join(scratch, "out"), cwd, signal);
+        const refusals = translation.diagnostics.filter(diagnostic => diagnostic.severity === "error");
+        if (refusals.length) return { ok: false, reasons: refusals.map(diagnostic => `palcs refuses it: ${palcsLine(diagnostic, cwd)}`) };
+        if (translation.problems.length) throw new Error(`pulse-csharp can't translate ${unit.name}: ${translation.problems.join("; ")}`);
+        return inPlace;
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+/** pulse-csharp: C# verified in place, annotated with PalLang attributes and calls, translated by palcs into Pulse and checked by pal-csharp's F*. */
+export const pulseCsharp = {
+    id: "pulse-csharp",
+    title: "Pulse through pal-csharp, verifying the C# in place",
+    languages: ["csharp"],
+    supports,
+    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal); },
+    setup: { pins, layout: pulseCsharpLayout, install: [dotnetInstall, ocamlInstall, palcsInstall], ready: palcsSmoke },
+    translators: [{
+        id: "palcs",
+        tool: "palcs",
+        repository: palcsPin.source,
+        pin: palcsPin,
+        direction: "to-formal",
+        preference: "preferred",
+        languages: ["csharp"],
+        run: (unit, out) => ({ argv: [palcsPaths(palcsCheckout).palcs, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
+        notes: "One Pulse module per translated member. palcs exits 0 with warnings only, and [Admit] (PALCS0900) and Pal.Assume (PALCS0902) are warnings (src/Pal.Compiler/Diagnostics/Catalog.cs:147,149 at b569258c; src/Pal.Tool/Program.cs:148 exits 1 only on an error), so read diagnostics.json, not the exit code.",
+    }],
+    commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true) },
+    ci: {
+        install: [
+            { name: "Install the .NET SDK 10.0 pal-csharp builds with", run: dotnetInstall, cacheKey: ["dotnet-10.0"] },
+            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
+            { name: "Check out pal-csharp at its pinned commit and build its F* (about an hour cold), palcs and its Pulse library", run: palcsInstall, cacheKey: ["tools/fstar-source.txt", palcsPin.version] },
+        ],
+        files: [{
+            path: `${trustGateFolder}/${trustGateFile}`,
+            write: { argv: ["pdd-kit", "tool", "pulse-csharp", "trust-gate"] },
+            describe: "the trust gate `pdd-kit tool pulse-csharp trust` runs, as one script that runs with Node.js 18 or later: over what palcs and F* wrote, it exits 1 on an [Admit] (PALCS0900) or a Pal.Assume (PALCS0902), on any escape F* reports, on any assume or admit in the generated F*, and unless each trusted attribute ([PulseBody], [IncludePulse], [IncludePulseFile], [PulseType], [SpecBinding], [SpecType], [SpecOp], [SpecCtor], [SpecCase], [RegionOp], [NonNull]), as the compiler binds it in palcs's own compilation, and each Pal.InlinePulse in palcs's IR carries its own `// TRUSTED: <why>` comment, with no TRUSTED comment elsewhere, and unless what palcs proved is what the project's Release build compiles, member for member and ghost for ghost, and that build doesn't check overflow where [Wrapping] says arithmetic wraps. It also lists, for the CI step, the files each project that references Pal.Annotations compiles. Write it again whenever pdd-kit changes",
+        }],
+        steps: [{
+            name: `For each project that references Pal.Annotations, check every [Lemma] carries [Conditional(\"PAL\")], translate the files MSBuild compiles for it with palcs, check each module with pal-csharp's F*, and run the committed ${trustGateFolder}/${trustGateFile}; then fail on a C# file naming PalLang that no such project compiles`,
+            run: {
+                argv: ["sh", "-c", [
+                    "set -eu",
+                    `d="${home}"`,
+                    'top="$(mktemp -d)"',
+                    "trap 'rm -rf \"$top\"' EXIT",
+                    'covered=""',
+                    "i=0",
+                    // Each project that references pal-csharp's annotations, translated as the one compilation it is: the
+                    // C# files MSBuild compiles for it with PAL defined.
+                    "for p in $(git ls-files '*.csproj'); do",
+                    `  files="$(node ${trustGateFolder}/${trustGateFile} pulse-csharp-files "$p")"`,
+                    '  [ -n "$files" ] || continue',
+                    '  covered="$covered $(echo $files)"',
+                    '  i=$((i + 1)); w="$top/$i"; mkdir -p "$w/out"',
+                    `  ${lemmasErased("$files")}`,
+                    `  "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir $files > "$w/out/${palcsIrFile}" 2>&1 || { tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`,
+                    ...fstarEachModule("  "),
+                    `  node ${trustGateFolder}/${trustGateFile} pulse-csharp --out "$w/out" --palcs "$d" --project "$p" $files`,
+                    "done",
+                    // A C# file that names PalLang in no project that compiles it with the annotations is verified by nothing.
+                    "for f in $(git ls-files '*.cs' | xargs grep -l PalLang 2>/dev/null); do",
+                    '  case " $covered " in *" $(pwd)/$f "*) ;; *) echo "$f names PalLang, and no project that references Pal.Annotations compiles it" >&2; exit 1;; esac',
+                    "done",
+                ].join("\n")],
+            },
+        }],
+    },
+    skills: ["pulse-csharp", ...fstarSkills],
+    tools: { ...pulseCsharpTools, ...specQualityTools("in-place", pins), source: sourceTool("pulse-csharp", pulseCsharpSources) },
+    terms: pulseCsharpTerms,
+} satisfies ProofBackend;
+
+export { palcsFStar };

@@ -1,0 +1,219 @@
+import { relative, resolve, sep } from "node:path";
+
+import { shellQuote } from "../../workflows/lib/processes.ts";
+import { unitSource } from "../layout.ts";
+import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
+import { verusBundle } from "./bundle.ts";
+import { verusToolsBundle } from "./account.ts";
+import { verusRelease, verusRustPin } from "./release.ts";
+import { crateFolder, pinnedVerus, verusSupports } from "./support.ts";
+import { verusTerms } from "./terms.ts";
+import { verusTools } from "./tools.ts";
+import { specModulePaths } from "./account.ts";
+import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
+import { specQualityTools } from "../spec-quality-tools.ts";
+import { sourceTool } from "../source.ts";
+import { verusSources } from "./sources.ts";
+
+export { verusRelease } from "./release.ts";
+export { verusBundle } from "./bundle.ts";
+
+/**
+ * Verus proves the crate in place and keeps nothing outside it: each contract on its function in the user's file, the
+ * crate's one spec module beside its root, a `// TRUSTED: <why>` comment above each assumption, and the proof-oriented
+ * tests with the crate's own tests, each marked `pdd_spot`.
+ */
+export const verusLayout = {
+  root: "<crate>",
+  spec: unitSource,
+  specModule: "<crate>/src/verus_specs.rs",
+  trust: "<crate>, a `// TRUSTED: <why>` comment directly above each assumption, where it is written",
+  spots: "<crate>'s own tests (an inline #[cfg(test)] module or tests/), each a #[test] inside verus! marked pdd_spot",
+  clients: "<crate>'s own tests, as the SPOTs",
+  crosscheck: "<crate>'s own tests",
+} as const satisfies ProjectLayout;
+
+/** The Rust channel the pinned Verus runs on, as rustup names it: `1.100.0` from `1.100.0-x86_64-unknown-linux-gnu`. */
+const verusChannel = verusRustPin.toolchain.split("-")[0]!;
+
+/** A command run in the crate a unit's Rust is in. */
+const inCrate = (command: Command, unit: Pick<Unit, "files">): Command => ({ ...command, cwd: crateFolder(unit) });
+
+/** The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits Verus's arguments to the project's own packages. */
+export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots"] };
+
+/**
+ * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
+ * time, running Verus and cargo only through the account's own environment (see account.ts), so no program of the project
+ * runs for it: every assumption in the files the unit owns (`files`, relative to the crate) carries its
+ * `// TRUSTED: <why>` comment and no TRUSTED comment sits on nothing; the crate expands to the same items for the build and
+ * the verifier; no build script looks for the verifier; outside specs sit in the spec module; the proof-oriented tests
+ * verify and each refuted one fails. A crate of the earlier layout, with a trusted.txt beside it, is compared with that list
+ * instead of the comments, and every other check still runs. Under CI (the CI variable set to anything but empty, 0 or
+ * false) it also fails unless the committed trust gate is the one this pdd-kit writes and serves Verus, since the CI step
+ * decides with it.
+ */
+export function verusProveFor(files: readonly string[] = []): Command {
+  const scope = files.length ? ` --files ${shellQuote(files.join(","))}` : "";
+  return { argv: ["sh", "-c", [
+    "set -eu",
+    "top=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"",
+    `if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .${scope}; fi`,
+    `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool verus trust-gate --check --dir "$top/${trustGateFolder}" ;; esac`,
+  ].join("\n")] };
+}
+
+/** The gate for the whole crate, every file of it, as CI runs it. */
+export const verusProve: Command = verusProveFor();
+
+/**
+ * The same check as {@link verusProve}, as CI runs it from the project root, for every crate whose Cargo.toml has a
+ * `[package.metadata.verus]` table: the project's committed .github/pdd-kit/trust-gate.mjs verus, which runs the code
+ * of `pdd-kit tool verus trust` with Node.js, cargo and Verus alone, verifies the crate and checks its whole account,
+ * against the crate's trusted.txt for a crate of the earlier layout. It finds the Verus the install step put in
+ * pdd-kit's tools folder itself, and runs no program of the checkout. It fails closed, before checking any crate: on a
+ * tracked Rust file with Verus code (`verus!` or `vstd::`) whose crate, the nearest folder above it with a tracked
+ * Cargo.toml, isn't set up, since CI would otherwise pass having checked none of it, and when git can't list the files.
+ */
+export const verusCiProve: Command = { argv: ["sh", "-c", [
+  "set -eu",
+  "top=\"$(pwd)\"",
+  // git's lists, NUL-separated so no name is quoted, go through a file: the step stops when git can't list them.
+  "list=\"$(mktemp)\"",
+  "trap 'rm -f \"$list\"' EXIT",
+  // A name with a newline in it would read as two names, so the step stops on one rather than misread it.
+  "tracked() {",
+  "  git ls-files -z -- \"$@\" > \"$list\" || { printf 'git couldn'\\''t list the files it tracks, so this step checked nothing: run it in the repository'\\''s checkout\\n' >&2; exit 1; }",
+  "  tr -d '\\n' < \"$list\" | cmp -s - \"$list\" || { printf 'git tracks a file whose name holds a newline, which this step can'\\''t read as one name, so it stops: rename it\\n' >&2; exit 1; }",
+  "  tr '\\000' '\\n' < \"$list\"",
+  "}",
+  "manifests=\"$(tracked 'Cargo.toml' '*/Cargo.toml')\"",
+  "sources=\"$(tracked '*.rs')\"",
+  // A tracked file it can't read fails the step: grep's 2 is never taken for a file without the table or the code.
+  "unread() { printf '%s is tracked by git, but this step can'\\''t read it, so it fails rather than pass it unchecked\\n' \"$1\" >&2; exit 1; }",
+  // The crates set up for Verus: the folder of each Cargo.toml with the table.
+  "crates=''",
+  "while IFS= read -r manifest; do",
+  "  [ -n \"$manifest\" ] || continue",
+  "  if grep -q -e '^\\[package\\.metadata\\.verus\\]' -- \"$manifest\"; then :; else found=$?; [ \"$found\" = 1 ] && continue; unread \"$manifest\"; fi",
+  "  crates=\"$crates$(dirname -- \"$manifest\")",
+  "\"",
+  "done <<EOF",
+  "$manifests",
+  "EOF",
+  // Before any crate is checked, which takes minutes, every file with Verus code must belong to one of them: its crate is
+  // the nearest folder above it with a tracked Cargo.toml, so a crate nested in a set-up one is its own.
+  "unchecked=''",
+  "while IFS= read -r file; do",
+  "  [ -n \"$file\" ] || continue",
+  "  if grep -Eq -e 'verus!|vstd::' -- \"$file\"; then :; else found=$?; [ \"$found\" = 1 ] && continue; unread \"$file\"; fi",
+  "  dir=\"$(dirname -- \"$file\")\"",
+  "  owner=''",
+  "  while :; do",
+  "    if [ \"$dir\" = . ]; then manifest=Cargo.toml; else manifest=\"$dir/Cargo.toml\"; fi",
+  "    if printf '%s\\n' \"$manifests\" | grep -qxF -e \"$manifest\"; then owner=\"$dir\"; break; fi",
+  "    [ \"$dir\" != . ] || break",
+  "    dir=\"$(dirname -- \"$dir\")\"",
+  "  done",
+  "  [ -n \"$owner\" ] && printf '%s\\n' \"$crates\" | grep -qxF -e \"$owner\" || unchecked=\"$unchecked  $file",
+  "\"",
+  "done <<EOF",
+  "$sources",
+  "EOF",
+  `[ -z "$unchecked" ] || { printf 'Verus code that no crate with [package.metadata.verus] holds, so this step would check nothing of it:\\n%sAdd [package.metadata.verus] with verify = true to its crate'\\''s Cargo.toml, as PDD Kit'\\''s Verus scaffold sets a crate up, and commit it. Then run the same check in your checkout, from the repository'\\''s top: node ${trustGateFolder}/${trustGateFile} verus --crate <the crate'\\''s folder>\\n' "$unchecked" >&2; exit 1; }`,
+  "while IFS= read -r crate; do",
+  "  [ -n \"$crate\" ] || continue",
+  "  echo \"== $crate\"",
+  // The subshell sits left of ||, where set -e is off, so a crate it can't enter stops it explicitly: it says so and
+  // exits 3, and any failure of the gate leaves it as 1, so 3 is the cd's alone. ./ keeps a folder whose name starts
+  // with a dash a folder, never an option of cd.
+  "  (",
+  "    cd \"./$crate\" || { printf '%s'\\''s folder couldn'\\''t be entered, so its trust gate didn'\\''t run.\\n' \"$crate\" >&2; exit 3; }",
+  `    if [ -s trusted.txt ]; then node "$top/${trustGateFolder}/${trustGateFile}" verus --crate . --expect trusted.txt; else node "$top/${trustGateFolder}/${trustGateFile}" verus --crate .; fi || exit 1`,
+  // A crate whose gate failed names the same check as it runs in a checkout, from the repository's top, ready to paste;
+  // one it couldn't enter (3) has said so already.
+  "  ) || {",
+  "    [ \"$?\" != 3 ] || exit 1",
+  // A crate whose folder starts with a dash is named ./-folder, so the gate never reads it as an option.
+  "    case \"$crate\" in -*) shown=\"./$crate\" ;; *) shown=\"$crate\" ;; esac",
+  "    word=\"'$(printf '%s' \"$shown\" | sed \"s/'/'\\\\\\\\''/g\")'\"",
+  `    if [ -s "$crate/trusted.txt" ]; then local_check="node ${trustGateFolder}/${trustGateFile} verus --crate $word --expect $(printf '%s' "$word" | sed "s/'$/\\/trusted.txt'/")"; else local_check="node ${trustGateFolder}/${trustGateFile} verus --crate $word"; fi`,
+  "    printf '%s failed its trust gate. Run the same check in your checkout, from the repository'\\''s top: %s\\n' \"$crate\" \"$local_check\" >&2",
+  "    exit 1",
+  "  }",
+  "done <<EOF",
+  "$crates",
+  "EOF",
+].join("\n")] };
+
+/**
+ * Ready when the pinned Verus release is in pdd-kit's tools folder, where the install step puts it and the trust account
+ * finds it, and a crate is set up for it; none set up yet is not ready, since scaffold comes first. It runs no program of
+ * the release or the project: it reads the release's files and its version.json, with the system's own git and grep
+ * (`command -p`). The verifying is prove's, which the trust account does through its own environment.
+ */
+const verusReady: Command = { argv: ["sh", "-c", [
+  "set -eu",
+  `v="${verusToolsBundle(verusRelease.version)}"`,
+  `{ [ -f "$v/verus" ] && [ -x "$v/verus" ]; } || { echo "Verus ${verusRelease.version} isn't in pdd-kit's tools folder ($v): install it with the Verus install step that pdd-kit tool verus knowledge prints" >&2; exit 1; }`,
+  `command -p grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
+  "found=0",
+  "for manifest in $(command -p git ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
+  "  command -p grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
+  "  found=1",
+  "done",
+  "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
+].join("\n")] };
+
+const rustup: Command = { argv: ["sh", "-c", "command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none"] };
+/**
+ * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
+ * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a
+ * bound. Nothing in the crate names it, so the crate's own build keeps its toolchain.
+ */
+const rustChannel: Command = { argv: ["sh", "-c", `rustup toolchain install ${verusChannel} && rustup component add rust-src --toolchain ${verusChannel} && { rustup default >/dev/null 2>&1 || rustup default ${verusChannel}; }`], timeoutMs: 30 * 60_000 };
+
+const pins: readonly ToolPin[] = [
+  { tool: "verus", version: verusRelease.version, source: "https://github.com/verus-lang/verus/releases" },
+  { tool: "vstd", version: verusRelease.commit, source: "https://github.com/verus-lang/verus.git" },
+  { tool: "rust", version: verusChannel, source: "the channel the Verus release names, which cargo verus runs on by itself" },
+];
+
+/**
+ * The files a unit's gate checks the TRUSTED comments of, relative to its crate: the unit's Rust files and the crate's
+ * spec module, where a build may add the spec of an outside type only it uses. The parent's whole-crate check left every
+ * spec there with its comment, so a sibling's never fails this gate; without the spec module here, a spec a build added
+ * with no comment would pass every plan's gate (the fan-out model's planted L3 bug).
+ */
+const unitFiles = (unit: Pick<Unit, "files">) => {
+  const crate = resolve(crateFolder(unit));
+  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(file)).split(sep).join("/"));
+  return [...new Set([...own, ...specModulePaths])];
+};
+
+/** Verus: the real Rust, verified in place in the user's own crate. It has no model, so it has no translator. */
+export const verus = {
+  id: "verus",
+  title: "Verus, verifying the Rust in place",
+  languages: ["rust"],
+  supports: (unit, signal, cwd?: string) => verusSupports(unit, cwd ?? process.cwd(), signal),
+  ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
+  setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundle], ready: verusReady },
+  translators: [],
+  commands: { check: unit => inCrate(verusCheck, unit), prove: unit => inCrate(verusProveFor(unitFiles(unit)), unit) },
+  ci: {
+    install: [
+      { name: "Install rustup and the Rust channel the Verus release names", run: rustChannel, cacheKey: [verusChannel] },
+      { name: "Install the pinned Verus release bundle, its SHA-256 checked first, into pdd-kit's tools folder, ${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>, outside the checkout, where the trust gate finds and trusts it", run: verusBundle, cacheKey: [verusRelease.version] },
+    ],
+    files: [{
+      path: `${trustGateFolder}/${trustGateFile}`,
+      write: { argv: ["pdd-kit", "tool", "verus", "trust-gate"] },
+      describe: "the trust gate every in-place backend's CI step runs, serving Verus: `node .github/pdd-kit/trust-gate.mjs verus` checks a crate's trust account as `pdd-kit tool verus trust` checks it, with Node.js 18 or later, cargo and Verus: it exits 1 unless every assumption carries its `// TRUSTED: <why>` comment and no TRUSTED comment sits on nothing, the crate expands to the same items for the build and for the verifier, no build script looks for the verifier, outside specs sit in the spec module, and the proof-oriented tests verify and each refuted one fails; it stops when the Verus on PATH isn't the release it was written for. It lives under .github/, never in a crate, and carries the code of only the backends the project uses. Write it again whenever pdd-kit or the Verus release CI installs changes",
+    }],
+    steps: [{ name: `For every crate with [package.metadata.verus], verify it and run the committed ${trustGateFolder}/${trustGateFile} verus with Node.js, which passes only when the crate's whole trust account holds`, run: verusCiProve }],
+  },
+  skills: ["verus"],
+  tools: { ...verusTools, ...specQualityTools("in-place", pins), source: sourceTool("verus", verusSources) },
+  terms: verusTerms,
+} satisfies ProofBackend;

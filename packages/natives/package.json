@@ -1,0 +1,56 @@
+{
+  "name": "@githubnext/pdd-kit-natives",
+  "version": "0.1.0-alpha.3",
+  "private": true,
+  "description": "The ast_grep native module of PDD Kit, built with napi-rs.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/githubnext/pdd-kit.git",
+    "directory": "packages/natives"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./binding": {
+      "types": "./binding.d.mts",
+      "default": "./binding.mjs"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "binding.mjs",
+    "binding.d.mts",
+    "ensure.mjs"
+  ],
+  "engines": {
+    "node": ">=24.20.0"
+  },
+  "scripts": {
+    "build": "napi build --platform --release --esm",
+    "ensure": "node ensure.mjs",
+    "test": "cargo test"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1"
+  },
+  "napi": {
+    "binaryName": "pdd-kit-natives",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-gnu",
+      "aarch64-unknown-linux-musl",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ]
+  }
+}

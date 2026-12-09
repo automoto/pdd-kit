@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// Installs the newest published release with this checkout's installers, the way a person does, and runs the command
+// they install. It needs a signed-in gh and the network, so it runs only where PDD_KIT_RELEASE_TEST is set: in CI.
+//
+// The release workflow runs it before it publishes: PDD_KIT_RELEASE_TEST_ASSETS is the folder of the archives and
+// SHA256SUMS it built, and PDD_KIT_RELEASE_TEST_TAG their tag. A gh first on PATH (tests/support/gh-release-shim.mjs)
+// serves them to the installers as `gh release download` would, and passes every other command to the real gh.
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const windows = process.platform === "win32";
+
+/** The newest published release's tag. Where these tests run, gh not answering with one is a failure, never a skip. */
+function newest(): string {
+  const listed = spawnSync("gh", ["release", "list", "-R", "githubnext/pdd-kit", "--exclude-drafts", "--limit", "1", "--json", "tagName", "--jq", ".[0].tagName"], { encoding: "utf8" });
+  const found = (listed.stdout ?? "").trim();
+  if (listed.status !== 0 || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(found)) {
+    throw new Error(`gh release list found no release tag (exit ${listed.status}): ${listed.stdout ?? ""}${listed.stderr ?? ""}${listed.error?.message ?? ""}`);
+  }
+  return found;
+}
+/** The tag of the unpublished release in PDD_KIT_RELEASE_TEST_ASSETS. A missing or malformed one is a failure. */
+function built(): string {
+  const named = process.env.PDD_KIT_RELEASE_TEST_TAG ?? "";
+  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(named)) throw new Error(`PDD_KIT_RELEASE_TEST_TAG names no release tag: "${named}"`);
+  return named;
+}
+const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
+const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest();
+const skip = process.env.PDD_KIT_RELEASE_TEST ? false : "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in";
+
+const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-release-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** The real gh, as this process finds it. */
+function realGh(): string {
+  const found = windows ? spawnSync("where.exe", ["gh"], { encoding: "utf8" }) : spawnSync("sh", ["-c", "command -v gh"], { encoding: "utf8" });
+  const path = (found.stdout ?? "").split(/\r?\n/)[0]?.trim() ?? "";
+  if (found.status !== 0 || !path) throw new Error("gh isn't on PATH");
+  return path;
+}
+
+/** The environment's PATH variable, by the name it has here: Windows spells it Path. */
+const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
+
+/**
+ * With PDD_KIT_RELEASE_TEST_ASSETS, a folder with the gh stand-in as `gh` and `gh.cmd`, and the variables it reads; the
+ * installers take gh only from an absolute PATH folder, which this one is.
+ */
+function ghStandIn(): Record<string, string> {
+  if (!assets) return {};
+  const folder = join(scratch, "gh");
+  mkdirSync(folder, { recursive: true });
+  const shim = join(repo, "tests", "support", "gh-release-shim.mjs");
+  writeFileSync(join(folder, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${shim}" "$@"\n`);
+  chmodSync(join(folder, "gh"), 0o755);
+  writeFileSync(join(folder, "gh.cmd"), `@"${process.execPath}" "${shim}" %*\r\n`);
+  return { [pathKey]: `${folder}${delimiter}${process.env[pathKey] ?? ""}`, PDD_KIT_GH_REAL: realGh() };
+}
+const standIn = tag ? ghStandIn() : {};
+
+/**
+ * Whether an install must show it checked the built release's build provenance with the real gh: always, but off a
+ * tag when the workflow asks the stand-in to answer as a gh that can't, since nothing is attested there yet.
+ */
+const mustVerify = Boolean(assets) && !(process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag");
+
+let homes = 0;
+/** A home folder of its own, and the environment that makes it the person's. */
+function home() {
+  // A home whose path has a space and letters outside ASCII, as many Windows profiles do.
+  const folder = join(scratch, `home ${homes++} Ñ é`);
+  const localAppData = join(folder, "AppData", "Local");
+  mkdirSync(localAppData, { recursive: true });
+  const ghLog = join(folder, "gh-attestation.log");
+  return { folder, localAppData, ghLog, env: { ...process.env, ...standIn, PDD_KIT_GH_LOG: ghLog, HOME: folder, USERPROFILE: folder, LOCALAPPDATA: localAppData } };
+}
+
+/** Fails unless, where it must, the installer had the real gh verify the archive's build provenance, and gh did. */
+function assertVerified(ghLog: string, output: string) {
+  if (!mustVerify) return;
+  assert.doesNotMatch(output, /can't check build provenance/, "the installer fell back to the SHA-256 alone");
+  const calls = existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").map(line => JSON.parse(line) as { args: string[]; status: number }) : [];
+  const verified = calls.some(call => call.args[0] === "attestation" && call.args[1] === "verify" && /pdd-kit-[^\\/]+\.(tar\.gz|zip)$/.test(call.args[2] ?? "") && call.status === 0);
+  assert.ok(verified, `the real gh verified no archive's build provenance: ${JSON.stringify(calls)}`);
+}
+
+const version = tag.replace(/^v/, "");
+const which = assets ? `release ${tag}, built and not yet published,` : "the newest release";
+
+/** The user's PATH as the registry holds it, `KIND|TEXT` with its %VARIABLES% unexpanded, or "" when it has none. */
+const readUserPath = () =>
+  spawnSync("powershell.exe", ["-NoProfile", "-Command", "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($k -and $null -ne $k.GetValue('Path')) { [Console]::Out.Write($k.GetValueKind('Path').ToString() + '|' + $k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) }"], { encoding: "utf8" }).stdout;
+
+/** Puts back the user's PATH that `readUserPath` read, its kind and text as they were. */
+const writeUserPath = (kindAndText: string) => {
+  const [kind, ...text] = kindAndText.split("|");
+  spawnSync("powershell.exe", ["-NoProfile", "-Command", "$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); if ($env:PATH_KIND) { $k.SetValue('Path', $env:PATH_TEXT, $env:PATH_KIND) } else { $k.DeleteValue('Path', $false) }"], {
+    env: { ...process.env, PATH_KIND: kind ?? "", PATH_TEXT: text.join("|") },
+  });
+};
+
+if (windows && !skip) {
+  const original = readUserPath();
+  after(() => writeUserPath(original));
+}
+
+for (const shell of ["powershell.exe", "pwsh.exe"]) {
+  for (const form of ["a file", "a script block"]) {
+    test(`install.ps1, as ${form} in ${shell}, installs ${which} and its pdd-kit command runs`, { skip: !windows ? "install.ps1 runs on Windows" : skip }, () => {
+      const h = home();
+      let script = join(h.folder, "install.ps1");
+      cpSync(join(repo, "scripts", "install.ps1"), script);
+      const env = { ...h.env, PDD_KIT_INSTALLER: script, PDD_KIT_TAG: tag };
+      if (form === "a script block") {
+        // As a script, such as a CI step, runs the signed-in one-line install. The installer and the tag come in as data.
+        script = join(h.folder, "install-as-block.ps1");
+        writeFileSync(script, "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath $env:PDD_KIT_INSTALLER))) -Version $env:PDD_KIT_TAG -Minimal\r\nexit $LASTEXITCODE\r\n");
+      }
+      const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...(form === "a file" ? ["-Version", tag, "-Minimal"] : [])];
+      // From this checkout's folder: on GitHub's Windows runners it is on D:, and the home under the temporary folder is on
+      // C:, as when a person runs the installer from a project on another drive.
+      const installed = spawnSync(shell, args, { cwd: repo, env, encoding: "utf8", timeout: 600_000 });
+      assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
+      assertVerified(h.ghLog, `${installed.stdout}${installed.stderr}`);
+      const command = join(h.localAppData, "pdd-kit", "bin", "pdd-kit.cmd");
+      // As a prompt runs it: cmd.exe, with the command's path quoted.
+      const ran = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${command}" --version"`], { env: h.env, encoding: "utf8", windowsVerbatimArguments: true });
+      assert.equal(ran.stdout.trim(), `pdd-kit ${version}`, `${installed.stdout}${installed.stderr}\n${ran.stdout}${ran.stderr}`);
+    });
+  }
+}
+
+test(`install.sh installs ${which} and its pdd-kit command runs`, { skip: windows ? "install.sh runs on macOS and Linux" : skip }, () => {
+  const h = home();
+  // From inside a git checkout that has nothing to do with PDD Kit, as when a person runs it in a project.
+  const project = join(h.folder, "a project");
+  mkdirSync(project);
+  spawnSync("git", ["init", "--quiet", project]);
+  const installed = spawnSync("bash", ["-s", "--", "--version", tag, "--minimal"], { cwd: project, env: h.env, input: readFileSync(join(repo, "scripts", "install.sh"), "utf8"), encoding: "utf8", timeout: 600_000 });
+  assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
+  assertVerified(h.ghLog, `${installed.stdout}${installed.stderr}`);
+  const ran = spawnSync(join(h.folder, ".local", "bin", "pdd-kit"), ["--version"], { env: h.env, encoding: "utf8" });
+  assert.equal(ran.stdout.trim(), `pdd-kit ${version}`, `${installed.stdout}${installed.stderr}\n${ran.stdout}${ran.stderr}`);
+});

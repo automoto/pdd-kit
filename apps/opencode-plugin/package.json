@@ -1,0 +1,28 @@
+{
+  "name": "@githubnext/pdd-kit-opencode",
+  "version": "0.1.0-alpha.3",
+  "private": true,
+  "type": "module",
+  "description": "PDD Kit for OpenCode: the ast_grep tool, the PDD Kit skills and the pldb MCP server.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/githubnext/pdd-kit.git",
+    "directory": "apps/opencode-plugin"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "pdd-kit",
+    "formal-verification"
+  ],
+  "//": "OpenCode 1 loads main (a Plugin function); OpenCode 2 loads exports[\".\"] (a { id, setup } plugin). Add no other export key: OpenCode 1 would try it before main.",
+  "main": "./index.ts",
+  "exports": {
+    ".": "./server.ts"
+  },
+  "dependencies": {
+    "@githubnext/pdd-kit-core": "0.1.0-alpha.3",
+    "@opencode-ai/plugin": "1.19.6",
+    "js-yaml": "5.5.1"
+  }
+}

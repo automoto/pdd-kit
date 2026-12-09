@@ -1,0 +1,115 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { runProgram, type Ran } from "./programs.ts";
+
+/** What `pdd-kit setup` remembers between runs, so it changes or removes only what it made. */
+export interface SetupState {
+  /** A fingerprint of every file of the Kiro CLI power setup installed: Kiro CLI keeps no record of a power's source. */
+  kiroPower?: string;
+  /** Whether setup added Amp's pldb MCP server, rather than finding one there already. */
+  ampPldb?: boolean;
+}
+
+/** The machine setup works on: where things go, and whether it changes them or only says what it would change. */
+export interface Machine {
+  readonly platform: NodeJS.Platform;
+  readonly env: NodeJS.ProcessEnv;
+  readonly home: string;
+  /** XDG_CONFIG_HOME, else ~/.config: where OpenCode and Amp keep their settings on every platform. */
+  readonly configHome: string;
+  /** PDD Kit's own folder, which holds each agent's integration under apps/. */
+  readonly app: string;
+  /** The pdd-kit command the installer put on PATH. */
+  readonly command: string;
+  /** PDD Kit's data folder: proof toolchains, and setup's own record. */
+  readonly dataHome: string;
+  readonly dryRun: boolean;
+  say(line: string): void;
+}
+
+/** PDD Kit's folder: this package sits at packages/setup in it. */
+export const pddKitFolder = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+
+export function machineFor(options: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; dryRun: boolean; say(line: string): void; app?: string }): Machine {
+  const { platform } = options;
+  // Gemini CLI reads a relative GEMINI_CLI_HOME against the folder it runs in, and setup runs it in another folder, so
+  // setup resolves it once and uses that one profile for its checks and for every Gemini CLI call.
+  const env = options.env.GEMINI_CLI_HOME ? { ...options.env, GEMINI_CLI_HOME: resolve(options.env.GEMINI_CLI_HOME) } : options.env;
+  const home = (platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const command = platform === "win32"
+    ? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "pdd-kit", "bin", "pdd-kit.cmd")
+    : join(home, ".local", "bin", "pdd-kit");
+  return {
+    platform,
+    env,
+    home,
+    configHome: env.XDG_CONFIG_HOME || join(home, ".config"),
+    app: options.app ?? pddKitFolder,
+    command,
+    dataHome: join(home, ".pdd-kit"),
+    dryRun: options.dryRun,
+    say: options.say,
+  };
+}
+
+const statePath = (machine: Machine) => join(machine.dataHome, "setup.json");
+
+export function readState(machine: Machine): SetupState {
+  try {
+    return JSON.parse(readFileSync(statePath(machine), "utf8")) as SetupState;
+  } catch {
+    return {};
+  }
+}
+
+/** Saves setup's record, replacing the file in one step so a crash never leaves half of it. */
+export function writeState(machine: Machine, state: SetupState): void {
+  if (machine.dryRun) return;
+  const path = statePath(machine);
+  mkdirSync(dirname(path), { recursive: true });
+  const staged = `${path}.${process.pid}.tmp`;
+  writeFileSync(staged, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(staged, path);
+}
+
+export const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
+
+/** An agent's command-line program, found by its absolute path. */
+export class AgentProgram {
+  private readonly machine: Machine;
+  readonly file: string;
+  readonly name: string;
+
+  constructor(machine: Machine, file: string, name: string) {
+    this.machine = machine;
+    this.file = file;
+    this.name = name;
+  }
+
+  /** Runs a command that only reads, even in a dry run. */
+  query(...args: string[]): Ran {
+    return runProgram(this.file, args, { env: this.machine.env, platform: this.machine.platform });
+  }
+
+  /**
+   * Runs a command that changes something, or says it would in a dry run; on failure, shows what the program said. A
+   * failure whose output matches `nothingThere` (a removal that found nothing to remove) counts as done.
+   */
+  change(args: string[], options: { cwd?: string; nothingThere?: RegExp } = {}): boolean {
+    const shown = [this.name, ...args].join(" ");
+    if (this.machine.dryRun) {
+      this.machine.say(`  would run${options.cwd ? `, in ${options.cwd}` : ""}: ${shown}`);
+      return true;
+    }
+    this.machine.say(`  ${shown}`);
+    const ran = runProgram(this.file, args, { cwd: options.cwd, env: this.machine.env, platform: this.machine.platform });
+    const output = `${ran.stdout}${ran.stderr}`;
+    if (ran.status === 0 || options.nothingThere?.test(output)) return true;
+    for (const line of output.trim().split(/\r?\n/).filter(Boolean)) this.machine.say(`    ${line}`);
+    return false;
+  }
+}

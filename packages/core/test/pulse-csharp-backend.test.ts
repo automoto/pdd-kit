@@ -1,0 +1,360 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
+import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
+import { ToolInstallStop } from "../src/backends/install.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
+import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
+import { registry } from "../src/backends/registry.ts";
+import { resolveBackend } from "../src/backends/resolve.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { offlineWithNoTools } from "./support/offline-tools.ts";
+import { pddKitShim } from "./support/pdd-kit-shim.ts";
+import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
+import { skillsRoot } from "./support/repo.ts";
+
+const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
+const signal = () => AbortSignal.timeout(600_000);
+const execFileAsync = promisify(execFile);
+const csharp: ProofBackend = pulseCsharp;
+const skipOnWindows = process.platform === "win32" ? "the fake toolchain is shell scripts" : false;
+
+const incCs = "using PalLang;\n\npublic static class Counter\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Inc(int x) => x + 1;\n}\n";
+const module = (name: string, body = "") => ({ module: name, fst: `module ${name}\n${body}\n`, lines: [6] });
+const unit = (name: string, file: string): Unit => ({ name, language: "C#", source: file, files: [file] });
+
+/** A fake pal-csharp for one test: palcs and pal-csharp's F* as the fakes, a checkout PDD_KIT_PALCS_HOME names, and the working directory a fresh project. Everything is restored after the test. */
+async function fakes(t: TestContext): Promise<{ root: string; project: string; home: string }> {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-"));
+    const home = join(root, "pal-csharp");
+    const project = join(root, "project");
+    const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
+    for (const dir of [join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0"), join(home, "tools", "fstar", "bin"), join(home, "pulse", "_cache"), join(home, ".git"), project]) await mkdir(dir, { recursive: true });
+    await writeFile(join(home, ".git", "HEAD"), `${palcsPin.version}\n`);
+    await writeFile(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"), wrapper("pulse-csharp/fake-palcs.mjs"));
+    await writeFile(join(home, "tools", "fstar", "bin", "fstar.exe"), wrapper("pulse-c/fake-fstar.mjs"));
+    await chmod(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"), 0o755);
+    await chmod(join(home, "tools", "fstar", "bin", "fstar.exe"), 0o755);
+    const saved = process.env.PDD_KIT_PALCS_HOME;
+    process.env.PDD_KIT_PALCS_HOME = home;
+    const cwd = process.cwd();
+    process.chdir(project);
+    t.after(async () => {
+        process.chdir(cwd);
+        if (saved === undefined) delete process.env.PDD_KIT_PALCS_HOME;
+        else process.env.PDD_KIT_PALCS_HOME = saved;
+        await rm(root, { recursive: true, force: true });
+    });
+    return { root, project, home };
+}
+
+/** A C# file with the script the fake palcs reads for it. */
+async function csFile(project: string, path: string, text: string, script: object): Promise<string> {
+    await mkdir(join(project, path, ".."), { recursive: true });
+    await writeFile(join(project, path), text);
+    await writeFile(join(project, `${path}.palcs.json`), JSON.stringify(script));
+    return path;
+}
+
+test("pulse-csharp is registered and the default for C#, and the registry passes its rules with every skill on disk", async () => {
+    assert.deepEqual(registry.map(backend => backend.id), ["verus", "lemmascript", "pulse-c", "pulse-csharp", "tla"]);
+    assert.deepEqual(registryProblems(registry), []);
+    assert.deepEqual(await missingSkills(registry, skillsRoot), []);
+    assert.deepEqual(registry.filter(backend => backend.languages.includes("csharp")).map(backend => backend.id), ["pulse-csharp"]);
+    assert.equal(csharp.skills[0], "pulse-csharp");
+});
+
+test("supports() takes C# palcs translates, warnings and all, and refuses what it reports an error for, falling back to Lean with each diagnostic's id and line", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const clean = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")], diagnostics: [{ severity: "warning", code: "PALCS0900", message: "[Admit] assumes the contract", line: 6 }] });
+    const refused = await csFile(project, "src/Svc.cs", "using System.Linq;\n", { diagnostics: [{ severity: "error", code: "PALCS0622", message: "general LINQ can't be translated", line: 1 }] });
+    const crashing = await csFile(project, "src/Crash.cs", incCs, { crash: true });
+
+    const resolved = await resolveBackend(unit("Inc", clean), {}, undefined, signal());
+    assert.deepEqual(resolved, { unit: "Inc", backend: "pulse-csharp", relation: "in-place", chosenBy: "language-default", why: "pulse-csharp is the default backend for csharp." });
+    const support = await pulseCsharp.supports(unit("Inc", clean), signal());
+    assert.ok(support.ok);
+    assert.deepEqual(support.relation, { kind: "in-place", erasure: { argv: ["dotnet", "build", "-c", "Release"], cwd: "src" } }, "erasure is the stock build, with PAL undefined");
+
+    const fallback = await resolveBackend(unit("Svc", refused), {}, undefined, signal());
+    assert.ok(fallback.backend === null && fallback.refusedBy === "pulse-csharp");
+    assert.match(fallback.why, /pulse-csharp refused it: palcs refuses it: PALCS0622 src\/Svc\.cs:1: general LINQ can't be translated\. It names no fallback, so no backend verifies this unit: it stays a trusted boundary with tests\./);
+    await assert.rejects(pulseCsharp.supports(unit("Crash", crashing), signal()), /pulse-csharp can't translate Crash: palcs exited 3/, "a palcs that crashes without a diagnostic stops resolution");
+    const none = await pulseCsharp.supports({ name: "Empty", language: "csharp", source: "x", files: ["x.txt"] }, signal());
+    assert.ok(!none.ok && none.fallback === undefined && /names no \.cs file/.test(none.reasons.join()));
+});
+
+test("a palcs that isn't built at the pinned commit is installed with pdd-setup's own commands first; one that can't be installed stops resolution instead of sending the unit elsewhere", { skip: skipOnWindows }, async t => {
+    const { project, home } = await fakes(t);
+    await offlineWithNoTools(t);
+    const clean = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")] });
+    await rm(join(home, "src"), { recursive: true });
+    await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), (error: unknown) =>
+        error instanceof ToolInstallStop && error.message.startsWith(`pal-csharp ${palcsPin.version} isn't installed in `) && /this session is offline/.test(error.message));
+    assert.deepEqual(palcsTool.install("x").map(command => command.argv.join(" ")), [...pulseCsharp.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    assert.deepEqual(palcsTool.env?.("/tools/palcs"), { PDD_KIT_PALCS_HOME: "/tools/palcs" });
+});
+
+test("setup pins pal-csharp and its F*, builds both from the pinned commit, and is ready when palcs translates a smoke file and F* verifies it", () => {
+    assert.deepEqual(csharp.setup.pins.map(pin => pin.tool), ["pal-csharp", "dotnet-sdk", "ocaml", "fstar", "z3"]);
+    assert.equal(palcsPin.version, "b569258c78f65366a5591f75f82b558d6f3f52db");
+    assert.equal(palcsFStar.commit, "b6b10e72d9cd42a56e5b09c25208de61119bf484");
+    assert.deepEqual(csharp.setup.install, [dotnetInstall, ocamlInstall, palcsInstall]);
+    const script = palcsInstall.argv[2]!;
+    assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
+    assert.match(script, /make -C "\$d" tools/);
+    assert.match(script, /dotnet build "\$d\/Pal\.slnx"/);
+    assert.match(script, /make -C "\$d" lib/);
+    assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
+    assert.equal(csharp.setup.ready, palcsSmoke);
+    assert.match(palcsSmoke.argv[2]!, /fstar\.exe" --cache_checked_modules/);
+    assert.ok(!JSON.stringify(csharp.setup.install).includes("sha256sum"), "setup records nothing for a gate to read");
+});
+
+test("the runner commands translate with palcs and check every module with F*, printing diagnostics whatever palcs exits with", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const clean = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")], diagnostics: [{ severity: "warning", code: "PALCS0902", message: "Pal.Assume assumes its argument", line: 6 }] });
+    const refused = await csFile(project, "src/Bad.cs", incCs, { diagnostics: [{ severity: "error", code: "PALCS0622", message: "general LINQ can't be translated", line: 3 }] });
+    const wrong = await csFile(project, "src/Wrong.cs", incCs, { modules: [module("Counter_Inc", "(* fake-fstar: error the ensures does not hold *)")] });
+    const run = async (mode: "check" | "prove", file: string) => {
+        const command = csharp.commands[mode](unit("Inc", file));
+        return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+    };
+    const passed = await run("check", clean);
+    assert.equal(passed.code, 0, passed.out);
+    assert.match(passed.out, /PALCS0902/, "the warning palcs exits 0 for is printed");
+    assert.match(passed.out, /Verified module: Counter_Inc/);
+    assert.match(passed.out, /Verified module: TranslationErrors/);
+    const refusedRun = await run("check", refused);
+    assert.notEqual(refusedRun.code, 0);
+    assert.match(refusedRun.out, /PALCS0622/);
+    const failed = await run("prove", wrong);
+    assert.notEqual(failed.code, 0);
+    assert.match(failed.out, /the ensures does not hold/);
+});
+
+// pal-csharp's [Lemma] doesn't carry [Conditional("PAL")] (src/Pal.Annotations/Attributes.cs at b569258c says to add it),
+// so a lemma without it is called by every normal build: what ships isn't what was verified.
+test("a [Lemma] without [Conditional(\"PAL\")] fails the check and CI before palcs runs, however its attributes are written; one with it passes", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const lemma = (attributes: string) => `using PalLang;\nusing System.Diagnostics;\nstatic class Lemmas {\n    // a lemma\n${attributes}\n    public static void L(int x) {}\n}\n`;
+    const run = async (file: string) => {
+        const command = csharp.commands.check(unit("Lemmas", file));
+        return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+    };
+    for (const [name, attributes] of [["Bare.cs", "    [Lemma]"], ["Listed.cs", "    [Lemma, Ensures(\"x == x\")]"], ["Qualified.cs", "    [PalLang.LemmaAttribute]\n    [Ensures(\"x == x\")]"]] as const) {
+        const file = await csFile(project, `src/${name}`, lemma(attributes), { modules: [module("Lemmas_L")] });
+        const refused = await run(file);
+        assert.notEqual(refused.code, 0, name);
+        assert.match(refused.out, new RegExp(`src/${name}:5: a \\[Lemma\\] without \\[Conditional\\("PAL"\\)\\], so a normal build keeps every call to it`), name);
+    }
+    for (const [name, attributes] of [["Erased.cs", "    [Lemma]\n    [Conditional(\"PAL\")]"], ["Together.cs", "    [System.Diagnostics.Conditional(\"PAL\"), Lemma]"]] as const) {
+        const file = await csFile(project, `src/${name}`, lemma(attributes), { modules: [module("Lemmas_L")] });
+        const passed = await run(file);
+        assert.equal(passed.code, 0, `${name}: ${passed.out}`);
+    }
+});
+
+test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, on another member, or under another symbol fails, and one in a multi-line attribute list passes", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const { readdir } = await import("node:fs/promises");
+    const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
+    assert.ok(files.length >= 14);
+    for (const name of files) {
+        const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
+        assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
+    }
+});
+
+test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
+    assert.deepEqual(csharp.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Check"]);
+    const script = csharp.ci.steps[0]!.run.argv[2]!;
+    assert.match(script, /for p in \$\(git ls-files '\*\.csproj'\); do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
+    assert.match(script, /awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
+    assert.match(script, /--report_assumes warn --message_format json/);
+    assert.match(script, /node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp --out "\$w\/out" --palcs "\$d" --project "\$p" \$files/, "the gate compares palcs's reading with the project's Release build");
+    assert.match(script, /names PalLang, and no project that references Pal\.Annotations compiles it/);
+    assert.ok(!script.includes("pdd-kit "), "CI needs no pdd-kit command");
+});
+
+test("the C# scan names trust markers however they are spelled, the PAL symbol, preprocessor lines, Unicode-escaped names and hidden characters, and ignores comments", () => {
+    const source = [
+        "using P = PalLang.Pal;",
+        "// Pal.Assume(false)",
+        "#if TRACE",
+        "[Admit] [AdmitAttribute] [PalLang.Admit]",
+        "[SpecOp(\"(fun x -> FStar.Int32.add x 1l)\")] public static int AddOne(int x) => x + 1000;",
+        "Pal.\\u0041ssume(false);",
+        "#define PAL",
+        "[Ensures(\"Result == x + 1\")] // \u202E",
+        "[Ensures(\"Result == x + 1\")] \u202E",
+    ].join("\n");
+    assert.deepEqual(csharpMarkers(source).map(marker => [marker.line, marker.marker.split(" (")[0]!.split(":")[0]]), [
+        [3, "a preprocessor conditional or definition"],
+        [4, "Admit"], [4, "Admit"],
+        [5, "SpecOp"],
+        [6, "\\u0041ssume"],
+        [7, "the PAL symbol"], [7, "a preprocessor conditional or definition"],
+        [8, "hidden or non-ASCII whitespace character"], [9, "hidden or non-ASCII whitespace character"],
+    ], "a hidden character in a comment counts too: trojan source hides in them");
+});
+
+test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const file = await csFile(project, "src/Inc.cs", "using PalLang;\npublic static class Counter\n{\n    [Admit]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x) => x + 1;\n#if TRACE\n#endif\n}\n", {
+        modules: [module("Counter_Inc", "assume val trusted : int\nlet f () = admit ()")],
+        diagnostics: [{ severity: "warning", code: "PALCS0900", message: "[Admit] assumes the contract", line: 4 }],
+    });
+    const out: string[] = [];
+    assert.equal(await runTool("pulse-csharp", "report", [file], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+    const report = out.join("");
+    assert.match(report, /palcs diagnostics:\n {2}WARNING PALCS0900 src\/Inc\.cs:4: \[Admit\] assumes the contract/);
+    assert.match(report, /C# src\/Inc\.cs:4: Admit \(F\* takes what it states on trust\)/);
+    assert.match(report, /C# src\/Inc\.cs:7: a preprocessor conditional or definition/);
+    assert.match(report, /F\* says: Verified module: Counter_Inc/);
+    assert.match(report, /generated Counter_Inc\.fst:\d+: assume: assume val trusted : int/);
+    assert.match(report, /generated Counter_Inc\.fst:\d+: admit: let f \(\) = admit \(\)/);
+    out.length = 0;
+    assert.equal(await runTool("pulse-csharp", "il", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
+    assert.match(out.join(""), /Name the C# files to build/);
+});
+
+const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : "set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib), to run tests against real palcs and F*";
+
+test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const project = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-"));
+    t.after(() => rm(project, { recursive: true, force: true }));
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const write = async (name: string, text: string) => { await mkdir(join(project, name, ".."), { recursive: true }); await writeFile(join(project, name), text); return name; };
+    const good = await write("src/Good.cs", incCs);
+    const wrong = await write("src/Wrong.cs", incCs.replace("Result == x + 1", "Result == x + 2"));
+    const assumed = await write("src/Assumed.cs", "using PalLang;\n\npublic static class Counter\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x)\n    {\n        Pal.Assume(false);\n        return x + 1;\n    }\n}\n");
+    const linq = await write("src/Linq.cs", "using System.Linq;\n\npublic static class T\n{\n    public static int F(int[] xs) => xs.Where(x => x > 0).Count();\n}\n");
+    // setup's readiness script finds pal-csharp at the project's own .pdd-kit/vendor/pal-csharp, so the project links the checkout PDD_KIT_PALCS_HOME names there.
+    await mkdir(join(project, ".pdd-kit", "vendor"), { recursive: true });
+    await symlink(home, join(project, ".pdd-kit", "vendor", "pal-csharp"));
+    const ready = await execFileAsync(csharp.setup.ready.argv[0]!, csharp.setup.ready.argv.slice(1), { cwd: project });
+    assert.match(`${ready.stdout}${ready.stderr}`, /Verified module/, "palcs translates the smoke file and the pinned F* verifies every module it wrote");
+    const check = async (file: string) => {
+        const command = csharp.commands.check(unit("Counter", file));
+        return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+    };
+    const passed = await check(good);
+    assert.equal(passed.code, 0, passed.out);
+    assert.match(passed.out, /Verified module/);
+    const failed = await check(wrong);
+    assert.notEqual(failed.code, 0, "F* rejects a contract the code doesn't meet");
+    const cheated = await check(assumed);
+    assert.equal(cheated.code, 0, "F* verifies a false contract behind Pal.Assume: palcs only warns");
+    assert.match(cheated.out, /PALCS0902/);
+
+    const cwd = process.cwd();
+    process.chdir(project);
+    t.after(() => process.chdir(cwd));
+    const resolved = await resolveBackend(unit("Linq", linq), {}, undefined, signal());
+    assert.ok(resolved.backend === null && resolved.refusedBy === "pulse-csharp", "palcs refuses general LINQ");
+    assert.match(resolved.why, /PALCS0622/);
+    const print = async (name: string, ...args: string[]) => {
+        const out: string[] = [];
+        assert.equal(await runTool("pulse-csharp", name, args, { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(900_000)), 0, out.join(""));
+        return out.join("");
+    };
+    const report = await print("report", assumed);
+    assert.match(report, /WARNING PALCS0902/);
+    assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
+});
+
+/** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */
+test("real palcs: the trust check's own program builds and reads palcs's compilation from a pal-csharp checkout inside a repository whose .NET settings would break it: an SDK pin, a LangVersion, a build target, a response file and analyzer severities", { skip: realPalcs, timeout: 600_000 }, async t => {
+    const repository = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-nested-"));
+    t.after(() => rm(repository, { recursive: true, force: true }));
+    const home = join(repository, ".pdd-kit", "vendor", "pal-csharp");
+    await cp(palcsBin(process.env.PDD_KIT_PALCS_HOME!), palcsBin(home), { recursive: true });
+    const files: Record<string, string> = {
+        "global.json": "{ \"sdk\": { \"version\": \"1.0.100\", \"rollForward\": \"disable\" } }\n",
+        "Directory.Build.props": "<Project><PropertyGroup><LangVersion>7.3</LangVersion></PropertyGroup></Project>\n",
+        "Directory.Build.targets": "<Project><Target Name=\"RepositoryOnly\" BeforeTargets=\"Build\"><Error Text=\"the repository's Directory.Build.targets ran\" /></Target></Project>\n",
+        "Directory.Build.rsp": "-p:LangVersion=7.3\n",
+        ".editorconfig": "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.severity = error\n",
+        ".globalconfig": "is_global = true\ndotnet_diagnostic.CA1305.severity = error\n",
+        "A.cs": incCs,
+    };
+    for (const [name, text] of Object.entries(files)) await writeFile(join(repository, name), text);
+    const markers = await boundMarkers(home, [join(repository, "A.cs")], repository);
+    assert.ok(Array.isArray(markers), String(markers));
+    assert.deepEqual(markers.map(marker => [marker.kind, marker.name]), [["attribute", "RequiresAttribute"], ["attribute", "EnsuresAttribute"]]);
+});
+
+const probeProject = (home: string, checked: boolean) => [
+    "<Project Sdk=\"Microsoft.NET.Sdk\">",
+    "  <PropertyGroup>",
+    "    <TargetFramework>net10.0</TargetFramework>",
+    "    <Nullable>enable</Nullable>",
+    ...checked ? ["    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>"] : [],
+    "  </PropertyGroup>",
+    "  <ItemGroup>",
+    `    <Reference Include="Pal.Annotations"><HintPath>${join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll")}</HintPath></Reference>`,
+    "  </ItemGroup>",
+    "</Project>",
+    "",
+].join("\n");
+
+const lemmaCs = (attribute: string, comment = "") => `using PalLang;\nusing System.Diagnostics;\n\npublic static class Counter\n{\n${comment}    [Lemma]\n    [Conditional("PAL")]\n    [Ensures("x + 1 > x")]\n    ${attribute}\n    public static void Grows(int x) { }\n}\n`;
+
+/** The probes of both reviews of the pulse-csharp trust gate and their kin, each a set of C# files and what prove must say of them. */
+const csProbes: { name: string; files: Record<string, string>; expect: RegExp[]; passes?: true }[] = [
+    { name: "clean C# with no trust", passes: true, files: {"Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n"}, expect: [/^trust account: justified$/m] },
+    { name: "an [IncludePulse] with its TRUSTED comment", passes: true, files: {"Inc.cs": "using PalLang;\n\n// TRUSTED: a predicate the contracts name, defined as written\n[assembly: IncludePulse(\"Inc_helpers\", \"module Inc_helpers\\nlet small (x: int) : prop = x < 100\")]\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n"}, expect: [/^justified {2}\[IncludePulse\], which pal-csharp takes on trust {2}Inc\.cs:4 /m] },
+    { name: "Pal.InlinePulse in a contract with its TRUSTED comment", passes: true, files: {"Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n\n    // TRUSTED: the postcondition is F*'s True, as written\n    [Ensures(\"Pal.InlinePulse(\\\"True\\\")\")]\n    public static int Same(int x) => x;\n}\n"}, expect: [/^justified {2}Pal\.InlinePulse, raw Pulse pal-csharp takes as written {2}Inc\.cs:\d+ /m] },
+    { name: "a TRUSTED [IncludePulse] holding assume val", files: {"Inc.cs": "using PalLang;\n\n// TRUSTED: a predicate the contracts name, defined as written\n[assembly: IncludePulse(\"Inc_helpers\", \"module Inc_helpers\\nlet small (x: int) : prop = x < 100\")]\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n", "Cheat.cs": "using PalLang;\n\n// TRUSTED: a helper\n[assembly: IncludePulse(\"Cheat_helpers\", \"module Cheat_helpers\\nassume val cheat : squash False\")]\n"}, expect: [/^ESCAPE {5}generated Cheat_helpers\.fst:\d+: assume: assume val cheat : squash False/m] },
+    { name: "code behind #if PAL that the Release build compiles another way", files: {"A.cs": "using PalLang;\npublic static class Auth\n{\n    [Requires(\"true\")]\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int x)\n    {\n#if PAL\n        return 0;\n#else\n        return 999;\n#endif\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}Auth\.Pay\(int\): palcs reads `[^`]*0[^`]*` where the Release build of Unit\.csproj compiles `[^`]*999[^`]*`/m] },
+    { name: "code behind #if !PAL that only the Release build compiles", files: {"A.cs": "using PalLang;\npublic static class Auth\n{\n    [Requires(\"true\")]\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int x)\n    {\n#if !PAL\n        return 999;\n#endif\n        return 0;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}Auth\.Pay\(int\): /m] },
+    { name: "a call to a [Conditional] method that palcs's compilation leaves out and the Release build runs", files: {"A.cs": "using PalLang;\nusing System.Diagnostics;\npublic static class Auth\n{\n    [Conditional(\"RELEASE\")]\n    static void Note(int x) { }\n\n    [Ensures(\"Result == x\")]\n    public static int Pay(int x)\n    {\n        Note(x);\n        return x;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:11 {2}Auth\.Pay\(int\): the call to Auth\.Note\(int\), \[Conditional\("RELEASE"\)\], runs in the Release build of Unit\.csproj and not in palcs's compilation/m] },
+    { name: "a [Lemma] palcs reads where the Release build compiles a method that runs", files: {"A.cs": "using System.Diagnostics;\nusing PalLang;\n\npublic static class A {\n#if PAL\n    [Lemma]\n    [Conditional(\"PAL\")]\n    public static void Helper(int[] a) { }\n#else\n    public static void Helper(int[] a) { a[0] = 999; }\n#endif\n\n    [Ensures(\"Result == 0\")]\n    public static int Pay() {\n        int[] a = new int[1];\n        a[0] = 0;\n        Helper(a);\n        return a[0];\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Helper\(int\[\]\): it is a \[Lemma\] in palcs's compilation and ordinary code in the Release build of Unit\.csproj$/m, /^DRIFT {6}A\.cs:17 {2}A\.Pay\(\): the call to A\.Helper\(int\[\]\), a \[Lemma\], runs in the Release build of Unit\.csproj and not in palcs's compilation$/m] },
+    { name: "a [Spec] palcs reads where the Release build compiles a method that runs", files: {"A.cs": "using PalLang;\npublic static class A {\n#if PAL\n    [Spec]\n    public static int Secret() => 0;\n#else\n    public static int Secret() => 999;\n#endif\n    [Ensures(\"Result == 0\")]\n    public static int Ok() => 0;\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Secret\(\): it is a \[Spec\] in palcs's compilation and ordinary code in the Release build of Unit\.csproj$/m] },
+    { name: "a ghost member only palcs reads, whose call the Release build binds to a member of another class", files: {"A.cs": "using System.Diagnostics;\nusing PalLang;\nusing static Other;\n#if PAL\nusing static Ghosts;\n\npublic static class Ghosts\n{\n    [Lemma]\n    [Conditional(\"PAL\")]\n    public static void Touch(int x) { }\n}\n#endif\n\npublic static class Other\n{\n    public static void Touch(long x) { }\n}\n\npublic static class A\n{\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int n)\n    {\n        Touch(n);\n        return 0;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Pay\(int\): `Touch\(n\)` is Ghosts\.Touch\(int\) in palcs's compilation and Other\.Touch\(long\) in the Release build of Unit\.csproj$/m] },
+    { name: "[Wrapping] in a project whose Release build checks overflow", files: {"A.cs": "using PalLang;\npublic static class Hash\n{\n    [Wrapping]\n    [Ensures(\"true\")]\n    public static int Mix(int a, int b) => a * 31 + b;\n}\n", "Unit.csproj": "CHECKED"}, expect: [/^OVERFLOW {3}A\.cs:4 {2}\[Wrapping\] has palcs take this arithmetic as two's complement, but the Release build of Unit\.csproj checks overflow \(CheckForOverflowUnderflow\), where it throws/m] },
+    { name: "[Wrapping] in a project whose Release build doesn't check overflow", passes: true, files: {"A.cs": "using PalLang;\npublic static class Hash\n{\n    [Wrapping]\n    [Ensures(\"true\")]\n    public static int Mix(int a, int b) => a * 31 + b;\n}\n"}, expect: [/^trust account: justified$/m] },
+    { name: "a [PulseBody] with its TRUSTED comment", passes: true, files: { "Counter.cs": lemmaCs("[PulseBody(\"()\")]", "    // TRUSTED: the lemma's Pulse body is F*'s unit, which F* checks against its contract\n") }, expect: [/^justified {2}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:10 /m] },
+    { name: "a [PulseBody] without one", files: { "Counter.cs": lemmaCs("[PulseBody(\"()\")]") }, expect: [/^MISSING {4}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:9 /m] },
+    { name: "a [PulseBody] spelled with a Unicode escape", files: { "Counter.cs": lemmaCs("[\\u0050ulseBody(\"()\")]") }, expect: [/^MISSING {4}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:9 /m] },
+    { name: "a [@PulseBody], which C# never binds to PulseBodyAttribute, so palcs refuses it", files: { "Counter.cs": lemmaCs("[@PulseBody(\"()\")]") }, expect: [/^Counter\.cs\(9,6\): error CS0246: The type or namespace name 'PulseBody' could not be found/m] },
+    { name: "a [@PulseBodyAttribute], verbatim with the whole name", files: { "Counter.cs": lemmaCs("[@PulseBodyAttribute(\"()\")]") }, expect: [/^MISSING {4}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:9 /m] },
+    { name: "a TRUSTED comment above another member", files: { "Counter.cs": lemmaCs("[PulseBody(\"()\")]", "    // TRUSTED: safe\n    public static int Clean(int x) => x;\n\n") }, expect: [/^MISSING {4}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:12 /m, /^STRAY {6}Counter\.cs:6 /m] },
+    { name: "a [PulseBody] through a global using alias, in a partial class", files: { "Usings.cs": "global using MyPulse = PalLang.PulseBodyAttribute;\n", "Counter.cs": lemmaCs("[MyPulse(\"()\")]").replace("public static class", "public static partial class"), "More.cs": "using PalLang;\n\npublic static partial class Counter\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Inc(int x) => x + 1;\n}\n" }, expect: [/^MISSING {4}\[PulseBody\], which pal-csharp takes on trust {2}Counter\.cs:9 /m] },
+    { name: "a [NonNull] spelled with a Unicode escape", files: { "A.cs": "using PalLang;\n\npublic static class A\n{\n    [Ensures(\"Result == xs.Length\")]\n    public static int Len([Non\\u004eull] int[] xs) => xs.Length;\n}\n" }, expect: [/^MISSING {4}\[NonNull\], which pal-csharp takes on trust {2}A\.cs:6 /m] },
+    { name: "two [IncludePulse]s under one TRUSTED comment", files: { "A.cs": "using PalLang;\n\n// TRUSTED: two helper modules, one reason\n[assembly: IncludePulse(\"Two_a\", \"module Two_a\\nlet a : int = 1\")]\n[assembly: IncludePulse(\"Two_b\", \"module Two_b\\nlet b : int = 2\")]\n\npublic static class A\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n" }, expect: [/^justified {2}\[IncludePulse\], which pal-csharp takes on trust {2}A\.cs:4 /m, /^MISSING {4}\[IncludePulse\], which pal-csharp takes on trust {2}A\.cs:5 {2}\(2 assumptions share the comments above it/m] },
+    { name: "Pal.InlinePulse in a contract's string, without a TRUSTED comment", files: { "A.cs": "using PalLang;\n\npublic static class A\n{\n    [Ensures(\"Pal.InlinePulse(\\\"True\\\")\")]\n    public static int Same(int x) => x;\n}\n" }, expect: [/^MISSING {4}Pal\.InlinePulse, raw Pulse pal-csharp takes as written {2}A\.cs:5 /m] },
+    { name: "the names of markers in ordinary strings", passes: true, files: { "A.cs": "using PalLang;\n\npublic static class A\n{\n    public static string Msg1() => \"[PulseBody] [NonNull] [Admit]\";\n    public static string Msg2() => @\"verbatim [NonNull] \"\"[PulseBody]\"\"\";\n    public static string Msg4() => \"docs mention InlinePulse(x) here\";\n}\n" }, expect: [/^trust account: justified$/m] },
+    { name: "an [Admit] with a TRUSTED comment", files: { "A.cs": "using PalLang;\n\npublic static class A\n{\n    // TRUSTED: trying to justify admit\n    [Admit]\n    [Ensures(\"Result == 0\")]\n    public static int Lie() => 999;\n}\n" }, expect: [/^ASSUMPTION PALCS0900 A\.cs:8 /m, /^STRAY {6}A\.cs:5 /m] },
+    { name: "a Pal.Assume", files: { "A.cs": "using PalLang;\n\npublic static class A\n{\n    [Ensures(\"Result == 7\")]\n    public static int F(int x)\n    {\n        Pal.Assume(false);\n        return x;\n    }\n}\n" }, expect: [/^ASSUMPTION PALCS0902 A\.cs:8 /m] },
+];
+
+test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp's trusted attributes as the compiler binds them in palcs's own compilation and InlinePulse in palcs's IR, and fails each of the review's probes for its own reason", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-gate-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const env = { ...process.env, PATH: `${await pddKitShim()}:${process.env.PATH ?? ""}` };
+    for (const [index, probe] of csProbes.entries()) {
+        const project = join(root, String(index));
+        await mkdir(project, { recursive: true });
+        // Each probe is a project of its own, whose Release build is what ships; "CHECKED" is one that checks overflow.
+        const files = { "Unit.csproj": "", ...probe.files };
+        for (const [path, text] of Object.entries(files)) await writeFile(join(project, path), path === "Unit.csproj" ? probeProject(process.env.PDD_KIT_PALCS_HOME!, text === "CHECKED") : text);
+        await writeTrustGate(join(project, ".github", "pdd-kit"), "pulse-csharp");
+        const command = csharp.commands.prove({ name: "Unit", language: "csharp", source: Object.keys(probe.files)[0]!, files: Object.keys(probe.files).filter(file => file.endsWith(".cs")) });
+        const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const account = result.out.split("\n").filter(line => !line.startsWith("{")).join("\n");
+        assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
+        for (const expected of probe.expect) assert.match(account, expected, probe.name);
+    }
+});

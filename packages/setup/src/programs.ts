@@ -1,0 +1,149 @@
+import { spawnSync } from "node:child_process";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+
+/** What a program printed, and how it exited. */
+export interface Ran {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Whether a PATH entry is an absolute folder: a relative one resolves against whatever folder a program runs in. */
+const absoluteFolder = (folder: string, platform: NodeJS.Platform) => (platform === "win32" ? /^([A-Za-z]:[\\/]|\\\\)/.test(folder) : isAbsolute(folder));
+
+/**
+ * `env` with only the absolute folders of its PATH, for the programs setup starts: an agent's command is often a
+ * wrapper that looks up node or another program on PATH itself.
+ */
+export function trustedEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
+  const key = platform === "win32" ? Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "Path" : "PATH";
+  const separator = platform === "win32" ? ";" : delimiter;
+  return { ...env, [key]: (env[key] ?? "").split(separator).filter(folder => absoluteFolder(folder, platform)).join(separator) };
+}
+
+/**
+ * The first program named `name` in an absolute PATH folder. A relative PATH entry resolves against the folder setup
+ * runs in, which can be a project that holds a program of the same name, so setup never takes one from there. On
+ * Windows the name takes each of PATHEXT's extensions, as cmd's own lookup does.
+ */
+export function findProgram(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  const windows = platform === "win32";
+  const path = (windows ? env.Path ?? env.PATH : env.PATH) ?? "";
+  const extensions = windows ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
+  for (const folder of path.split(windows ? ";" : delimiter)) {
+    if (!absoluteFolder(folder, platform)) continue;
+    for (const extension of extensions) {
+      const file = join(folder, name + extension.toLowerCase());
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `arg` in quotes as one argument of a Windows command line, the way the C runtime reads it back. A .cmd file that
+ * hands its arguments on with %* has cmd read them a second time, and only the quotes keep &, |, <, >, ( ) and ^ as
+ * they are then.
+ */
+function windowsArgument(arg: string): string {
+  let quoted = '"';
+  let backslashes = 0;
+  for (const character of arg) {
+    if (character === "\\") {
+      backslashes++;
+      continue;
+    }
+    quoted += "\\".repeat(character === '"' ? backslashes * 2 + 1 : backslashes) + character;
+    backslashes = 0;
+  }
+  return `${quoted}${"\\".repeat(backslashes * 2)}"`;
+}
+
+/** `text` with cmd's special characters escaped, so cmd hands it on as it is. */
+const cmdEscaped = (text: string) => text.replace(/[()%!^"<>&|]/g, "^$&");
+
+/**
+ * `file` escaped as the program of a cmd command line. cmd ends a program's name at a space, comma, semicolon or equals
+ * sign, and an escaped quote doesn't hold them together, so those are escaped as well.
+ */
+const cmdProgram = (file: string) => file.replace(/[\s,;=()%!^"<>&|]/g, "^$&");
+
+/**
+ * Runs `file` with `args`, no shell, and only the absolute folders of PATH. Windows starts a .cmd or .bat file only
+ * through cmd, so those run through Windows' own cmd.exe with every argument quoted and escaped; stdin is always empty,
+ * so no program waits for input.
+ */
+export function runProgram(file: string, args: readonly string[], options: { cwd?: string; env: NodeJS.ProcessEnv; platform: NodeJS.Platform }): Ran {
+  const batch = options.platform === "win32" && /\.(cmd|bat)$/i.test(file);
+  const env = trustedEnv(options.env, options.platform);
+  const cmd = join(options.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe");
+  const spawned = batch
+    ? spawnSync(cmd, ["/d", "/s", "/c", `"${[cmdProgram(file), ...args.map(arg => cmdEscaped(windowsArgument(arg)))].join(" ")}"`], {
+        cwd: options.cwd,
+        env,
+        encoding: "utf8",
+        input: "",
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      })
+    : spawnSync(file, [...args], { cwd: options.cwd, env, encoding: "utf8", input: "", windowsHide: true });
+  const failed = spawned.error === undefined ? "" : `${spawned.error.message}\n`;
+  return { status: spawned.status ?? 1, stdout: spawned.stdout ?? "", stderr: `${spawned.stderr ?? ""}${failed}` };
+}
+
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it,
+ * so every spelling of one folder (in another case where names compare without case, or by Windows' 8.3 short name)
+ * gives the same path; Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's
+ * is used, and a path neither resolves throws, as realpathSync does.
+ */
+export function realPathAsStored(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return realpathSync(path);
+  }
+}
+
+/** {@link realPathAsStored}, or `path` resolved as written when it can't be resolved, for comparing names alone. */
+export function realPath(path: string): string {
+  try {
+    return realPathAsStored(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** Whether anything is at `path`: a file, a folder, or a link, even one whose target is gone. */
+export const present = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/**
+ * The bytes of `path` when it is a regular file of its own: not a link, nor a junction on Windows. The bytes come from the
+ * one open file, and the path must still name that same file after it is opened, so a link put in its place can't make
+ * setup read another file. It vouches for the file, not for the folders above it: those are the person's own folders,
+ * such as ~/.pdd-kit, ~/.local/bin and ~/.kiro, and uninstall checks that PDD Kit's folders are real folders before it
+ * removes anything in them.
+ */
+export function readRegularFile(path: string): Buffer | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return undefined;
+  }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const named = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!opened.isFile() || named === undefined || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) return undefined;
+    return readFileSync(fd);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}

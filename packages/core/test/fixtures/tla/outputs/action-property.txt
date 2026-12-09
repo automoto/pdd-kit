@@ -1,0 +1,33 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 24 and seed -7056088198821520229 with 1 worker on 256 cores with 27305MB heap and 64MB offheap memory [pid: 1] (Linux).
+Parsing file Proc.tla
+Parsing file Naturals.tla
+Parsing file FiniteSets.tla
+Parsing file TLC.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Proc
+Starting... (2026-11-18 18:12:30)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-11-18 18:12:31.
+Error: Action property BadAct is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ n = 0
+/\ pc = (p1 :> "idle" @@ p2 :> "idle")
+
+State 2: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 0
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 3: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 1
+/\ pc = (p1 :> "idle" @@ p2 :> "idle")
+
+4 states generated, 4 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 2 (minimum is 2, the maximum 2 and the 95th percentile is 2).
+Finished in 00s at (2026-11-18 18:12:31)

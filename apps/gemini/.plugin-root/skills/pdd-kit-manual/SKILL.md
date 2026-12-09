@@ -1,0 +1,119 @@
+---
+name: pdd-kit-manual
+description: >
+  Start here when someone wants code, a UI or behavior verified but hasn't said how: "verify this", "prove it
+  works", which tool fits or whether it can be verified, tests-only, plan-only or explain-only asks, and
+  questions about what verification covers or its limits. A request that names its backend, model or step
+  goes to that skill instead.
+license: MIT
+---
+
+# Guide a verification request
+
+Start from the user's objective and the code it names. Read what you need with ordinary tools; a
+source file or symbol is enough to begin.
+
+## What "verify" means
+
+"Help verify this codebase", "verify this code" and "prove this works" mean: formally verify the
+implementation against what it is meant to do. The user doesn't have to say "formal", name a tool, or
+supply contracts, so don't ask whether they meant formal verification. Tests, lint, a code review, a
+written spec, or a model nothing ties to the code are not a substitute.
+
+Verify everything in scope that a backend can check, frontend as well as backend; `pdd-plan` says how
+each unit's backend is chosen. Each entrypoint is specified and proved as itself, async handlers and UI
+components included. Leave code out only as a stated exclusion with its reason, never because it is
+frontend or hard to fit.
+
+Explicit limits win: "tests only", "plan only" and "explain only" mean that work and nothing more, and
+"quickly", "inline" or "no workflow" means working inline.
+
+## Choose the path
+
+Match the path to the request's size and risk: multi-step work with uncertain intent pays for a plan,
+and small, low-risk work is faster inline.
+
+| The request | Path |
+| --- | --- |
+| Several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proved | `pdd-plan`, then `pdd-prove` once the plan is approved |
+| Approved contracts exist and haven't changed | `pdd-prove` directly; don't plan again |
+| Small and low-risk: one pure function's contract or property, a counterexample hunt, a SPOT or two, or what a contract or proof says; or which backend takes some code and whether it can be verified at all | Inline, with the backend's own skill and `create-plan-artifact`. For which backend, `pdd-kit tool backend <file>…` asks each backend's own tool; then say whether the proof is in place or through a model, and what that leaves to tests |
+| A whole application, a service, or many entry points | One plan per entry point or group of entry points that share state, each in its own `.pdd-kit/plans/<slug>/`, planned with `pdd-plan` one at a time, the riskiest first. Say the order and what each plan covers before you start |
+| Build, ship, CI gating, run or deploy | `pdd-ship` |
+
+- **When unsure, plan.** Keep inline work for clearly small requests.
+- **Escalate instead of stretching.** If inline work grows (another unit, state, unsettled intent), stop,
+  say so, and plan with what you found.
+- **Label inline results honestly.** Call a result proved only if a check you ran passed, citing the
+  command and its output; anything else is a draft contract.
+
+## Set up first
+
+Before writing formal source, proving or shipping, make the host project build and its tests run with
+its own documented commands, and set up each unit's backend with `pdd-setup`, inline and without asking:
+a request that needs formal verification already authorizes the setup it needs. Setup is done only when
+the backend's real check exits 0 on real code. Writing a plan, or explaining existing guarantees, needs
+no setup.
+
+## Scope and approvals
+
+- Don't silently reduce a codebase-wide request to one convenient function. Explain staged coverage or
+  exclusions, and never promise whole-codebase proof before checking it is feasible.
+- Ask only what changes what the code must do and no source settles, as `pdd-plan` describes. Decide
+  everything else yourself as an assumed decision the user can override; never ask which backend or tool
+  checks the code.
+- A verification request authorizes proof work, not unrelated behavior changes, weaker guarantees, new
+  trust assumptions, launches or deployments. Don't answer approval prompts for the user. If approval is
+  pending or the proof is blocked, report that rather than calling the code verified.
+
+## Where specs, proofs and plans live
+
+Specs and proofs go in place, in the user's own crate or package, so the project keeps its shape and the code
+people run is the code that was proved:
+
+- A function's contract, invariants and proof hints live on the function in the user's own file.
+- Each crate or package has one spec module, inside it, for the specs of outside types and the lemmas several
+  files share.
+- Every assumption carries a `// TRUSTED: <why>` comment directly above it.
+- The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
+  and the test runner runs.
+
+No extra crate, package or folder. Only a TLA+ model has a folder of its own: `models/tla/`, one folder
+per module, under the project root. Nothing new goes under `verified/`; a project that already has one keeps
+verifying. Never copy code into a folder of its own and have the host import a
+proved core from there.
+
+A readable plan goes at the requested path or in `.pdd-kit/plans/<slug>/`, never among source modules. You
+write that folder yourself:
+
+- `plan.md`: the plan, in the shape `create-plan-artifact` gives.
+- `decisions.md`: its status (draft, or ready to prove) and each question asked, with its options and the
+  answer, or the assumption the plan makes until someone answers.
+- `plan.assets/`: any picture the plan shows.
+
+Never put credentials or tokens in these files.
+
+## Explain results and limits
+
+Report what was proved, what was tested, what the proofs assume without checking, and what is not proved
+yet, in the plain, answer-first style of [pdd-voice](../pdd-voice/SKILL.md) and in
+[words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
+
+- **The bar for a proof.** Proving succeeds only when two adversaries on different models fail to break
+  the claim in the same round, each citing its own checker command, exit code and output. Tests,
+  skipped verification and cached reports never count as proof.
+- **Models and ports.** A proof about a model or a port says nothing about the original code by itself;
+  differential tests and trace replay tie them together as evidence, not proof.
+- **Trust.** Bindings, I/O and outside libraries are trusted unless separately verified. Each trusted
+  piece has a contract and is stated as an assumed decision the user can override.
+- **Budgets.** Planning stops after five review rounds and proving after ten; report what remains rather
+  than silently going on.
+- **Launch and deploy** only when explicitly asked, with the project's own infrastructure and approvals.
+
+## Planning and proving stay apart
+
+`pdd-plan` writes the plan, the specs, SPOTs and models, and never product code. `pdd-prove` proves an approved
+plan and never changes it: a spec that is wrong or can't be met goes back to `pdd-plan`. Keeping the two apart
+means the person approves a spec before anyone bends code or proof to fit it.
+
+[references/examples.md](references/examples.md) maps typical prompts to the next action.

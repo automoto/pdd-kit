@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 100 and seed 330180921871207815 with 1 worker on 256 cores with 27305MB heap and 64MB offheap memory [pid: 1] (Linux).
+Parsing file Ex.tla
+Parsing file Naturals.tla
+Parsing file TLC.tla
+Parsing file Sequences.tla
+Parsing file FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Ex
+Starting... (2026-11-18 18:12:31)
+Computing initial states...
+Error: Invariant NeverInc is violated by the initial state:
+x = 0
+
+Finished in 00s at (2026-11-18 18:12:32)

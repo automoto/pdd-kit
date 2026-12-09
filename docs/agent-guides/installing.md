@@ -1,0 +1,44 @@
+# Installing and removing PDD Kit
+
+This guide is for maintainers who change the installers (`scripts/install.sh`, `scripts/install.ps1`), `pdd-kit setup` or `pdd-kit uninstall` (`packages/setup`). They follow one rule: remove only what PDD Kit provably made. When in doubt, keep the file or folder and name it.
+
+## What PDD Kit owns, and how it knows
+
+| What | Where | Mark |
+| --- | --- | --- |
+| The installer's copy | `~/.pdd-kit/app` | `.pdd-kit-installer`, the record of each file with its SHA-256 and each link with its target, under the install's ID. `packages/setup/src/installed-copy.ts` writes it only into a folder the installer just made. |
+| The `pdd-kit` command | `~/.local/bin/pdd-kit`; on Windows, `%LOCALAPPDATA%\pdd-kit\bin\pdd-kit.cmd` and `pdd-kit.mjs` | A marking line in the file |
+| The command's `PATH` entry (Windows) | The user's `PATH` in the registry | `%LOCALAPPDATA%\pdd-kit\added-to-path`, written when the installer adds it |
+| Setup's record | `~/.pdd-kit/setup.json` | Its path |
+| A proof toolchain | `~/.pdd-kit/tools/<tool>/<version>` | `.pdd-kit-tool.json` |
+| An agent's integration | The agent's settings | The agent's own record, read with its commands (`packages/setup/src/agents.ts`) |
+
+An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or repairs a folder that had the mark. The mark is one line, `{"tool":…,"version":…,"id":…}`, with an ID of that install. A mark that differs by one byte, such as the same record indented, is not PDD Kit's.
+
+## What an update and uninstall do
+
+- **An update** moves the new copy into place from a new folder next to the installed one. From the old copy it removes only recorded files that still hold what the installer put there. Anything else stays in `~/.pdd-kit/app.old-…/app`, and the installer names it.
+- **A source install**, for a machine with no release, clones afresh and builds on each run. It removes the clone's `.git` before it records the copy.
+- **`pdd-kit uninstall`** removes each agent's integration, the command, its `PATH` entry, and the installer's copy as an update removes the old one.
+  - `--purge` also removes setup's record, and each marked folder in `~/.pdd-kit/tools`, whole.
+  - It lists what it removes, with sizes, and what it keeps, before it asks. When done, it names what it kept.
+
+## What this protects
+
+- A person's files in PDD Kit's folders, and recorded files they changed.
+- Git work: a `.git` in the copy is never recorded or removed.
+- Earlier folders: a toolchain folder that existed before its install is never marked.
+- Earlier links: the installers refuse a `~/.pdd-kit` or `~/.pdd-kit/app` that is a link or junction, and uninstall removes nothing through one.
+- Changes while uninstall asks: before each removal, it checks the folder (by device and inode), record or mark, and content again. It keeps anything that changed or sits behind a link.
+
+Not defended: another process of the same user that replaces `~/.pdd-kit`, or a folder in it, with a link during an install. The shell installers check for a linked data folder only at the start and before the final move.
+
+## Tests
+
+| Test | What it covers |
+| --- | --- |
+| `tests/install.test.ts` | `install.sh` with fake releases, `gh`, `npm` and `git`: the record, updates, links, staging folders |
+| `tests/install-windows.test.ts` | `install.ps1` and `install.cmd`, on Windows CI only |
+| `packages/setup/test/uninstall.test.ts` | What `pdd-kit uninstall` removes, keeps and names, with and without `--purge`, and changes while it asks |
+| `packages/setup/test/setup-windows.test.ts` | Setup and uninstall on Windows CI: `.cmd` agents, Amp's junction, the `PATH` entry |
+| `packages/core/test/backends-install.test.ts` | The toolchain mark |

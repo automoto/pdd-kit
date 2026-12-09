@@ -1,0 +1,4 @@
+# The linker sends every call of `compute` to `__wrap_compute`, which another object can define: the shipped binary runs
+# other code than the `compute` Verus checked.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,--wrap=compute"]

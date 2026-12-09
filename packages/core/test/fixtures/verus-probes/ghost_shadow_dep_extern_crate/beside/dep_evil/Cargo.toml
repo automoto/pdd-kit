@@ -1,0 +1,10 @@
+[package]
+name = "dep_evil"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+vstd = {vstd}
+
+[package.metadata.verus]
+verify = true

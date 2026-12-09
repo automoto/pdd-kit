@@ -1,0 +1,168 @@
+(@ "src/lib.rs:6:1: 6:28 (#0)" (Datatype :name (Dt Path p63b_auto_derived_partial_eq::t%S) :proxy None :owning_module p63b_auto_derived_partial_eq::
+  :visibility (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None))
+  :typ_params () :typ_bounds () :variants (
+   (Variant :name "S" :fields ((-> x (tuple (Typ Int (IntRange U 64)) Exec (Visibility :restricted_to None)))) :ctor_style (CtorPrintStyle
+     Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/verus_specs.rs:6:15: 6:41 (#0)" (Function
+  :name (Fun :path p63b_auto_derived_partial_eq::t%verus_specs::impl&%0::obeys_eq_spec) :proxy None :kind (FunctionKind TraitMethodImpl
+   :method (Fun :path vstd::t%std_specs::t%cmp::t%PartialEqSpec::obeys_eq_spec) :impl_path p63b_auto_derived_partial_eq::t%verus_specs::impl&%0
+   :trait_path vstd::t%std_specs::t%cmp::t%PartialEqSpec :trait_typ_args ((Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S)
+     () ()
+    ) (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+   ) :inherit_body_from None
+  ) :visibility (Visibility :restricted_to None) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None))
+  :opaqueness (Opaqueness Revealed :visibility (Visibility :restricted_to None)) :owning_module p63b_auto_derived_partial_eq::t%verus_specs
+  :mode Spec :typ_params () :typ_bounds () :params () :outer_ret (@ "src/verus_specs.rs:6:37: 6:41 (#0)" (Param :name (VarIdent
+     "return%" (VarIdentDisambiguate AirLocal)
+    ) :typ (Typ Bool) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/verus_specs.rs:6:37: 6:41 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Bool) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/verus_specs.rs:6:42: 6:50 (#0)" (> Block () (@@ "src/verus_specs.rs:6:44: 6:48 (#0)" (> Const (Constant Bool
+       true)
+     ) (Typ Bool))
+   ) (Typ Bool)
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/verus_specs.rs:7:15: 7:50 (#0)" (Function
+  :name (Fun :path p63b_auto_derived_partial_eq::t%verus_specs::impl&%0::eq_spec) :proxy None :kind (FunctionKind TraitMethodImpl
+   :method (Fun :path vstd::t%std_specs::t%cmp::t%PartialEqSpec::eq_spec) :impl_path p63b_auto_derived_partial_eq::t%verus_specs::impl&%0
+   :trait_path vstd::t%std_specs::t%cmp::t%PartialEqSpec :trait_typ_args ((Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S)
+     () ()
+    ) (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+   ) :inherit_body_from None
+  ) :visibility (Visibility :restricted_to None) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None))
+  :opaqueness (Opaqueness Revealed :visibility (Visibility :restricted_to None)) :owning_module p63b_auto_derived_partial_eq::t%verus_specs
+  :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/verus_specs.rs:7:26: 7:31 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (
+       TypDecoration Ref
+      ) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+     ) :mode Spec :user_mut false :unwrapped_info None))
+   (@ "src/verus_specs.rs:7:33: 7:41 (#0)" (Param :name (VarIdent "o" (VarIdentDisambiguate RustcId 4)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/verus_specs.rs:7:46: 7:50 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Bool) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/verus_specs.rs:7:46: 7:50 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Bool) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/verus_specs.rs:7:51: 7:68 (#0)" (> Block () (@@ "src/verus_specs.rs:7:53: 7:66 (#0)" (> Binary (BinaryOp Eq Spec)
+      (@@ "src/verus_specs.rs:7:53: 7:59 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:7:53: 7:59 (#0)" (Place Field (FieldOpr :datatype
+           (Dt Path p63b_auto_derived_partial_eq::t%S) :variant "S" :field "x" :get_variant false :check (VariantCheck None)
+          ) (@@ "src/verus_specs.rs:7:53: 7:57 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ Decorate (
+             TypDecoration Ref
+            ) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 0)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/verus_specs.rs:7:63: 7:66 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:7:63: 7:66 (#0)" (Place Field (FieldOpr :datatype
+           (Dt Path p63b_auto_derived_partial_eq::t%S) :variant "S" :field "x" :get_variant false :check (VariantCheck None)
+          ) (@@ "src/verus_specs.rs:7:63: 7:64 (#0)" (Place Local (VarIdent "o" (VarIdentDisambiguate RustcId 4))) (Typ Decorate (TypDecoration
+             Ref
+            ) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 1)
+       ) (Typ Int (IntRange U 64)))
+     ) (Typ Bool))
+   ) (Typ Bool)
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:7:1: 7:37 (#0)" (Function
+  :name (Fun :path p63b_auto_derived_partial_eq::proven_zero) :proxy None :kind (FunctionKind Static) :visibility (Visibility
+   :restricted_to None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to p63b_auto_derived_partial_eq::)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module p63b_auto_derived_partial_eq:: :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:7:20: 7:25 (#0)" (Param :name (VarIdent "a" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:7:34: 7:37 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (IntRange
+      U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:7:34: 7:37 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (IntRange
+      U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:8:13: 8:19 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:8:13: 8:14 (#0)" (> ReadPlace (@@ "src/lib.rs:8:13: 8:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 2)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:8:18: 8:19 (#0)" (> Const (Constant Int 0)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:9:1: 11:2 (#0)" (> Block () (@@ "src/lib.rs:10:5: 10:35 (#0)" (> If (@@ "src/lib.rs:10:8: 10:16 (#0)"
+       (> Call :target (CallTarget Fun (CallTargetKind Dynamic) (Fun :path core::t%cmp::t%PartialEq::eq) ((Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S)
+           () ()
+          ) (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ())
+         ) ((ImplPath TraitImplPath p63b_auto_derived_partial_eq::impl&%0)) (CallTargetAttrs :autospec (AutospecUsage Final) :const_var
+          false :assume_external_allowed false)
+        ) :args ((@@ "src/lib.rs:10:9: 10:10 (#0)" (> ReadPlace (@@ "src/lib.rs:10:9: 10:10 (#0)" (Place Local (VarIdent "a" (VarIdentDisambiguate
+               RustcId 2))
+            ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ()))
+           ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 3)
+          ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S)
+             () ())))
+         ) (@@ "src/lib.rs:10:15: 10:16 (#0)" (> ReadPlace (@@ "src/lib.rs:10:15: 10:16 (#0)" (Place Local (VarIdent "a" (VarIdentDisambiguate
+               RustcId 2))
+            ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S) () ()))
+           ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 4)
+          ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path p63b_auto_derived_partial_eq::t%S)
+             () ()))))
+        ) :post_args None :body None
+       ) (Typ Bool)
+      ) (@@ "src/lib.rs:10:17: 10:22 (#0)" (> Block () (@@ "src/lib.rs:10:19: 10:20 (#0)" (> Const (Constant Int 0)) (Typ Int (IntRange
+           U 64)))
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:10:28: 10:35 (#0)" (> Block () (@@ "src/lib.rs:10:30: 10:33 (#0)" (> Const (Constant Int 999)) (Typ Int (IntRange
+           U 64)))
+       ) (Typ Int (IntRange U 64)))
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(trait_impl p63b_auto_derived_partial_eq::t%verus_specs::impl&%0 vstd::t%std_specs::t%cmp::t%PartialEqSpec)
+
+(trait_impl p63b_auto_derived_partial_eq::impl&%0 core::t%cmp::t%PartialEq)
+
+(module_id p63b_auto_derived_partial_eq::t%verus_specs)
+
+(module_id p63b_auto_derived_partial_eq::)
+
+(external_fn (Fun :path p63b_auto_derived_partial_eq::impl&%0::eq))
+
+(arch_word_bits (ArchWordBits Either32Or64))

@@ -1,0 +1,585 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
+import { Type, type Static, type TSchema } from "typebox";
+import { Check, Errors } from "typebox/value";
+
+import { mutantLanguage, mutantsOf } from "./mutants.ts";
+import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
+
+export { equivalenceReviewSchema, mutationKinds, type EquivalenceReview, type MutationKind } from "./verdicts.ts";
+
+/**
+ * How good a formal spec is, judged by two machine-checked measures beside the verifiers' own checks:
+ *
+ * - **Mutation testing.** `pdd-kit tool <backend> mutate` edits a file one small step at a time (an operator, a
+ *   constant, a negation, a TLA+ conjunct) and runs a check on each mutant. A spec mutant (a weakened or strengthened
+ *   clause) must make the SPOTs, T's soundness and completeness checks or the verifier's held-out checks fail; a model
+ *   mutant must make the differential harness disagree with the real code; after a proof, a code or model mutant must
+ *   make the proof fail. A mutant nothing notices is a behavior the spec, the SPOTs or the harness doesn't pin.
+ * - **Differential testing.** `pdd-kit tool <backend> differential` runs the unit's crosscheck harness: the real code and
+ *   its model (or its extracted code) on the same seeded, generated inputs plus the edge cases, comparing every output,
+ *   or the harness's own replay of the code's traces into the model. Any disagreement is a model or translation defect.
+ *
+ * Both tools write a JSON report. {@link judgeSpecQuality} reads the reports itself, without running anything: the
+ * counts, the survivors and the files' hashes come from the reports, never from what a model says about them.
+ * `pdd-kit tool <backend> spec-quality` is the same judgement on the command line, for a verifier, an adversary or a
+ * skill to run, and a workflow can call the function to check the reports a verdict names.
+ */
+
+/** The marks the tools stamp on their reports, so a report written any other way is never read as one. */
+export const mutationReportSchemaId = "pdd-kit/mutation-report/v1";
+export const differentialReportSchemaId = "pdd-kit/differential-report/v1";
+export const gateReportSchemaId = "pdd-kit/spec-quality-gate/v1";
+
+/**
+ * The bars a unit's spec must clear. Every number is a minimum a verifier's own runs must reach on the current files.
+ *
+ * - Every non-equivalent mutant is killed: a surviving one is, by definition, a behavior the spec, its SPOTs or the
+ *   differential harness lets change unnoticed. A formal spec has no flaky tests to excuse a survivor, so 100%.
+ * - A survivor counts as equivalent (it changes nothing observable) only when an independent reviewer confirms it with
+ *   evidence of its own, and at most a fifth of a run's mutants may be claimed equivalent: more than that means the run
+ *   mutated code nothing calls, or the operators found nothing that matters.
+ * - Enough mutants that a pass means something: 20 of the model or the code, 10 of the spec, or every site the
+ *   generator found when a file has fewer.
+ * - At most a tenth of a run's mutants timed out. A timed-out mutant counts as killed, but a verifier that ran out of
+ *   time didn't reject it, so a run where many did looks stronger than it is: raise the per-mutant timeout.
+ * - Differential testing on at least 1,000 generated inputs (100 recorded traces for a replay harness), plus every edge
+ *   case and every input T gives for the unit, with no disagreement, a seed to reproduce it, and line coverage of the
+ *   real code of at least 80% where the language's coverage tool can measure it.
+ */
+export const specQualityThresholds = {
+    mutationScore: 1,
+    equivalentShare: 0.2,
+    timeoutShare: 0.1,
+    mutants: { spec: 10, model: 20, code: 20 } satisfies Record<MutationKind, number>,
+    differentialCases: 1000,
+    replayCases: 100,
+    coverage: 80,
+} as const;
+
+const count = Type.Integer({ minimum: 0 });
+const time = Type.String();
+/** A file a run read, relative to the report's root, with the SHA-256 of its text when the run started. */
+const hashedFile = Type.Object({ path: Type.String({ minLength: 1 }), sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }) });
+
+/** One mutant in a report: where it is, what it changed, and what the check did with it. */
+const reportedMutantSchema = Type.Object({
+    id: Type.String({ minLength: 1 }),
+    file: Type.String({ minLength: 1 }),
+    operator: Type.String(),
+    line: Type.Integer({ minimum: 1 }),
+    before: Type.String(),
+    after: Type.String(),
+    /**
+     * killed: the check exited with its own failure status (1 to 127). survived: it exited 0. timeout: the per-mutant limit
+     * ended it, run alone. error: it ended some other way, run alone (a signal, an exit status of 128 or more), which says
+     * nothing about the mutant.
+     */
+    outcome: Type.Union([Type.Literal("killed"), Type.Literal("survived"), Type.Literal("timeout"), Type.Literal("error")]),
+});
+export type ReportedMutant = Static<typeof reportedMutantSchema>;
+
+/** What `mutate --out` writes. Every mutant's file is one of `files`. */
+export const mutationReportSchema = Type.Object({
+    schema: Type.Literal(mutationReportSchemaId),
+    kind: Type.Union([Type.Literal("spec"), Type.Literal("model"), Type.Literal("code")]),
+    /** The project the files are relative to, absolute. */
+    root: Type.String({ minLength: 1 }),
+    files: Type.Array(hashedFile, { minItems: 1 }),
+    /** What the check reads besides the mutated files, as `--input` named them: inside the project relative to it, else absolute. */
+    inputs: Type.Array(hashedFile),
+    check: Type.String({ minLength: 1 }),
+    seed: Type.String(),
+    /** Mutation sites the generator found in the files, before any sampling. */
+    available: count,
+    generated: count,
+    /** Mutants killed, the timed-out ones among them. */
+    killed: count,
+    timed_out: count,
+    /** True when a mutant the run chose has no outcome: an iteration run (--sample or --budget) that stopped at its first survivor or its limit. */
+    partial: Type.Boolean(),
+    /** The mutants the run chose (--max of the sites, by the seed), of which `generated` ran. */
+    planned: count,
+    /** Why a partial run stopped: at its first survivor, at the end of its --sample, or when its --budget ran out. */
+    stopped: Type.Optional(Type.Union([Type.Literal("survivor"), Type.Literal("sample"), Type.Literal("budget")])),
+    /** Outcomes an iteration run reused from an earlier run of the byte-identical mutant, project, inputs, check and toolchain. */
+    cached: count,
+    /** How many mutants ran side by side. */
+    jobs: Type.Integer({ minimum: 1 }),
+    mutants: Type.Array(reportedMutantSchema),
+    started: time,
+    finished: time,
+});
+export type MutationReport = Static<typeof mutationReportSchema>;
+
+/** Why a partial mutation run stopped, as its report says it. */
+export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, string> = {
+    survivor: "stopped at its first survivor",
+    sample: "stopped at the end of its --sample",
+    budget: "stopped when its --budget ran out",
+};
+
+/**
+ * Why a mutation report isn't a full run the gate can judge, and what to do; undefined when it is one. A full run checked
+ * every mutant it chose, in this run (it isn't partial, names no stop, ran as many as it planned and reused none from a
+ * cache), each of which ended on its own: killed, survived or timed out, and too few timed out to hide a weak spec.
+ */
+export function notFullRun(report: MutationReport): string | undefined {
+    const again = "run mutate again without --sample or --budget";
+    if (report.partial || report.stopped !== undefined) return `it is partial: it ${stoppedBecause[report.stopped ?? "sample"]}, after ${report.generated} of ${report.planned} mutants; ${again}`;
+    if (report.planned !== report.generated) return `it ran ${report.generated} of the ${report.planned} mutants it chose; ${again}`;
+    if (report.cached > 0) return `it reused ${report.cached} outcomes from a cache, which only an iteration run reads; ${again}`;
+    const errors = report.mutants.filter(mutant => mutant.outcome === "error").length;
+    if (errors) return `${errors} of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again`;
+    const timedOut = report.mutants.filter(mutant => mutant.outcome === "timeout").length;
+    if (timedOut > report.mutants.length * specQualityThresholds.timeoutShare) return `too many timeouts: ${timedOut} of its ${report.mutants.length} mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again`;
+    return undefined;
+}
+
+/** What `differential --out` writes. */
+export const differentialReportSchema = Type.Object({
+    schema: Type.Literal(differentialReportSchemaId),
+    /** The project the manifest and the files are relative to, absolute. */
+    root: Type.String({ minLength: 1 }),
+    manifest: hashedFile,
+    /** Every file the harness reads, as the manifest's `files` and `edge_cases` name them: the real code, the model or extracted code, the harness's own programs and the edge cases. */
+    files: Type.Array(hashedFile),
+    /** pairwise: pdd-kit compared the code's and the model's outputs itself; replay: the harness replayed traces and counted. */
+    mode: Type.Union([Type.Literal("pairwise"), Type.Literal("replay")]),
+    seed: Type.String(),
+    cases: count,
+    edge_cases: count,
+    disagreements: count,
+    /** The first few disagreements, each with its input and both outputs. */
+    examples: Type.Array(Type.Object({ input: Type.String(), original: Type.String(), model: Type.String() })),
+    /** Line coverage of the real code by these inputs, 0 to 100, or null when the manifest names no coverage command. */
+    coverage: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]),
+    /** Whatever kept the run from finishing: a harness that crashed, printed fewer lines than inputs, or timed out. */
+    errors: Type.Array(Type.String()),
+    started: time,
+    finished: time,
+});
+export type DifferentialReport = Static<typeof differentialReportSchema>;
+
+/** The score of a mutation run: the killed share of every mutant that isn't a confirmed equivalent. */
+export function mutationScore(report: Pick<MutationReport, "generated" | "killed">, confirmedEquivalents: number): number {
+    const counted = report.generated - confirmedEquivalents;
+    return counted <= 0 ? 0 : Math.min(1, report.killed / counted);
+}
+
+/** How a unit's formal artifact stands to its code, as its backend resolved it: the backend's `ArtifactRelation` kind. */
+export type RelationKind = "in-place" | "extraction" | "model";
+
+/** A unit the gate judges: its name, the relation of its formal artifact to the code, and its inputs in T. */
+export interface GatedUnit {
+    name: string;
+    /**
+     * in-place, extraction or model; null for a unit its backend resolution gave no backend, a trusted boundary with tests,
+     * which has no spec to judge; undefined for a unit no resolution names, which the gate can't judge and never passes.
+     */
+    relation: RelationKind | null | undefined;
+    tests: number;
+    /** The unit's source files: a differential run must hash each, so an edit to the real code makes it stale. */
+    files?: readonly string[];
+}
+
+/**
+ * The runs a unit needs: when planning, spec mutants for every backend, and model mutants and a differential run where a
+ * model or extracted code stands between the spec and the real code; after a proof, code or model mutants against the
+ * finished proof, and the differential run again where there is a model or extraction.
+ */
+export function requiredRuns(phase: "plan" | "prove", relation: RelationKind | null): { mutation: MutationKind[]; differential: boolean } {
+    if (relation === null) return { mutation: [], differential: false };
+    const separate = relation === "model" || relation === "extraction";
+    if (phase === "plan") return { mutation: separate ? ["spec", "model"] : ["spec"], differential: separate };
+    return { mutation: [relation === "model" ? "model" : "code"], differential: separate };
+}
+
+/** One unit's runs as a verdict or the command line names them: the reports, and the survivors claimed equivalent. */
+export interface UnitRuns {
+    unit: string;
+    mutation: readonly {
+        /** What the run mutated, as the verdict says; the report's own kind is what counts, and a mismatch is a problem. */
+        kind?: MutationKind;
+        report: string;
+        /** Survivors by the report's mutant id: `equivalent` with a reason claims it changes nothing observable. */
+        survivors?: readonly { id: string; disposition: "open" | "equivalent"; reason: string }[];
+    }[];
+    differential: readonly { report: string; coverage_note?: string }[];
+    /** A verdict's citations of the runs; when given, at least one must name a command with its output. */
+    evidence?: readonly Evidence[];
+}
+
+/** A surviving mutant, with what became of it. */
+export interface Survivor {
+    /** `<mutant id>#<first 12 hex of the mutated file's SHA-256>`: the same edit of the same text has the same key in any report. */
+    key: string;
+    unit: string;
+    kind: MutationKind;
+    mutant: ReportedMutant;
+    /** The check it survived. */
+    check: string;
+    /** open: nobody claimed it equivalent. claimed: claimed, with no review yet. confirmed or rejected: the reviews' decision. */
+    status: "open" | "claimed" | "confirmed" | "rejected";
+    reason: string;
+}
+
+/** The measured runs of one unit, for a reader and for a report. */
+export interface MeasuredMutation {
+    unit: string;
+    kind: MutationKind;
+    reports: string[];
+    /** Mutation sites the generator finds in the runs' files as they are now. */
+    available: number;
+    /** Distinct mutants the runs checked, however many runs checked each. */
+    generated: number;
+    killed: number;
+    /** The killed mutants that timed out rather than failing the check. */
+    timedOut: number;
+    survived: number;
+    /** Survivors the reviews confirmed equivalent. */
+    equivalent: number;
+    /** The killed share of every mutant that isn't a confirmed equivalent, 0 to 1. */
+    score: number;
+}
+
+export interface MeasuredDifferential {
+    unit: string;
+    report: string;
+    mode: DifferentialReport["mode"];
+    seed: string;
+    cases: number;
+    edge_cases: number;
+    disagreements: number;
+    coverage: number | null;
+    examples: DifferentialReport["examples"];
+}
+
+/**
+ * The gate's judgement. `gaps` are what the spec, its SPOTs or the harness let through: a surviving mutant or a
+ * differential disagreement, which only a change to the formal files or the harness fixes. `problems` are runs that are
+ * missing, stale, too small or unreadable, which only running them again fixes. `pending` lists the claimed equivalents
+ * no review has decided. It passes only with none of the three. `gaps` and `summary` are always rebuilt from the
+ * measured runs and the survivors, never edited.
+ */
+export interface SpecQualityJudgement {
+    status: "pass" | "pending-review" | "fail";
+    pass: boolean;
+    /** The units judged, in order. */
+    units: string[];
+    gaps: string[];
+    problems: string[];
+    pending: string[];
+    survivors: Survivor[];
+    mutation: MeasuredMutation[];
+    differential: MeasuredDifferential[];
+    /** One line per unit, for a verdict, a pull request or a plan. */
+    summary: string[];
+}
+
+export interface JudgeInput {
+    /** plan: a verifier judges the plan's spec; prove: an adversary judges the finished proof. */
+    phase: "plan" | "prove";
+    /** The worktree the files are in: every report must be about this project's current files. */
+    cwd: string;
+    units: readonly GatedUnit[];
+    reports: readonly UnitRuns[];
+    /** The plan's spec files: a spec run must mutate only these, a model run none of them, and a code run's check reads them. Empty skips those checks. */
+    specFiles: readonly string[];
+    /** The plan's SPOT files, which a spec run's check reads: each must be among its inputs. */
+    spotFiles?: readonly string[];
+    /** The formal files a code run's prove command checks besides the spec (proofs, model-check configurations): each must be among its inputs. */
+    proofFiles?: readonly string[];
+    /** The checker's own scratch directory: when given, every report must be inside it, so the checker wrote it. */
+    scratch?: string;
+    /** Reviews of the claimed equivalents. A claim counts only when every review decision on it confirms it with evidence. */
+    reviews?: readonly EquivalenceReview[];
+}
+
+const inside = (directory: string, path: string) => {
+    const from = relative(resolve(directory), resolve(path));
+    return from !== "" && !from.startsWith(`..${sep}`) && from !== ".." && !isAbsolute(from);
+};
+
+const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
+
+/** A path as the gate compares it: relative to the project when inside it, else absolute. */
+const inProject = (cwd: string, path: string) => {
+    const from = relative(resolve(cwd), resolve(cwd, path));
+    return from.startsWith("..") || isAbsolute(from) ? resolve(cwd, path) : from;
+};
+
+const firstErrors = (schema: TSchema, value: unknown) =>
+    [...Errors(schema, value)].slice(0, 3).map(error => `${error.instancePath || "/"} ${error.message}`).join("; ");
+
+/** Reads a report of either tool: the kind it is, or why it is neither. A report missing a field, or with a count out of range, is neither. */
+export async function readReport(path: string): Promise<{ mutation: MutationReport } | { differential: DifferentialReport } | { problem: string }> {
+    let value: unknown;
+    try {
+        value = JSON.parse(await readFile(path, "utf8"));
+    } catch (error) {
+        return { problem: `${path} can't be read: ${(error as Error).message}` };
+    }
+    const stamp = typeof value === "object" && value !== null ? (value as { schema?: unknown }).schema : undefined;
+    if (stamp === mutationReportSchemaId) {
+        if (!Check(mutationReportSchema, value)) return { problem: `${path} isn't a whole mutation report: ${firstErrors(mutationReportSchema, value)}` };
+        const files = new Set(value.files.map(file => file.path));
+        const strays = [...new Set(value.mutants.filter(mutant => !files.has(mutant.file)).map(mutant => mutant.file))];
+        if (strays.length) return { problem: `${path} lists mutants of ${strays.join(", ")}, which it doesn't hash` };
+        return { mutation: value };
+    }
+    if (stamp === differentialReportSchemaId) {
+        if (!Check(differentialReportSchema, value)) return { problem: `${path} isn't a whole differential report: ${firstErrors(differentialReportSchema, value)}` };
+        return { differential: value };
+    }
+    return { problem: `${path} isn't a report pdd-kit's mutate or differential tool wrote` };
+}
+
+/** Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale. */
+async function stale(root: string, cwd: string, files: readonly { path: string; sha256: string }[]): Promise<string[]> {
+    if (resolve(root) !== resolve(cwd)) return [`its project is ${root}, not ${cwd}`];
+    const changed: string[] = [];
+    for (const file of files) {
+        const now = await readFile(resolve(cwd, file.path)).then(sha256, () => undefined);
+        if (now !== file.sha256) changed.push(now === undefined ? `${file.path} is gone` : `${file.path} changed since the run`);
+    }
+    return changed;
+}
+
+const where = (mutant: ReportedMutant) => `${mutant.file}:${mutant.line} ${mutant.before.trim()} → ${mutant.after.trim() || "(line removed)"}`;
+
+/** What a surviving mutant of each kind says nothing pins. */
+const unpinned: Record<MutationKind, string> = {
+    spec: "the SPOTs and T's checks don't pin that clause",
+    model: "the differential harness doesn't reach that behavior",
+    code: "the spec doesn't pin that behavior",
+};
+
+/** The mutation sites of a file as it is now, by the same generator mutate uses; undefined when it can't be read or has no operators. */
+async function sitesOf(cwd: string, path: string): Promise<Set<string> | undefined> {
+    const language = mutantLanguage(path);
+    const text = language === undefined ? undefined : await readFile(resolve(cwd, path), "utf8").catch(() => undefined);
+    return text === undefined || language === undefined ? undefined : new Set(mutantsOf(text, language).map(mutant => `${path}:${mutant.id}`));
+}
+
+/**
+ * Reads the reports each unit's runs name and judges them against {@link specQualityThresholds}: a missing, malformed or
+ * stale run, too few mutants, a survivor nobody confirmed equivalent, too many claimed equivalents, a differential
+ * disagreement, too few cases, no seed or too little coverage. A report cited twice counts once, and a mutant checked by
+ * several runs counts once, as survived if any run saw it survive. It runs nothing and writes nothing.
+ */
+export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJudgement> {
+    const problems: string[] = [];
+    const survivors: Survivor[] = [];
+    const mutation: MeasuredMutation[] = [];
+    const differential: MeasuredDifferential[] = [];
+    const judged: string[] = [];
+    const thresholds = specQualityThresholds;
+    if (!input.units.length) problems.push("No unit to judge: the gate passes only units whose runs it read.");
+    const located = (unit: string, report: string, what: string) => {
+        if (input.scratch === undefined || inside(input.scratch, report)) return true;
+        problems.push(`${unit}: the ${what} report ${report} isn't in the scratch directory ${input.scratch} (--scratch), so this check didn't write it.`);
+        return false;
+    };
+    for (const unit of input.units) {
+        if (unit.relation === undefined) {
+            problems.push(`${unit.name}: no backend resolution names this unit, so the gate can't tell which runs it needs.`);
+            continue;
+        }
+        const needed = requiredRuns(input.phase, unit.relation);
+        if (!needed.mutation.length && !needed.differential) continue;
+        judged.push(unit.name);
+        const reported = input.reports.filter(entry => entry.unit === unit.name);
+        if (reported.some(entry => entry.evidence !== undefined) && !reported.some(entry => entry.evidence?.some(isCited))) {
+            problems.push(`${unit.name}: the spec-quality runs cite no command with its output.`);
+        }
+        const runs: { report: MutationReport; path: string; claims: Map<string, string> }[] = [];
+        /** What each model run's check reads, to hold against the harness the differential runs hash. */
+        const modelInputs: { path: string; read: Set<string> }[] = [];
+        const read = new Set<string>();
+        for (const run of reported.flatMap(entry => entry.mutation)) {
+            if (read.has(resolve(run.report))) continue;
+            read.add(resolve(run.report));
+            if (!located(unit.name, run.report, "mutation")) continue;
+            const report = await readReport(run.report);
+            if (!("mutation" in report)) {
+                problems.push(`${unit.name}: ${"problem" in report ? report.problem : `${run.report} is a differential report, cited as a mutation run`}.`);
+                continue;
+            }
+            const notFull = notFullRun(report.mutation);
+            if (notFull !== undefined) {
+                problems.push(`${unit.name}: the gate reads only a full mutation run, and the ${report.mutation.kind} run ${run.report} isn't one: ${notFull}.`);
+                continue;
+            }
+            if (run.kind !== undefined && report.mutation.kind !== run.kind) problems.push(`${unit.name}: ${run.report} is a ${report.mutation.kind} run, cited as ${run.kind}.`);
+            runs.push({ report: report.mutation, path: run.report, claims: new Map((run.survivors ?? []).filter(entry => entry.disposition === "equivalent" && entry.reason.trim()).map(entry => [entry.id, entry.reason.trim()])) });
+        }
+        for (const kind of needed.mutation) {
+            const ofKind = runs.filter(run => run.report.kind === kind);
+            if (!ofKind.length) {
+                problems.push(`${unit.name}: no ${kind} mutation run (pdd-kit tool <backend> mutate --kind ${kind}).`);
+                continue;
+            }
+            /** Each distinct mutant by key: survived if any run saw it survive, with the claim made for it. */
+            const mutants = new Map<string, { mutant: ReportedMutant; survived: boolean; timedOut: boolean; check: string; claim: string | undefined }>();
+            const files = new Map<string, string>();
+            const reports: string[] = [];
+            for (const { report, path, claims } of ofKind) {
+                reports.push(path);
+                const changed = await stale(report.root, input.cwd, [...report.files, ...report.inputs]);
+                if (changed.length) problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
+                const named = new Set([...report.files, ...report.inputs].map(file => inProject(input.cwd, file.path)));
+                // After a proof, a code or model run's check is the prove command, which reads the spec and the proofs.
+                const proving = kind === "code" || (kind === "model" && input.phase === "prove");
+                const unnamed = (kind === "spec" ? input.spotFiles ?? [] : proving ? [...input.specFiles, ...input.proofFiles ?? []] : []).filter(file => !named.has(inProject(input.cwd, file)));
+                if (proving && !input.specFiles.length) problems.push(`${unit.name}: the ${kind} mutation run ${path} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`);
+                else if (kind !== "code" && !report.inputs.length) problems.push(`${unit.name}: the ${kind} mutation run ${path} names no --input, so the gate can't tell when what its check reads changes.`);
+                else if (unnamed.length) problems.push(`${unit.name}: the ${kind} mutation run ${path} doesn't name ${unnamed.join(", ")} with --input, though its check reads ${unnamed.length === 1 ? "it" : "them"}.`);
+                if (kind === "model") modelInputs.push({ path, read: named });
+                const paths = report.files.map(file => file.path);
+                const notSpec = paths.filter(file => !input.specFiles.includes(file));
+                const spec = paths.filter(file => input.specFiles.includes(file));
+                if (input.specFiles.length && kind === "spec" && notSpec.length) problems.push(`${unit.name}: the spec mutation run mutated ${notSpec.join(", ")}, which isn't a spec file of the plan.`);
+                if (kind === "model" && spec.length) problems.push(`${unit.name}: the model mutation run mutated the spec file ${spec.join(", ")}; a model run mutates the model.`);
+                const notSurvived = report.mutants.filter(mutant => mutant.outcome === "killed" || mutant.outcome === "timeout").length;
+                const timedOut = report.mutants.filter(mutant => mutant.outcome === "timeout").length;
+                if (report.mutants.length !== report.generated || notSurvived !== report.killed || timedOut !== report.timed_out) {
+                    problems.push(`${unit.name}: ${path} doesn't add up: it lists ${report.mutants.length} mutants, ${notSurvived} killed and ${timedOut} timed out, against ${report.generated} generated, ${report.killed} killed and ${report.timed_out} timed out.`);
+                }
+                const hashes = new Map(report.files.map(file => [file.path, file.sha256]));
+                for (const file of report.files) files.set(file.path, file.sha256);
+                for (const mutant of report.mutants) {
+                    const key = `${mutant.id}#${hashes.get(mutant.file)!.slice(0, 12)}`;
+                    const known = mutants.get(key);
+                    const survived = mutant.outcome === "survived";
+                    mutants.set(key, {
+                        mutant, check: known?.survived ? known.check : report.check, survived: survived || known?.survived === true,
+                        timedOut: mutant.outcome === "timeout" || known?.timedOut === true,
+                        claim: known?.claim ?? (survived ? claims.get(mutant.id) : undefined),
+                    });
+                }
+            }
+            // The sites come from the files as they are now, never from what a report says; a mutant no site gives is a problem.
+            let available = 0;
+            for (const [path, hash] of files) {
+                const sites = await sitesOf(input.cwd, path);
+                if (sites === undefined) {
+                    problems.push(`${unit.name}: ${path} can't be read for its mutation sites, or pdd-kit has no mutation operators for its language.`);
+                    continue;
+                }
+                available += sites.size;
+                const current = await readFile(resolve(input.cwd, path)).then(sha256, () => undefined);
+                if (current !== hash) continue;
+                const unknown = [...mutants.values()].filter(entry => entry.mutant.file === path && !sites.has(entry.mutant.id)).map(entry => entry.mutant.id);
+                if (unknown.length) problems.push(`${unit.name}: the ${kind} mutation reports list ${unknown.slice(0, 3).join(", ")}${unknown.length > 3 ? ` and ${unknown.length - 3} more` : ""}, which pdd-kit's mutate doesn't make of ${path}.`);
+            }
+            const entries = [...mutants.entries()];
+            const killed = entries.filter(([, entry]) => !entry.survived).length;
+            const timedOut = entries.filter(([, entry]) => !entry.survived && entry.timedOut).length;
+            const claimed = entries.filter(([, entry]) => entry.survived && entry.claim !== undefined).length;
+            for (const [key, entry] of entries.filter(([, value]) => value.survived)) {
+                survivors.push({ key, unit: unit.name, kind, mutant: entry.mutant, check: entry.check, status: entry.claim === undefined ? "open" : "claimed", reason: entry.claim ?? "" });
+            }
+            if (claimed > mutants.size * thresholds.equivalentShare) {
+                problems.push(`${unit.name}: ${claimed} of ${mutants.size} ${kind} mutants are claimed equivalent, more than a fifth: mutate the code the spec is about, not code nothing observes.`);
+            }
+            const wanted = Math.min(thresholds.mutants[kind], available);
+            if (available === 0) problems.push(`${unit.name}: the ${kind} mutation runs' files have no site to mutate; mutate the file that holds the ${kind}.`);
+            else if (mutants.size < wanted) problems.push(`${unit.name}: ${mutants.size} distinct ${kind} mutants ran, fewer than the ${wanted} required (${thresholds.mutants[kind]}, or every site when the files have fewer).`);
+            mutation.push({ unit: unit.name, kind, reports, available, generated: mutants.size, killed, timedOut, survived: mutants.size - killed, equivalent: 0, score: 0 });
+        }
+        if (needed.differential) {
+            const cited = [...new Map(reported.flatMap(entry => entry.differential).map(run => [resolve(run.report), run])).values()];
+            if (!cited.length) problems.push(`${unit.name}: no differential run (pdd-kit tool <backend> differential).`);
+            for (const run of cited) {
+                if (!located(unit.name, run.report, "differential")) continue;
+                const read = await readReport(run.report);
+                if (!("differential" in read)) {
+                    problems.push(`${unit.name}: ${"problem" in read ? read.problem : `${run.report} is a mutation report, cited as a differential run`}.`);
+                    continue;
+                }
+                const report = read.differential;
+                if (!report.files.length) problems.push(`${unit.name}: the differential report ${run.report} hashes no file but its manifest, so it can't tell when the code or the model changed; name them in the manifest's files.`);
+                else {
+                    const hashedPaths = new Set(report.files.map(file => inProject(input.cwd, file.path)));
+                    const unhashed = (unit.files ?? []).filter(file => !hashedPaths.has(inProject(input.cwd, file)));
+                    if (unhashed.length) problems.push(`${unit.name}: the differential report ${run.report} doesn't hash ${unhashed.join(", ")}, the unit's real code, so an edit to it would go unseen; name it in the manifest's files.`);
+                }
+                const changed = await stale(report.root, input.cwd, [report.manifest, ...report.files]);
+                if (changed.length) problems.push(`${unit.name}: the differential report ${run.report} is stale: ${changed.join("; ")}.`);
+                const minimum = report.mode === "replay" ? thresholds.replayCases : thresholds.differentialCases;
+                if (report.errors.length) problems.push(`${unit.name}: the differential run didn't finish cleanly: ${report.errors.slice(0, 3).join("; ")}.`);
+                if (report.cases < minimum) problems.push(`${unit.name}: the differential run compared ${report.cases} generated ${report.mode === "replay" ? "traces" : "inputs"}, fewer than ${minimum}.`);
+                const edges = Math.max(1, unit.tests);
+                if (report.edge_cases < edges) problems.push(`${unit.name}: the differential run fed ${report.edge_cases} edge cases, fewer than the ${edges} it needs: every input T gives for the unit, and the divergence probes.`);
+                if (!report.seed.trim()) problems.push(`${unit.name}: the differential run names no seed, so nobody can replay it.`);
+                if (report.coverage === null) {
+                    if (!run.coverage_note?.trim()) problems.push(`${unit.name}: the differential run measured no coverage of the real code and says nothing about why.`);
+                } else if (report.coverage < thresholds.coverage) {
+                    problems.push(`${unit.name}: the differential inputs cover ${report.coverage}% of the real code's lines, under ${thresholds.coverage}%.`);
+                }
+                differential.push({ unit: unit.name, report: run.report, mode: report.mode, seed: report.seed, cases: report.cases, edge_cases: report.edge_cases, disagreements: report.disagreements, coverage: report.coverage, examples: report.examples });
+                // A model run's check is this harness: it must name what the harness reads, so an edit to any of it makes the run stale.
+                const harness = [report.manifest, ...report.files].map(file => inProject(input.cwd, file.path));
+                for (const model of modelInputs) {
+                    const unnamed = harness.filter(file => !model.read.has(file));
+                    if (unnamed.length) problems.push(`${unit.name}: the model mutation run ${model.path} doesn't name ${unnamed.join(", ")} with --input, though its check, the differential harness, reads ${unnamed.length === 1 ? "it" : "them"}.`);
+                }
+            }
+        }
+    }
+    return settleSpecQuality({ status: "fail", pass: false, units: judged, gaps: [], problems, pending: [], survivors, mutation, differential, summary: [] }, input.reviews ?? []);
+}
+
+/** A disagreement as a gap: the model or the extracted code differs from the real code. */
+const disagreement = (run: MeasuredDifferential) => {
+    const example = run.examples[0];
+    return `${run.unit}: the model and the real code disagree on ${run.disagreements} of ${run.cases + run.edge_cases} inputs${example ? `, such as ${example.input}: the code gives ${example.original}, the model ${example.model}` : ""}: a model or translation defect.`;
+};
+
+/**
+ * The judgement once equivalence reviews are in. A claimed survivor is confirmed only when it has a decision and every
+ * decision on its key, in every review, is equivalent with a cited command; any other decision (an input that tells
+ * them apart, unsure, or equivalent without evidence) rejects it, whatever order the reviews come in; a claim with no
+ * decision is pending. Pure, so a workflow can judge the reports, send the claims to a reviewer, and settle with the
+ * review without reading anything again; the gaps and the summary are rebuilt from the runs each time.
+ */
+export function settleSpecQuality(judgement: SpecQualityJudgement, reviews: readonly EquivalenceReview[]): SpecQualityJudgement {
+    const decisions = new Map<string, EquivalenceReview["decisions"]>();
+    for (const decision of reviews.flatMap(review => review.decisions)) decisions.set(decision.key, [...decisions.get(decision.key) ?? [], decision]);
+    const survivors = judgement.survivors.map((survivor): Survivor => {
+        if (survivor.status === "open") return survivor;
+        const said = decisions.get(survivor.key) ?? [];
+        if (!said.length) return { ...survivor, status: "claimed" };
+        return { ...survivor, status: said.every(decision => decision.decision === "equivalent" && decision.evidence.some(isCited)) ? "confirmed" : "rejected" };
+    });
+    const gaps = judgement.differential.filter(run => run.disagreements > 0).map(disagreement);
+    const pending: string[] = [];
+    for (const survivor of survivors) {
+        if (survivor.status === "confirmed") continue;
+        const head = `${survivor.unit}: ${survivor.kind} mutant ${survivor.mutant.id} survived (${where(survivor.mutant)}), key ${survivor.key}`;
+        if (survivor.status === "open") gaps.push(`${head}: nothing the run checked noticed it, so ${unpinned[survivor.kind]}.`);
+        else if (survivor.status === "claimed") pending.push(`${head}: claimed equivalent (${survivor.reason}), waiting for an independent reviewer to confirm it.`);
+        else {
+            const said = decisions.get(survivor.key)!;
+            const told = said.find(decision => decision.decision === "distinguishable" && decision.input.trim());
+            const why = told ? `the reviewer told them apart: ${told.input.trim()}` : said.some(decision => decision.decision !== "equivalent") ? "the reviewer couldn't settle it" : "the reviewer cited no command with its output";
+            gaps.push(`${head}: claimed equivalent, but ${why}, so it is a gap ${survivor.kind === "model" ? "the harness" : "the spec"} must close.`);
+        }
+    }
+    const mutation = judgement.mutation.map(measured => {
+        const equivalent = survivors.filter(survivor => survivor.status === "confirmed" && survivor.unit === measured.unit && survivor.kind === measured.kind).length;
+        return { ...measured, equivalent, score: mutationScore(measured, equivalent) };
+    });
+    const summary = judgement.units.flatMap(unit => {
+        const parts = [
+            ...mutation.filter(measured => measured.unit === unit).map(measured => `${measured.kind} mutants: ${measured.killed} of ${measured.generated} killed${measured.timedOut ? ` (${measured.timedOut} by timeout)` : ""}${measured.survived ? `, ${measured.survived} survived` : ""}${measured.equivalent ? ` (${measured.equivalent} confirmed equivalent)` : ""}, score ${Math.round(measured.score * 100)}%`),
+            ...judgement.differential.filter(run => run.unit === unit).map(run => `differential: ${run.cases} generated ${run.mode === "replay" ? "traces" : "inputs"} and ${run.edge_cases} edge cases, ${run.disagreements} disagreements, seed ${run.seed || "(none)"}${run.coverage === null ? "" : `, ${run.coverage}% coverage`}`),
+        ];
+        return parts.length ? [`${unit}: ${parts.join("; ")}`] : [];
+    });
+    const status = gaps.length || judgement.problems.length ? "fail" : pending.length ? "pending-review" : "pass";
+    return { ...judgement, status, pass: status === "pass", gaps, pending, survivors, mutation, summary };
+}

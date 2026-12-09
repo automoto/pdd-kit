@@ -1,0 +1,612 @@
+(@ "src/lib.rs:44:1: 44:27 (#0)" (Datatype :name (Dt Path paths::t%A) :proxy None :owning_module paths:: :visibility (Visibility
+   :restricted_to None
+  ) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params () :typ_bounds () :variants
+  (
+   (Variant :name "A" :fields ((-> n (tuple (Typ Int (IntRange U 8)) Exec (Visibility :restricted_to None)))) :ctor_style (CtorPrintStyle
+     Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:45:1: 45:27 (#0)" (Datatype :name (Dt Path paths::t%B) :proxy None :owning_module paths:: :visibility (Visibility
+   :restricted_to None
+  ) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params () :typ_bounds () :variants
+  (
+   (Variant :name "B" :fields ((-> n (tuple (Typ Int (IntRange U 8)) Exec (Visibility :restricted_to None)))) :ctor_style (CtorPrintStyle
+     Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:48:1: 48:28 (#0)" (Datatype :name (Dt Path paths::t%S) :proxy None :owning_module paths:: :visibility (Visibility
+   :restricted_to None
+  ) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params () :typ_bounds () :variants
+  (
+   (Variant :name "S" :fields ((-> x (tuple (Typ Int (IntRange U 64)) Exec (Visibility :restricted_to None)))) :ctor_style (CtorPrintStyle
+     Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:53:1: 53:59 (#0)" (Datatype :name (Dt Path paths::t%E) :proxy None :owning_module paths:: :visibility (Visibility
+   :restricted_to None
+  ) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params () :typ_bounds () :variants
+  (
+   (Variant :name "Both" :fields ((-> 0 (tuple (Typ MutRef (Typ Int (IntRange U 64))) Exec (Visibility :restricted_to None)))
+     (-> 1 (tuple (Typ MutRef (Typ Int (IntRange U 64))) Exec (Visibility :restricted_to None)))
+    ) :ctor_style (CtorPrintStyle Parens))
+   (Variant :name "Neither" :fields () :ctor_style (CtorPrintStyle Const))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/fichier_\u{e9}.rs:6:1: 6:35 (#0)" (Function
+  :name (Fun :path paths::t%accent::accented) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to paths::t%accent)) :opaqueness (Opaqueness Opaque)
+  :owning_module paths::t%accent :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/fichier_\u{e9}.rs:6:17: 6:23 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange
+       U 64)
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/fichier_\u{e9}.rs:6:32: 6:35 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ
+    (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/fichier_\u{e9}.rs:6:32: 6:35 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ
+    (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/fichier_\u{e9}.rs:6:45: 6:51 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/fichier_\u{e9}.rs:6:45: 6:46 (#0)" (> ReadPlace
+        (@@ "src/fichier_\u{e9}.rs:6:45: 6:46 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange
+           U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 0)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/fichier_\u{e9}.rs:6:50: 6:51 (#0)" (> ReadPlace (@@ "src/fichier_\u{e9}.rs:6:50: 6:51 (#0)" (Place Local (VarIdent
+           "x" (VarIdentDisambiguate RustcId 2))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 1)
+       ) (Typ Int (IntRange U 64)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body true :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:40:5: 40:45 (#0)" (Function
+  :name (Fun :path paths::t%inner::trusted_helper) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to paths::t%inner)) :opaqueness (Opaqueness Opaque)
+  :owning_module paths::t%inner :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:40:27: 40:33 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange U 64))
+     :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:40:42: 40:45 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:40:42: 40:45 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:40:55: 40:61 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:40:55: 40:56 (#0)" (> ReadPlace (@@ "src/lib.rs:40:55: 40:56 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 2)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:40:60: 40:61 (#0)" (> ReadPlace (@@ "src/lib.rs:40:60: 40:61 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+            RustcId 2))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 3)
+       ) (Typ Int (IntRange U 64)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body true :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:51:1: 51:22 (#0)" (Function
+  :name (Fun :path paths::S) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to paths::)) :opaqueness (Opaqueness Opaque) :owning_module paths:: :mode
+  Exec :typ_params () :typ_bounds () :params () :outer_ret (@ "src/lib.rs:51:19: 51:22 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate
+      RustcId 10)
+    ) :typ (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:51:19: 51:22 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 10)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:51:32: 51:38 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:51:32: 51:33 (#0)" (> ReadPlace (@@ "src/lib.rs:51:32: 51:33 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 10))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 4)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:51:37: 51:38 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body true :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:53:1: 53:34 (#0)" (Function
+  :name (Fun :path paths::impl&%0::arrow_0) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module paths:: :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:53:1: 53:59 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path
+       paths::t%E
+      ) () ()
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:53:23: 53:34 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:53:23: 53:34 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E) :variant "Both") (@@ "src/lib.rs:53:1: 53:59 (#0)"
+      (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ Datatype
+         (Dt Path paths::t%E) () ())
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 5)
+      ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path paths::t%E) () ())))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline true :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Temporary (@@ "src/lib.rs:53:1: 53:59 (#0)"
+       (> Block () (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both"
+            :field "0" :get_variant true :check (VariantCheck Recommends))
+          ) (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate
+                RustcId 2))
+             ) (Typ Datatype (Dt Path paths::t%E) () ())
+            ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 6)
+           ) (Typ Datatype (Dt Path paths::t%E) () ()))
+         ) (Typ MutRef (Typ Int (IntRange U 64))))
+       ) (Typ MutRef (Typ Int (IntRange U 64))))
+     ) (Typ MutRef (Typ Int (IntRange U 64)))
+    ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+   ) (Typ MutRef (Typ Int (IntRange U 64)))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:53:1: 53:47 (#0)" (Function
+  :name (Fun :path paths::impl&%0::arrow_1) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module paths:: :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:53:1: 53:59 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path
+       paths::t%E
+      ) () ()
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:53:36: 53:47 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:53:36: 53:47 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E) :variant "Both") (@@ "src/lib.rs:53:1: 53:59 (#0)"
+      (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ Datatype
+         (Dt Path paths::t%E) () ())
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 7)
+      ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path paths::t%E) () ())))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline true :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Temporary (@@ "src/lib.rs:53:1: 53:59 (#0)"
+       (> Block () (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both"
+            :field "1" :get_variant true :check (VariantCheck Recommends))
+          ) (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate
+                RustcId 2))
+             ) (Typ Datatype (Dt Path paths::t%E) () ())
+            ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 8)
+           ) (Typ Datatype (Dt Path paths::t%E) () ()))
+         ) (Typ MutRef (Typ Int (IntRange U 64))))
+       ) (Typ MutRef (Typ Int (IntRange U 64))))
+     ) (Typ MutRef (Typ Int (IntRange U 64)))
+    ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+   ) (Typ MutRef (Typ Int (IntRange U 64)))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:53:1: 53:34 (#0)" (Function
+  :name (Fun :path paths::impl&%0::arrow_Both_0) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module paths:: :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:53:1: 53:59 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path
+       paths::t%E
+      ) () ()
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:53:23: 53:34 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:53:23: 53:34 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E) :variant "Both") (@@ "src/lib.rs:53:1: 53:59 (#0)"
+      (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ Datatype
+         (Dt Path paths::t%E) () ())
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 9)
+      ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path paths::t%E) () ())))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline true :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Temporary (@@ "src/lib.rs:53:1: 53:59 (#0)"
+       (> Block () (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both"
+            :field "0" :get_variant true :check (VariantCheck Recommends))
+          ) (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate
+                RustcId 2))
+             ) (Typ Datatype (Dt Path paths::t%E) () ())
+            ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 10)
+           ) (Typ Datatype (Dt Path paths::t%E) () ()))
+         ) (Typ MutRef (Typ Int (IntRange U 64))))
+       ) (Typ MutRef (Typ Int (IntRange U 64))))
+     ) (Typ MutRef (Typ Int (IntRange U 64)))
+    ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+   ) (Typ MutRef (Typ Int (IntRange U 64)))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:53:1: 53:47 (#0)" (Function
+  :name (Fun :path paths::impl&%0::arrow_Both_1) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module paths:: :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:53:1: 53:59 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path
+       paths::t%E
+      ) () ()
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:53:36: 53:47 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:53:36: 53:47 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ MutRef
+     (Typ Int (IntRange U 64))
+    ) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E) :variant "Both") (@@ "src/lib.rs:53:1: 53:59 (#0)"
+      (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ Datatype
+         (Dt Path paths::t%E) () ())
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 11)
+      ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path paths::t%E) () ())))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline true :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Temporary (@@ "src/lib.rs:53:1: 53:59 (#0)"
+       (> Block () (@@ "src/lib.rs:53:1: 53:59 (#0)" (> UnaryOpr (UnaryOpr Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both"
+            :field "1" :get_variant true :check (VariantCheck Recommends))
+          ) (@@ "src/lib.rs:53:1: 53:59 (#0)" (> ReadPlace (@@ "src/lib.rs:53:1: 53:59 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate
+                RustcId 2))
+             ) (Typ Datatype (Dt Path paths::t%E) () ())
+            ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 12)
+           ) (Typ Datatype (Dt Path paths::t%E) () ()))
+         ) (Typ MutRef (Typ Int (IntRange U 64))))
+       ) (Typ MutRef (Typ Int (IntRange U 64))))
+     ) (Typ MutRef (Typ Int (IntRange U 64)))
+    ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+   ) (Typ MutRef (Typ Int (IntRange U 64)))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:56:1: 56:19 (#0)" (Function
+  :name (Fun :path paths::first) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to paths::)) :opaqueness (Opaqueness Opaque) :owning_module paths:: :mode
+  Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:56:14: 56:18 (#0)" (Param :name (VarIdent "e" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path paths::t%E)
+      () ()
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:56:19: 56:19 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:56:19: 56:19 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:56:20: 61:2 (#0)" (> Block (
+     (@ "src/lib.rs:56:20: 61:2 (#0)" (Stmt Expr (@@ "src/lib.rs:56:20: 61:2 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:56:20: 61:2 (#0)"
+          (> Logical (LogicalOp Implies) (@@ "src/lib.rs:56:20: 61:2 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E)
+              :variant "Both"
+             ) (@@ "src/lib.rs:56:20: 61:2 (#0)" (> ReadPlace (@@ "src/lib.rs:56:20: 61:2 (#0)" (Place Local (VarIdent "e" (VarIdentDisambiguate
+                   RustcId 2))
+                ) (Typ Datatype (Dt Path paths::t%E) () ())
+               ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+              ) (Typ Datatype (Dt Path paths::t%E) () ()))
+            ) (Typ Bool)
+           ) (@@ "src/lib.rs:56:20: 61:2 (#0)" (> UnaryOpr (UnaryOpr HasResolved (Typ MutRef (Typ Int (IntRange U 64)))) (@@ "src/lib.rs:56:20: 61:2 (#0)"
+              (> ReadPlace (@@ "src/lib.rs:56:20: 61:2 (#0)" (Place Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both" :field "1"
+                  :get_variant false :check (VariantCheck None)
+                 ) (@@ "src/lib.rs:56:20: 61:2 (#0)" (Place Local (VarIdent "e" (VarIdentDisambiguate RustcId 2))) (Typ Datatype (Dt Path paths::t%E)
+                   () ()))
+                ) (Typ MutRef (Typ Int (IntRange U 64)))
+               ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+              ) (Typ MutRef (Typ Int (IntRange U 64))))
+            ) (Typ Bool))
+          ) (Typ Bool)
+         ) :msg None
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) (@@ "src/lib.rs:56:20: 61:2 (#0)" (> Block () (@@ "src/lib.rs:57:5: 60:6 (#0)" (> Match (@@ "src/lib.rs:57:11: 57:12 (#0)" (
+          Place Local (VarIdent "e" (VarIdentDisambiguate RustcId 2))
+         ) (Typ Datatype (Dt Path paths::t%E) () ())
+        ) ((@ "src/lib.rs:58:9: 58:37 (#0)" (Arm :pattern (@@ "src/lib.rs:58:9: 58:22 (#0)" (Pattern Constructor (Dt Path paths::t%E)
+             "Both" ((-> 0 (@@ "src/lib.rs:58:17: 58:18 (#0)" (Pattern Var (PatternBinding :name (VarIdent "r" (VarIdentDisambiguate RustcId
+                    10)
+                  ) :by_ref (ByRef No) :typ (Typ MutRef (Typ Int (IntRange U 64))) :user_mut false :copy false :move_exec_to_proof_okay (MoveExecToProofOkay
+                   Yes))
+                ) (Typ MutRef (Typ Int (IntRange U 64))))
+              ) (-> 1 (@@ "src/lib.rs:58:20: 58:21 (#0)" (Pattern Wildcard) (Typ MutRef (Typ Int (IntRange U 64))))))
+            ) (Typ Datatype (Dt Path paths::t%E) () ())
+           ) :guard (@@ "src/lib.rs:57:11: 57:12 (#0)" (> Const (Constant Bool true)) (Typ Bool)) :body (@@ "src/lib.rs:58:26: 58:37 (#0)"
+            (> Block (
+              (@ "src/lib.rs:58:28: 58:34 (#0)" (Stmt Expr (@@ "src/lib.rs:58:28: 58:34 (#0)" (> EvalAndResolve (@@ "src/lib.rs:58:28: 58:34 (#0)"
+                   (> Assign :place (@@ "src/lib.rs:58:28: 58:30 (#0)" (Place DerefMut (@@ "src/lib.rs:58:29: 58:30 (#0)" (Place Local (VarIdent "r"
+                         (VarIdentDisambiguate RustcId 10))
+                       ) (Typ MutRef (Typ Int (IntRange U 64))))
+                     ) (Typ Int (IntRange U 64))
+                    ) :rhs (@@ "src/lib.rs:58:33: 58:34 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange U 64))) :op None :typ (Typ Int (IntRange
+                      U 64)
+                    ) :resolve false
+                   ) (Typ Datatype (Dt Tuple 0) () ())
+                  ) (@@ "src/lib.rs:58:28: 58:34 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:58:28: 58:34 (#0)" (> UnaryOpr (UnaryOpr
+                       HasResolved (Typ MutRef (Typ Int (IntRange U 64)))
+                      ) (@@ "src/lib.rs:58:28: 58:34 (#0)" (> ReadPlace (@@ "src/lib.rs:58:28: 58:34 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate
+                            RustcId 10))
+                         ) (Typ MutRef (Typ Int (IntRange U 64)))
+                        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+                       ) (Typ MutRef (Typ Int (IntRange U 64))))
+                     ) (Typ Bool)
+                    ) :msg None
+                   ) (Typ Datatype (Dt Tuple 0) () ()))
+                 ) (Typ Datatype (Dt Tuple 0) () ()))))
+             ) None
+            ) (Typ Datatype (Dt Tuple 0) () ())))
+         ) (@ "src/lib.rs:59:9: 59:25 (#0)" (Arm :pattern (@@ "src/lib.rs:59:9: 59:19 (#0)" (Pattern Constructor (Dt Path paths::t%E)
+             "Neither" ()
+            ) (Typ Datatype (Dt Path paths::t%E) () ())
+           ) :guard (@@ "src/lib.rs:57:11: 57:12 (#0)" (> Const (Constant Bool true)) (Typ Bool)) :body (@@ "src/lib.rs:59:23: 59:25 (#0)"
+            (> Block (
+              (@ "src/lib.rs:59:23: 59:25 (#0)" (Stmt Expr (@@ "src/lib.rs:59:23: 59:25 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:59:23: 59:25 (#0)"
+                   (> Logical (LogicalOp Implies) (@@ "src/lib.rs:59:23: 59:25 (#0)" (> UnaryOpr (UnaryOpr IsVariant :datatype (Dt Path paths::t%E)
+                       :variant "Both"
+                      ) (@@ "src/lib.rs:59:23: 59:25 (#0)" (> ReadPlace (@@ "src/lib.rs:59:23: 59:25 (#0)" (Place Local (VarIdent "e" (VarIdentDisambiguate
+                            RustcId 2))
+                         ) (Typ Datatype (Dt Path paths::t%E) () ())
+                        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+                       ) (Typ Datatype (Dt Path paths::t%E) () ()))
+                     ) (Typ Bool)
+                    ) (@@ "src/lib.rs:59:23: 59:25 (#0)" (> UnaryOpr (UnaryOpr HasResolved (Typ MutRef (Typ Int (IntRange U 64)))) (@@ "src/lib.rs:59:23: 59:25 (#0)"
+                       (> ReadPlace (@@ "src/lib.rs:59:23: 59:25 (#0)" (Place Field (FieldOpr :datatype (Dt Path paths::t%E) :variant "Both" :field
+                           "0" :get_variant false :check (VariantCheck None)
+                          ) (@@ "src/lib.rs:59:23: 59:25 (#0)" (Place Local (VarIdent "e" (VarIdentDisambiguate RustcId 2))) (Typ Datatype (Dt Path paths::t%E)
+                            () ()))
+                         ) (Typ MutRef (Typ Int (IntRange U 64)))
+                        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+                       ) (Typ MutRef (Typ Int (IntRange U 64))))
+                     ) (Typ Bool))
+                   ) (Typ Bool)
+                  ) :msg None
+                 ) (Typ Datatype (Dt Tuple 0) () ()))))
+             ) (@@ "src/lib.rs:59:23: 59:25 (#0)" (> Block () None) (Typ Datatype (Dt Tuple 0) () ()))
+            ) (Typ Datatype (Dt Tuple 0) () ()))))
+        ) false
+       ) (Typ Datatype (Dt Tuple 0) () ()))
+     ) (Typ Datatype (Dt Tuple 0) () ()))
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:63:1: 63:25 (#0)" (Function
+  :name (Fun :path paths::bump) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to paths::)) :opaqueness (Opaqueness Opaque) :owning_module paths:: :mode
+  Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:63:13: 63:24 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 2)) :typ (Typ MutRef (Typ Int (IntRange
+        U 64))
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:63:25: 63:25 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:63:25: 63:25 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:64:14: 64:26 (#0)" (> Binary (BinaryOp Inequality (InequalityOp Lt)) (@@ "src/lib.rs:64:14: 64:21 (#0)" (> ReadPlace
+       (@@ "src/lib.rs:64:14: 64:21 (#0)" (Place DerefMut (@@ "src/lib.rs:64:15: 64:21 (#0)" (Place Temporary (@@ "src/lib.rs:64:15: 64:21 (#0)"
+            (> Old (@@ "src/lib.rs:64:19: 64:20 (#0)" (> ReadPlace (@@ "src/lib.rs:64:19: 64:20 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate
+                   RustcId 2))
+                ) (Typ MutRef (Typ Int (IntRange U 64)))
+               ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay Yes)) :id 13)
+              ) (Typ MutRef (Typ Int (IntRange U 64))))
+            ) (Typ MutRef (Typ Int (IntRange U 64))))
+          ) (Typ MutRef (Typ Int (IntRange U 64))))
+        ) (Typ Int (IntRange U 64))
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 14)
+      ) (Typ Int (IntRange U 64))
+     ) (@@ "src/lib.rs:64:24: 64:26 (#0)" (> Const (Constant Int 10)) (Typ Int (IntRange Nat)))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ((@@ "src/lib.rs:65:13: 65:37 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:65:13: 65:22 (#0)" (> ReadPlace (@@ "src/lib.rs:65:13: 65:22 (#0)"
+         (Place Temporary (@@ "src/lib.rs:65:13: 65:22 (#0)" (> Unary (UnaryOp MutRefFuture (MutRefFutureSourceName Final)) (@@ "src/lib.rs:65:20: 65:21 (#0)"
+             (> ReadPlace (@@ "src/lib.rs:65:20: 65:21 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (Typ
+                 Int (IntRange U 64)))
+              ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay Yes)) :id 15)
+             ) (Typ MutRef (Typ Int (IntRange U 64))))
+           ) (Typ Int (IntRange U 64)))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 16)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:65:26: 65:37 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Truncate (IntRange Int)))) (@@
+         "src/lib.rs:65:26: 65:33 (#0)" (> ReadPlace (@@ "src/lib.rs:65:26: 65:33 (#0)" (Place DerefMut (@@ "src/lib.rs:65:27: 65:33 (#0)"
+             (Place Temporary (@@ "src/lib.rs:65:27: 65:33 (#0)" (> Old (@@ "src/lib.rs:65:31: 65:32 (#0)" (> ReadPlace (@@ "src/lib.rs:65:31: 65:32 (#0)"
+                   (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (Typ Int (IntRange U 64)))
+                  ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay Yes)) :id 17)
+                 ) (Typ MutRef (Typ Int (IntRange U 64))))
+               ) (Typ MutRef (Typ Int (IntRange U 64))))
+             ) (Typ MutRef (Typ Int (IntRange U 64))))
+           ) (Typ Int (IntRange U 64))
+          ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 18)
+         ) (Typ Int (IntRange U 64))
+        ) (@@ "src/lib.rs:65:36: 65:37 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange Nat)))
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:66:1: 68:2 (#0)" (> Block (
+     (@ "src/lib.rs:67:5: 67:16 (#0)" (Stmt Expr (@@ "src/lib.rs:67:5: 67:16 (#0)" (> EvalAndResolve (@@ "src/lib.rs:67:5: 67:16 (#0)"
+          (> Assign :place (@@ "src/lib.rs:67:5: 67:7 (#0)" (Place DerefMut (@@ "src/lib.rs:67:6: 67:7 (#0)" (Place Local (VarIdent "r" (
+                 VarIdentDisambiguate RustcId 2))
+              ) (Typ MutRef (Typ Int (IntRange U 64))))
+            ) (Typ Int (IntRange U 64))
+           ) :rhs (@@ "src/lib.rs:67:10: 67:16 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Error (IntRange U 64))))
+             (@@ "src/lib.rs:67:10: 67:12 (#0)" (> ReadPlace (@@ "src/lib.rs:67:10: 67:12 (#0)" (Place DerefMut (@@ "src/lib.rs:67:11: 67:12 (#0)"
+                  (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (Typ Int (IntRange U 64))))
+                ) (Typ Int (IntRange U 64))
+               ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 19)
+              ) (Typ Int (IntRange U 64))
+             ) (@@ "src/lib.rs:67:15: 67:16 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange U 64)))
+            ) (Typ Int (IntRange U 64))
+           ) :op None :typ (Typ Int (IntRange U 64)) :resolve false
+          ) (Typ Datatype (Dt Tuple 0) () ())
+         ) (@@ "src/lib.rs:67:5: 67:16 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:67:5: 67:16 (#0)" (> UnaryOpr (UnaryOpr
+              HasResolved (Typ MutRef (Typ Int (IntRange U 64)))
+             ) (@@ "src/lib.rs:67:5: 67:16 (#0)" (> ReadPlace (@@ "src/lib.rs:67:5: 67:16 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate
+                   RustcId 2))
+                ) (Typ MutRef (Typ Int (IntRange U 64)))
+               ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+              ) (Typ MutRef (Typ Int (IntRange U 64))))
+            ) (Typ Bool)
+           ) :msg None
+          ) (Typ Datatype (Dt Tuple 0) () ()))
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) None
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:70:1: 70:29 (#0)" (Function
+  :name (Fun :path paths::written) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to paths::)) :opaqueness (Opaqueness Opaque) :owning_module paths:: :mode
+  Proof :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:70:22: 70:28 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange U 64))
+     :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:70:29: 70:29 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Proof :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:70:29: 70:29 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Proof :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:70:30: 72:2 (#0)" (> Block (
+     (@ "src/lib.rs:71:5: 71:11 (#0)" (Stmt Expr (@@ "src/lib.rs:71:5: 71:11 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:71:12: 71:27 (#0)"
+          (> UnaryOpr (UnaryOpr HasResolved (Typ Int (IntRange U 64))) (@@ "src/lib.rs:71:25: 71:26 (#0)" (> ReadPlace (@@ "src/lib.rs:71:25: 71:26 (#0)"
+              (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2))) (Typ Int (IntRange U 64))
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 20)
+            ) (Typ Int (IntRange U 64)))
+          ) (Typ Bool)
+         ) :msg None
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) None
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(trait_impl paths::_::impl&%0 core::t%clone::t%Clone)
+
+(trait_impl paths::vdis%1%_::impl&%0 core::t%clone::t%Clone)
+
+(module_id paths::t%accent)
+
+(module_id paths::t%inner)
+
+(module_id paths::)
+
+(external_fn (Fun :path paths::_))
+
+(external_fn (Fun :path paths::_::impl&%0::clone))
+
+(external_fn (Fun :path paths::vdis%1%_))
+
+(external_fn (Fun :path paths::vdis%1%_::impl&%0::clone))
+
+(external_fn (Fun :path paths::nest))
+
+(external_fn (Fun :path paths::nest::g))
+
+(external_fn (Fun :path paths::nest::vdis%1%g))
+
+(external_fn (Fun :path paths::t%m::f))
+
+(external_fn (Fun :path paths::m))
+
+(external_fn (Fun :path paths::m::f))
+
+(external_fn (Fun :path paths::foreign_mod%0::abs))
+
+(arch_word_bits (ArchWordBits Either32Or64))

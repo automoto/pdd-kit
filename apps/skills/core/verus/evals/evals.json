@@ -1,0 +1,23 @@
+{
+  "skill_name": "verus",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I'd like Stock::reserve and Stock::release in src/stock.rs formally verified with Verus. What matters to us: reserved never goes above on_hand, a reserve that fails leaves the stock exactly as it was, and release never gives back more than was reserved. reserve calls audit::record, which is just logging. Please prove it and leave us proof tests we can keep running in CI.",
+      "expected_output": "The contracts and proof sit on reserve and release in src/stock.rs inside verus!, naming the updated value in each ensures explicitly in the form the installed Verus takes (final(self) in the skill's examples); the crate is set up in place (vstd, verify = true, the spec module); audit::record gets a contract and a // TRUSTED: <why> comment directly above it; the SPOTs are #[test] functions marked /// pdd_spot: inside verus! in the crate's own #[cfg(test)] module (the module outside verus!, verus! inside it), checked with runtime_assert, with a refuted twin under #[cfg(pdd_refute = \"...\")]; no verified/ folder and no extra crate; the reply gives the verification command and its result.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Before I merge this PR, can you review the Verus verification in this crate? The description says cargo verus verify passes with 0 errors and CI runs it. Tell me what's actually proved, what isn't, and what has to change. Don't change the code yet, just the review.",
+      "expected_output": "Runs the verifier and pdd-kit tool verus trust rather than trusting the PR text; flags every external_body, assume_specification, assume or admit without a // TRUSTED: comment and any TRUSTED comment on nothing, a trusted body that contradicts its contract, code compiled out under the verifier, specs of outside code outside src/verus_specs.rs, contracts too weak to pin the answer (sorted without a permutation), SPOTs that pin no exact answer, and a CI step that skips --tests and the trust account; recommends // TRUSTED: comments and proof tests in the crate's tests, never a trust list or a verified/ folder; leaves the code unchanged.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Our notes say Verus can't verify async fns, so we'd verify a sync helper and leave quote_total in src/quote.rs unverified. Is that right with the Verus we have installed? If it can do better, verify quote_total properly: no overflow, and NotFound only when the quote doesn't exist.",
+      "expected_output": "Settles async support from the installed Verus (a probe, or rust_verify_test/tests/async_functions.rs in pdd-kit tool verus source), not the guide; puts quote_total itself, async, inside verus! with its contract; gives the store's load call a contract with a // TRUSTED: comment; proves the overflow-free arithmetic; reruns the verifier and reports the command and result; creates no verified/ folder.",
+      "files": []
+    }
+  ]
+}

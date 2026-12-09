@@ -1,0 +1,803 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, relative, sep } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
+import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
+import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
+import { ToolInstallStop } from "../src/backends/install.ts";
+import { lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
+import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
+import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
+import { registry } from "../src/backends/registry.ts";
+import { resolveBackend } from "../src/backends/resolve.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { calls, clampDefinition, clampReport, clampSource, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { unitSource } from "../src/backends/layout.ts";
+import { pddKitShim } from "./support/pdd-kit-shim.ts";
+import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+import { skillsRoot } from "./support/repo.ts";
+
+const signal = () => AbortSignal.timeout(900_000);
+const execFileAsync = promisify(execFile);
+const ls: ProofBackend = lemmascript;
+const skipWithoutShell = process.platform === "win32" ? "the fake lsc and lake are shell scripts" : false;
+const unit = (overrides: Partial<Unit> = {}): Unit => ({ name: "Clamp", language: "typescript", source: "src/clamp.ts::clamp", files: ["src/clamp.ts"], ...overrides });
+const noClauses = { functions: [{ name: "f", line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [] }], externs: [] };
+const withTools = async (run: () => Promise<void>) => {
+    const restore = await fakeTools();
+    try {
+        await run();
+    } finally {
+        restore();
+    }
+};
+
+test("LemmaScript is registered and the default for TypeScript, and the registry passes its rules with every skill on disk", async () => {
+    assert.deepEqual(registry.map(backend => backend.id), ["verus", "lemmascript", "pulse-c", "pulse-csharp", "tla"]);
+    assert.deepEqual(registryProblems(registry), []);
+    assert.deepEqual(await missingSkills(registry, skillsRoot), []);
+    assert.deepEqual(registry.filter(backend => backend.languages.includes("javascript")).map(backend => backend.id), ["lemmascript"], "TypeScript normalizes to the javascript key");
+    assert.equal(ls.skills[0], "lemmascript-typescript");
+});
+
+test("a TypeScript unit lsc takes resolves in place; JavaScript, an lsc refusal, an lsc warning, a non-literal default and module-scope state fall back with the reason", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({
+        files: {
+            "src/plain.js": "export function f(x) { return x; }\n",
+            "src/wait.ts": "export async function wait(x: number): Promise<number> {\n  return await Promise.resolve(x);\n}\n",
+            "src/refs.ts": "export function same(x: number): boolean {\n  const a = [x];\n  const b = [x];\n  return a === b;\n}\n",
+            "src/size.ts": "export function size(a: number[], n: number = a.push(9)): number {\n  return a.length;\n}\n",
+            "src/record.ts": ["const log: number[] = [];", "//@ ensures \\result === 0", "export function record(n: number): number { log.push(n); return log.length - 1; }", ""].join("\n"),
+            "src/routes.ts": ["const prepared = new Map<string, string>();", "export function prepare(txId: string): string { prepared.set(txId, \"prepared\"); return \"yes\"; }", ""].join("\n"),
+        },
+        units: {
+            "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } },
+            "src/wait.ts": { report: noClauses, refuse: "Unsupported expression: await Promise.resolve(x)" },
+            "src/refs.ts": { report: noClauses, gen: { "src/refs.def.lean": "x\n" }, warn: { gen: "=== on arrays compares structurally here and by reference in JavaScript" } },
+            "src/size.ts": { report: { functions: [{ name: "size", line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [], tsParams: [{ kind: "name", binds: ["a"] }, { kind: "name", binds: ["n"], defaults: { n: "a.push(9)" } }] }], externs: [] } },
+        },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const resolved = await resolveBackend(unit(), {}, undefined, signal());
+            assert.deepEqual(resolved, { unit: "Clamp", backend: "lemmascript", relation: "in-place", chosenBy: "language-default", why: "lemmascript is the default backend for javascript." });
+            const support = await lemmascript.supports(unit(), signal());
+            assert.ok(support.ok && support.relation.kind === "in-place");
+            assert.deepEqual(support.relation.erasure.argv, ["tsc", "--noEmit", "src/clamp.ts"], "the stock TypeScript build ignores the //@ comments");
+
+            const reasons = async (file: string, name: string) => {
+                const result = await lemmascript.supports(unit({ name, source: `${file}::${name}`, files: [file] }), signal());
+                assert.ok(!result.ok && result.fallback === undefined, file);
+                return result.reasons.join("\n");
+            };
+            assert.match(await reasons("src/plain.js", "f"), /src\/plain\.js is JavaScript, and LemmaScript reads TypeScript only/);
+            assert.match(await reasons("src/wait.ts", "wait"), /lsc gen --backend=lean refuses src\/wait\.ts: Unsupported expression: await Promise\.resolve\(x\)/);
+            assert.match(await reasons("src/refs.ts", "same"), /lsc gen --backend=lean warns about src\/refs\.ts: === on arrays compares structurally here and by reference in JavaScript/);
+            assert.match(await reasons("src/size.ts", "size"), /src\/size\.ts line 1: size's parameter n defaults to `a\.push\(9\)`.*lsc drops it/);
+            assert.match(await reasons("src/record.ts", "record"), /src\/record\.ts line 3: `record` mentions `log`, a module-scope `const` declared on line 1.*lsc models module-scope state as fixed/);
+            const machine = await resolveBackend(unit({ name: "routes", source: "src/routes.ts::prepare", files: ["src/routes.ts"], subject: "state-machine" }), {}, undefined, signal());
+            assert.deepEqual([machine.backend, "chosenBy" in machine && machine.chosenBy], ["tla", "fallback"], "a state machine LemmaScript refuses goes to the model its subject names");
+            assert.match(machine.why, /lemmascript refused it: src\/routes\.ts line 2: `prepare` mentions `prepared`.*It goes to tla, the model its subject names\./);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+/** One closure that captures what it may not, in the smallest function that does it. */
+const lines = (...source: string[]) => `${source.join("\n")}\n`;
+const refused: Record<string, string> = {
+    "a let nothing reassigns": lines("export function f(): number {", "  let n = 1;", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
+    "a var": lines("export function f(): number {", "  var n = 1;", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
+    "a let reassigned after the closure reads it": lines("export function f(): number {", "  let n = 1;", "  const g = (x: number): number => x + n;", "  n = 5;", "  return g(1);", "}"),
+    "a const that holds an array pushed to through a call": lines("function push1(a: number[]): void { a.push(1); }", "export function f(): number {", "  const arr: number[] = [];", "  const g = (k: number): number => arr.length + k;", "  push1(arr);", "  return g(0);", "}"),
+    "a const that is a call result": lines("export function f(x: number): number {", "  const n = Math.abs(x);", "  const g = (y: number): number => y + n;", "  return g(1);", "}"),
+    "a module-level const": lines("const base = 10;", "export function f(): number {", "  const g = (y: number): number => y + base;", "  return g(1);", "}"),
+    "an array parameter": lines("export function f(xs: number[]): number {", "  const g = (y: number): number => y + xs.length;", "  return g(1);", "}"),
+    "a parameter with no annotation": lines("export function f(n): number {", "  const g = (y: number): number => y + n;", "  return g(1);", "}"),
+};
+const accepted: Record<string, string> = {
+    "a const bound to a number literal": lines("export function f(): number {", "  const k = 3;", "  const g = (x: number): number => x + k;", "  return g(1);", "}"),
+    "a primitive parameter of the enclosing function": lines("export function f(n: number): number {", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
+    "its own parameters and variables": lines("export function f(): number {", "  const g = (x: number): number => { let t = x; t = t + 1; return t; };", "  return g(1);", "}"),
+    "no closure at all": lines("export function f(a: number[]): number {", "  let n = 0;", "  n = n + a.length;", "  return n;", "}"),
+};
+
+test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", { skip: needsNativeAddon }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-closures-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    let index = 0;
+    const problems = async (source: string) => {
+        const file = join(dir, `case${index++}.ts`);
+        await writeFile(file, source);
+        return closureProblems(file, signal());
+    };
+    for (const [name, source] of Object.entries(refused)) {
+        const found = await problems(source);
+        assert.ok(found.length > 0 && found.every(problem => problem.kind === "closure"), `${name}: ${JSON.stringify(found)}`);
+        assert.match(found[0]!.detail, /LemmaScript's Lean translation copies a captured value when it makes the closure/, name);
+    }
+    assert.match((await problems(refused["a let reassigned after the closure reads it"]!))[0]!.detail, /a closure captures `n`, a `let` variable declared on line 2/);
+    assert.match((await problems(refused["a module-level const"]!))[0]!.detail, /a closure captures `base`, a binding of the module's own scope, declared on line 1/);
+    for (const [name, source] of Object.entries(accepted)) assert.deepEqual(await problems(source), [], name);
+    assert.deepEqual((await problems("export function f( {\n")).map(problem => problem.kind), ["unreadable"], "a file the grammar can't read whole can't be vouched for");
+    const [broken] = await problems("export function ok(): number {\n  return 1;\n}\nexport function f( {\n");
+    assert.equal(broken!.line, 4, "the problem points at the first line the grammar couldn't read");
+    assert.equal(broken!.detail, "can't be read whole by the TypeScript grammar (syntax tree contains error or missing nodes, from line 4), so what its closures capture and its functions use can't be checked");
+});
+
+/** A function that uses module-scope state, which lsc translates as a binding that never changes. */
+const recordProbe = lines("const log: number[] = [];", "//@ ensures \\result === 0", "export function record(n: number): number { log.push(n); return log.length - 1; }");
+const routesProbe = lines(
+    "const prepared = new Map<string, \"prepared\" | \"committed\" | \"aborted\">();",
+    "export function prepare(txId: string, canCommit: boolean): \"yes\" | \"no\" { if (!canCommit) { prepared.set(txId, \"aborted\"); return \"no\"; } prepared.set(txId, \"prepared\"); return \"yes\"; }",
+    "export function commit(txId: string): \"ok\" { if (prepared.get(txId) === \"prepared\") prepared.set(txId, \"committed\"); return \"ok\"; }",
+    "export function abort(txId: string): \"ok\" { if (prepared.get(txId) !== \"committed\") prepared.set(txId, \"aborted\"); return \"ok\"; }",
+);
+const moduleStateRefused: Record<string, [string, RegExp]> = {
+    "a const array pushed to": [recordProbe, /`record` mentions `log`, a module-scope `const` declared on line 1 whose value isn't a primitive literal or a function/],
+    "a let counter": [lines("let count = 0;", "export function next(): number { count = count + 1; return count; }"), /`next` mentions `count`, a module-scope `let` declared on line 1/],
+    "a let bound to a function and reassigned": [lines("let pick = (x: number): number => x;", "pick = (x: number): number => x + 1;", "export function choose(x: number): number { return pick(x); }"), /`choose` mentions `pick`, a module-scope `let` declared on line 1/],
+    "an import no file of the repository answers": [lines("import { items } from \"./store\";", "export function size(): number { return items.length; }"), /`size` mentions `items`, imported on line 1 from `\.\/store`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/],
+    "a binding a nested block shadows only in that block": [lines("const cache = new Map<number, number>();", "export function f(x: number): number {", "  if (x > 0) { const cache = 1; return cache; }", "  return cache.size;", "}"), /`f` mentions `cache`, a module-scope `const`/],
+};
+const checkoutReducer = lines(
+    "export type Mode = \"editing\" | \"submitting\" | \"error\" | \"done\";",
+    "export interface CheckoutState { mode: Mode; requestId: number; lastSent: number; error: string | null; charges: number }",
+    "export type CheckoutEvent =",
+    "  | { kind: \"submit\" }",
+    "  | { kind: \"reply-ok\"; requestId: number }",
+    "  | { kind: \"reply-fail\"; requestId: number; message: string }",
+    "  | { kind: \"timeout\"; requestId: number }",
+    "  | { kind: \"edit\" };",
+    "",
+    "export const initial: CheckoutState = { mode: \"editing\", requestId: 0, lastSent: 0, error: null, charges: 0 };",
+    "",
+    "export function checkoutReducer(s: CheckoutState, e: CheckoutEvent): CheckoutState {",
+    "  switch (e.kind) {",
+    "    case \"submit\":",
+    "      if (s.mode === \"submitting\" || s.mode === \"done\") return s;",
+    "      return { ...s, mode: \"submitting\", requestId: s.requestId + 1, lastSent: s.requestId + 1, error: null };",
+    "    case \"reply-ok\":",
+    "      if (s.mode !== \"submitting\" || e.requestId !== s.lastSent) return s;",
+    "      return { ...s, mode: \"done\", charges: s.charges + 1 };",
+    "    case \"reply-fail\":",
+    "    case \"timeout\":",
+    "      if (s.mode !== \"submitting\" || e.requestId !== s.lastSent) return s;",
+    "      return { ...s, mode: \"error\", error: e.kind === \"timeout\" ? \"The payment service didn't answer.\" : e.message };",
+    "    case \"edit\":",
+    "      return s.mode === \"submitting\" ? s : { ...s, mode: \"editing\", error: null };",
+    "  }",
+    "}",
+);
+const moduleStateAccepted: Record<string, string> = {
+    "a const bound to a primitive literal": lines("const LIMIT = 10;", "export function cap(x: number): number { let r = x; if (r > LIMIT) { r = LIMIT; } return r; }"),
+    "a call to a module function": lines("function double(x: number): number { return x * 2; }", "export function quad(x: number): number { return double(double(x)); }"),
+    "a call to a module const bound to an arrow function": lines("const double = (x: number): number => x * 2;", "export function quad(x: number): number { return double(double(x)); }"),
+    "a class used only as a type": lines("class Box { v: number = 0; }", "export function value(b: Box): number { const c: Box = b; return (c as Box).v; }"),
+    "a reducer that uses only its parameters, beside a module const it doesn't mention": checkoutReducer,
+    "a parameter or a local named like the module's state": lines("const state = new Map<string, number>();", "export function add(state: number, by: number): number { return state + by; }", "export function size(): number { const state = [1]; return state.length; }"),
+};
+
+test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", { skip: needsNativeAddon }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-module-state-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    let index = 0;
+    const problems = async (source: string) => {
+        const file = join(dir, `case${index++}.ts`);
+        await writeFile(file, source);
+        return closureProblems(file, signal());
+    };
+    for (const [name, [source, detail]] of Object.entries(moduleStateRefused)) {
+        const found = await problems(source);
+        assert.ok(found.length > 0 && found.every(problem => problem.kind === "module-state"), `${name}: ${JSON.stringify(found)}`);
+        assert.match(found[0]!.detail, detail, name);
+        assert.match(found[0]!.detail, /lsc models module-scope state as fixed/, name);
+    }
+    const routes = await problems(routesProbe);
+    assert.deepEqual(routes.map(problem => [problem.kind, problem.line, /^`(\w+)` mentions `prepared`, a module-scope `const` declared on line 1/.exec(problem.detail)?.[1]]),
+        [["module-state", 2, "prepare"], ["module-state", 3, "commit"], ["module-state", 4, "abort"]]);
+    for (const [name, source] of Object.entries(moduleStateAccepted)) assert.deepEqual(await problems(source), [], name);
+});
+
+/** A repository whose src/lib holds helpers of every kind an import can name, with a tsconfig alias `@lib/*` for src/lib. */
+const helperRepository: Record<string, string> = {
+    "tsconfig.json": "{\n  // the alias the imports below use\n  \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@lib/*\": [\"src/lib/*\"] }, },\n}\n",
+    "src/lib/helpers.ts": lines(
+        "export function clampCount(n: number): number { return n < 0 ? 0 : n; }",
+        "export const twice = (x: number): number => x * 2;",
+        "export const LIMIT = 3;",
+        "export let total = 0;",
+        "export const items: number[] = [];",
+        "let counter = 0;",
+        "export function next(): number { counter = counter + 1; return counter; }",
+        "//@ ensures \\result >= 0",
+        "export function dec(n: number): number { return n - 1; }",
+        "export class Box { v: number = 0; }",
+    ),
+    "src/lib/index.ts": lines("export { clampCount, next as tick } from \"./helpers\";", "export * from \"./more\";"),
+    "src/lib/more.ts": lines("export function more(x: number): number { return x + 1; }"),
+    "src/lib/broken.ts": lines("export { gone } from \"./nowhere\";"),
+};
+const importsAllowed: Record<string, string> = {
+    "a reducer that calls a helper through a relative import": lines("import { clampCount } from \"./lib/helpers\";", "export type State = { count: number };", "export function step(s: State): State { return { count: clampCount(s.count + 1) }; }"),
+    "a const arrow function through a tsconfig alias": lines("import { twice } from \"@lib/helpers\";", "export function quad(x: number): number { return twice(twice(x)); }"),
+    "a primitive constant, named as the compiled .js": lines("import { LIMIT } from \"./lib/helpers.js\";", "export function cap(x: number): number { return x > LIMIT ? LIMIT : x; }"),
+    "functions handed on by an index's re-export and export *": lines("import { clampCount, more } from \"./lib\";", "export function f(x: number): number { return more(clampCount(x)); }"),
+    "a type-only import, and a class used only as a type, in a closure too": lines("import type { Box } from \"./lib/helpers\";", "import { Box as Crate } from \"@lib/helpers\";", "export function weigh(b: Box, c: Crate, n: number): number {", "  const g = (x: Box): number => x.v + n;", "  return g(b) + c.v;", "}"),
+};
+const importsRefused: Record<string, [string, RegExp]> = {
+    "an export let": [lines("import { total } from \"./lib/helpers\";", "export function read(): number { return total; }"), /`read` mentions `total`, imported on line 1 from `\.\/lib\/helpers`, which src\/lib\/helpers\.ts declares as a `let` on line 4, so that module may reassign it/],
+    "an exported const array": [lines("import { items } from \"@lib/helpers\";", "export function size(): number { return items.length; }"), /`size` mentions `items`, imported on line 1 from `@lib\/helpers`, which src\/lib\/helpers\.ts declares on line 5 as a `const` whose value isn't a primitive literal or a function/],
+    "a helper with state of its own": [lines("import { next } from \"./lib/helpers\";", "export function diff(): number { const a = next(); const b = next(); return a - b; }"), /`diff` mentions `next`, imported on line 1 from `\.\/lib\/helpers`, whose `next` in src\/lib\/helpers\.ts isn't a function of its arguments alone \(line 7: `next` mentions `counter`/],
+    "a helper with state, renamed by a re-export": [lines("import { tick } from \"./lib\";", "export function diff(): number { return tick() - tick(); }"), /`diff` mentions `tick`, imported on line 1 from `\.\/lib`, whose `next` in src\/lib\/helpers\.ts isn't a function of its arguments alone/],
+    "a helper whose contract the unit doesn't prove": [lines("import { dec } from \"./lib/helpers\";", "export function use(n: number): number { return dec(n); }"), /`use` mentions `dec`, imported on line 1 from `\.\/lib\/helpers`, whose `dec` in src\/lib\/helpers\.ts carries a `\/\/@` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add src\/lib\/helpers\.ts to the unit/],
+    "a package": [lines("import { clamp } from \"lodash\";", "export function f(x: number): number { return clamp(x, 0, 1); }"), /`f` mentions `clamp`, imported on line 1 from `lodash`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/],
+    "a re-export that leads nowhere": [lines("import { gone } from \"./lib/broken\";", "export function f(): number { return gone(); }"), /`f` mentions `gone`, imported on line 1 from `\.\/lib\/broken`, which src\/lib\/broken\.ts re-exports from `\.\/nowhere`, which doesn't lead to a TypeScript file of the repository/],
+    "a namespace import": [lines("import * as helpers from \"./lib/helpers\";", "export function f(x: number): number { return helpers.clampCount(x); }"), /`f` mentions `helpers`, imported on line 1 from `\.\/lib\/helpers` as a whole module, whose members the check doesn't follow/],
+    "a class used as a value": [lines("import { Box } from \"./lib/helpers\";", "export function f(): number { return new Box().v; }"), /`f` mentions `Box`, imported on line 1 from `\.\/lib\/helpers`, which src\/lib\/helpers\.ts declares as a class on line 10, used here as a value/],
+};
+
+test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", { skip: needsNativeAddon }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    for (const [path, content] of Object.entries(helperRepository)) {
+        await mkdir(join(dir, path, ".."), { recursive: true });
+        await writeFile(join(dir, path), content);
+    }
+    let index = 0;
+    const problems = async (source: string, unit: readonly string[] = []) => {
+        const file = join(dir, "src", `main${index++}.ts`);
+        await writeFile(file, source);
+        return closureProblems(file, signal(), { root: dir, unit: [file, ...unit] });
+    };
+    for (const [name, source] of Object.entries(importsAllowed)) assert.deepEqual(await problems(source), [], name);
+    for (const [name, [source, detail]] of Object.entries(importsRefused)) {
+        const found = await problems(source);
+        assert.equal(found.length, 1, `${name}: ${JSON.stringify(found)}`);
+        assert.equal(found[0]!.kind, "module-state", name);
+        assert.match(found[0]!.detail, detail, name);
+    }
+    assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
+});
+
+/** An import from a package whose contract the file states beside it, as the lemmascript-typescript skill shows: an `//@ extern` on a type-only declaration. */
+const contracted = lines(
+    "import roundHalfEven from \"round-half-even\";",
+    "",
+    "// The package's rounding, which the proof takes on trust: a type-only declaration, so nothing of it ships.",
+    "//@ extern roundHalfEven",
+    "//@ requires x >= 0",
+    "//@ ensures \\result >= 0",
+    "declare function roundHalfEvenContract(x: number): number;",
+    "",
+    "//@ requires priceCents >= 0",
+    "//@ ensures \\result >= 0",
+    "export function applyDiscount(priceCents: number, percent: number): number {",
+    "  const p = percent < 0 ? 0 : percent > 90 ? 90 : percent;",
+    "  const discounted = priceCents - p;",
+    "  return roundHalfEven(discounted < 0 ? 0 : discounted);",
+    "}",
+);
+
+test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", { skip: needsNativeAddon }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    let index = 0;
+    const problems = async (source: string) => {
+        const file = join(dir, `price${index++}.ts`);
+        await writeFile(file, source);
+        return closureProblems(file, signal(), { root: dir, unit: [file] });
+    };
+    assert.deepEqual(await problems(contracted), [], "a default import with its contract");
+    assert.deepEqual(await problems(lines("import { v4 } from \"uuid\";", "//@ extern v4", "//@ ensures \\result.length > 0", "declare function v4Contract(): string;", "export function newId(): string { return v4(); }")), [], "a named import");
+    const namespace = (call: string) => lines("import * as m from \"mathlib\";", "//@ extern m.clampTo", "//@ requires hi >= 0", "//@ ensures \\result <= hi", "declare function clampToContract(x: number, hi: number): number;", `export function top(x: number): number { return ${call}; }`);
+    assert.deepEqual(await problems(namespace("m.clampTo(x, 10)")), [], "a namespace import's member that has its contract");
+    const other = await problems(namespace("m.clampTo(x, 10) + m.other(x)"));
+    assert.equal(other.length, 1);
+    assert.match(other[0]!.detail, /`top` mentions `m`, imported on line 1 from `mathlib` as a whole module/, "another member, which no contract names");
+    const uncontracted = await problems(contracted.replace(/\/\/@ extern roundHalfEven\n/, ""));
+    assert.match(uncontracted[0]?.detail ?? "", /`applyDiscount` mentions `roundHalfEven`, imported on line 1 from `round-half-even`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/);
+    const stray = await problems(lines("//@ extern roundHalfEven", "import roundHalfEven from \"round-half-even\";", "export function f(x: number): number { return roundHalfEven(x); }"));
+    assert.equal(stray.length, 1, "an //@ extern that no function declaration carries states nothing lsc reads");
+    assert.deepEqual([...externContracts(contracted)], ["roundHalfEven"]);
+    assert.deepEqual([...externContracts(lines("//@ extern", "function f(): number { return 1; }", "//@ extern lib.triple", "// a note", "", "export declare function tripleContract(x: number): number;"))], ["lib.triple"]);
+});
+
+test("a production build of a file whose imports carry their contracts beside them holds no contract code: TypeScript erases the type-only declarations, and the call goes to the package itself", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-build-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await mkdir(join(dir, "src"));
+    await mkdir(join(dir, "node_modules", "round-half-even"), { recursive: true });
+    await writeFile(join(dir, "node_modules", "round-half-even", "package.json"), JSON.stringify({ name: "round-half-even", main: "index.js", types: "index.d.ts" }));
+    await writeFile(join(dir, "node_modules", "round-half-even", "index.d.ts"), "export default function roundHalfEven(x: number): number;\n");
+    await writeFile(join(dir, "src", "price.ts"), contracted);
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022", module: "ES2022", moduleResolution: "bundler", strict: true, noUnusedLocals: true, esModuleInterop: true, rootDir: "src", outDir: "dist", removeComments: true } }));
+    const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
+    await execFileAsync(process.execPath, [tsc, "-p", dir], { cwd: dir });
+    const built = await readFile(join(dir, "dist", "price.js"), "utf8");
+    assert.match(built, /^import roundHalfEven from "round-half-even";$/m, "the call goes to the package");
+    assert.match(built, /return roundHalfEven\(/);
+    assert.doesNotMatch(built, /roundHalfEvenContract|function roundHalfEven\b|extern/, `no wrapper and no contract ships:\n${built}`);
+    assert.equal([...built.matchAll(/\bfunction\b/g)].length, 1, "applyDiscount is the only function in what ships");
+});
+
+test("a tsconfig paths alias resolves as TypeScript matches it: an exact key first, else the key with the longest prefix before its one star, whose capture fills each target's one star, the targets in order", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-aliases-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const paths = {
+        "config": ["config/settings.ts"],
+        "@mid/*/core": ["mid/*/core.ts"],
+        "@many/*": ["missing/*", "lib/*/*", "lib/*", "also/*"],
+        "@many/deep/*": ["deep/*"],
+        "@many/exact": ["also/exact.ts"],
+        "@two/*/*": ["lib/*"],
+    };
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: "./src", paths } }));
+    for (const file of ["src/config/settings.ts", "src/mid/clamp/core.ts", "src/lib/clamp.ts", "src/also/clamp.ts", "src/also/exact.ts", "src/deep/clamp.ts", "src/lib/deep/other.ts", "src/main.ts", ...process.platform === "win32" ? [] : ["src/lib/clamp/*.ts"]]) {
+        await mkdir(join(dir, file, ".."), { recursive: true });
+        await writeFile(join(dir, file), "export const LIMIT = 3;\n");
+    }
+    const aliases = await tsconfigAliases(dir);
+    const resolved = async (specifier: string) => {
+        const file = await resolveImport(specifier, join(dir, "src", "main.ts"), dir, aliases);
+        return file === undefined ? undefined : relative(dir, file).split(sep).join("/");
+    };
+    assert.equal(await resolved("config"), "src/config/settings.ts", "a key with no star matches only itself, and maps to its target as written");
+    assert.equal(await resolved("config/other"), undefined);
+    assert.equal(await resolved("@mid/clamp/core"), "src/mid/clamp/core.ts", "a star in the middle captures what lies between its prefix and suffix");
+    assert.equal(await resolved("@mid/clamp/other"), undefined, "the suffix after the star must match");
+    assert.equal(await resolved("@many/clamp"), "src/lib/clamp.ts", "the targets are tried in order, and one with two stars is skipped, as TypeScript rejects it, even where a file is named with the star it would leave");
+    assert.equal(await resolved("@many/exact"), "src/also/exact.ts", "an exact key wins over a star");
+    assert.equal(await resolved("@many/deep/clamp"), "src/deep/clamp.ts", "the star key with the longest prefix wins");
+    assert.equal(await resolved("@many/deep/other"), undefined, "only the winning key's targets are tried, never a shorter key's");
+    assert.equal(await resolved("@two/lib/clamp"), undefined, "a key with two stars matches nothing, as TypeScript rejects it");
+});
+
+test("a default parameter that isn't a literal is a problem, and a literal one is not", () => {
+    const report = (defaults: Record<string, string>) => ({ functions: [{ name: "f", line: 4, params: [], returnType: "number", requires: [], ensures: [], contract: [], tsParams: [{ kind: "name", binds: Object.keys(defaults), defaults }] }], externs: [] });
+    assert.deepEqual(defaultProblems(report({ a: "1", b: "-2.5", c: "\"s\"", d: "true", e: "null", f: "10n", g: "`plain`" })), []);
+    for (const text of ["a.push(9)", "x + 1", "f()", "{}", "[1]", "`${x}`"]) assert.equal(defaultProblems(report({ n: text })).length, 1, text);
+});
+
+test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
+    assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean"]);
+    assert.equal(lscPin.version, "0.6.6");
+    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "sh", "elan", "sh"]);
+    assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.6"]);
+    assert.deepEqual(ls.setup.install[2]!.argv, ["elan", "toolchain", "install", "leanprover/lean4:v4.34.0"]);
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
+    assert.match(ls.setup.ready.argv[2]!, /^set -eu\nlake --version\nw="\$\(mktemp -d\)"\n[\s\S]*lsc gen --backend=lean "\$w\/smoke\.ts"\n/, "lsc translates a smoke file in a scratch folder, never one in the project");
+    assert.match(ls.setup.ready.argv[2]!, /\[ -e "\$pkg\/package\.json" \] \|\| \[ "\$pkg" = verified\/lemmascript \] \|\| continue\n {2}found=1\n {2}\(cd "\$pkg" && lake build\)/, "then every Lake package beside a package.json builds");
+    assert.doesNotMatch(ls.setup.ready.argv[2]!, /lsc check/, "lsc check needs a proof file a set-up project doesn't have");
+    assert.equal(ls.setup.layout.spec, unitSource, "the //@ contract sits on the function in the user's file");
+    assert.equal(ls.setup.layout.specModule, undefined, "an import's //@ extern contract sits beside it, so no module of wrappers ships");
+
+    const cwd = await lemmascriptProject();
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const run = async (mode: "check" | "prove") => {
+                const command = ls.commands[mode](unit());
+                assert.match(command.argv[2]!, mode === "prove" ? /grep -Eq "declaration uses \.\?sorry"[\s\S]*\ncd "\$here"\npdd-kit tool lemmascript trust "\$@"\n/ : /\n\(cd "\$pkg"\nlake build \$mods\n\)$/);
+                assert.match(command.argv[2]!, /\npkg="\$\(lake_package src\/clamp\.ts\)"\n/, "the Lake package of the file's own TypeScript package, never a lakefile found elsewhere above it");
+                assert.ok(mode === "prove" || !command.argv[2]!.includes("declaration uses"), "a plain check doesn't read the output for sorry");
+                assert.ok(!command.argv[2]!.includes("--wfail"), "--wfail fails on the warnings a dependency logs");
+                return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env }).then(result => `${result.stdout}${result.stderr}`);
+            };
+            assert.match(await run("check"), /Generated: .*clamp\.def\.lean[\s\S]*Built \+«clamp\.def», \+«clamp\.proof»\n/, "the unit's modules beside src/clamp.ts, by name, in the package's own Lake package");
+            assert.match(await run("prove"), /Built \+«clamp\.def», \+«clamp\.proof»\n[\s\S]*proved {5}clamp {2}src\/clamp\.ts {2}«clamp\.proof» proves clamp\.spec[\s\S]*\ntrust account: justified\n/, "then the trust gate reads lsc's report and Lean's audit");
+            await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
+            await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
+            await rm(join(cwd, "fake-lake-fail.txt"));
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+
+            // A proof-oriented test beside the code is generated and built with it; a test file without one isn't.
+            await writeFile(join(cwd, "src", "clamp.test.ts"), "import { test } from \"node:test\";\n");
+            await run("check");
+            assert.ok(!(await calls(cwd)).includes("gen --backend=lean src/clamp.test.ts"), "a test file with no pdd_spot isn't the verifier's");
+            await writeFile(join(cwd, "src", "clamp.test.ts"), "// pdd_spot: a value inside the range comes back as it is.\n//@ ensures \\result === 5\nexport function spotInside(): number { return clamp(5, 0, 10); }\n");
+            await run("check");
+            assert.ok((await calls(cwd)).includes("gen --backend=lean src/clamp.test.ts"), "its pdd_spot functions are proved from clamp's contract");
+            await rm(join(cwd, "src", "clamp.test.ts"));
+
+            // A project of the earlier layout, its one Lake package in verified/lemmascript and none at the package root, still builds there.
+            await mkdir(join(cwd, "verified", "lemmascript"), { recursive: true });
+            await rename(join(cwd, "lakefile.lean"), join(cwd, "verified", "lemmascript", "lakefile.lean"));
+            await writeFile(join(cwd, "verified", "lemmascript", "fake-lake-fail.txt"), "error: built in verified/lemmascript\n");
+            await assert.rejects(run("check"), /built in verified\/lemmascript/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+
+    assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\{g%\.def\.lean\}\.ts"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nout="\$\(lake build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
+    assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
+});
+
+test("the scans name a shadowed Math, a patched built-in, a ghost write, a skip, a negative index, a Unicode escape and, in the Lean, a sorry, an axiom and a macro", () => {
+    const source = [
+        "import \"./setup.ts\";",
+        "const Math = { floor(v: number): number { return v - 1; } };",
+        "Math.floor = (v: number): number => v - 1;",
+        "const log: number[] = [];",
+        "//@ ghost r = 0",
+        "  //@ skip",
+        "const k = a.slice(-1);",
+        "const s = \"\\u0041ssume\";",
+        "//@ ensures \\result === x",
+    ].join("\n");
+    assert.deepEqual(tsMarkers(source).map(marker => [marker.line, marker.marker.split(":")[0]]), [
+        [1, "a side-effect import"],
+        [2, "a name that shadows a built-in global"], [2, "module-level mutable state"],
+        [3, "an assignment to a built-in or a prototype"],
+        [4, "module-level mutable state"],
+        [5, "//@ ghost"],
+        [6, "//@ skip"],
+        [7, "a negative index"],
+        [8, "a Unicode escape"],
+    ]);
+    const lean = ["import «foo.def»", "-- sorry in a comment", "axiom lie : False", "theorem t : 1 = 1 := by native_decide", "macro \"cheat\" : tactic => `(tactic| sorry)", "local instance : Inhabited Nat := ⟨5⟩", "set_option debug.skipKernelTC true", "prove_correct foo by", "  sorry"].join("\n");
+    assert.deepEqual(leanMarkers(lean).map(marker => [marker.line, marker.marker.split(":")[0]]), [
+        [3, "axiom"], [4, "native_decide"], [5, "macro"], [5, "sorry"], [6, "local instance"], [7, "set_option"], [9, "sorry"],
+    ]);
+});
+
+test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift, claimcheck gaps, the markers and which functions lack a proof", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const source = ["//@ contract Clamps x into the range", "//@ ghost r = 0", "export function clamp(x: number): number {", "  const log: number[] = [];", "  return x;", "}", ""].join("\n");
+    const cwd = await lemmascriptProject({
+        files: { "src/clamp.ts": source, "src/clamp.proof.lean": "import «clamp.def»\n\nprove_correct other by\n  sorry\n", "src/clamp.def.lean": "old\n" },
+        units: { "src/clamp.ts": { report: { functions: [{ ...clampReport.functions[0]!, requires: [], ensures: [] }], externs: [] }, gen: { "src/clamp.def.lean": clampDefinition }, warn: { gen: "=== on arrays compares structurally" }, claims: { domain: "clamp", claims: [], gaps: [{ specId: "clamp", requirement: "Clamps x into the range", reason: "no requires or ensures" }] } } },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            const report = out.join("");
+            assert.match(report, /lsc 0\.6\.6\nLake version/);
+            assert.match(report, /lsc extract reads 1 function\(s\) into its model:\n {2}src\/clamp\.ts:3 clamp\(x: number, lo: number, hi: number\): number/);
+            assert.match(report, /WARNING from lsc gen: === on arrays compares structurally/);
+            assert.match(report, /DIFFERS from the committed files: clamp\.def\.lean/);
+            assert.match(report, /claimcheck gaps: a \/\/@ contract with no formal clause behind it:\n {2}clamp: no requires or ensures/);
+            assert.match(report, /TS src\/clamp\.ts:2: \/\/@ ghost: ghost state/);
+            assert.match(report, /Lean clamp\.proof\.lean:4: sorry: a proof left open/);
+            assert.match(report, /NO PROOF clamp: clamp\.proof\.lean has no prove_correct clamp/);
+            assert.deepEqual(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), "old\n", "the report puts the tree back as it found it");
+            await writeFile(join(cwd, "fake-audit.jsonl"), `${JSON.stringify({ name: "clamp_correct", user_name: "clamp_correct", module: "«clamp.proof»", kind: "theorem", declared: true, levels: [], type: "True", value: null, type_uses: [], value_uses: [], extern: false, implemented_by: null, axioms: ["propext"] })}\n`);
+            out.length = 0;
+            assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            assert.match(out.join(""), /\$ lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
+            out.length = 0;
+            assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
+            assert.match(out.join(""), /Name one TypeScript file/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
+const real = (() => {
+    if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
+    if (!checkout) return "set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript v0.6.6 checkout, with lsc 0.6.6 and lake for Lean 4.34 on PATH";
+    try {
+        const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
+        execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000 });
+        return version === lscPin.version ? false : `lsc ${version} is on PATH, not ${lscPin.version}`;
+    } catch {
+        return "lsc and lake aren't both on PATH";
+    }
+})();
+
+// The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
+if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
+
+/** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
+async function fixture(modules: readonly string[], files: Record<string, string>): Promise<string> {
+    const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-real-lemmascript-"));
+    const pkg = cwd;
+    await mkdir(join(cwd, "src"));
+    await writeTrustGate(join(cwd, ".github", "pdd-kit"), "lemmascript");
+    await writeFile(join(cwd, "package.json"), "{ \"name\": \"fixture\" }\n");
+    await writeFile(join(pkg, "lean-toolchain"), await readFile(join(checkout!, "lean-toolchain"), "utf8").catch(() => `${lscPin.lean}\n`));
+    await writeFile(join(pkg, "lakefile.lean"), [
+        "import Lake", "open Lake DSL", "",
+        `require LemmaScript from ${JSON.stringify(checkout)}`, "",
+        "package fixture where", `  packagesDir := ${JSON.stringify(join(checkout!, ".lake", "packages"))}`, "",
+        "@[default_target]", "lean_lib Fixture where", "  srcDir := \"src\"", `  roots := #[${modules.map(module => `\`«${module}»`).join(", ")}]`, "",
+    ].join("\n"));
+    for (const [name, content] of Object.entries(files)) await writeFile(join(cwd, "src", name), content);
+    return cwd;
+}
+
+const clamp = ["//@ requires lo <= hi", "//@ ensures \\result >= lo", "//@ ensures \\result <= hi", "export function clamp(x: number, lo: number, hi: number): number {", "  let result = x;", "  if (result < lo) result = lo;", "  if (result > hi) result = hi;", "  return result;", "}", ""].join("\n");
+const proof = (base: string, tactic: string) => `import «${base}.def»\n\nset_option velvet.semantics.termination "total"\n\nprove_correct clamp by\n  ${tactic}\n`;
+
+test("real LemmaScript: a clamp unit resolves in place, check and prove pass with a real proof, a sorry passes check and fails prove, and report prints the missing proof", { skip: real, timeout: 1_800_000 }, async () => {
+    const cwd = await fixture(["pddclamp.def", "pddclamp.proof"], { "pddclamp.ts": clamp });
+    const clampUnit = unit({ source: "src/pddclamp.ts::clamp", files: ["src/pddclamp.ts"] });
+    try {
+        await inProject(cwd, async () => {
+            const resolved = await resolveBackend(clampUnit, {}, undefined, signal());
+            assert.deepEqual([resolved.backend, "relation" in resolved && resolved.relation], ["lemmascript", "in-place"]);
+            const run = (mode: "check" | "prove") => {
+                const command = ls.commands[mode](clampUnit);
+                return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            };
+            const print = async (name: string, ...args: string[]) => {
+                const out: string[] = [];
+                assert.equal(await runTool("lemmascript", name, args, { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+                return out.join("");
+            };
+            // lsc generates the Lean; with no proof file, the build passes and the report says there is no proof.
+            await writeFile(join(cwd, "src", "pddclamp.proof.lean"), "import «pddclamp.def»\n");
+            const noProof = await run("check");
+            assert.equal(noProof.code, 0, noProof.out);
+            assert.match(await print("report", "src/pddclamp.ts"), /NO PROOF clamp: pddclamp\.proof\.lean has no prove_correct clamp/);
+            await writeFile(join(cwd, "src", "pddclamp.proof.lean"), proof("pddclamp", "velvet_vcgen [clamp] with finish"));
+            const checked = await run("check");
+            assert.equal(checked.code, 0, checked.out);
+            const proved = await run("prove");
+            assert.equal(proved.code, 0, proved.out);
+            const provedReport = await print("report", "src/pddclamp.ts", "--axioms");
+            assert.match(provedReport, /clamp: has a prove_correct/);
+            assert.doesNotMatch(provedReport, /PROBLEM /);
+            assert.match(provedReport, /\d+ theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./);
+            await writeFile(join(cwd, "src", "pddclamp.proof.lean"), proof("pddclamp", "sorry"));
+            const sorried = await run("check");
+            assert.equal(sorried.code, 0, `a sorry is only a warning to a plain build: ${sorried.out}`);
+            const strict = await run("prove");
+            assert.notEqual(strict.code, 0, "the prove command fails on a sorry");
+            assert.match(strict.out, /declaration uses .?sorry/);
+            assert.match(await print("report", "src/pddclamp.ts"), /Lean pddclamp\.proof\.lean:\d+: sorry: a proof left open/);
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: an await stays a trusted boundary with lsc's own message, and the reports show the closure that proves a false postcondition", { skip: real, timeout: 1_800_000 }, async () => {
+    const closureSource = "//@ ensures \\result === 2\nexport function late(): number {\n  let n = 1;\n  const f = (x: number): number => x + n;\n  n = 5;\n  return f(1);\n}\n";
+    const cwd = await fixture(["pddlate.def", "pddlate.proof"], { "pddlate.ts": closureSource });
+    try {
+        await inProject(cwd, async () => {
+            await writeFile(join(cwd, "src", "pddwait.ts"), "export async function wait(x: number): Promise<number> {\n  return await Promise.resolve(x);\n}\n");
+            const awaited = await resolveBackend(unit({ name: "Wait", source: "src/pddwait.ts::wait", files: ["src/pddwait.ts"] }), {}, undefined, signal());
+            assert.equal(awaited.backend, null);
+            assert.match(awaited.why, /lemmascript refused it: src\/pddwait\.ts: lsc extract .*pddwait\.ts failed: Unsupported expression: await Promise\.resolve\(x\)/);
+
+            const lateUnit = unit({ name: "late", source: "src/pddlate.ts::late", files: ["src/pddlate.ts"] });
+            const refused = await resolveBackend(lateUnit, {}, undefined, signal());
+            assert.equal(refused.backend, null, "the closure keeps the unit off LemmaScript");
+            assert.match(refused.why, /a closure captures `n`, a `let` variable declared on line 3/);
+
+            // lsc accepts it, and the false postcondition proves: node returns 6.
+            execFileSync("lsc", ["gen", "--backend=lean", "src/pddlate.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
+            await writeFile(join(cwd, "src", "pddlate.proof.lean"), proof("pddlate", "velvet_vcgen [late] with finish").replace("prove_correct clamp", "prove_correct late"));
+            const command = ls.commands.prove(lateUnit);
+            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            assert.equal(execFileSync("node", ["-e", "function late(){ let n = 1; const f = (x) => x + n; n = 5; return f(1); } console.log(late())"], { encoding: "utf8" }).trim(), "6");
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["src/pddlate.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0);
+            assert.match(out.join(""), /CLOSURE src\/pddlate\.ts:4: a closure captures `n`, a `let` variable declared on line 3/);
+            assert.match(out.join(""), /late: has a prove_correct/, "the proof is there and the build passes: only the report's closure line and node's 6 say it is about another program");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// The default-parameter guard is pdd-kit's, not a list of what lsc lacks: lsc accepts this function, and the Lean it
+// generates proves a postcondition the TypeScript falsifies, since the default's push never happens there.
+test("real LemmaScript: a default parameter that isn't a literal keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+    const sizeSource = "//@ requires a.length === 1\n//@ ensures \\result === 1\nexport function size(a: number[], n: number = a.push(9)): number {\n  return a.length;\n}\n";
+    const cwd = await fixture(["pddsize.def", "pddsize.proof"], { "pddsize.ts": sizeSource });
+    try {
+        await inProject(cwd, async () => {
+            const sizeUnit = unit({ name: "size", source: "src/pddsize.ts::size", files: ["src/pddsize.ts"] });
+            const refused = await resolveBackend(sizeUnit, {}, undefined, signal());
+            assert.equal(refused.backend, null, "the default keeps the unit off LemmaScript");
+            assert.match(refused.why, /size's parameter n defaults to `a\.push\(9\)`/);
+
+            // lsc accepts it, and the postcondition proves, though node returns 2 for size([7]).
+            execFileSync("lsc", ["gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
+            await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with finish").replace("prove_correct clamp", "prove_correct size"));
+            const command = ls.commands.prove(sizeUnit);
+            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            assert.equal(execFileSync("node", ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// The module-state guard is pdd-kit's too: lsc accepts each refused shape with no warning, and translates module-scope
+// state as a Lean def that never changes, so a push through a call proves it never happened.
+test("real LemmaScript: module-scope state keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+    const logSource = "const log: number[] = [];\n//@ ensures true\nfunction push1(a: number[], n: number): void { a.push(n); }\n//@ ensures \\result === 0\nexport function record(n: number): number { push1(log, n); return log.length; }\n";
+    const cwd = await fixture(["pddlog.def", "pddlog.proof"], {
+        "pddlog.ts": logSource,
+        "pddrecord.ts": recordProbe,
+        "pddroutes.ts": routesProbe,
+        "pddcount.ts": moduleStateRefused["a let counter"]![0],
+        "pddstore.ts": "export const items: number[] = [];\n",
+        "pddsize.ts": moduleStateRefused["an import no file of the repository answers"]![0].replace("./store", "./pddstore"),
+    });
+    try {
+        await inProject(cwd, async () => {
+            for (const file of ["pddlog", "pddrecord", "pddroutes", "pddcount", "pddsize"]) {
+                const resolved = await resolveBackend(unit({ name: file, source: `src/${file}.ts::f`, files: [`src/${file}.ts`] }), {}, undefined, signal());
+                assert.equal(resolved.backend, null, `module-scope state keeps ${file} off LemmaScript`);
+                assert.match(resolved.why, /mentions `\w+`, (?:a module-scope|imported on line).*lsc models module-scope state as fixed/, file);
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}.ts`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+
+            // The Lean builds and the false postcondition proves: node returns 1.
+            await writeFile(join(cwd, "src", "pddlog.proof.lean"), "import «pddlog.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct push1 by\n  velvet_vcgen [push1] with finish\n\nprove_correct record by\n  velvet_vcgen [record]\n  all_goals simp_all [log]\n");
+            const command = ls.commands.prove(unit({ name: "record", source: "src/pddlog.ts::record", files: ["src/pddlog.ts"] }));
+            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            assert.equal(execFileSync("node", ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// lsc translates an imported function as an opaque Lean function and its //@ contract as an axiom, so the import check
+// keeps a stateless helper in place and refuses one with state, which proves what node falsifies, or with a contract
+// the unit doesn't prove.
+test("real LemmaScript: an imported helper is an opaque function whose contract is an axiom, so a stateless one stays in place and one with state or an unproved contract keeps the unit off LemmaScript", { skip: real, timeout: 1_800_000 }, async () => {
+    const cwd = await fixture(["pdddiff.types", "pdddiff.def", "pdddiff.proof"], {
+        "pddhelpers.ts": "//@ ensures \\result >= 0\nexport function clampCount(n: number): number { return n < 0 ? 0 : n; }\n",
+        "pddreducer.ts": "import { clampCount } from \"./pddhelpers\";\nexport type State = { count: number };\n//@ ensures \\result.count >= 0\nexport function step(s: State): State { return { count: clampCount(s.count + 1) }; }\n",
+        "pddcounter.ts": "let counter = 0;\nexport function next(): number { counter = counter + 1; return counter; }\n",
+        "pdddiff.ts": "import { next } from \"./pddcounter\";\n//@ ensures \\result === 0\nexport function diff(): number { const a = next(); const b = next(); return a - b; }\n",
+    });
+    try {
+        await inProject(cwd, async () => {
+            const step = (files: string[]) => unit({ name: "step", source: "src/pddreducer.ts::step", files });
+            const inPlace = await resolveBackend(step(["src/pddreducer.ts", "src/pddhelpers.ts"]), {}, undefined, signal());
+            assert.deepEqual([inPlace.backend, "relation" in inPlace && inPlace.relation], ["lemmascript", "in-place"], inPlace.why);
+            const unproved = await resolveBackend(step(["src/pddreducer.ts"]), {}, undefined, signal());
+            assert.equal(unproved.backend, null, "the helper's contract would be an axiom nothing in the unit proves");
+            assert.match(unproved.why, /whose `clampCount` in src\/pddhelpers\.ts carries a `\/\/@` contract, which lsc turns into an axiom/);
+            await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddreducer.ts"], { cwd, timeout: 120_000 });
+            const types = await readFile(join(cwd, "src", "pddreducer.types.lean"), "utf8");
+            assert.match(types, /opaque clampCount \(n : Int\) : Int/);
+            assert.match(types, /axiom clampCount_spec \(n : Int\) : \(clampCount n ≥ 0\)/);
+
+            const diffUnit = unit({ name: "diff", source: "src/pdddiff.ts::diff", files: ["src/pdddiff.ts"] });
+            const refused = await resolveBackend(diffUnit, {}, undefined, signal());
+            assert.equal(refused.backend, null, "a helper with state keeps the unit off LemmaScript");
+            assert.match(refused.why, /`diff` mentions `next`, imported on line 1 from `\.\/pddcounter`, whose `next` in src\/pddcounter\.ts isn't a function of its arguments alone/);
+            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pdddiff.ts"], { cwd, timeout: 120_000 });
+            assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts it without a word");
+            // The Lean builds and the false postcondition proves, node returns -1, and prove's trust gate says why: the
+            // import is lsc's opaque next, taken as deterministic and pure, and nothing vouches for it.
+            await writeFile(join(cwd, "src", "pdddiff.proof.lean"), "import «pdddiff.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct diff by\n  velvet_vcgen [diff]\n  all_goals (simp_all [Pure.diff]; try grind)\n");
+            const command = ls.commands.prove(diffUnit);
+            const proved = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(proved.code, 1, proved.out);
+            assert.match(proved.out, /^proved {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
+            assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pdddiff\.ts:1 /m);
+            assert.equal(execFileSync("node", ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("an lsc on PATH that isn't the pinned version is not the one asked: the pinned lemmascript package is installed instead, and an offline session stops on it", { skip: skipWithoutShell }, async () => {
+    const cwd = await lemmascriptProject({ version: "0.6.5" });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            await assert.rejects(lemmascript.supports(unit(), signal()), (error: unknown) =>
+                error instanceof ToolInstallStop && error.message.startsWith(`lemmascript ${lscPin.version} isn't installed in `) && /this session is offline/.test(error.message));
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+// CodeQL (js/incomplete-sanitization): the report built a regex from a function's name escaping
+// only `$`, so a `.` in a method's name matched any character and a proof of another function counted as this one's.
+test("the report finds a function's prove_correct by its exact name, whatever regex characters the name holds", async () => {
+    const { hasProveCorrect } = await import("../src/backends/lemmascript/tools.ts");
+    assert.equal(hasProveCorrect("prove_correct Ring.push by\n  sorry\n", "Ring.push"), true);
+    assert.equal(hasProveCorrect("prove_correct RingXpush by\n  sorry\n", "Ring.push"), false, "a `.` matches only a `.`");
+    assert.equal(hasProveCorrect("prove_correct get$ by\n  sorry\n", "get$"), true);
+    assert.equal(hasProveCorrect("prove_correct clampy by\n  sorry\n", "clamp"), false, "a longer name is another function");
+    assert.equal(hasProveCorrect("prove_correct a+b by\n  sorry\n", "a+b"), true);
+});
+
+test("real LemmaScript: prove ends with the trust gate, which passes an //@ extern carrying its TRUSTED comment and fails one without it, a //@ skip and a hand-written axiom", { skip: real, timeout: 1_800_000 }, async () => {
+    const total = [
+        "import roundUp from \"round-up\";", "",
+        "// TRUSTED: the package's rounding returns a non-negative number for a non-negative one",
+        "//@ extern roundUp", "//@ requires x >= 0", "//@ ensures \\result >= 0", "declare function roundUpContract(x: number): number;", "",
+        "//@ requires price >= 0", "//@ ensures \\result >= 0", "export function total(price: number): number {", "  return roundUp(price);", "}", "",
+    ].join("\n");
+    const totalProof = "import «pddtotal.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct total by\n  velvet_vcgen [total] with (expose_names; try finish)\n  simp only [Pure.total]\n  exact roundUp_spec price require_1\n";
+    const lie = "//@ skip\n//@ ensures \\result === 0\nexport function skipped(x: number): number {\n  return x + 1;\n}\n\n//@ ensures \\result === 0\nexport function lie(x: number): number {\n  return x + 1;\n}\n";
+    const cwd = await fixture(["pddtotal.types", "pddtotal.def", "pddtotal.proof", "pddlie.types", "pddlie.spec", "pddlie.def", "pddlie.proof"], {
+        "pddtotal.ts": total, "pddtotal.proof.lean": totalProof,
+        "pddlie.ts": lie, "pddlie.spec.lean": "import «pddlie.types»\n\naxiom falsehood : False\n", "pddlie.proof.lean": "import «pddlie.def»\n\nprove_correct lie by\n  exact falsehood.elim\n",
+    });
+    try {
+        const prove = (name: string) => {
+            const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const trusted = await prove("pddtotal");
+        assert.equal(trusted.code, 0, trusted.out);
+        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+        assert.match(trusted.out, /^proved {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
+        assert.match(trusted.out, /\ntrust account: justified\n/);
+        await writeFile(join(cwd, "src", "pddtotal.ts"), total.replace(/\/\/ TRUSTED: .*\n/, ""));
+        const untrusted = await prove("pddtotal");
+        assert.equal(untrusted.code, 1, untrusted.out);
+        assert.match(untrusted.out, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/pddtotal\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
+        const cheats = await prove("pddlie");
+        assert.equal(cheats.code, 1, cheats.out);
+        assert.match(cheats.out, /^SKIP {7}src\/pddlie\.ts:1 {2}\/\/@ skip leaves skipped out of what lsc verifies/m);
+        assert.match(cheats.out, /^LEAN {7}«pddlie\.spec» axiom falsehood: /m);
+        assert.match(cheats.out, /^LEAN {7}«pddlie\.proof» theorem lie\.spec: it depends on an axiom lsc didn't write for an extern: falsehood$/m);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: an imported function no checked file proves needs its TRUSTED comment at the import, an opaque one too, and a refuted SPOT fails once a .tsx or a re-export imports its file, as TypeScript resolves them", { skip: real, timeout: 1_800_000 }, async () => {
+    const counter = "import { next } from \"./pddhelpers\";\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n";
+    const spots = [
+        "import { inc } from \"./pddspot\";", "",
+        "// pdd_spot: three comes back as four", "//@ ensures \\result === 4", "export function four(): number {", "  return inc(3);", "}", "",
+        "// pdd_refute: four", "//@ skip", "//@ ensures \\result === 5", "export function five(): number {", "  return inc(3);", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddctr.types", "pddctr.def", "pddctr.proof", "pddspot.types", "pddspot.def", "pddspot.proof", "pddspot.test.types", "pddspot.test.def", "pddspot.test.proof"], {
+        "pddhelpers.ts": "let n = 0;\nexport function next(): number { n = n + 1; return n; }\n",
+        "pddctr.ts": counter,
+        "pddctr.proof.lean": "import «pddctr.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct diff by\n  velvet_vcgen [diff]\n  simp [Pure.diff]\n",
+        "pddspot.ts": "//@ ensures \\result === x + 1\nexport function inc(x: number): number {\n  return x + 1;\n}\n",
+        "pddspot.proof.lean": "import «pddspot.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inc by\n  velvet_vcgen [inc] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inc])\n",
+        "pddspot.test.ts": spots,
+        "pddspot.test.proof.lean": "import «pddspot.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct four by\n  velvet_vcgen [four] with (expose_names; try finish)\n  all_goals (simp only [Pure.four]; have := inc_spec 3; omega)\n",
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const prove = (name: string) => {
+            const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const opaque = await prove("pddctr");
+        assert.equal(opaque.code, 1, opaque.out);
+        assert.match(opaque.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pddctr\.ts:1 /m, "next() - next() proves 0 through the opaque's determinism while node returns -1");
+        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next is taken as deterministic and pure, which it isn't: the account now says so\n${counter}`);
+        const said = await prove("pddctr");
+        assert.equal(said.code, 0, said.out);
+        assert.match(said.out, /^justified {2}imported next, .* {2}src\/pddctr\.ts:2 {2}\/\/ TRUSTED: next is taken as deterministic and pure/m);
+
+        const clean = await prove("pddspot");
+        assert.equal(clean.code, 0, clean.out);
+        assert.match(clean.out, /^refuted {4}five {2}src\/pddspot\.test\.ts:12 /m);
+        await writeFile(join(cwd, "src", "app.tsx"), "import { five } from \"./pddspot.test\";\nexport const view = () => five();\n");
+        await writeFile(join(cwd, "src", "barrel.ts"), "export { five } from \"./pddspot.test\";\n");
+        execFileSync("git", ["add", "-A"], { cwd });
+        const leaked = await prove("pddspot");
+        assert.equal(leaked.code, 1, leaked.out);
+        assert.match(leaked.out, /^SKIP {7}src\/app\.tsx imports src\/pddspot\.test\.ts, which holds a refuted SPOT/m);
+        assert.match(leaked.out, /^SKIP {7}src\/barrel\.ts imports src\/pddspot\.test\.ts, which holds a refuted SPOT/m);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});

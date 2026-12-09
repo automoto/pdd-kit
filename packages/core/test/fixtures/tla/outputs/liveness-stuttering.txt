@@ -1,0 +1,78 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 115 and seed 2767449134767594536 with 1 worker on 256 cores with 27305MB heap and 64MB offheap memory [pid: 1] (Linux).
+Parsing file Proc.tla
+Parsing file Naturals.tla
+Parsing file FiniteSets.tla
+Parsing file TLC.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Proc
+Starting... (2026-11-18 18:12:28)
+Implied-temporal checking--satisfiability problem has 2 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-11-18 18:12:29.
+Progress(13) at 2026-11-18 18:12:29: 45 states generated, 24 distinct states found, 0 states left on queue.
+Checking 2 branches of temporal properties for the complete state space with 48 total distinct states at (2026-11-18 18:12:29)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ n = 0
+/\ pc = (p1 :> "idle" @@ p2 :> "idle")
+
+State 2: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 0
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 3: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 0
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 4: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 1
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 5: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 1
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 6: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 2
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 7: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 2
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 8: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 3
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 9: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 3
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 10: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 4
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 11: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 4
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 12: <Finish line 8, col 14 to line 8, col 87 of module Proc>
+/\ n = 5
+/\ pc = (p1 :> "busy" @@ p2 :> "idle")
+
+State 13: <Start line 7, col 13 to line 7, col 71 of module Proc>
+/\ n = 5
+/\ pc = (p1 :> "busy" @@ p2 :> "busy")
+
+State 14: Stuttering
+Finished checking temporal properties in 00s at 2026-11-18 18:12:29
+45 states generated, 24 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-11-18 18:12:29)

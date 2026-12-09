@@ -1,0 +1,2 @@
+fn rust_helper() {
+}

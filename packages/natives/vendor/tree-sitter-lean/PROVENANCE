@@ -1,0 +1,20 @@
+Upstream repository: https://github.com/Julian/tree-sitter-lean
+Upstream commit:     eb87b4b1387e7962652075f5d1506119a8dfdea4 (main, 2026-12-01). The parser last changed in
+                     d9736e6 (2026-11-21, "use regenerated parser", string gaps); the later commits touch only CI.
+Obtained from:       a clone of that commit; the repository is not on crates.io.
+License:             MIT (LICENSE, as upstream ships it, Copyright (c) 2024 Julian Berman).
+Modifications:       none.
+Why vendored:        not published to crates.io. See src/language.rs.
+Replaces:            the crates.io crate tree-sitter-lean4 0.3.0 (wvhulle/tree-sitter-lean, a fork of this
+                     repository that ships no LICENSE file). Measured on Lean core's Init/Data/{List,Nat} and
+                     Mathlib files, this grammar leaves about a ninth as many error nodes.
+
+Files kept, which is what build.rs compiles plus the license:
+  parser.c   (upstream src/parser.c, ABI 15) sha256 27ad253f2781d3928297545301bcb3c3b98d3cbf77f7dc8fc2e7a24bbe6f0b32
+  scanner.c  (upstream src/scanner.c)        sha256 6606a2798ac6529f9c6e874248dce8a412fbf6cac56080927fed21c68060b727
+  tree_sitter/alloc.h, array.h, parser.h     (upstream src/tree_sitter/)
+  LICENSE
+
+Not kept: grammar.js, src/grammar.json and src/node-types.json (regenerable with the tree-sitter
+CLI), queries/, test/, bindings/, package.json, pnpm files, Cargo.toml, CMakeLists.txt, Makefile,
+README.md.

@@ -1,0 +1,15 @@
+{
+  "name": "pdd-kit",
+  "version": "0.1.0-alpha.3",
+  "description": "Proof-driven development: plan a spec with you, prove the code against it with the proof backend that fits the language, and report what is proved, tested and trusted.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "pdd-kit": {
+      "command": "${extensionPath}${/}scripts${/}pdd-kit-mcp"
+    },
+    "pldb": {
+      "type": "http",
+      "url": "https://pldb.kirancodes.me/mcp"
+    }
+  }
+}

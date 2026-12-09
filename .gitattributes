@@ -1,0 +1,20 @@
+# Text files check out with LF everywhere, Windows included: tests and the files PDD Kit generates compare bytes, and
+# the scripts run under sh. Batch files keep CRLF, which cmd.exe needs.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+pdd-kit-mcp text eol=lf
+session-env text eol=lf
+
+# Binary files: never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.wasm binary
+*.node binary

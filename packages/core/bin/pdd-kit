@@ -1,0 +1,3 @@
+#!/bin/sh
+# `pdd-kit` for sh and Git Bash: runs bin/pdd-kit.mjs beside this file with the node on the PATH.
+exec node "$(dirname "$0")/pdd-kit.mjs" "$@"

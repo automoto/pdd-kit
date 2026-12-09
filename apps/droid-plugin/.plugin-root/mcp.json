@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "pdd-kit": {
+      "type": "stdio",
+      "command": "${DROID_PLUGIN_ROOT}/scripts/pdd-kit-mcp"
+    },
+    "pldb": {
+      "type": "http",
+      "url": "https://pldb.kirancodes.me/mcp"
+    }
+  }
+}

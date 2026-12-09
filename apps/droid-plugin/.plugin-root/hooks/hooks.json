@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${DROID_PLUGIN_ROOT}/scripts/session-env\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

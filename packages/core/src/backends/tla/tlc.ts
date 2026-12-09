@@ -1,0 +1,123 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import type { Command } from "../types.ts";
+import { tlcConfigGapsAwk } from "./config.ts";
+import { tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts";
+
+const javaOptions = ["-XX:+UseParallelGC"];
+
+export interface TlcRun {
+  command: string;
+  output: string;
+  exitCode: number | null;
+  timedOut: boolean;
+}
+
+/**
+ * Runs TLC from the pinned jar on `spec` in `cwd`, with `config` when given (TLC otherwise reads the `.cfg` named like
+ * the spec) and any other TLC options in `args`. Its states go to a scratch folder that is removed after, so a run leaves
+ * nothing in the project. What TLC printed comes back whole, standard error after standard output.
+ */
+export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string }): Promise<TlcRun> {
+  const meta = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+  const argv = ["java", ...javaOptions, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", meta, ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
+  try {
+    const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
+    return {
+      command: argv.map(shellQuote).join(" "),
+      output: [result.stdout, result.stderr, result.error ?? ""].filter(Boolean).join("\n"),
+      exitCode: result.exit_code,
+      timedOut: result.timed_out,
+    };
+  } finally {
+    await rm(meta, { recursive: true, force: true });
+  }
+}
+
+/** Shell lines that stop with what to do when the pinned jar isn't where the backend's install puts it. */
+const jarPresent = [
+  `jar=${tlaJarInShell}`,
+  `[ -f "$jar" ] || { echo "No tla2tools.jar ${tlaToolsPin.version} at $jar: run the TLA+ backend's install command first." >&2; exit 1; }`,
+];
+
+/**
+ * Shell lines that refuse a run whose result is unchecked, reading TLC's output in `$out` and its configuration in
+ * `$cfg`: no "Model checking completed" line, states left on the queue, liveness under symmetry, or a configuration that
+ * checks nothing. The configuration is read token by token as TLC reads it, so neither a comment nor a line break hides
+ * what it says. A pass needs all four to be clear.
+ */
+const uncheckedRefusals = [
+  `  if ! grep -qx 'Model checking completed. No error has been found.' "$out"; then echo "UNCHECKED: TLC didn't finish exploring the states of $spec with $cfg" >&2; status=1; fi`,
+  `  left=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* ([0-9]+) states left on queue\\./\\1/')`,
+  `  if [ "\${left:-none}" != 0 ]; then echo "UNCHECKED: TLC stopped with \${left:-an unknown number of} states left on its queue for $spec with $cfg" >&2; status=1; fi`,
+  `  if ! gaps=$(awk ${shellQuote(tlcConfigGapsAwk)} "$cfg"); then echo "UNCHECKED: awk couldn't read $cfg, so what it checks is unknown" >&2; status=1; fi`,
+  `  if grep -q 'Declaring symmetry during liveness checking is dangerous' "$out" || case "$gaps" in *liveness-under-symmetry*) true;; *) false;; esac; then echo "UNCHECKED: $cfg checks temporal properties under SYMMETRY, where TLC may miss a violation" >&2; status=1; fi`,
+  `  case "$gaps" in *checks-nothing*) echo "UNCHECKED: $cfg names no invariant and no property and turns deadlock checking off, so TLC checked nothing" >&2; status=1;; esac`,
+];
+
+/**
+ * TLC on every configuration `configs` (a shell glob of `.cfg` files) matches: each `<Name>.cfg` with a `<Name>.tla`
+ * beside it, run in its folder, printing what TLC prints. The command fails when TLC fails on any of them, when a `.cfg`
+ * has no module beside it, or when the glob matches none. `strict` also fails on a run whose result is unchecked, as the prove command must: a bound
+ * TLC stopped at, a liveness check under symmetry or a configuration that checks nothing is never a proof.
+ */
+export function tlcOverConfigs(configs: string, strict: boolean): Command {
+  return {
+    argv: ["sh", "-c", [
+      "set -u",
+      ...jarPresent,
+      'meta=$(mktemp -d)',
+      'trap \'rm -rf "$meta"\' EXIT',
+      "status=0",
+      "runs=0",
+      `for cfg in ${configs}; do`,
+      '  [ -f "$cfg" ] || continue',
+      '  spec="${cfg%.cfg}.tla"',
+      '  if [ ! -f "$spec" ]; then echo "$cfg has no $spec beside it" >&2; status=1; continue; fi',
+      "  runs=$((runs + 1))",
+      '  out="$meta/out-$runs"',
+      '  echo "== TLC on $spec with $cfg"',
+      `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
+      "  code=$?",
+      '  cat "$out"',
+      '  if [ "$code" -ne 0 ]; then status=1; continue; fi',
+      ...strict ? uncheckedRefusals : [],
+      "done",
+      `if [ "$runs" -eq 0 ]; then echo ${shellQuote(`No .cfg with a .tla of the same name matches ${configs}: TLC checked nothing`)} >&2; exit 1; fi`,
+      'exit "$status"',
+    ].join("\n")],
+  };
+}
+
+/** The install pdd-setup and CI run without pdd-kit: the pinned jar into pdd-kit's tools folder, kept only with the pinned SHA-256, unless it is there already. */
+export const installTlaTools: Command = {
+  argv: ["sh", "-c", [
+    "set -eu",
+    `dir="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${tlaToolsPin.tool}/${tlaToolsPin.version}"`,
+    'mkdir -p "$dir"',
+    'cd "$dir"',
+    `if [ -f tla2tools.jar ] && [ "$( (sha256sum tla2tools.jar 2>/dev/null || shasum -a 256 tla2tools.jar) | cut -d' ' -f1)" = ${tlaToolsPin.sha256} ]; then exit 0; fi`,
+    ...verifiedDownload("tla2tools.jar", tlaToolsPin.url, tlaToolsPin.sha256),
+  ].join("\n")],
+};
+
+const smokeSpec = "---- MODULE Smoke ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x < 2 /\\ x' = x + 1\nBounded == x <= 2\n====\n";
+const smokeConfig = "INIT Init\nNEXT Next\nINVARIANT Bounded\nCHECK_DEADLOCK FALSE\n";
+
+/** Ready: Java runs, and the pinned TLC checks a three-state smoke spec to completion in a scratch folder. */
+export const tlaReady: Command = {
+  argv: ["sh", "-c", [
+    "set -eu",
+    "java -version",
+    ...jarPresent,
+    'd=$(mktemp -d)',
+    'trap \'rm -rf "$d"\' EXIT',
+    `printf '%s' ${shellQuote(smokeSpec)} > "$d/Smoke.tla"`,
+    `printf '%s' ${shellQuote(smokeConfig)} > "$d/Smoke.cfg"`,
+    `(cd "$d" && java ${javaOptions.join(" ")} -cp "$jar" tlc2.TLC -cleanup -metadir "$d/states" -config Smoke.cfg Smoke.tla) | tee "$d/out"`,
+    `grep -qx 'Model checking completed. No error has been found.' "$d/out"`,
+  ].join("\n")],
+};

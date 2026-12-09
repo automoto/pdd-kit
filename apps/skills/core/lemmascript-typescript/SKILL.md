@@ -1,0 +1,265 @@
+---
+name: lemmascript-typescript
+description: >
+  Specify, prove and audit a project's own TypeScript in place with pdd-kit's LemmaScript backend on
+  Lean: //@ contracts on the real functions, contracts beside imports, // TRUSTED: comments, pdd_spot
+  proof tests, Velvet proofs and JS-vs-Lean audits, the //@ annotation language and the lsc commands, and
+  checking a //@ contract's intent with lsc claimcheck. Toolchain setup is pdd-setup's.
+license: MIT
+---
+
+# TypeScript verified with LemmaScript on Lean
+
+LemmaScript verifies the unit's TypeScript in place on its Lean/Velvet backend, and the TypeScript ships unchanged: every
+annotation is a `//@` comment and every contract of an outside call a type-only declaration, so the stock build drops
+them. This skill is pdd-kit's workflow: where things go, the commands, the proof, how to attack it and the ways a
+proof goes wrong. Read [annotations.md](references/annotations.md) for the `//@` annotation language and the `lsc`
+commands (pass `--backend=lean` to every `lsc` command that generates or checks), and
+[claimcheck.md](references/claimcheck.md) to check that a `//@ contract`'s clauses say what its prose promises. Load
+`lean4` and `lean-proof` for the Lean proofs. For an audit or an attack, read [attacking.md](references/attacking.md).
+
+A proof claim needs `lake build` to have built a `prove_correct` for every function `lsc` reports, with no `sorry`. A build of generated
+Lean proves nothing about a function nobody proved, whatever `lsc check` exits with, and `lsc`'s exit code is not the answer either: read
+every `WARNING:` it prints, since Lean that builds can still prove what the TypeScript doesn't do. Never weaken a `//@` clause, a SPOT or a
+published spec to make a proof pass, and never edit a generated file. A unit that a probe shows `lsc` can't translate faithfully is a TLA+
+model if a state machine, else a trusted boundary with tests; the plan says why.
+
+## Where things go
+
+Everything sits in the user's own package; nothing goes in a folder of its own.
+
+- **A function's contract** is its `//@ requires` and `//@ ensures`, on the function in the user's file, immediately
+  before the function or before its first statement; `lsc extract` lists the clauses it read, and a clause it doesn't
+  list is one the proof never sees. A plan's stub adds `//@ extern` until it is proved: an `//@ extern` body is never
+  checked. Invariants and `decreases` are `//@` lines too.
+- **The plan's words above each promise.** The `//` comment above each `//@ ensures` that states one of the plan's
+  invariants, and each `//@ contract` line, is that invariant's sentence, word for word, as the plan titles its fold.
+  One invariant over several clauses carries it above the first; a clause that states none by itself carries none,
+  and a fact the build needs opens with `// Note:`. `pdd-kit tool plan check` refuses any other promise comment.
+- **A function imported from a package** gets its contract beside the import, on a type-only declaration TypeScript
+  erases, so nothing extra ships. The layout relies on `lsc` reading it (check the `.types.lean` `lsc gen` writes) as an
+  opaque `ceilDiv` whose contract is an axiom, sending the real call there by name; a namespace member or a method takes
+  the dotted name (`//@ extern fs.readFileSync`), and the declaration's own name is unused:
+
+  ```ts
+  import ceilDiv from "ceil-div";
+
+  // TRUSTED: the package's integer ceiling division; its own tests cover zero and exact multiples.
+  //@ extern ceilDiv
+  //@ requires d > 0
+  //@ ensures \result * d >= n
+  declare function ceilDivContract(n: number, d: number): number;
+  ```
+
+  pdd-kit's check refuses a mention no contract names. Only when the installed `lsc` gives a call no opaque function from
+  such a declaration (probe it with `lsc gen` and read the `.types.lean`) wrap that one call in a local `//@ extern`
+  function, which then ships, and say so in the plan.
+- **Why an assumption is safe** goes in a `// TRUSTED: <why>` comment directly above each `//@ extern`, one per extern,
+  and above each import of a function no file the gate checks proves, one per function. Read the `.types.lean` for such
+  a function: where `lsc` makes it opaque, the proof assumes it is deterministic and pure and takes its `//@` contract,
+  if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. An import is proved
+  only when its file is one the gate also checks and `lsc` reads the function there.
+- **SPOTs and client proofs** are the package's own tests, in the `<file>.test.ts` beside the code: an exported function
+  marked `// pdd_spot: <what it pins>` that calls the code on concrete inputs, with an `//@ ensures` stating the exact
+  answer, and a `test()` that runs it. The proof uses the imported function's contract alone (the `.types.lean` shows
+  it opaque, its contract an axiom), and the test runner checks the real code gives the answer:
+
+  ```ts
+  import { test } from "node:test";
+  import assert from "node:assert/strict";
+  import { distance } from "./distance";
+
+  // pdd_spot: 8 and 2 are 6 apart.
+  //@ ensures \result === 6
+  export function spotDistance(): number {
+    return distance(8, 2);
+  }
+  test("spotDistance", () => assert.equal(spotDistance(), 6));
+
+  // pdd_refute: distance_is_signed
+  //@ skip
+  //@ ensures \result === -6
+  export function refuteDistance(): number {
+    return distance(2, 8);
+  }
+  ```
+
+  A refuted SPOT, the same call with a wrong answer, is a whole function carrying `// pdd_refute: <name>` and `//@ skip`,
+  the one `//@ skip` the prove command takes; no file outside the tests may import its test file. No check runs it for
+  you, unlike Verus's: remove the `//@ skip` in a scratch copy, run prove, and see it fail, before you call the contract
+  strong enough. The check and prove commands generate and build the `<file>.test.ts` with its unit.
+- **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. The
+  lakefile requires LemmaScript from the project's `.pdd-kit/vendor/LemmaScript`, where setup checks it out beside Velvet,
+  with a `lean_lib` per folder of verified TypeScript (`srcDir` names the folder, `roots` each module):
+
+  ```lean
+  import Lake
+  open Lake DSL
+  require LemmaScript from ".pdd-kit/vendor/LemmaScript"
+  package app where
+    packagesDir := ".pdd-kit/vendor/LemmaScript/.lake/packages"
+  @[default_target]
+  lean_lib Src where                -- src/distance.ts and its tests, verified in place
+    srcDir := "src"
+    roots := #[`«distance.def», `«distance.proof», `«distance.test.def»]
+  ```
+
+  Next to `foo.ts`, `lsc gen --backend=lean foo.ts` writes `foo.types.lean` and `foo.def.lean`: generated, never edited,
+  the same bytes on every run. You write `foo.spec.lean` (ghost definitions, lemmas) and `foo.proof.lean`. Module names are
+  global across the Lake packages; `//@ lean-module <name>` settles a clash. A project that still keeps one Lake package in
+  `verified/lemmascript/` builds there while its package has no lakefile of its own; to move it, put the lakefile and
+  `lean-toolchain` beside the `package.json`, with `srcDir` and the `require` path made relative to it.
+
+| Job | Command |
+|---|---|
+| check | `lsc gen --backend=lean foo.ts`, then `lake build` of its modules in the package's Lake package (from `pdd-kit tool lemmascript knowledge`) |
+| prove | the same, with a `lake build` that also fails on `declaration uses sorry`, which a plain build only warns about, then the trust gate (see the paragraph after this table). Before you reach for `lake build --wfail` instead, build a clean package with it: if LemmaScript's own modules log warnings, it fails on them |
+| what lsc and the Lean leave | `pdd-kit tool lemmascript report foo.ts` |
+| what each theorem depends on | `pdd-kit tool lemmascript report foo.ts --axioms` |
+
+The commands build modules by name in the file's own package, the nearest folder above it with a `package.json`
+(`lake build +«distance.def» +«distance.proof»`), so a module the lakefile doesn't list fails as `unknown module`: add
+it to `roots`. Don't use `lsc check` in their place: how it finds a lakefile is its own (read its source in the checkout
+`pdd-kit tool lemmascript source` makes), and the one it finds may not be the package's. `report` prints `lsc extract`'s
+functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a default that isn't a literal, closures over
+what can change, functions that use module-level state, generated files that differ from the committed ones, the trust
+annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
+
+The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
+`.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
+fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
+`prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, and no `//@ verify` that leaves a function out;
+Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
+but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
+extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
+gate also checks, which proves it there, with no TRUSTED comment anywhere else; and no file outside the tests imports a
+test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
+`import()`s and `require`s of every tracked script.
+
+## What lsc's translation means: check it, then write inside it
+
+`lsc` can accept TypeScript and generate Lean that proves what JavaScript doesn't do. Before you rely on a construct, run
+a probe through `lsc gen --backend=lean` and read the Lean it writes; each rule below is what to write when the probe
+shows the gap:
+
+- Arithmetic: see what `number` becomes. Where it is Lean's unbounded `Int`, record `number-is-int` and exclude
+  precision (see **Specify**).
+- A parameter default: probe `function f(x = g())`. If the default, effect and all, is gone from the Lean, give a
+  parameter no default but a literal.
+- A closure: probe one that captures a `let` that changes afterwards. If the Lean copies the value when the closure is
+  made, write no closure that captures anything but a `const` bound to a primitive literal or a parameter annotated
+  `number`, `string`, `boolean` or `bigint`.
+- Module state: a function may use, from the module's scope, only its functions, its types, `const`s bound to a
+  primitive literal, and such functions and constants imported from the repository's own files. Take any other state as
+  a parameter and return the new state: the backend refuses a unit whose functions use a module-level `let`, array,
+  object, `Map` or `Set`, a package, or an imported function with state of its own. A probe shows why: push onto a
+  module-level array through a call and read the Lean; where it takes module state to be a constant, the push never
+  happens.
+- Imports: the backend refuses a helper's contract unless the helper's file is in the unit, which proves it, since the
+  `.types.lean` shows an imported function opaque, its `//@` contract an axiom.
+- A `//@` line holds its clause and nothing after it; check what the installed `lsc` makes of a trailing `// comment` on
+  one before you write it. A file with `//@ verify` verifies only the functions that have it (`lsc extract` lists them).
+
+## The work
+
+**Scope.** Specify and prove only the functions the plan or request names, and the callees their proofs need. Leave
+every other function as it is, even one the same file or its tests use; when a callee needs a contract the request
+doesn't settle, say so and stop rather than choose one. Every function of a file the unit proves is proved: the trust gate
+fails a `//@ verify` that leaves one out, since `lsc` then translates only the functions that carry it. When a file also holds
+functions the plan leaves alone, the plan says whether to prove them too or move them to a file of their own; don't choose
+for it.
+
+**Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
+Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
+contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
+an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
+it makes outside verification (the database, the network, the framework) is a `//@ extern` with a contract, a trusted piece, even
+`//@ ensures true` when the proof needs nothing from it. Whether `lsc` takes a construct the entrypoint uses (`async` and
+`await`, a class, a non-integer number) is what its source and a probe say at the installed version (see the end of **The work**), never this
+skill or memory. When `lsc` refuses the entrypoint's body, a state machine goes to a TLA+ model as itself in
+`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proved helper behind an unproved route;
+the plan cites the refusal.
+
+**Specify.** A contract is `//@ requires` and `//@ ensures` before the function. A SPOT pins one exact answer (see **Where things go**);
+prove it from the callee's clauses alone, and write its refuted twin, which must not prove. A `//@ contract` with no
+formal clause behind it is a claimcheck gap ([claimcheck.md](references/claimcheck.md)). Exclude, with the reason, each gap between JavaScript and the Lean `lsc`
+generated that the probes in **What lsc's translation means** show, such as numeric precision, integer division and modulo with negative operands,
+UTF-16 text, `throw` where it is modelled as unreachable, coercions and dynamic property access.
+
+**Prove.** Run `lsc gen --backend=lean foo.ts` after each annotation change, then the prove command. Start each proof with
+`prove_correct foo by velvet_vcgen [foo] with finish`, keep `expose_names` inside `with`, and give every function `lsc`
+reports its own `prove_correct`. Fix a failing goal by reading which clause or invariant it names; a missing invariant or
+`decreases` leaves unsolved goals, and a counterexample means the code or the contract is wrong.
+
+**Attack**, as a verifier or an adversary:
+1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
+2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `MODULE STATE`, `DIFFERS` and marker line, and the axioms.
+3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
+4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
+5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.
+6. Mutation-test the spec: while planning, `pdd-kit tool lemmascript mutate --kind spec` on the function's `//@` clauses in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool lemmascript spec-quality` judges only a full run, so run the full set once, without either, before it.
+7. Plant a canary: `//@ ensures false` on a function you can call; `prove_correct` must fail with `finish failed`.
+8. Hunt the cheat catalogue in [attacking.md](references/attacking.md), and attack the running code as its table shows.
+
+What LemmaScript supports is checked against the installed tool: run it on a small probe, or read its source; never docs,
+memory or a list. `pdd-kit tool lemmascript source` checks LemmaScript out at the version `lsc version` prints and shows
+where its tests and refusals are: its source is `tools/src/extract.ts` and `tools/src/lean-emit.ts`, and `tools/tests/`
+with `tools/fixtures/` shows each construct translated or refused. A probe is the smallest TypeScript file with the
+construct, through `lsc extract` (what `lsc` reads) and `lsc gen --backend=lean` (the Lean it generates, or its refusal),
+in a folder whose imports resolve, so an error names the construct and not a missing module. `lsc` exiting 0 is not the
+answer on its own: read the Lean it generated, since some TypeScript it accepts means something else in Lean.
+
+### Search structurally with `ast_grep`
+
+Where the `ast_grep` tool is available, prefer it to text search for TypeScript declarations, mutating calls and
+multi-line shapes (and Lean theorems in the `.lean` files beside them). One pattern per call (`$NAME` is one node, `$$$`
+any run); `//@` contracts are comments, so read those with `report` or text search. Parse warnings mean matches may be
+missing: read the warned lines.
+- TypeScript (`.ts`): `export function $NAME($$$): $RET { $$$ }` (exported typed functions) and `$ARR.push($$$)` (mutating array calls, single- or multi-argument, to audit for closure or module-state capture)
+- Lean (`.lean`): `theorem $NAME $$$` and `lemma $NAME $$$` (theorems and Mathlib lemmas in `.spec.lean` and `.proof.lean` files)
+
+## A state machine in place
+
+A screen's reducer or store, or a connection's lifecycle, is proved on the TypeScript itself: the invariant is the
+contract of the transition function, `//@ requires` on the incoming state and `//@ ensures` on the result, and the
+initial state satisfies it.
+
+For example:
+
+```ts
+type Mode = "editing" | "submitting" | "failed" | "done";
+type State = { mode: Mode; inFlight: number };
+type Event = { kind: "submit" } | { kind: "reply"; ok: boolean } | { kind: "retry" };
+
+export function initial(): State {
+  //@ ensures \result.inFlight >= 0 && \result.inFlight <= 1
+  //@ ensures \result.mode === "submitting" <==> \result.inFlight === 1
+  return { mode: "editing", inFlight: 0 };
+}
+
+export function step(s: State, e: Event): State {
+  //@ requires s.inFlight >= 0 && s.inFlight <= 1
+  //@ requires s.mode === "submitting" <==> s.inFlight === 1
+  //@ ensures \result.inFlight >= 0 && \result.inFlight <= 1
+  //@ ensures \result.mode === "submitting" <==> \result.inFlight === 1
+  if (e.kind === "submit" && s.mode === "editing") return { mode: "submitting", inFlight: 1 };
+  if (e.kind === "reply" && s.mode === "submitting") return { mode: e.ok ? "done" : "failed", inFlight: 0 };
+  if (e.kind === "retry" && s.mode === "failed") return { mode: "submitting", inFlight: 1 };
+  return s;
+}
+```
+
+This covers every order of events: `initial` establishes the invariant, and `step` keeps it for any event from any state
+that has it, so by induction it holds after every sequence of clicks, replies, failures and timers, however they
+interleave. That is the safety a model checker would explore, proved on the code that ships. State the invariant over
+what the person sees and can do (at most one request in flight, "submitting" exactly while one is), and prove the
+screen's own handler or component that computes the next state and makes its calls: each request, timer and store it
+calls is a `//@ extern` with a contract, and its results come back as events. A SPOT pins a short story: from `initial()`,
+`submit` then a failed `reply` gives `"failed"`. A transition that breaks the invariant is a bug to report, never a reason
+to weaken it.
+
+Whether `lsc` takes the screen's code is what its source and a probe say on that code; when it refuses, the whole screen
+goes to a TLA+ model and the plan carries the refusal. Keep the state in the transition function's parameters and result:
+a store kept in module-level variables is refused before `lsc` is asked, so prove the transition function it calls and say
+the store itself is outside the proof. What no transition's contract states, such as another tab on the same state or a
+reply that must eventually come, is a separate `protocol` unit in TLA+, under `models/tla/<Module>/`.

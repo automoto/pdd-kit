@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running depth-first search Model-Checking with fp 103 and seed 7316394462672937574 with 1 worker on 256 cores with 27305MB heap and 64MB offheap memory [pid: 1] (Linux).
+Parsing file Proc.tla
+Parsing file Naturals.tla
+Parsing file FiniteSets.tla
+Parsing file TLC.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Proc
+Starting... (2026-11-18 18:12:35)
+Finished computing initial states: 1 states generated, with 1 of them distinct.
+Starting level 2: 1 states generated, 1 distinct states found.
+Starting level 3: 3 states generated, 3 distinct states found.
+9 states generated, 5 distinct states found.
+Finished in 00s at (2026-11-18 18:12:35)

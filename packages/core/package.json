@@ -1,0 +1,43 @@
+{
+  "name": "@githubnext/pdd-kit-core",
+  "version": "0.1.0-alpha.3",
+  "description": "PDD Kit's agent-neutral core: proof backends and their pinned tools, plan checks, the ast_grep tool, and the pdd-kit command.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/githubnext/pdd-kit.git",
+    "directory": "packages/core"
+  },
+  "bin": {
+    "pdd-kit": "bin/pdd-kit.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "node": "./node.mjs",
+      "default": "./src/index.ts"
+    },
+    "./bin/pdd-kit.mjs": "./bin/pdd-kit.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin/",
+    "docs/",
+    "scripts/",
+    "src/",
+    "node.mjs",
+    "node.d.mts",
+    "register-typescript.mjs"
+  ],
+  "engines": {
+    "node": ">=24.20.0"
+  },
+  "dependencies": {
+    "@githubnext/pdd-kit-natives": "0.1.0-alpha.3",
+    "typebox": "1.3.27"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0"
+  }
+}

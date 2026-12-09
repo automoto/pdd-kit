@@ -1,0 +1,884 @@
+import { createHash, randomBytes } from "node:crypto";
+import { constants, existsSync } from "node:fs";
+import { cp, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { availableParallelism, cpus, homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { Check } from "typebox/value";
+
+import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
+import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
+import {
+    differentialReportSchemaId, gateReportSchemaId, judgeSpecQuality, mutationKinds, mutationReportSchemaId, mutationScore, readReport, specQualityThresholds, stoppedBecause,
+    type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
+} from "../workflows/lib/spec-quality.ts";
+import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
+import { UsageError, type ToolHelp } from "./tool-help.ts";
+import type { ArtifactRelation, BackendGate, BackendTool, ToolPin } from "./types.ts";
+
+/**
+ * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
+ * of a file in a copy of the project; `differential`, which runs a unit's crosscheck harness on seeded, generated inputs
+ * and the edge cases and compares the real code with its model; and `spec-quality`, the gate, which reads what the two
+ * wrote and says whether the unit's spec clears the bars. The first two measure and never decide; the gate decides from
+ * their reports alone and runs nothing.
+ */
+
+const optionValue = (args: readonly string[], name: string) => {
+    const at = args.indexOf(name);
+    return at === -1 ? undefined : args[at + 1];
+};
+/** Every value of a repeatable option, in order. */
+const optionValues = (args: readonly string[], name: string) => args.flatMap((argument, index) => argument === name && args[index + 1] !== undefined ? [args[index + 1]!] : []);
+/** The arguments that aren't an option or an option's value. */
+const positionals = (args: readonly string[], options: readonly string[]) =>
+    args.filter((argument, index) => !options.includes(argument) && !options.includes(args[index - 1] ?? ""));
+
+const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
+const shell = (command: string) => process.platform === "win32" ? ["cmd", "/d", "/s", "/c", command] : ["sh", "-c", command];
+/** `--timeout <seconds>` in milliseconds; undefined when absent or not a positive number, for a run with no wall-clock limit. */
+const seconds = (value: string | undefined) => {
+    const parsed = value === undefined ? Number.NaN : Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : undefined;
+};
+
+/** Directories never copied into a mutation tree: version control, and Rust's build output, which a check in the tree rebuilds. */
+const skipped = new Set([".git", "target"]);
+/**
+ * What a check reads but never changes, linked into the tree rather than copied: dependency folders (a Lake package's,
+ * and the earlier layout's under verified/lemmascript), and the tool checkouts pdd-setup vendors under .pdd-kit/vendor
+ * (PAL's, with the pal its target/ holds).
+ */
+const linked = ["node_modules", ".venv", "venv", ".lake/packages", "verified/lemmascript/.lake/packages", ".pdd-kit/vendor"];
+
+/**
+ * A copy of `root` at `snapshot`, the run's own unchanging image of the project: everything but version control, build
+ * output and the report, with dependency folders linked rather than copied.
+ */
+async function copyProject(root: string, snapshot: string, out: string): Promise<void> {
+    await rm(snapshot, { recursive: true, force: true });
+    await mkdir(dirname(snapshot), { recursive: true });
+    const linkedPaths = new Set(linked.map(path => resolve(root, path)));
+    await cp(root, snapshot, {
+        recursive: true, verbatimSymlinks: true,
+        filter: source => {
+            const path = resolve(source);
+            if (linkedPaths.has(path) || path === resolve(out)) return false;
+            return !skipped.has(basename(path)) || path === resolve(root);
+        },
+    });
+    for (const path of linked) {
+        const from = resolve(root, path);
+        const exists = await lstat(from).then(() => true, () => false);
+        if (!exists) continue;
+        await mkdir(dirname(join(snapshot, path)), { recursive: true });
+        await symlink(from, join(snapshot, path)).catch(() => undefined);
+    }
+}
+
+/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+async function freshTree(snapshot: string, tree: string): Promise<void> {
+    await rm(tree, { recursive: true, force: true });
+    await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
+}
+
+/** What mutate makes in --work, each removed and made again: the project must never be among them. */
+const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+|cache)$/;
+
+/** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
+const inside = (directory: string, path: string) => {
+    const from = relative(resolve(directory), resolve(path));
+    return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
+};
+
+/**
+ * Why `file` can't be mutated, or undefined when it can: mutate writes a mutant only to a regular file with one link,
+ * reached from the project through no symbolic link and not in a folder it links, so a mutant can never be written to
+ * the project or to any other name of the file.
+ */
+async function unsafeTarget(root: string, file: string): Promise<string | undefined> {
+    const path = join(root, file);
+    const entry = await lstat(path).catch(() => undefined);
+    if (entry === undefined) return `${file} can't be read in ${root}`;
+    if (entry.isSymbolicLink()) return `${file} is a symbolic link: name the file it points to, since mutate writes mutants only to a regular file`;
+    if (!entry.isFile()) return `${file} isn't a regular file`;
+    if (entry.nlink > 1) return `${file} has ${entry.nlink} hard links: mutate writes mutants only to a file with one link, so no mutant can reach another name of it`;
+    if (await realpath(path) !== join(await realpath(root), file)) return `${file} is reached through a symbolic link to a folder: name its real path`;
+    const link = linked.find(folder => inside(join(root, folder), path));
+    if (link !== undefined) return `${file} is in ${link}, which mutate links into its copies rather than copying`;
+    return undefined;
+}
+
+const kindArgument = (value: string | undefined): MutationKind | undefined =>
+    (mutationKinds as readonly string[]).includes(value ?? "") ? value as MutationKind : undefined;
+
+/** A whole number of at least 1, or undefined when it isn't one. */
+const wholeNumber = (value: string | undefined) => {
+    const parsed = Number(value);
+    return value !== undefined && Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+};
+
+/** Every file of `directory` by its path and its text's SHA-256, and every link by its target, in path order: the same tree has the same digest. */
+async function treeDigest(directory: string): Promise<string> {
+    const hash = createHash("sha256");
+    const walk = async (folder: string): Promise<void> => {
+        const entries = (await readdir(join(directory, folder), { withFileTypes: true })).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+        for (const entry of entries) {
+            const path = folder ? `${folder}/${entry.name}` : entry.name;
+            if (entry.isSymbolicLink()) hash.update(`link ${path} ${await readlink(join(directory, path))}\n`);
+            else if (entry.isDirectory()) await walk(path);
+            else if (entry.isFile()) hash.update(`file ${path} ${sha256(await readFile(join(directory, path)))}\n`);
+        }
+    };
+    await walk("");
+    return hash.digest("hex");
+}
+
+/** Opens a path to read without waiting on a FIFO's writer or taking a terminal as the process's own. */
+const readWithoutBlocking = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
+
+/** Every absolute path (or one under ~) the check's command names that is a file, with its text's SHA-256: a check script outside the project. */
+async function namedFiles(check: string): Promise<string[]> {
+    const named: string[] = [];
+    for (const word of new Set(check.split(/[\s"'`;|&<>()=]+/))) {
+        const path = word.startsWith("~/") ? join(homedir(), word.slice(2)) : word;
+        if (!isAbsolute(path)) continue;
+        const handle = await open(path, readWithoutBlocking).catch(() => undefined);
+        if (handle === undefined) continue;
+        try {
+            if ((await handle.stat()).isFile()) named.push(`${path} ${sha256(await handle.readFile())}`);
+        } finally {
+            await handle.close();
+        }
+    }
+    return named;
+}
+
+/** The environment's variables that are the shell's own bookkeeping, which no verifier reads. */
+const bookkeeping = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+
+/**
+ * What decides which verifier a check runs: the backend's pins, and the environment the check starts with (PATH and the
+ * variables that point at a tool, such as PDD_KIT_TOOLS_HOME or PDD_KIT_PAL_HOME), hashed.
+ */
+const toolchainDigest = (pins: readonly ToolPin[], env: NodeJS.ProcessEnv) =>
+    sha256(JSON.stringify({ pins, env: Object.entries(env).filter(([name]) => !bookkeeping.has(name)).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0) }));
+
+/** CPU seconds this process's finished children have used, from /proc/self/stat (cutime and cstime, in 1/100 s); undefined off Linux. */
+async function childCpuSeconds(): Promise<number | undefined> {
+    if (process.platform !== "linux") return undefined;
+    const line = await readFile("/proc/self/stat", "utf8").catch(() => "");
+    const fields = line.slice(line.lastIndexOf(")") + 2).split(" ");
+    const ticks = Number(fields[13]) + Number(fields[14]);
+    return Number.isFinite(ticks) ? ticks / 100 : undefined;
+}
+
+/** Whether /proc lists each process's children, so a process tree's memory can be read; Linux only. */
+const procChildren = process.platform === "linux" && existsSync(`/proc/${process.pid}/task/${process.pid}/children`);
+
+/** The peak resident memory (VmHWM) of `pid` and each of its descendants alive now, in bytes, summed. */
+async function treeMemory(pid: number): Promise<number> {
+    const status = await readFile(`/proc/${pid}/status`, "utf8").catch(() => undefined);
+    if (status === undefined) return 0;
+    let total = Number(/^VmHWM:\s+(\d+) kB/m.exec(status)?.[1] ?? 0) * 1024;
+    for (const task of await readdir(`/proc/${pid}/task`).catch(() => [] as string[])) {
+        const children = await readFile(`/proc/${pid}/task/${task}/children`, "utf8").catch(() => "");
+        for (const child of children.split(" ").filter(Boolean)) total += await treeMemory(Number(child));
+    }
+    return total;
+}
+
+const idleMs = () => cpus().reduce((sum, cpu) => sum + cpu.times.idle, 0);
+const availableMemory = () => process.availableMemory();
+
+/** What the unmutated check took, and what the machine had to spare while it ran: what sizes the mutants run side by side. */
+export interface CheckLoad {
+    /** The cores the check kept busy, on average: its CPU time over its wall time, and 1 where that can't be read. */
+    cores: number;
+    /**
+     * The most memory it held at once, in bytes, at least 256 MiB: on Linux the peak resident memory of its processes,
+     * read from /proc every 50 ms; elsewhere, or when /proc saw none, the drop in available memory while it ran, which
+     * other programs' memory moves too.
+     */
+    memory: number;
+    /** The cores idle while it ran. */
+    idleCores: number;
+    /** Memory available to this process before it ran, in bytes. */
+    freeMemory: number;
+}
+
+/** Runs `run`, the unmutated check, given the hook that learns its process id, and measures it. */
+async function measured<T>(run: (onSpawn: (pid: number) => void) => Promise<T>): Promise<{ result: T; ms: number; load: CheckLoad }> {
+    const freeMemory = availableMemory();
+    let lowest = freeMemory;
+    let peak = 0;
+    let pid: number | undefined;
+    let sampling = false;
+    const sampler = setInterval(() => {
+        lowest = Math.min(lowest, availableMemory());
+        if (!procChildren || pid === undefined || sampling) return;
+        sampling = true;
+        void treeMemory(pid).then(bytes => { peak = Math.max(peak, bytes); }).finally(() => { sampling = false; });
+    }, 50);
+    const cpuBefore = await childCpuSeconds();
+    const idleBefore = idleMs();
+    const begun = Date.now();
+    try {
+        const result = await run(started => { pid = started; });
+        const ms = Math.max(1, Date.now() - begun);
+        const cpuAfter = await childCpuSeconds();
+        const cores = cpuBefore === undefined || cpuAfter === undefined ? 1 : Math.max(1, (cpuAfter - cpuBefore) * 1000 / ms);
+        return { result, ms, load: { cores, memory: Math.max(256 * 1024 ** 2, peak > 0 ? peak : freeMemory - lowest), idleCores: Math.max(0, (idleMs() - idleBefore) / ms), freeMemory } };
+    } finally {
+        clearInterval(sampler);
+    }
+}
+
+/**
+ * How many mutants to run side by side: as many checks as the idle cores take beside the one already running, and as
+ * fit in the available memory with half as much again as the unmutated run took; never more than the cores or the
+ * mutants, and at least one.
+ */
+export function mutantJobs(load: CheckLoad, mutants: number, cores = availableParallelism()): number {
+    const byCores = Math.floor(load.idleCores / load.cores) + 1;
+    const byMemory = Math.floor(load.freeMemory / (load.memory * 1.5));
+    return Math.max(1, Math.min(byCores, byMemory, cores, mutants));
+}
+
+const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+/**
+ * A finished check's outcome: survived when it exited 0, killed when it exited with its own failure status (1 to 127),
+ * timeout when the per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or
+ * more, or a command that couldn't start), which says nothing about the mutant.
+ */
+const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
+    result.timed_out ? "timeout"
+        : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
+            : result.exit_code === 0 ? "survived" : "killed";
+
+const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --check '<command>' --work <dir> --out <report.json> [--input <file>]… [--root <dir>] [--cwd <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
+
+const mutateSummary = "Runs mutation testing on spec, model, or code files in isolated copies and writes JSON.";
+
+const mutateExample: Record<string, { unit: string; command: string; source: string; file: string; input: string }> = {
+    verus: { unit: "Refund", command: "cargo test", source: "src/lib.rs", file: "src/lib.rs", input: "tests/spots.rs" },
+    lemmascript: { unit: "Clamp", command: "npm test", source: "src/clamp.ts", file: "src/clamp.ts", input: "tests/clamp.test.ts" },
+    "pulse-c": { unit: "Ring", command: "make test", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
+    "pulse-csharp": { unit: "Ledger", command: "dotnet test", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
+    tla: { unit: "Handshake", command: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },
+};
+
+const mutateHelp = (backend: string): ToolHelp => {
+    const sample = mutateExample[backend] ?? mutateExample.verus!;
+    return {
+        summary: mutateSummary,
+        usage: [
+            `pdd-kit tool ${backend} mutate --kind {spec|model|code} --check '<command>' \\`,
+            "  --work <dir> --out <report.json> [options] <file>…",
+        ],
+        details: [
+            "Copies the project into --work (outside --root), confirms that --check passes unmutated, then runs --check in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone; make --check exit 1 to 127 when a mutant fails.",
+            "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
+        ],
+        arguments: [
+            { term: "<file>…", description: "One or more project-relative regular files to mutate." },
+        ],
+        options: [
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (checked by SPOTs and tests), model (checked by the differential harness), or code (checked by the prove command)." },
+            { term: "--check <command>", description: "Required. The shell command run against each mutant. Must exit 0 on pass and 1 to 127 on failure." },
+            { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
+            { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
+            { term: "--input <file>", description: "Repeatable. Additional file read by --check (for example, SPOTs, tests, harness manifest, or spec) so its hash is recorded." },
+            { term: "--root <dir>", description: "The project root copied into --work. Default: the current directory." },
+            { term: "--cwd <dir>", description: "The working directory inside --root where --check runs. Default: ." },
+            { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
+            { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
+            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0). Default: max(60, 10x the baseline duration)." },
+            { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when --check writes a fixed external path." },
+            { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
+            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0): reuse --work cache and stop at the first survivor." },
+        ],
+        exitCodes: [
+            { term: "0", description: "Ran and printed the mutation summary." },
+            { term: "1", description: "--check fails on the unmutated files, a file or --input couldn't be read, or the run couldn't complete." },
+            { term: "2", description: "An argument or option was missing, or wasn't recognized." },
+        ],
+        example: [
+            `pdd-kit tool ${backend} mutate --kind spec \\`,
+            `  --check '${sample.command}' \\`,
+            "  --work /tmp/mut-work --out /tmp/mut-spec.json \\",
+            `  --input ${sample.input} ${sample.file}`,
+        ].join("\n"),
+        expectedOutput: [
+            "MUTATION spec: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...",
+            "Ran 4 at a time: ...",
+            "Report: /tmp/mut-spec.json",
+        ].join("\n"),
+    };
+};
+
+const mutate = (pins: readonly ToolPin[]): BackendTool => ({
+    describe: mutateSummary,
+    help: mutateHelp,
+    // It runs whatever --check says, which a read-only check must never do.
+    writesProject: true,
+    async run(args, signal) {
+        const begun = Date.now();
+        const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--timeout", "--input", "--jobs", "--sample", "--budget"];
+        const valueless = args.find((argument, index) => options.includes(argument) && (args[index + 1] === undefined || options.includes(args[index + 1]!)));
+        if (valueless !== undefined) throw new UsageError(`${valueless} needs a value.\n${usage}`);
+        const kind = kindArgument(optionValue(args, "--kind"));
+        const check = optionValue(args, "--check");
+        const work = optionValue(args, "--work");
+        const out = optionValue(args, "--out");
+        const files = positionals(args, options);
+        if (kind === undefined || !check || !work || !out || !files.length) throw new UsageError(`${kind === undefined ? "--kind spec, model or code is required" : !check ? "--check is required" : !work ? "--work is required" : !out ? "--out is required" : "name the files to mutate"}.\n${usage}`);
+        const maxArgument = optionValue(args, "--max");
+        const jobsArgument = optionValue(args, "--jobs");
+        const sampleArgument = optionValue(args, "--sample");
+        const budgetArgument = optionValue(args, "--budget");
+        const sample = wholeNumber(sampleArgument);
+        const budget = seconds(budgetArgument);
+        for (const [name, value] of [["--max", maxArgument], ["--jobs", jobsArgument], ["--sample", sampleArgument]] as const) {
+            if (value !== undefined && wholeNumber(value) === undefined) throw new UsageError(`${name} is a whole number of at least 1, not ${value}.\n${usage}`);
+        }
+        for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) {
+            if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0, not ${value}.\n${usage}`);
+        }
+        const root = resolve(optionValue(args, "--root") ?? process.cwd());
+        const scratch = resolve(work);
+        if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${root}: put it outside, since mutate copies the project into it.\n${usage}`);
+        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${root} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
+        const seed = optionValue(args, "--seed") ?? "pdd-kit";
+        const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
+        const limit = seconds(optionValue(args, "--timeout"));
+        const relativeFiles = files.map(file => relative(root, resolve(root, file)));
+        const outside = relativeFiles.filter(file => file.startsWith("..") || isAbsolute(file));
+        // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
+        const inputs: MutationReport["inputs"] = [];
+        for (const input of new Set(optionValues(args, "--input").map(file => resolve(root, file)))) {
+            const text = await readFile(input).catch(() => undefined);
+            if (text === undefined) throw new Error(`--input ${input} can't be read.`);
+            const inProject = relative(root, input);
+            inputs.push({ path: inProject.startsWith("..") || isAbsolute(inProject) ? input : inProject, sha256: sha256(text) });
+        }
+        if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
+        const texts = new Map<string, string>();
+        const all: (Mutant & { file: string })[] = [];
+        for (const file of relativeFiles) {
+            const language = mutantLanguage(file);
+            if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            const unsafe = await unsafeTarget(root, file);
+            if (unsafe !== undefined) throw new UsageError(`${unsafe}.`);
+            const text = await readFile(join(root, file), "utf8").catch(() => undefined);
+            if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
+            texts.set(file, text);
+            for (const mutant of mutantsOf(text, language)) all.push({ ...mutant, file });
+        }
+        // The run's mutants, as indices into `all`, in the order it tries them: the seed's order, whose first --max are the ones a run of that size checks.
+        const order = mutantOrder(all, seed).slice(0, max);
+        const iterating = sample !== undefined || budget !== undefined;
+        const tried = sample === undefined ? order : order.slice(0, sample);
+        const deadline = budget === undefined ? undefined : begun + budget;
+        const snapshot = join(scratch, "snapshot");
+        await copyProject(root, snapshot, out);
+        const within = optionValue(args, "--cwd") ?? ".";
+        const started = new Date().toISOString();
+        const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
+        /** The environment a worker's checks run in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR of its own that keeps Rust's builds between them. */
+        const workerEnv = async (worker: number, mutant: string) => {
+            const temporary = join(scratch, `tmp-${worker}`);
+            await rm(temporary, { recursive: true, force: true });
+            await mkdir(temporary, { recursive: true });
+            return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: join(scratch, `cargo-${worker}`), PDD_KIT_MUTANT: mutant };
+        };
+        await freshTree(snapshot, treeOf(1));
+        const cwd = join(treeOf(1), within);
+        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runProcess(shell(check), { cwd, signal, env: await workerEnv(1, ""), onSpawn }));
+        if (baseline.exit_code !== 0) {
+            throw new Error([`the check fails on the unmutated files (exit ${baseline.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${check}`, tail(`${baseline.stdout}${baseline.stderr}`, 4_000)].join("\n"));
+        }
+        const perMutant = Math.min(limit ?? Number.POSITIVE_INFINITY, Math.max(60_000, baselineMs * 10));
+        const jobs = wholeNumber(jobsArgument) ?? mutantJobs(load, tried.length);
+        // Only an iteration run reads the cache, under a key of everything the check reads and runs with, and how many ran beside it.
+        const cacheDirectory = join(scratch, "cache");
+        const runKey = sha256(JSON.stringify({ check, cwd: within, project: await treeDigest(snapshot), inputs, named: await namedFiles(check), toolchain: toolchainDigest(pins, process.env), jobs }));
+        const keys = tried.map(index => sha256(`${runKey}\n${all[index]!.file}\n${sha256(applyMutant(texts.get(all[index]!.file)!, all[index]!))}`));
+        const reusable = new Map<number, "killed" | "survived">();
+        if (iterating) {
+            for (const [position, key] of keys.entries()) {
+                const value = await readFile(join(cacheDirectory, `${key}.json`), "utf8").then(text => JSON.parse(text) as { outcome?: unknown }, () => undefined);
+                if (value?.outcome === "killed" || value?.outcome === "survived") reusable.set(position, value.outcome);
+            }
+        }
+        const keep = async (key: string, outcome: "killed" | "survived") => {
+            await mkdir(cacheDirectory, { recursive: true });
+            const temporary = join(cacheDirectory, `${key}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+            await writeFile(temporary, `${JSON.stringify({ outcome })}\n`);
+            await rename(temporary, join(cacheDirectory, `${key}.json`));
+        };
+        const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
+
+        type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
+        const clean = (result: Result) => result.outcome === "killed" || result.outcome === "survived";
+        /**
+         * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
+         * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
+         */
+        const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
+            const mutant = all[tried[position]!]!;
+            const tree = treeOf(worker);
+            await freshTree(snapshot, tree);
+            const path = join(tree, mutant.file);
+            // The snapshot's mode, which the tree's copy has, so a mutated script stays as executable as the file it mutates.
+            const { mode } = await lstat(join(snapshot, mutant.file));
+            await rm(path, { force: true });
+            const mutated = await open(path, "wx");
+            try {
+                await mutated.writeFile(applyMutant(texts.get(mutant.file)!, mutant));
+                await mutated.chmod(mode & 0o777);
+            } finally {
+                await mutated.close();
+            }
+            try {
+                const result = await runProcess(shell(check), { cwd: join(tree, within), timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
+                return { outcome: outcomeOf(result), cached: false };
+            } catch (error) {
+                if (signal.aborted || !stop.aborted) throw error;
+                return undefined;
+            }
+        };
+        const results = new Map<number, Result>();
+        let next = 0;
+        let stopAt = Number.POSITIVE_INFINITY;
+        const timeUp = new AbortController();
+        const running = new Map<number, AbortController>();
+        const record = async (position: number, result: Result) => {
+            results.set(position, result);
+            if (!result.cached && clean(result)) await keep(keys[position]!, result.outcome as "killed" | "survived");
+            if (iterating && result.outcome === "survived" && position < stopAt) {
+                stopAt = position;
+                for (const [at, controller] of running) if (at > stopAt) controller.abort();
+            }
+        };
+        const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
+        const worker = async (index: number) => {
+            for (let position = next++; position < tried.length && position < stopAt && !timeUp.signal.aborted; position = next++) {
+                const reused = reusable.get(position);
+                if (reused !== undefined) {
+                    await record(position, { outcome: reused, cached: true });
+                    continue;
+                }
+                const controller = new AbortController();
+                running.set(position, controller);
+                try {
+                    const result = await runMutant(index, position, AbortSignal.any([controller.signal, timeUp.signal]));
+                    if (result !== undefined) await record(position, result);
+                } finally {
+                    running.delete(position);
+                }
+            }
+        };
+        /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
+        const reportedPositions = () => {
+            const positions: number[] = [];
+            for (let position = 0; position < tried.length && results.has(position); position++) {
+                positions.push(position);
+                if (iterating && results.get(position)!.outcome === "survived") break;
+            }
+            return positions;
+        };
+        let rerun = 0;
+        try {
+            await Promise.all(Array.from({ length: workers }, (_, index) => worker(index + 1)));
+            // Beside other checks a mutant can time out, or end abnormally for want of memory, where alone it wouldn't: each that
+            // did runs again alone, within the budget; one the budget leaves no time for has no outcome, so the run is partial.
+            if (workers > 1) {
+                for (const position of reportedPositions()) {
+                    if (position > stopAt) break;
+                    if (clean(results.get(position)!)) continue;
+                    const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
+                    if (result === undefined) {
+                        results.delete(position);
+                        break;
+                    }
+                    rerun++;
+                    await record(position, result);
+                }
+            }
+        } finally {
+            clearTimeout(timer);
+        }
+        const positions = reportedPositions().sort((left, right) => tried[left]! - tried[right]!);
+        const reported: ReportedMutant[] = positions.map(position => {
+            const mutant = all[tried[position]!]!;
+            return { id: `${mutant.file}:${mutant.id}`, file: mutant.file, operator: mutant.operator, line: mutant.line, before: mutant.before, after: mutant.after, outcome: results.get(position)!.outcome };
+        });
+        const cached = positions.filter(position => results.get(position)!.cached).length;
+        const survivors = reported.filter(mutant => mutant.outcome === "survived");
+        const timedOut = reported.filter(mutant => mutant.outcome === "timeout");
+        const errors = reported.filter(mutant => mutant.outcome === "error");
+        const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
+        // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
+        const partial = reported.length < order.length;
+        const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
+        const report: MutationReport = {
+            schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
+            check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length,
+            partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, cached, jobs: workers,
+            mutants: reported, started, finished: new Date().toISOString(),
+        };
+        await mkdir(dirname(resolve(out)), { recursive: true });
+        await writeFile(resolve(out), `${JSON.stringify(report, null, 2)}\n`);
+        const listed = (mutant: ReportedMutant) => `  ${mutant.id}  ${mutant.file}:${mutant.line}\n    - ${mutant.before.trim()}\n    + ${mutant.after.trim() || "(line removed)"}`;
+        const byTimeout = timedOut.length ? ` (${timedOut.length} by timeout)` : "";
+        const abnormal = errors.length ? `, ${errors.length} ended abnormally` : "";
+        return [
+            stopped === undefined
+                ? `MUTATION ${kind}: ${report.generated} mutants of ${report.available} sites, ${killed} killed${byTimeout}, ${survivors.length} survived${abnormal}; score ${Math.round(mutationScore(report, 0) * 100)}% before any equivalent is confirmed.`
+                : `PARTIAL MUTATION ${kind}: ${stoppedBecause[stopped]}, after ${report.generated} of the run's ${order.length} mutants in seed ${seed}'s order: ${killed} killed${byTimeout}, ${survivors.length} survived${abnormal}. The gate never reads a partial run: run mutate without --sample and --budget once before spec-quality.`,
+            ...survivors.length ? ["Survivors (each is a behavior nothing the check ran noticed, or an equivalent mutant):", ...survivors.map(listed)] : [],
+            ...timedOut.length ? [`Timed out, even run alone (each counts as killed; the gate refuses a run where more than ${specQualityThresholds.timeoutShare * 100}% did, so raise --timeout if many did):`, ...timedOut.map(listed)] : [],
+            ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails:", ...errors.map(listed)] : [],
+            ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
+            `Check: ${check} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
+            `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
+            `Report: ${resolve(out)}`,
+        ].join("\n");
+    },
+});
+
+/** What a crosscheck manifest names, as the differential tool reads it. */
+interface Manifest {
+    generate?: string[];
+    run_original?: string[];
+    run_model?: string[];
+    run_extracted?: string[];
+    edge_cases?: string;
+    coverage?: string[];
+    replay?: string[];
+    /** Every file the harness reads, from the project root: the real code, the model or extracted code and the harness's own programs. */
+    files?: string[];
+}
+
+const isArgv = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(item => typeof item === "string");
+
+/** A line as a comparable value: its JSON with object keys in order, or the trimmed text when it isn't JSON. */
+function canonical(line: string): string {
+    try {
+        const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+            : value !== null && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted((value as Record<string, unknown>)[key])]))
+            : value;
+        return JSON.stringify(sorted(JSON.parse(line)));
+    } catch {
+        return line.trim();
+    }
+}
+
+const lines = (text: string) => text.split(/\r?\n/).filter(line => line.trim() !== "");
+
+const differentialUsage = "Usage: pdd-kit tool <backend> differential <harness> --out <report.json> [--seed <seed>] [--cases <n>] [--timeout <seconds>] [--root <dir>]";
+
+const differentialSummary = "Runs a unit's crosscheck differential harness and writes a JSON report.";
+
+const differentialExample: Record<string, { harness: string; mode: string; count: string }> = {
+    tla: { harness: "models/tla/Handshake/crosscheck", mode: "replay", count: "100 generated traces" },
+    verus: { harness: "crosscheck/Refund", mode: "pairwise", count: "1000 generated inputs" },
+    lemmascript: { harness: "crosscheck/Clamp", mode: "pairwise", count: "1000 generated inputs" },
+    "pulse-c": { harness: "crosscheck/Ring", mode: "pairwise", count: "1000 generated inputs" },
+    "pulse-csharp": { harness: "crosscheck/Ledger", mode: "pairwise", count: "1000 generated inputs" },
+};
+
+const differentialHelp = (backend: string): ToolHelp => {
+    const sample = differentialExample[backend] ?? differentialExample.verus!;
+    return {
+        summary: differentialSummary,
+        usage: `pdd-kit tool ${backend} differential <harness> --out <report.json> [options]`,
+        details: [
+            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line. An optional coverage command reports real-code line coverage (0 to 100).",
+        ],
+        arguments: [
+            { term: "<harness>", description: "Path to the unit's crosscheck directory (containing manifest.json) or directly to its manifest.json." },
+        ],
+        options: [
+            { term: "--out <report.json>", description: "Required. Output path for the JSON differential report read by spec-quality." },
+            { term: "--seed <seed>", description: "Seed passed to the harness in PDD_SEED. Default: random 12-character hex string." },
+            { term: "--cases <count>", description: `Number of generated inputs or traces passed in PDD_CASES. Default: ${specQualityThresholds.differentialCases} for pairwise, ${specQualityThresholds.replayCases} for replay.` },
+            { term: "--timeout <seconds>", description: "Per-command timeout in seconds (> 0). Default: no limit." },
+            { term: "--root <dir>", description: "The project root used to resolve relative paths. Default: the current directory." },
+        ],
+        exitCodes: [
+            { term: "0", description: "Ran and printed the differential summary, with any problem the run met." },
+            { term: "1", description: "The harness's manifest couldn't be read or follows neither differential protocol, or the run couldn't complete." },
+            { term: "2", description: "An argument or option was missing, or wasn't recognized." },
+        ],
+        example: [
+            `pdd-kit tool ${backend} differential ${sample.harness} \\`,
+            "  --out /tmp/diff-report.json --seed 42",
+        ].join("\n"),
+        expectedOutput: [
+            `DIFFERENTIAL ${sample.mode}: ${sample.count} and 12 edge cases, seed 42: 0 disagreements; ...`,
+            "Report: /tmp/diff-report.json",
+        ].join("\n"),
+    };
+};
+
+const differential: BackendTool = {
+    describe: differentialSummary,
+    help: differentialHelp,
+    writesProject: true,
+    async run(args, signal) {
+        const options = ["--out", "--seed", "--cases", "--timeout", "--root"];
+        const target = positionals(args, options)[0];
+        const out = optionValue(args, "--out");
+        if (target === undefined || !out) throw new UsageError(`${target === undefined ? "Name the harness" : "--out is required"}.\n${differentialUsage}`);
+        const root = resolve(optionValue(args, "--root") ?? process.cwd());
+        const manifestPath = resolve(root, target.endsWith(".json") ? target : join(target, "manifest.json"));
+        const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined);
+        if (manifestText === undefined) throw new Error(`${manifestPath} can't be read.`);
+        let manifest: Manifest;
+        try {
+            manifest = JSON.parse(manifestText) as Manifest;
+        } catch (error) {
+            throw new Error(`${manifestPath} isn't JSON: ${(error as Error).message}`);
+        }
+        const dir = dirname(manifestPath);
+        // What the run reads, hashed as it starts, so the gate can tell when the code, the model or the harness changed.
+        const named = Array.isArray(manifest.files) && manifest.files.every(file => typeof file === "string") ? manifest.files : [];
+        const edgeFile = typeof manifest.edge_cases === "string" ? relative(root, resolve(dir, manifest.edge_cases)) : undefined;
+        const hashed: DifferentialReport["files"] = [];
+        const unread: string[] = [];
+        for (const path of [...new Set([...named.map(file => relative(root, resolve(root, file))), ...edgeFile === undefined ? [] : [edgeFile]])]) {
+            const text = await readFile(resolve(root, path)).catch(() => undefined);
+            if (text === undefined) unread.push(path);
+            else hashed.push({ path, sha256: sha256(text) });
+        }
+        const limit = seconds(optionValue(args, "--timeout"));
+        const seed = optionValue(args, "--seed") ?? randomBytes(6).toString("hex");
+        const model = manifest.run_model ?? manifest.run_extracted;
+        const pairwise = isArgv(manifest.generate) && isArgv(manifest.run_original) && isArgv(model);
+        if (!pairwise && !isArgv(manifest.replay)) {
+            throw new Error(`${manifestPath} follows neither differential protocol: name \`generate\`, \`run_original\` and \`run_model\` (or \`run_extracted\`) for a pairwise harness, or \`replay\` for a trace-replay one, each an argv array.`);
+        }
+        const cases = Number(optionValue(args, "--cases") ?? (pairwise ? specQualityThresholds.differentialCases : specQualityThresholds.replayCases));
+        const env = { ...process.env, PDD_SEED: seed, PDD_CASES: String(cases) };
+        const started = new Date().toISOString();
+        const errors: string[] = unread.map(path => `${path}, which the manifest names, can't be read`);
+        const examples: DifferentialReport["examples"] = [];
+        let disagreements = 0;
+        let edgeCount = 0;
+        let caseCount = 0;
+        let inputs: string[] = [];
+        const run = async (argv: readonly string[], input: string, name: string) => {
+            const result = await runProcess(argv, { cwd: dir, timeoutMs: limit, signal, env, input });
+            if (result.timed_out) errors.push(`${name} timed out after ${(limit ?? 0) / 1000} s`);
+            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${tail(result.stderr.trim() || result.stdout.trim(), 300)}`);
+            return result;
+        };
+        if (pairwise) {
+            const edges = manifest.edge_cases === undefined ? [] : lines(await readFile(resolve(dir, manifest.edge_cases), "utf8").catch(() => { errors.push(`the edge cases file ${manifest.edge_cases} can't be read`); return ""; }));
+            const generated = lines((await run(manifest.generate!, "", "generate")).stdout);
+            edgeCount = edges.length;
+            caseCount = generated.length;
+            inputs = [...edges, ...generated];
+            const stdin = `${inputs.join("\n")}\n`;
+            const [original, modelled] = await Promise.all([run(manifest.run_original!, stdin, "run_original"), run(model!, stdin, manifest.run_model ? "run_model" : "run_extracted")]);
+            const left = lines(original.stdout);
+            const right = lines(modelled.stdout);
+            if (left.length !== inputs.length) errors.push(`run_original printed ${left.length} outputs for ${inputs.length} inputs`);
+            if (right.length !== inputs.length) errors.push(`${manifest.run_model ? "run_model" : "run_extracted"} printed ${right.length} outputs for ${inputs.length} inputs`);
+            for (let index = 0; index < Math.min(left.length, right.length, inputs.length); index++) {
+                if (canonical(left[index]!) === canonical(right[index]!)) continue;
+                disagreements++;
+                if (examples.length < 5) examples.push({ input: inputs[index]!, original: left[index]!, model: right[index]! });
+            }
+        } else {
+            const replayed = await run(manifest.replay!, "", "replay");
+            const last = lines(replayed.stdout).at(-1);
+            try {
+                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; examples?: unknown };
+                const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+                caseCount = whole(summary.cases) ? summary.cases : 0;
+                edgeCount = whole(summary.edge_cases) ? summary.edge_cases : 0;
+                disagreements = whole(summary.disagreements) ? summary.disagreements : 0;
+                if (!whole(summary.cases) || !whole(summary.disagreements) || (summary.edge_cases !== undefined && !whole(summary.edge_cases))) errors.push("replay's last line names no whole, non-negative cases, edge_cases and disagreements");
+                if (Array.isArray(summary.examples)) for (const example of summary.examples.slice(0, 5)) examples.push({ input: JSON.stringify(example), original: "", model: "" });
+            } catch {
+                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\"}");
+            }
+        }
+        let coverage: number | null = null;
+        if (isArgv(manifest.coverage)) {
+            const measured = await run(manifest.coverage, `${inputs.join("\n")}\n`, "coverage");
+            const value = Number(/(\d+(?:\.\d+)?)\s*%?\s*$/.exec(lines(measured.stdout).at(-1) ?? "")?.[1]);
+            if (Number.isFinite(value) && value >= 0 && value <= 100) coverage = value;
+            else errors.push("coverage printed no percentage from 0 to 100 last");
+        }
+        const report: DifferentialReport = {
+            schema: differentialReportSchemaId, root, manifest: { path: relative(root, manifestPath), sha256: sha256(manifestText) }, files: hashed,
+            mode: pairwise ? "pairwise" : "replay", seed, cases: caseCount, edge_cases: edgeCount, disagreements, examples, coverage, errors, started, finished: new Date().toISOString(),
+        };
+        await mkdir(dirname(resolve(out)), { recursive: true });
+        await writeFile(resolve(out), `${JSON.stringify(report, null, 2)}\n`);
+        return [
+            `DIFFERENTIAL ${report.mode}: ${caseCount} generated ${pairwise ? "inputs" : "traces"} and ${edgeCount} edge cases, seed ${seed}: ${disagreements} disagreement${disagreements === 1 ? "" : "s"}${coverage === null ? "; no coverage measured" : `; ${coverage}% line coverage of the real code`}.`,
+            ...examples.map(example => pairwise ? `  input ${example.input}\n    code  ${example.original}\n    model ${example.model}` : `  ${example.input}`),
+            ...errors.map(error => `PROBLEM ${error}`),
+            ...named.length ? [] : ["PROBLEM the manifest names no files: list the real code, the model or extracted code and the harness's own programs in `files`, from the project root, so the gate can tell when they change."],
+            `Report: ${resolve(out)}`,
+        ].join("\n");
+    },
+};
+
+
+const relations = ["in-place", "model", "extraction"] as const satisfies readonly ArtifactRelation["kind"][];
+
+const gateUsage = "Usage: pdd-kit tool <backend> spec-quality --unit <name> --report <report.json>… [--phase {plan|prove}] [--relation {in-place|model|extraction}] [--source <file>]… [--spec <file>]… [--spot <file>]… [--proof <file>]… [--tests <n>] [--claims <claims.json>] [--review <review.json>]… [--coverage-note '<why>'] [--scratch <dir>] [--root <dir>] [--out <gate.json>]";
+
+const headline: Record<SpecQualityJudgement["status"], string> = { pass: "PASS", fail: "FAIL", "pending-review": "PENDING REVIEW" };
+const exitCodes: Record<SpecQualityJudgement["status"], number> = { pass: 0, fail: 1, "pending-review": 3 };
+
+const gateSummary = "Evaluates mutation and differential reports against pdd-kit's spec-quality bars.";
+
+const gateHelp = (relation: ArtifactRelation["kind"]) => (backend: string): ToolHelp => {
+    const sample = mutateExample[backend] ?? mutateExample.verus!;
+    const separate = relation === "model" || relation === "extraction";
+    const diffSample = differentialExample[backend] ?? differentialExample.verus!;
+    const example = separate
+        ? [
+            `pdd-kit tool ${backend} spec-quality --unit ${sample.unit} --phase plan \\`,
+            "  --report /tmp/mut-spec.json --report /tmp/mut-model.json \\",
+            `  --report /tmp/diff-report.json --source ${sample.source} \\`,
+            `  --spec ${sample.file} --spot ${sample.input}`,
+        ].join("\n")
+        : [
+            `pdd-kit tool ${backend} spec-quality --unit ${sample.unit} --phase plan \\`,
+            `  --report /tmp/mut-spec.json --spec ${sample.file} --spot ${sample.input}`,
+        ].join("\n");
+    const expectedOutput = separate
+        ? [
+            `SPEC QUALITY PASS: ${sample.unit}, planning, ${relation}.`,
+            `  ${sample.unit}: spec mutants: 12 of 12 killed, score 100%; model mutants: 20 of 20 killed,`,
+            `  score 100%; differential: ${diffSample.count} and 4 edge cases, 0 disagreements, ...`,
+        ].join("\n")
+        : [
+            `SPEC QUALITY PASS: ${sample.unit}, planning, ${relation}.`,
+            `  ${sample.unit}: spec mutants: 12 of 12 killed, score 100%`,
+        ].join("\n");
+    return {
+        summary: gateSummary,
+        usage: `pdd-kit tool ${backend} spec-quality --unit <name> --report <report.json>… [options]`,
+        details: [
+            "Reads the JSON reports written by mutate and differential, checks file hashes, thresholds, and equivalence reviews, and prints PASS, FAIL, or PENDING REVIEW.",
+            separate
+                ? `With --relation ${relation}, --phase plan requires spec mutation, model mutation, and differential reports (plus --source so the real code is hashed).`
+                : "With --relation in-place, --phase plan requires a spec mutation report covering the unit's --spec and --spot files.",
+        ],
+        options: [
+            { term: "--unit <name>", description: "Required. The unit name being evaluated." },
+            { term: "--report <report.json>", description: "Required, repeatable. Path to a mutation or differential JSON report." },
+            { term: "--phase {plan|prove}", description: "The workflow phase to judge (plan checks spec/model runs; prove checks code/model runs after proof). Default: plan." },
+            { term: "--relation {in-place|model|extraction}", description: `How the formal artifact relates to production code. Default: ${relation}.` },
+            { term: "--source <file>", description: "Repeatable. Real source file of the unit that differential reports must hash." },
+            { term: "--spec <file>", description: "Repeatable. Spec file that spec runs must mutate, model runs must not mutate, and code runs must list with --input." },
+            { term: "--spot <file>", description: "Repeatable. Small Proof-Oriented Test (SPOT) file that spec runs must list with --input." },
+            { term: "--proof <file>", description: "Repeatable. Proof or model-check config file that code runs must list with --input." },
+            { term: "--tests <count>", description: "Number of intent-suite inputs required as differential edge cases (whole number >= 0). Default: 0." },
+            { term: "--claims <claims.json>", description: "JSON list of [{\"id\", \"reason\"}] survivors claimed to be equivalent mutants." },
+            { term: "--review <review.json>", description: "Repeatable. Independent reviewer decisions on equivalence claims." },
+            { term: "--coverage-note <text>", description: "Explanation when the unit's language has no automated line-coverage tool." },
+            { term: "--scratch <dir>", description: "Directory that every --report path must reside inside." },
+            { term: "--root <dir>", description: "The project root used to resolve relative paths. Default: the current directory." },
+            { term: "--out <gate.json>", description: "Optional. Output path where the full JSON gate verdict is written." },
+        ],
+        exitCodes: [
+            { term: "0", description: "PASS: every spec-quality bar is met." },
+            { term: "1", description: "FAIL: one or more bars, hashes, or survivor checks failed." },
+            { term: "2", description: "An argument or option was missing or invalid." },
+            { term: "3", description: "PENDING REVIEW: only equivalence claims await an independent reviewer." },
+        ],
+        example,
+        expectedOutput,
+    };
+};
+
+/** The gate for one unit, with the backend's own relation of its formal artifact to the code as the default. */
+const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
+    describe: gateSummary,
+    help: gateHelp(relation),
+    // It writes --out wherever it is told, so a read-only check never offers it; a workflow calls judgeSpecQuality.
+    writesProject: true,
+    async run(args) {
+        const options = ["--unit", "--report", "--phase", "--relation", "--source", "--spec", "--spot", "--proof", "--tests", "--claims", "--review", "--coverage-note", "--scratch", "--root", "--out"];
+        const refuse = (problem: string): never => { throw new UsageError(`${problem}\n${gateUsage}`); };
+        const unit = optionValue(args, "--unit");
+        const reports = optionValues(args, "--report");
+        const phase = optionValue(args, "--phase") ?? "plan";
+        const chosen = optionValue(args, "--relation") ?? relation;
+        const tests = Number(optionValue(args, "--tests") ?? 0);
+        const stray = positionals(args, options);
+        if (!unit) return refuse("--unit is required.");
+        if (!reports.length) return refuse("Name at least one --report.");
+        if (phase !== "plan" && phase !== "prove") return refuse(`--phase is plan or prove, not ${phase}.`);
+        if (!(relations as readonly string[]).includes(chosen)) return refuse(`--relation is in-place, model or extraction, not ${chosen}.`);
+        if (!Number.isInteger(tests) || tests < 0) return refuse("--tests is a whole number.");
+        if (stray.length) return refuse(`Unexpected ${stray.join(" ")}: the gate takes only its options.`);
+        const root = resolve(optionValue(args, "--root") ?? process.cwd());
+        const claimsPath = optionValue(args, "--claims");
+        let claims: { id: string; reason: string }[] = [];
+        if (claimsPath !== undefined) {
+            const value = await readFile(resolve(root, claimsPath), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
+            if (!Array.isArray(value) || !value.every(entry => typeof entry?.id === "string" && typeof entry?.reason === "string")) return refuse(`${claimsPath} isn't a JSON list of {"id", "reason"}.`);
+            claims = value as { id: string; reason: string }[];
+        }
+        const reviews: EquivalenceReview[] = [];
+        for (const path of optionValues(args, "--review")) {
+            const value = await readFile(resolve(root, path), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
+            if (!Check(equivalenceReviewSchema, value)) return refuse(`${path} isn't an equivalence review: {"decisions": [{"key", "decision", "input", "reason", "evidence"}]}.`);
+            reviews.push(value);
+        }
+        const coverageNote = optionValue(args, "--coverage-note") ?? "";
+        const runs: UnitRuns = { unit, mutation: [], differential: [] };
+        for (const report of reports.map(path => resolve(root, path))) {
+            const read = await readReport(report);
+            if ("differential" in read) (runs.differential as UnitRuns["differential"][number][]).push({ report, coverage_note: coverageNote });
+            else {
+                const survived = "mutation" in read ? new Set(read.mutation.mutants.filter(mutant => mutant.outcome === "survived").map(mutant => mutant.id)) : new Set<string>();
+                (runs.mutation as UnitRuns["mutation"][number][]).push({ report, survivors: claims.filter(claim => survived.has(claim.id)).map(claim => ({ ...claim, disposition: "equivalent" as const })) });
+            }
+        }
+        const scratch = optionValue(args, "--scratch");
+        const judgement = await judgeSpecQuality({
+            phase, cwd: root, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => relative(root, resolve(root, file))) }], reports: [runs],
+            specFiles: optionValues(args, "--spec").map(file => relative(root, resolve(root, file))),
+            spotFiles: optionValues(args, "--spot").map(file => relative(root, resolve(root, file))),
+            proofFiles: optionValues(args, "--proof").map(file => relative(root, resolve(root, file))), ...scratch === undefined ? {} : { scratch: resolve(root, scratch) }, reviews,
+        });
+        const unknown = claims.filter(claim => !judgement.survivors.some(survivor => survivor.mutant.id === claim.id));
+        if (unknown.length) {
+            judgement.problems.push(`${unit}: --claims names ${unknown.map(claim => claim.id).join(", ")}, which no report lists as a survivor.`);
+            Object.assign(judgement, { status: "fail", pass: false });
+        }
+        const out = optionValue(args, "--out");
+        if (out !== undefined) {
+            await mkdir(dirname(resolve(out)), { recursive: true });
+            await writeFile(resolve(out), `${JSON.stringify({ schema: gateReportSchemaId, unit, phase, relation: chosen, thresholds: specQualityThresholds, reports: reports.map(path => resolve(root, path)), ...judgement, judged: new Date().toISOString() }, null, 2)}\n`);
+        }
+        const section = (title: string, lines: readonly string[]) => lines.length ? [title, ...lines.map(line => `  - ${line}`)] : [];
+        return {
+            exitCode: exitCodes[judgement.status],
+            text: [
+                `SPEC QUALITY ${headline[judgement.status]}: ${unit}, ${phase === "plan" ? "planning" : "after the proof"}, ${chosen}.`,
+                ...judgement.summary.map(line => `  ${line}`),
+                ...section("Gaps (each a behavior nothing pinned or a disagreement: fix the spec, the SPOTs, the harness or the model, never the check):", judgement.gaps),
+                ...section("Problems (runs to make again):", judgement.problems),
+                ...section("Waiting for an independent reviewer (give it these keys; each it doesn't confirm is a gap):", judgement.pending),
+                ...out === undefined ? [] : [`Gate report: ${resolve(out)}`],
+            ].join("\n"),
+        };
+    },
+});
+
+/** The spec-quality tools every backend offers beside its own: mutate keying its cache on the backend's pins, and the gate defaulting to its relation. */
+export const specQualityTools = (relation: ArtifactRelation["kind"], pins: readonly ToolPin[]) => ({ mutate: mutate(pins), differential, "spec-quality": gate(relation) }) satisfies Readonly<Record<string, BackendTool | BackendGate>>;

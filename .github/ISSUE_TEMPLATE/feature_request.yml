@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a new capability, an agent integration, or a change to a skill or a proof backend.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. Search the [existing issues](https://github.com/githubnext/pdd-kit/issues) first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you're trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you'd like. For a new agent integration, link the agent's documentation for its plugin, extension or skills format.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other approaches you considered, and workarounds you use now.

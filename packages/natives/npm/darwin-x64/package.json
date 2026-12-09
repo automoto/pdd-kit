@@ -1,0 +1,28 @@
+{
+  "name": "@githubnext/pdd-kit-natives-darwin-x64",
+  "version": "0.1.0-alpha.3",
+  "cpu": [
+    "x64"
+  ],
+  "main": "pdd-kit-natives.darwin-x64.node",
+  "files": [
+    "pdd-kit-natives.darwin-x64.node"
+  ],
+  "description": "The ast_grep native module of PDD Kit, built with napi-rs.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.20.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/githubnext/pdd-kit.git",
+    "directory": "packages/natives"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "os": [
+    "darwin"
+  ]
+}

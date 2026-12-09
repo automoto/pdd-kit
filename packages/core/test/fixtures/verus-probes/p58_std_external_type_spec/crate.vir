@@ -1,0 +1,86 @@
+(@ "src/lib.rs:10:1: 10:38 (#0)" (Datatype :name (Dt Path core::t%io::t%error::t%Error) :proxy (@ "src/lib.rs:10:1: 10:38 (#0)"
+   p58_std_external_type_spec::t%ExIoError
+  ) :owning_module p58_std_external_type_spec:: :visibility (Visibility :restricted_to None) :transparency (DatatypeTransparency
+   Never
+  ) :typ_params () :typ_bounds () :variants (
+   (Variant :name "Error" :fields () :ctor_style (CtorPrintStyle Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:14:1: 14:42 (#0)" (Datatype :name (Dt Path std::t%path::t%PathBuf) :proxy (@ "src/lib.rs:14:1: 14:42 (#0)" p58_std_external_type_spec::t%ExPathBuf)
+  :owning_module p58_std_external_type_spec:: :visibility (Visibility :restricted_to None) :transparency (DatatypeTransparency
+   Never
+  ) :typ_params () :typ_bounds () :variants (
+   (Variant :name "PathBuf" :fields () :ctor_style (CtorPrintStyle Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:16:1: 16:51 (#0)" (Function
+  :name (Fun :path p58_std_external_type_spec::id_err) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to p58_std_external_type_spec::)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module p58_std_external_type_spec:: :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:16:15: 16:32 (#0)" (Param :name (VarIdent "e" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path core::t%io::t%error::t%Error)
+      () ()
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:16:37: 16:51 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Path core::t%io::t%error::t%Error) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:16:37: 16:51 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Path core::t%io::t%error::t%Error) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:16:52: 16:57 (#0)" (> Block () (@@ "src/lib.rs:16:54: 16:55 (#0)" (> ReadPlace (@@ "src/lib.rs:16:54: 16:55 (#0)"
+       (Place Local (VarIdent "e" (VarIdentDisambiguate RustcId 2))) (Typ Datatype (Dt Path core::t%io::t%error::t%Error) () ())
+      ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 0)
+     ) (Typ Datatype (Dt Path core::t%io::t%error::t%Error) () ()))
+   ) (Typ Datatype (Dt Path core::t%io::t%error::t%Error) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:17:1: 17:60 (#0)" (Function
+  :name (Fun :path p58_std_external_type_spec::id_path) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to p58_std_external_type_spec::)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module p58_std_external_type_spec:: :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:17:16: 17:37 (#0)" (Param :name (VarIdent "p" (VarIdentDisambiguate RustcId 2)) :typ (Typ Datatype (Dt Path std::t%path::t%PathBuf)
+      () ()
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:17:42: 17:60 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Path std::t%path::t%PathBuf) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:17:42: 17:60 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Path std::t%path::t%PathBuf) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:17:61: 17:66 (#0)" (> Block () (@@ "src/lib.rs:17:63: 17:64 (#0)" (> ReadPlace (@@ "src/lib.rs:17:63: 17:64 (#0)"
+       (Place Local (VarIdent "p" (VarIdentDisambiguate RustcId 2))) (Typ Datatype (Dt Path std::t%path::t%PathBuf) () ())
+      ) (UnfinalizedReadKind :preliminary_kind (ReadKind Move (MoveExecToProofOkay No)) :id 1)
+     ) (Typ Datatype (Dt Path std::t%path::t%PathBuf) () ()))
+   ) (Typ Datatype (Dt Path std::t%path::t%PathBuf) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(module_id p58_std_external_type_spec::)
+
+(arch_word_bits (ArchWordBits Either32Or64))

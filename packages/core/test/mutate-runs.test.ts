@@ -1,0 +1,387 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
+import { registry } from "../src/backends/registry.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import { UsageError } from "../src/backends/tool-help.ts";
+import { isSafeProcessGroupId } from "../src/process-group.ts";
+import { mutantLanguage, mutantOrder, mutantsOf, sampleMutants } from "../src/workflows/lib/mutants.ts";
+import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
+
+/**
+ * How `pdd-kit tool <backend> mutate` runs a check on many mutants: side by side on fresh copies of the project, an
+ * iteration run (--sample or --budget) that stops at its first survivor and may reuse cached outcomes, and a full run,
+ * the only kind the gate reads, that runs every mutant itself. Each check is a node script on a small JavaScript file.
+ */
+
+const signal = new AbortController().signal;
+const { mutate } = specQualityTools("in-place", []);
+const node = JSON.stringify(process.execPath);
+const posix = { skip: process.platform === "win32" ? "the checks are POSIX shell commands" : false };
+const cli = join(process.cwd(), "bin", "pdd-kit.mjs");
+
+const increment = "export function increment(x) {\n  if (x < 0) return 0; // clamp below zero\n  return x + 1;\n}\n";
+/** A check that pins only increment(2), so the clamp's mutants survive. */
+const weakCheck = "import { increment } from './inc.js';\nif (increment(2) !== 3) process.exit(1);\n";
+/** A check that pins every behavior, so every mutant is killed. */
+const strongCheck = "import { increment } from './inc.js';\nconst cases = [[-5, 0], [-1, 0], [0, 1], [1, 2], [2, 3], [41, 42]];\nfor (const [x, y] of cases) if (increment(x) !== y) process.exit(1);\n";
+
+/** A project holding inc.js and `check` as check.mjs, and a scratch directory outside it. */
+async function project(check: string) {
+    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
+    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    await writeFile(join(root, "inc.js"), increment);
+    await writeFile(join(root, "check.mjs"), check);
+    return { root, scratch };
+}
+
+/** Runs mutate over inc.js with `check.mjs` as the check, in --work `scratch/<name>`, writing `scratch/<name>.json`. */
+async function run(root: string, scratch: string, name: string, extra: readonly string[] = [], tool = mutate, check = `${node} check.mjs`) {
+    const out = join(scratch, `${name}.json`);
+    const printed = await tool.run(["--kind", "code", "--check", check, "--work", join(scratch, name), "--out", out, "--root", root, ...extra, "inc.js"], signal);
+    const report = await readFile(out, "utf8").then(text => JSON.parse(text) as MutationReport, () => undefined);
+    return { printed, report, outcomes: report?.mutants.map(mutant => `${mutant.id} ${mutant.outcome}`) ?? [] };
+}
+
+/** Runs `pdd-kit tool verus spec-quality` after the proof on inc.js: its exit code and what it printed. */
+async function gate(root: string, report: string) {
+    let printed = "";
+    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    return { code, printed };
+}
+
+test("an iteration run stops at its first survivor or its budget and says it is partial; the gate refuses it until a full run replaces it", posix, async () => {
+    const { root, scratch } = await project(weakCheck);
+    const sampled = await run(root, scratch, "sampled", ["--sample", "20"]);
+    assert.match(sampled.printed, /^PARTIAL MUTATION code: stopped at its first survivor, after \d+ of the run's \d+ mutants in seed pdd-kit's order: \d+ killed, 1 survived\. The gate never reads a partial run/);
+    assert.deepEqual([sampled.report!.partial, sampled.report!.stopped, sampled.outcomes.filter(outcome => outcome.endsWith(" survived")).length], [true, "survivor", 1]);
+    assert.ok(sampled.report!.generated < sampled.report!.planned, `${sampled.report!.generated} of ${sampled.report!.planned}`);
+    const refused = await gate(root, join(scratch, "sampled.json"));
+    assert.equal(refused.code, 1, refused.printed);
+    assert.match(refused.printed, /the gate reads only a full mutation run, and the code run \S+ isn't one: it is partial: it stopped at its first survivor, after \d+ of \d+ mutants; run mutate again without --sample or --budget\./);
+    assert.doesNotMatch(refused.printed, /code mutants: /, "none of a partial run's mutants count toward the verdict");
+
+    await writeFile(join(root, "check.mjs"), strongCheck);
+    const slow = `${node} -e "setTimeout(() => import('./check.mjs'), 400)"`;
+    const budgeted = await run(root, scratch, "budgeted", ["--jobs", "1", "--budget", "1"], mutate, slow);
+    assert.match(budgeted.printed, /^PARTIAL MUTATION code: stopped when its --budget ran out, after \d+ of the run's \d+ mutants/);
+    assert.deepEqual([budgeted.report!.partial, budgeted.report!.stopped], [true, "budget"]);
+
+    const full = await run(root, scratch, "full");
+    assert.match(full.printed, /^MUTATION code: /);
+    assert.deepEqual([full.report!.partial, full.report!.stopped, full.report!.cached], [false, undefined, 0]);
+    const passed = await gate(root, join(scratch, "full.json"));
+    assert.equal(passed.code, 0, passed.printed);
+
+    for (const [args, problem] of [
+        [["--sample"], "--sample needs a value."],
+        [["--budget", "--sample", "3"], "--budget needs a value."],
+        [["--max", "0.5"], "--max is a whole number of at least 1, not 0.5."],
+        [["--jobs", "0"], "--jobs is a whole number of at least 1, not 0."],
+        [["--timeout", "soon"], "--timeout is a number of seconds above 0, not soon."],
+    ] as const) {
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "refused"), "--out", join(scratch, "refused.json"), "--root", root, "inc.js", ...args], signal),
+            (error: Error) => error instanceof UsageError && error.message.startsWith(problem),
+        );
+    }
+});
+
+test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const sampled = async (name: string, seed: string, size: string) => (await run(root, scratch, name, ["--seed", seed, "--sample", size])).outcomes;
+    const first = await sampled("a", "s1", "3");
+    assert.equal(first.length, 3);
+    assert.deepEqual(await sampled("b", "s1", "3"), first, "a rerun with the seed tries the same mutants, with nothing cached in its fresh --work");
+    const longer = await sampled("c", "s1", "5");
+    assert.ok(first.every(mutant => longer.includes(mutant)), "a larger sample of the same seed keeps the smaller one");
+    const seeds = await Promise.all(["s2", "s3", "s4"].map((seed, index) => sampled(`seed-${index}`, seed, "3")));
+    assert.ok(seeds.some(other => JSON.stringify(other) !== JSON.stringify(first)), "another seed tries other mutants");
+
+    const all = mutantsOf(increment, mutantLanguage("inc.js")!);
+    for (const size of [1, 3, 5]) {
+        assert.deepEqual(sampleMutants(all, size, "s1"), mutantOrder(all, "s1").slice(0, size).sort((left, right) => left - right).map(index => all[index]), "--max picks the head of the order a run tries");
+    }
+});
+
+test("a budget binds the reruns too: a mutant it leaves no time to rerun alone has no outcome, so the run is partial", posix, async () => {
+    const { root, scratch } = await project("");
+    await writeFile(join(root, "inc.js"), "export function f(x) { return x + 1; }\n");
+    const attempts = join(scratch, "attempts");
+    // Beside another a mutant's check ends by a signal's status (137); alone it takes 1.2 s.
+    await writeFile(join(root, "check.mjs"), [
+        "import { appendFileSync, readFileSync } from 'node:fs';",
+        "const mutant = process.env.PDD_KIT_MUTANT;",
+        "if (!mutant) process.exit(0);",
+        `appendFileSync(${JSON.stringify(attempts)}, mutant + '\\n');`,
+        `const tries = readFileSync(${JSON.stringify(attempts)}, 'utf8').split('\\n').filter(line => line === mutant).length;`,
+        "if (tries === 1) { await new Promise(done => setTimeout(done, 80)); process.exit(137); }",
+        "await new Promise(done => setTimeout(done, 1200));",
+        "process.exit(1);",
+    ].join("\n"));
+    const begun = Date.now();
+    const budgeted = await run(root, scratch, "budget", ["--jobs", "2", "--budget", "0.6"]);
+    const elapsed = Date.now() - begun;
+    assert.ok(elapsed < 2_500, `the run took ${elapsed} ms; reruns past the budget would take over 3.6 s`);
+    assert.deepEqual([budgeted.report!.partial, budgeted.report!.stopped], [true, "budget"], budgeted.printed);
+    assert.ok(!budgeted.outcomes.some(outcome => outcome.endsWith(" error")), "a mutant not rerun alone is left out, never reported as it ended beside others");
+    assert.equal((await gate(root, join(scratch, "budget.json"))).code, 1);
+});
+
+test("only an iteration run reuses cached outcomes, each for the byte-identical mutant, project, inputs, check script, toolchain and job count; a full run runs every mutant", posix, async t => {
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    delete process.env.PDD_KIT_TOOLS_HOME;
+    t.after(() => {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+    });
+    const { root, scratch } = await project("");
+    const log = join(scratch, "runs.log");
+    const include = join(scratch, "include");
+    await mkdir(include);
+    await writeFile(join(include, "mode.txt"), "STRICT\n");
+    // A check that reads a folder outside the project, named only by a flag, which no cache key can see.
+    await writeFile(join(root, "check.mjs"), [
+        "import { appendFileSync, readFileSync } from 'node:fs';",
+        "import { join } from 'node:path';",
+        `appendFileSync(${JSON.stringify(log)}, 'run\\n');`,
+        "const folder = process.argv[process.argv.indexOf('-I') + 1];",
+        "if (readFileSync(join(folder, 'mode.txt'), 'utf8').trim() === 'WEAK') process.exit(0);",
+        strongCheck,
+    ].join("\n"));
+    const held = join(scratch, "held-out.txt");
+    await writeFile(held, "the held-out cases\n");
+    const script = join(scratch, "check.sh");
+    await writeFile(script, `exec ${node} check.mjs -I ${include}\n`);
+    const runs = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+    const measure = async (name: string, extra: readonly string[], tool = mutate) => {
+        const before = await runs();
+        const result = await run(root, scratch, name, ["--input", held, ...extra], tool, `sh ${script}`);
+        return { cached: result.report!.cached, generated: result.report!.generated, checked: await runs() - before - 1, outcomes: result.outcomes };
+    };
+    // --sample covers every mutant here, so these iteration runs try them all.
+    const iterate = (extra: readonly string[] = ["--jobs", "2"], tool = mutate) => measure("work", ["--sample", "100", ...extra], tool);
+    const first = await iterate();
+    assert.deepEqual([first.cached, first.checked], [0, first.generated]);
+    assert.deepEqual(await iterate(), { ...first, cached: first.generated, checked: 0 }, "a rerun of the same mutants reuses every outcome and runs the check only unmutated");
+    const reused = await gate(root, join(scratch, "work.json"));
+    assert.equal(reused.code, 1, reused.printed);
+    assert.match(reused.printed, /isn't one: it reused \d+ outcomes from a cache, which only an iteration run reads/);
+
+    const text = await readFile(join(root, "inc.js"), "utf8");
+    const changes: [what: string, change: () => Promise<unknown>, undo: () => Promise<unknown>, jobs?: readonly string[]][] = [
+        ["one byte of the mutated file", () => writeFile(join(root, "inc.js"), text.replace("clamp below zero", "clamp below zero.")), () => writeFile(join(root, "inc.js"), text)],
+        ["an --input outside the project", () => writeFile(held, "the held-out cases.\n"), () => writeFile(held, "the held-out cases\n")],
+        ["another file of the project", () => writeFile(join(root, "notes.md"), "x\n"), () => rm(join(root, "notes.md"))],
+        ["the check script the command names, outside the project", () => writeFile(script, `# edited\nexec ${node} check.mjs -I ${include}\n`), () => writeFile(script, `exec ${node} check.mjs -I ${include}\n`)],
+        ["a variable that chooses a tool", async () => { process.env.PDD_KIT_TOOLS_HOME = join(scratch, "other-tools"); }, async () => { delete process.env.PDD_KIT_TOOLS_HOME; }],
+        ["how many run at a time", async () => undefined, async () => undefined, ["--jobs", "1"]],
+    ];
+    for (const [what, change, undo, jobs] of changes) {
+        await change();
+        const changed = await iterate(jobs);
+        assert.deepEqual([changed.cached, changed.checked], [0, changed.generated], `${what} changed, so nothing is reused`);
+        await undo();
+    }
+    const repinned = await iterate(undefined, specQualityTools("in-place", [{ tool: "verifier", version: "2", source: "https://example.com/verifier" }]).mutate);
+    assert.deepEqual([repinned.cached, repinned.checked], [0, repinned.generated], "a backend pinning another verifier reuses nothing");
+    assert.deepEqual(await iterate(), { ...first, cached: first.generated, checked: 0 }, "with every change undone, the first run's outcomes are reused again");
+
+    // What the key can't see, a file in a folder outside the project that only a flag names, an iteration run reuses as it was;
+    // a full run, the only kind the gate reads, runs every mutant again and finds them all surviving.
+    await writeFile(join(include, "mode.txt"), "WEAK\n");
+    assert.equal((await iterate()).cached, first.generated);
+    const full = await measure("work", ["--jobs", "2"]);
+    assert.deepEqual([full.cached, full.checked], [0, full.generated]);
+    assert.ok(full.outcomes.every(outcome => outcome.endsWith(" survived")), full.outcomes.join("\n"));
+    assert.match((await gate(root, join(scratch, "work.json"))).printed, /^SPEC QUALITY FAIL: .*\n {2}Increment: code mutants: 0 of \d+ killed, \d+ survived/);
+});
+
+test("mutants run side by side give what they give one at a time: one that ends abnormally beside others runs again alone, and each check has its own TMPDIR and fresh copy", posix, async () => {
+    // A check that can't share: beside another it ends by a signal, as the OOM killer would, or with a signal's status from a shell.
+    for (const collision of ["process.kill(process.pid, 'SIGKILL')", "process.exit(143)"]) {
+        const { root, scratch } = await project("");
+        const lock = join(scratch, "lock");
+        await writeFile(join(root, "check.mjs"), [
+            "import { mkdirSync, rmdirSync } from 'node:fs';",
+            "import { increment } from './inc.js';",
+            `try { mkdirSync(${JSON.stringify(lock)}); } catch { ${collision}; }`,
+            "await new Promise(done => setTimeout(done, 1000));",
+            `rmdirSync(${JSON.stringify(lock)});`,
+            "process.exit(increment(2) === 3 ? 0 : 1);",
+        ].join("\n"));
+        const serial = await run(root, scratch, "serial", ["--jobs", "1"]);
+        const parallel = await run(root, scratch, "parallel", ["--jobs", "4"]);
+        assert.equal(parallel.report!.jobs, 4);
+        assert.match(parallel.printed, /that timed out or ended abnormally beside others ran again alone/, collision);
+        assert.deepEqual(parallel.outcomes, serial.outcomes, collision);
+        assert.ok(serial.outcomes.some(outcome => outcome.endsWith(" survived")) && serial.outcomes.some(outcome => outcome.endsWith(" killed")), serial.printed);
+        if (collision.startsWith("process.kill")) assert.deepEqual((await run(root, scratch, "sampled-parallel", ["--jobs", "4", "--sample", "6"])).outcomes, (await run(root, scratch, "sampled-serial", ["--jobs", "1", "--sample", "6"])).outcomes, "an iteration run stops at the same first survivor either way");
+    }
+
+    // A scratch path under TMPDIR is each check's own, so two side by side never meet there.
+    const shared = await project(`import { mkdirSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { increment } from './inc.js';\ntry { mkdirSync(join(process.env.TMPDIR, 'fstar-cache')); } catch { process.exit(1); }\nawait new Promise(done => setTimeout(done, 300));\nprocess.exit(increment(2) === 3 ? 0 : 1);\n`);
+    const alone = await run(shared.root, shared.scratch, "serial", ["--jobs", "1"]);
+    assert.ok(alone.outcomes.some(outcome => outcome.endsWith(" survived")), alone.printed);
+    assert.deepEqual((await run(shared.root, shared.scratch, "parallel", ["--jobs", "4"])).outcomes, alone.outcomes);
+
+    // What a check leaves in its copy of the project never reaches the next check: every mutant gets a fresh copy.
+    const stamping = await project("import { mkdirSync } from 'node:fs';\nmkdirSync('build_stamp');\n");
+    const stamped = await run(stamping.root, stamping.scratch, "serial", ["--jobs", "1"]);
+    assert.ok(stamped.outcomes.length > 0 && stamped.outcomes.every(outcome => outcome.endsWith(" survived")), stamped.printed);
+    assert.deepEqual((await run(stamping.root, stamping.scratch, "parallel", ["--jobs", "4"])).outcomes, stamped.outcomes);
+});
+
+test("mutate writes mutants only to a regular file with one link, so a symbolic or hard link can never carry one into the project", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await mkdir(join(root, "real"));
+    await writeFile(join(root, "real", "two.js"), increment);
+    await symlink(join(root, "real", "two.js"), join(root, "linked.js"));
+    await symlink(join(root, "real"), join(root, "folder"));
+    await writeFile(join(root, "hard.js"), increment);
+    await link(join(root, "hard.js"), join(root, "hard-twin.js"));
+    const refused = async (file: string) => mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", join(scratch, "r.json"), "--root", root, file], signal).then(
+        printed => assert.fail(`mutate ran on ${file}: ${printed}`),
+        (error: Error) => (assert.ok(error instanceof UsageError, error.message), error.message),
+    );
+    assert.match(await refused("linked.js"), /^linked\.js is a symbolic link: name the file it points to/);
+    assert.match(await refused("folder/two.js"), /^folder\/two\.js is reached through a symbolic link to a folder: name its real path/);
+    assert.match(await refused("hard.js"), /^hard\.js has 2 hard links: mutate writes mutants only to a file with one link/);
+    await mkdir(join(root, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(root, "node_modules", "dep", "index.js"), increment);
+    assert.match(await refused("node_modules/dep/index.js"), /^node_modules\/dep\/index\.js is in node_modules, which mutate links into its copies rather than copying/);
+    // A name that starts with two dots is still inside its folder.
+    await writeFile(join(root, "node_modules", "..dep.js"), increment);
+    assert.match(await refused("node_modules/..dep.js"), /^node_modules\/\.\.dep\.js is in node_modules/);
+    await assert.rejects(mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(root, "..work"), "--out", join(scratch, "r.json"), "--root", root, "inc.js"], signal), (error: Error) => error instanceof UsageError && /^--work \S+ is inside the project/.test(error.message));
+    assert.equal(await readFile(join(root, "node_modules", "..dep.js"), "utf8"), increment);
+});
+
+test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {
+    const { root, scratch } = await project("");
+    await writeFile(join(root, "prog.mjs"), `#!${process.execPath}\nconst x = 2;\nif (x < 0) process.exit(3);\nprocess.exit(x + 1 === 3 ? 0 : 1);\n`, { mode: 0o755 });
+    const out = join(scratch, "prog.json");
+    const printed = await mutate.run(["--kind", "code", "--check", "./prog.mjs", "--work", join(scratch, "work"), "--out", out, "--root", root, "prog.mjs"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.ok(report.mutants.some(mutant => mutant.outcome === "survived"), printed);
+    assert.ok(report.mutants.some(mutant => mutant.outcome === "killed"), printed);
+});
+
+/** Every file under `directory` with its text, links followed, by path. */
+async function contents(directory: string): Promise<Record<string, string>> {
+    const found: Record<string, string> = {};
+    for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+        const path = join(entry.parentPath, entry.name);
+        found[path] = await readFile(path, "utf8").catch(() => "(a folder)");
+    }
+    return found;
+}
+
+/** A check that, on a mutant, writes its process id to `scratch/pids` and then waits 15 s. */
+const slowCheck = (root: string, scratch: string) =>
+    writeFile(join(root, "check.mjs"), `import { appendFileSync } from 'node:fs';\nif (process.env.PDD_KIT_MUTANT) { appendFileSync(${JSON.stringify(join(scratch, "pids"))}, process.pid + '\\n'); await new Promise(done => setTimeout(done, 15000)); }\n`);
+
+/** Starts `pdd-kit tool verus mutate` with the slow check as its own process, and waits until `count` checks have started. */
+async function mutateProcess(root: string, scratch: string, jobs: string, count: number) {
+    const pids = join(scratch, "pids");
+    const child = spawn(process.execPath, [cli, "tool", "verus", "mutate", "--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", join(scratch, "out.json"), "--root", root, "--jobs", jobs, "inc.js"], { stdio: "ignore" });
+    const exited = new Promise<number | null>(done => child.once("exit", code => done(code)));
+    let started: number[] = [];
+    for (let attempt = 0; attempt < 600 && started.length < count; attempt++) {
+        await new Promise(done => setTimeout(done, 50));
+        started = (await readFile(pids, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
+    }
+    assert.ok(started.length >= count, `${started.length} checks started`);
+    return { child, exited, started };
+}
+
+const alive = (pid: number) => {
+    if (!isSafeProcessGroupId(pid)) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+test("killed outright mid-mutant, mutate leaves the project byte-identical, its symbolic and hard links too", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await slowCheck(root, scratch);
+    const outside = join(scratch, "outside.txt");
+    await writeFile(outside, "outside the project\n");
+    await symlink(outside, join(root, "config.txt"));
+    await writeFile(join(root, "data-a.txt"), "shared data\n");
+    await link(join(root, "data-a.txt"), join(root, "data-b.txt"));
+    const before = { ...await contents(root), [outside]: await readFile(outside, "utf8") };
+    const { child, exited, started } = await mutateProcess(root, scratch, "2", 2);
+    child.kill("SIGKILL");
+    await exited;
+    for (const pid of started) if (isSafeProcessGroupId(pid) && alive(pid)) process.kill(pid, "SIGKILL");
+    assert.deepEqual({ ...await contents(root), [outside]: await readFile(outside, "utf8") }, before);
+});
+
+test("stopped by SIGTERM, mutate stops every check it started and exits as the signal says", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await slowCheck(root, scratch);
+    const { child, exited, started } = await mutateProcess(root, scratch, "3", 3);
+    child.kill("SIGTERM");
+    assert.equal(await exited, 143);
+    await new Promise(done => setTimeout(done, 200));
+    const left = started.filter(alive);
+    for (const pid of left) if (isSafeProcessGroupId(pid)) process.kill(pid, "SIGKILL");
+    assert.deepEqual(left, [], "no check outlives mutate");
+    assert.equal(await readFile(join(root, "inc.js"), "utf8"), increment);
+});
+
+test("--work goes outside the project, and pdd-setup's vendored tools stay where a check finds them", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(root, ".mutate-work"), "--out", join(scratch, "r.json"), "--root", root, "inc.js"], signal),
+        (error: Error) => error instanceof UsageError && /^--work \S+ is inside the project \S+: put it outside, since mutate copies the project into it\./.test(error.message),
+    );
+    const project2 = join(scratch, "snapshot");
+    await mkdir(project2);
+    await writeFile(join(project2, "inc.js"), increment);
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", "true", "--work", scratch, "--out", join(scratch, "r.json"), "--root", project2, "inc.js"], signal),
+        (error: Error) => error instanceof UsageError && /^The project \S+ is where mutate makes its copies in --work/.test(error.message),
+    );
+
+    const pal = join(root, ".pdd-kit", "vendor", "pal", "target", "debug");
+    await mkdir(pal, { recursive: true });
+    await writeFile(join(pal, "pal"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const vendored = await run(root, scratch, "vendored", [], mutate, ".pdd-kit/vendor/pal/target/debug/pal");
+    assert.match(vendored.printed, /^MUTATION code: /, "the PAL a project vendors, target/ and all, is in every copy");
+});
+
+test("the unmutated check's peak memory is read from its processes, however briefly it holds it", { skip: process.platform === "linux" ? false : "the processes' memory is read from /proc" }, async () => {
+    const { root, scratch } = await project("const held = Buffer.alloc(600 * 1024 * 1024, 1);\nawait new Promise(done => setTimeout(done, 300));\nif (held[0] !== 1) process.exit(1);\n");
+    const measured = await run(root, scratch, "spike", ["--sample", "1"]);
+    const took = Number(/took (\d+\.\d) GiB/.exec(measured.printed)?.[1]);
+    assert.ok(took >= 0.5, measured.printed);
+});
+
+test("mutants run as many at a time as the idle cores take and the available memory holds with half as much again as the unmutated check took", () => {
+    const gib = 1024 ** 3;
+    assert.equal(mutantJobs({ cores: 4.8, memory: 2 * gib, idleCores: 14, freeMemory: 430 * gib }, 30, 80), 3, "two more beside the one running fill 14 idle cores");
+    assert.equal(mutantJobs({ cores: 1, memory: 3 * gib, idleCores: 79, freeMemory: 16 * gib }, 30, 80), 3, "three take 13.5 of 16 GiB");
+    assert.equal(mutantJobs({ cores: 1, memory: 669 * 1024 ** 2, idleCores: 3, freeMemory: 6 * gib }, 30, 4), 4, "a 4-core machine with 6 GiB runs four checks of 669 MiB");
+    assert.equal(mutantJobs({ cores: 4.7, memory: 10 * gib, idleCores: 3, freeMemory: 6 * gib }, 30, 4), 1, "and one of 10 GiB, alone");
+    assert.equal(mutantJobs({ cores: 1, memory: 0.25 * gib, idleCores: 79, freeMemory: 400 * gib }, 30, 8), 8, "never more than the cores");
+    assert.equal(mutantJobs({ cores: 1, memory: 0.25 * gib, idleCores: 79, freeMemory: 400 * gib }, 5, 80), 5, "never more than the mutants");
+});
+
+test("every backend's mutate names --jobs, --sample and --budget in its help", async () => {
+    for (const backend of registry) {
+        let printed = "";
+        assert.equal(await runTool(backend.id, "mutate", ["--help"], { out: text => { printed += text; }, err: text => { printed += text; } }, signal), 0);
+        for (const option of ["--jobs", "--sample", "--budget"]) assert.match(printed, new RegExp(option), `${backend.id} ${option}`);
+    }
+});

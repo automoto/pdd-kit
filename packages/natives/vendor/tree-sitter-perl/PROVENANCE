@@ -1,0 +1,17 @@
+Upstream repository: https://github.com/ganezdragon/tree-sitter-perl
+Upstream commit:     883ab51150f32583e4f6877a6bf16e9f83b8935f (the crate's .cargo_vcs_info.json)
+Obtained from:       crates.io tree-sitter-perl 1.1.2, the only release, crate sha256
+                     e79d4ae71b42e595c24c354b59905ade8162bd400ebc53ab916ea8aec54da92d
+License:             MIT. LICENSE is the upstream repository's, taken at that commit (the crate omits it).
+Modifications:       none.
+Why vendored:        the crate requires tree-sitter ^0.26, which cannot link beside ast-grep-core
+                     0.51's tree-sitter 0.27. See src/language.rs.
+
+Files kept, which is what build.rs compiles plus the license:
+  parser.c   (upstream src/parser.c, ABI 15) sha256 0573401a4d1f07d7edb0120331199a2684975e44f92698d38cc7bae9abfd45b6
+  scanner.c  (upstream src/scanner.c)        sha256 81f416bd14c862f29bbd4746bb56e68bbe16cc5f705a776e33ccb448a1b479d0
+  tree_sitter/alloc.h, array.h, parser.h     (upstream src/tree_sitter/)
+  LICENSE
+
+Not kept: grammar.js, src/grammar.json and src/node-types.json (regenerable with the tree-sitter
+CLI), the Rust bindings, Cargo.toml and Cargo.lock, README.md.

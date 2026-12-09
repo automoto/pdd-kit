@@ -1,0 +1,41 @@
+import { asUnit } from "./resolve.ts";
+import type { Ci, Command, ProofBackend } from "./types.ts";
+
+/** What `pdd-kit tool <backend> knowledge` prints of a backend, from its own definition. It decides nothing. */
+
+const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+/** A command as one line to paste into a shell: its working directory, then its argv. */
+export const shellLine = (command: Command) => `${command.cwd === undefined ? "" : `cd ${quote(command.cwd)} && `}${command.argv.map(quote).join(" ")}`;
+
+const list = (commands: readonly Command[]) => commands.map(command => `\`${shellLine(command)}\``).join("; then ");
+
+/**
+ * What `pdd-kit tool <backend> knowledge [<source file>]` prints: everything pdd-setup and pdd-ship need from one backend,
+ * from its own definition: the skills to load, the pinned tools, the ready check and install commands, the runner
+ * commands for a unit in `file`, the project layout, the CI steps and the optional tools. It decides nothing.
+ */
+export function backendSetupKnowledge(backend: ProofBackend, file = "<source file>"): string {
+    const language = backend.languages.find(entry => entry !== "*") ?? "python";
+    const unit = asUnit({ name: "<Unit>", language, source: file, files: [file] });
+    const extract = backend.commands.extract?.(unit);
+    const layout = backend.setup.layout;
+    const steps = (entries: Ci["install"]) => entries.map(step => `- ${step.name}: \`${shellLine(step.run)}\``);
+    return [
+        `<backend id="${backend.id}" title="${backend.title}">`,
+        `Languages: ${backend.languages.join(", ") || "the default for none; a unit reaches it by its subject, a project setting or the plan's choice"}.`,
+        `Skills to load: ${[...new Set(backend.skills)].join(", ") || "(none)"}.`,
+        `Pinned tools: ${backend.setup.pins.map(pin => `${pin.tool} ${pin.version} (${pin.source})`).join("; ") || "(none)"}.`,
+        `Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\``,
+        `When it fails, install, in order: ${list(backend.setup.install) || "(nothing to install)"}; then run the ready check again. Never use sudo: name a command that needs it as a blocker.`,
+        `Runner commands for ${file}: check \`${shellLine(backend.commands.check(unit))}\`; prove \`${shellLine(backend.commands.prove(unit))}\`${extract === undefined ? "" : `; extract \`${shellLine(extract)}\``}.`,
+        `Project layout (<Pkg>, <Unit>, <crate>, <package> and the like are placeholders): root ${layout.root}${layout.model === undefined ? "" : `; model ${layout.model}`}${layout.env === undefined ? "" : `; environment ${layout.env}`}; spec ${layout.spec}${layout.specModule === undefined ? "" : `; spec module, one per crate or package, for outside specs and shared lemmas, ${layout.specModule}`}${layout.trust === undefined ? "" : `; each assumption's reason ${layout.trust}`}; SPOTs ${layout.spots}; clients ${layout.clients}; crosscheck ${layout.crosscheck}.`,
+        "CI, so the project's CI fails when the proof breaks, before anything is published or deployed. It runs the backend's pinned tools and checks committed in the project, so it works in any repository. Install:",
+        ...steps(backend.ci.install),
+        ...backend.ci.files?.length ? ["Commit these with the verified code, each written by its command outside CI; the steps run them:", ...backend.ci.files.map(file => `- ${file.path}, written by \`${shellLine(file.write)}\`: ${file.describe}.`)] : [],
+        "Then each of these, failing the job on a non-zero exit:",
+        ...steps(backend.ci.steps),
+        ...Object.keys(backend.tools).length ? ["Optional tools, which the runner commands don't need: each prints what it finds, and a gate among them (`trust`, `trust-gate --check`, `spec-quality`) exits non-zero when it fails:", ...Object.entries(backend.tools).map(([name, tool]) => `- \`pdd-kit tool ${backend.id} ${name}\`: ${tool.describe}`)] : [],
+        "</backend>",
+    ].join("\n");
+}

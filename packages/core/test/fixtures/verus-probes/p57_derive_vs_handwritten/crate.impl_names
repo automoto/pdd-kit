@@ -1,0 +1,5 @@
+p57_derive_vs_handwritten::impl&%2   ###   core::marker::StructuralPartialEq   ###   p57_derive_vs_handwritten::Derived   ###   src/lib.rs:5:10: 5:19 (#10)
+p57_derive_vs_handwritten::impl&%4   ###   core::clone::Clone   ###   p57_derive_vs_handwritten::Derived   ###   src/lib.rs:5:21: 5:26 (#11)
+p57_derive_vs_handwritten::impl&%1   ###   core::clone::Clone   ###   p57_derive_vs_handwritten::Hand   ###   src/lib.rs:17:1: 17:20 (#0)
+p57_derive_vs_handwritten::impl&%3   ###   core::cmp::PartialEq   ###   p57_derive_vs_handwritten::Derived, p57_derive_vs_handwritten::Derived   ###   src/lib.rs:5:10: 5:19 (#10)
+p57_derive_vs_handwritten::impl&%0   ###   core::cmp::PartialEq   ###   p57_derive_vs_handwritten::Hand, p57_derive_vs_handwritten::Hand   ###   src/lib.rs:15:1: 15:24 (#0)

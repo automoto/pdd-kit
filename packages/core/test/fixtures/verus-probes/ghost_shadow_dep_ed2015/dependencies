@@ -1,0 +1,2 @@
+foo = { path = "../dep_ghost" }
+dep_evil = { path = "../dep_evil" }

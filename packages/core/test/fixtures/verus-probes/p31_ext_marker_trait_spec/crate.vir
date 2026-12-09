@@ -1,0 +1,51 @@
+(@ "src/lib.rs:16:1: 16:38 (#0)" (Function
+  :name (Fun :path p31_ext_marker_trait_spec::needs_marker) :proxy None :kind (FunctionKind Static) :visibility (Visibility
+   :restricted_to None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to p31_ext_marker_trait_spec::)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module p31_ext_marker_trait_spec:: :mode Exec :typ_params (
+   "T"
+  ) :typ_bounds (
+   (GenericBound Trait (TraitId Sizedness (Sizedness Sized)) ((Typ TypParam "T")))
+   (GenericBound Trait (TraitId Path p31_ext_marker_trait_spec::t%Marker) ((Typ TypParam "T")))
+  ) :params (
+   (@ "src/lib.rs:16:32: 16:37 (#0)" (Param :name (VarIdent "_x" (VarIdentDisambiguate RustcId 2)) :typ (Typ TypParam "T") :mode
+     Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:16:38: 16:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:16:38: 16:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:16:39: 16:41 (#0)" (> Block (
+     (@ "src/lib.rs:16:39: 16:41 (#0)" (Stmt Expr (@@ "src/lib.rs:16:39: 16:41 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:16:39: 16:41 (#0)"
+          (> UnaryOpr (UnaryOpr HasResolved (Typ TypParam "T")) (@@ "src/lib.rs:16:39: 16:41 (#0)" (> ReadPlace (@@ "src/lib.rs:16:39: 16:41 (#0)"
+              (Place Local (VarIdent "_x" (VarIdentDisambiguate RustcId 2))) (Typ TypParam "T")
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+            ) (Typ TypParam "T"))
+          ) (Typ Bool)
+         ) :msg None
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) (@@ "src/lib.rs:16:39: 16:41 (#0)" (> Block () None) (Typ Datatype (Dt Tuple 0) () ()))
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(trait p31_ext_marker_trait_spec::t%Marker)
+
+(module_id p31_ext_marker_trait_spec::)
+
+(external_type p31_ext_marker_trait_spec::t%S)
+
+(arch_word_bits (ArchWordBits Either32Or64))

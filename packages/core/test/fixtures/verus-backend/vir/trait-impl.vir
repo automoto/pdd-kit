@@ -1,0 +1,463 @@
+(@ "src/handlers.rs:6:1: 6:41 (#0)" (Datatype :name (Dt Path traitx::t%handlers::t%Store) :proxy None :owning_module traitx::t%handlers
+  :visibility (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None))
+  :typ_params () :typ_bounds () :variants (
+   (Variant :name "Store" :fields ((-> items (tuple (Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype
+          (Dt Path alloc::t%alloc::t%Global) () ())
+        ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3))
+       ) Exec (Visibility :restricted_to None)))
+    ) :ctor_style (CtorPrintStyle Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/lib.rs:28:1: 28:14 (#0)" (Datatype :name (Dt Path traitx::t%S) :proxy None :owning_module traitx:: :visibility (Visibility
+   :restricted_to None
+  ) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params () :typ_bounds () :variants
+  (
+   (Variant :name "S" :fields () :ctor_style (CtorPrintStyle Const))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor false))
+
+(@ "src/handlers.rs:8:1: 8:37 (#0)" (Function
+  :name (Fun :path traitx::t%handlers::count) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to traitx::t%handlers)) :opaqueness (Opaqueness Opaque)
+  :owning_module traitx::t%handlers :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/handlers.rs:8:14: 8:23 (#0)" (Param :name (VarIdent "s" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ Datatype (Dt Path traitx::t%handlers::t%Store) () ())
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/handlers.rs:8:32: 8:37 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int
+     (IntRange USize)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/handlers.rs:8:32: 8:37 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int
+     (IntRange USize)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/handlers.rs:9:13: 9:32 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/handlers.rs:9:13: 9:14 (#0)" (> ReadPlace (@@ "src/handlers.rs:9:13: 9:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange USize))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 0)
+       ) (Typ Int (IntRange USize))
+      ) (@@ "src/handlers.rs:9:18: 9:32 (#0)" (> Call :target (CallTarget Fun (CallTargetKind Static) (Fun :path vstd::t%seq::t%Seq::len)
+         ((Typ Int (IntRange U 64))) () (CallTargetAttrs :autospec (AutospecUsage Final) :const_var false :assume_external_allowed
+          false)
+        ) :args ((@@ "src/handlers.rs:9:18: 9:26 (#0)" (> Call :target (CallTarget Fun (CallTargetKind DynamicResolved :resolved (Fun :path
+              vstd::t%view::impl&%8::view
+             ) :typs ((Typ Int (IntRange U 64)) (Typ Datatype (Dt Path alloc::t%alloc::t%Global) () ())) :impl_paths ((ImplPath TraitImplPath
+               alloc::t%alloc::impl&%3)
+             ) :is_trait_default false
+            ) (Fun :path vstd::t%view::t%View::view) ((Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype
+                (Dt Path alloc::t%alloc::t%Global) () ())
+              ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))
+            ) ((ImplPath TraitImplPath vstd::t%view::impl&%8) (ImplPath TraitImplPath alloc::t%alloc::impl&%3)) (CallTargetAttrs :autospec
+             (AutospecUsage Final) :const_var false :assume_external_allowed false)
+           ) :args ((@@ "src/handlers.rs:9:18: 9:25 (#0)" (> ReadPlace (@@ "src/handlers.rs:9:18: 9:25 (#0)" (Place Field (FieldOpr :datatype
+                 (Dt Path traitx::t%handlers::t%Store) :variant "Store" :field "items" :get_variant false :check (VariantCheck None)
+                ) (@@ "src/handlers.rs:9:18: 9:19 (#0)" (Place Local (VarIdent "s" (VarIdentDisambiguate RustcId 2))) (Typ Decorate (TypDecoration
+                   Ref
+                  ) None (Typ Datatype (Dt Path traitx::t%handlers::t%Store) () ())))
+               ) (Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype (Dt Path alloc::t%alloc::t%Global) ()
+                  ())
+                ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))
+              ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 1)
+             ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype
+                 (Dt Path alloc::t%alloc::t%Global) () ())
+               ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))))
+           ) :post_args None :body None
+          ) (Typ Datatype (Dt Path vstd::t%seq::t%Seq) ((Typ Int (IntRange U 64))) ()))
+        ) :post_args None :body None
+       ) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/handlers.rs:10:1: 12:2 (#0)" (> Block () (@@ "src/handlers.rs:11:5: 11:18 (#0)" (> Call :target (CallTarget Fun
+       (CallTargetKind Static) (Fun :path alloc::t%vec::impl&%1::len) ((Typ Int (IntRange U 64)) (Typ Datatype (Dt Path alloc::t%alloc::t%Global)
+         () ())
+       ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)) (CallTargetAttrs :autospec (AutospecUsage Final) :const_var false :assume_external_allowed
+        false)
+      ) :args ((@@ "src/handlers.rs:11:5: 11:12 (#0)" (> ReadPlace (@@ "src/handlers.rs:11:5: 11:12 (#0)" (Place Field (FieldOpr :datatype
+            (Dt Path traitx::t%handlers::t%Store) :variant "Store" :field "items" :get_variant false :check (VariantCheck None)
+           ) (@@ "src/handlers.rs:11:5: 11:6 (#0)" (Place Local (VarIdent "s" (VarIdentDisambiguate RustcId 2))) (Typ Decorate (TypDecoration
+              Ref
+             ) None (Typ Datatype (Dt Path traitx::t%handlers::t%Store) () ())))
+          ) (Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype (Dt Path alloc::t%alloc::t%Global) ()
+             ())
+           ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))
+         ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 2)
+        ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path alloc::t%vec::t%Vec) ((Typ Int (IntRange U 64)) (Typ Datatype
+            (Dt Path alloc::t%alloc::t%Global) () ())
+          ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))))
+      ) :post_args None :body None
+     ) (Typ Int (IntRange USize)))
+   ) (Typ Int (IntRange USize))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/handlers.rs:14:1: 14:61 (#0)" (Function
+  :name (Fun :path traitx::t%handlers::lookup) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to traitx::t%handlers)) :opaqueness (Opaqueness Opaque)
+  :owning_module traitx::t%handlers :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/handlers.rs:14:15: 14:36 (#0)" (Param :name (VarIdent "m" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ Datatype (Dt Path std::t%collections::t%hash::t%map::t%HashMap) ((Typ Int (IntRange U 64)) (Typ Int (IntRange U 64))
+        (Typ Datatype (Dt Path std::t%hash::t%random::t%RandomState) () ()) (Typ Datatype (Dt Path alloc::t%alloc::t%Global) () ())
+       ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))
+     ) :mode Exec :user_mut false :unwrapped_info None))
+   (@ "src/handlers.rs:14:38: 14:44 (#0)" (Param :name (VarIdent "k" (VarIdentDisambiguate RustcId 4)) :typ (Typ Int (IntRange U
+       64)
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/handlers.rs:14:49: 14:61 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Datatype (Dt Path core::t%option::t%Option) ((Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))) ())
+    :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/handlers.rs:14:49: 14:61 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Datatype (Dt Path core::t%option::t%Option) ((Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))) ())
+    :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/handlers.rs:14:62: 16:2 (#0)" (> Block () (@@ "src/handlers.rs:15:5: 15:14 (#0)" (> Call :target (CallTarget
+       Fun (CallTargetKind Static) (Fun :path std::t%collections::t%hash::t%map::impl&%4::get) ((Typ Int (IntRange U 64)) (Typ Int
+         (IntRange U 64)
+        ) (Typ Datatype (Dt Path std::t%hash::t%random::t%RandomState) () ()) (Typ Datatype (Dt Path alloc::t%alloc::t%Global) ()
+         ()
+        ) (Typ Int (IntRange U 64))
+       ) ((ImplPath TraitImplPath core::t%cmp::t%impls::impl&%44) (ImplPath TraitImplPath core::t%hash::t%impls::impl&%12) (ImplPath
+         TraitImplPath std::t%hash::t%random::impl&%1
+        ) (ImplPath TraitImplPath alloc::t%alloc::impl&%3) (ImplPath TraitImplPath core::t%borrow::impl&%0) (ImplPath TraitImplPath
+         core::t%hash::t%impls::impl&%12
+        ) (ImplPath TraitImplPath core::t%cmp::t%impls::impl&%44)
+       ) (CallTargetAttrs :autospec (AutospecUsage Final) :const_var false :assume_external_allowed false)
+      ) :args ((@@ "src/handlers.rs:15:5: 15:6 (#0)" (> ReadPlace (@@ "src/handlers.rs:15:5: 15:6 (#0)" (Place Local (VarIdent "m" (VarIdentDisambiguate
+             RustcId 2))
+          ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path std::t%collections::t%hash::t%map::t%HashMap) ((Typ Int (IntRange
+               U 64)
+             ) (Typ Int (IntRange U 64)) (Typ Datatype (Dt Path std::t%hash::t%random::t%RandomState) () ()) (Typ Datatype (Dt Path alloc::t%alloc::t%Global)
+              () ())
+            ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3))))
+         ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 3)
+        ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path std::t%collections::t%hash::t%map::t%HashMap)
+           ((Typ Int (IntRange U 64)) (Typ Int (IntRange U 64)) (Typ Datatype (Dt Path std::t%hash::t%random::t%RandomState) () ()) (
+             Typ Datatype (Dt Path alloc::t%alloc::t%Global) () ())
+           ) ((ImplPath TraitImplPath alloc::t%alloc::impl&%3)))))
+       ) (@@ "src/handlers.rs:15:12: 15:13 (#0)" (> ReadPlace (@@ "src/handlers.rs:15:12: 15:13 (#0)" (Place Temporary (@@ "src/handlers.rs:15:12: 15:13 (#0)"
+            (> ReadPlace (@@ "src/handlers.rs:15:12: 15:13 (#0)" (Place Local (VarIdent "k" (VarIdentDisambiguate RustcId 4))) (Typ Int
+               (IntRange U 64))
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 4)
+            ) (Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64))))
+          ) (Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))
+         ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 5)
+        ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))))
+      ) :post_args None :body None
+     ) (Typ Datatype (Dt Path core::t%option::t%Option) ((Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))) ()))
+   ) (Typ Datatype (Dt Path core::t%option::t%Option) ((Typ Decorate (TypDecoration Ref) None (Typ Int (IntRange U 64)))) ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/verus_specs.rs:5:1: 5:38 (#0)" (Function
+  :name (Fun :path traitx::t%verus_specs::twice) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module traitx::t%verus_specs :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/verus_specs.rs:5:24: 5:30 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange
+       Int)
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/verus_specs.rs:5:35: 5:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Int (IntRange Int)) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/verus_specs.rs:5:35: 5:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Int (IntRange Int)) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/verus_specs.rs:5:39: 5:48 (#0)" (> Block () (@@ "src/verus_specs.rs:5:41: 5:46 (#0)" (> Binary (BinaryOp Arith
+       (ArithOp Add (OverflowBehavior Truncate (IntRange Int)))
+      ) (@@ "src/verus_specs.rs:5:41: 5:42 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:5:41: 5:42 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+            RustcId 2))
+         ) (Typ Int (IntRange Int))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 6)
+       ) (Typ Int (IntRange Int))
+      ) (@@ "src/verus_specs.rs:5:45: 5:46 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:5:45: 5:46 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+            RustcId 2))
+         ) (Typ Int (IntRange Int))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 7)
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Int (IntRange Int)))
+   ) (Typ Int (IntRange Int))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/verus_specs.rs:7:1: 7:33 (#0)" (Function
+  :name (Fun :path traitx::t%verus_specs::lemma_twice) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to traitx::t%verus_specs)) :opaqueness (Opaqueness Opaque)
+  :owning_module traitx::t%verus_specs :mode Proof :typ_params () :typ_bounds () :params (
+   (@ "src/verus_specs.rs:7:26: 7:32 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange
+       Int)
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/verus_specs.rs:7:33: 7:33 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Datatype (Dt Tuple 0) () ()) :mode Proof :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/verus_specs.rs:7:33: 7:33 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ
+    (Typ Datatype (Dt Tuple 0) () ()) :mode Proof :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/verus_specs.rs:8:13: 8:30 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/verus_specs.rs:8:13: 8:21 (#0)" (> Call :target
+        (CallTarget Fun (CallTargetKind Static) (Fun :path traitx::t%verus_specs::twice) () () (CallTargetAttrs :autospec (AutospecUsage
+           Final
+          ) :const_var false :assume_external_allowed false)
+        ) :args ((@@ "src/verus_specs.rs:8:19: 8:20 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:8:19: 8:20 (#0)" (Place Local (VarIdent
+              "x" (VarIdentDisambiguate RustcId 2))
+            ) (Typ Int (IntRange Int))
+           ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 8)
+          ) (Typ Int (IntRange Int)))
+        ) :post_args None :body None
+       ) (Typ Int (IntRange Int))
+      ) (@@ "src/verus_specs.rs:8:25: 8:30 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Truncate (IntRange Int))))
+        (@@ "src/verus_specs.rs:8:25: 8:26 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:8:25: 8:26 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+              RustcId 2))
+           ) (Typ Int (IntRange Int))
+          ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 9)
+         ) (Typ Int (IntRange Int))
+        ) (@@ "src/verus_specs.rs:8:29: 8:30 (#0)" (> ReadPlace (@@ "src/verus_specs.rs:8:29: 8:30 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+              RustcId 2))
+           ) (Typ Int (IntRange Int))
+          ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 10)
+         ) (Typ Int (IntRange Int)))
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/verus_specs.rs:9:1: 10:2 (#0)" (> Block () None) (Typ Datatype (Dt Tuple 0) () ())) :return_opaque_type_eqs
+  () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:14:1: 14:36 (#0)" (Function
+  :name (Fun :path traitx::increment) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to traitx::)) :opaqueness (Opaqueness Opaque) :owning_module
+  traitx:: :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:14:18: 14:24 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange U 64))
+     :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:14:33: 14:36 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 28)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:14:33: 14:36 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 28)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/lib.rs:15:14: 15:26 (#0)" (> Binary (BinaryOp Inequality (InequalityOp Lt)) (@@ "src/lib.rs:15:14: 15:15 (#0)" (> ReadPlace
+       (@@ "src/lib.rs:15:14: 15:15 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2))) (Typ Int (IntRange U 64)))
+       (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 11)
+      ) (Typ Int (IntRange U 64))
+     ) (@@ "src/lib.rs:15:18: 15:26 (#0)" (> Const (Constant Int 18446744073709551615)) (Typ Int (IntRange U 64)))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ((@@ "src/lib.rs:16:13: 16:23 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:16:13: 16:14 (#0)" (> ReadPlace (@@ "src/lib.rs:16:13: 16:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 28))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 12)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:16:18: 16:23 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Truncate (IntRange Int)))) (@@
+         "src/lib.rs:16:18: 16:19 (#0)" (> ReadPlace (@@ "src/lib.rs:16:18: 16:19 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+              RustcId 2))
+           ) (Typ Int (IntRange U 64))
+          ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 13)
+         ) (Typ Int (IntRange U 64))
+        ) (@@ "src/lib.rs:16:22: 16:23 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange Nat)))
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:17:1: 19:2 (#0)" (> Block () (@@ "src/lib.rs:18:5: 18:10 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (
+         OverflowBehavior Error (IntRange U 64)))
+      ) (@@ "src/lib.rs:18:5: 18:6 (#0)" (> ReadPlace (@@ "src/lib.rs:18:5: 18:6 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+            RustcId 2))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 14)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:18:9: 18:10 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange U 64)))
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:25:5: 26:24 (#0)" (Function
+  :name (Fun :path traitx::t%Source::get) :proxy None :kind (FunctionKind TraitMethodDecl :trait_path traitx::t%Source :has_default
+   false
+  ) :visibility (Visibility :restricted_to None) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to traitx::))
+  :opaqueness (Opaqueness Opaque) :owning_module traitx:: :mode Exec :typ_params (
+   "Self%"
+  ) :typ_bounds (
+   (GenericBound Trait (TraitId Sizedness (Sizedness MetaSized)) ((Typ TypParam "Self%")))
+   (GenericBound Trait (TraitId Path traitx::t%Source) ((Typ TypParam "Self%")))
+  ) :params (
+   (@ "src/lib.rs:25:12: 25:17 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ TypParam "Self%")
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:25:26: 25:29 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:25:26: 25:29 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:26:17: 26:23 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:26:17: 26:18 (#0)" (> ReadPlace (@@ "src/lib.rs:26:17: 26:18 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 15)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:26:22: 26:23 (#0)" (> Const (Constant Int 0)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:30:1: 30:43 (#0)" (Function
+  :name (Fun :path traitx::use_it) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to traitx::)) :opaqueness (Opaqueness Opaque) :owning_module traitx::
+  :mode Exec :typ_params (
+   "T"
+  ) :typ_bounds (
+   (GenericBound Trait (TraitId Sizedness (Sizedness Sized)) ((Typ TypParam "T")))
+   (GenericBound Trait (TraitId Path traitx::t%Source) ((Typ TypParam "T")))
+  ) :params (
+   (@ "src/lib.rs:30:26: 30:31 (#0)" (Param :name (VarIdent "t" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ TypParam "T")
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:30:40: 30:43 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:30:40: 30:43 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:31:13: 31:19 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:31:13: 31:14 (#0)" (> ReadPlace (@@ "src/lib.rs:31:13: 31:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 16)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:31:18: 31:19 (#0)" (> Const (Constant Int 0)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:32:1: 34:2 (#0)" (> Block () (@@ "src/lib.rs:33:5: 33:12 (#0)" (> Call :target (CallTarget Fun (CallTargetKind
+        Dynamic
+       ) (Fun :path traitx::t%Source::get) ((Typ TypParam "T")) () (CallTargetAttrs :autospec (AutospecUsage Final) :const_var false
+        :assume_external_allowed false)
+      ) :args ((@@ "src/lib.rs:33:5: 33:6 (#0)" (> ReadPlace (@@ "src/lib.rs:33:5: 33:6 (#0)" (Place Local (VarIdent "t" (VarIdentDisambiguate
+             RustcId 2))
+          ) (Typ Decorate (TypDecoration Ref) None (Typ TypParam "T"))
+         ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 17)
+        ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ TypParam "T"))))
+      ) :post_args None :body None
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:36:1: 36:34 (#0)" (Function
+  :name (Fun :path traitx::concrete) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None) :body_visibility
+  (BodyVisibility Visibility (Visibility :restricted_to traitx::)) :opaqueness (Opaqueness Opaque) :owning_module traitx::
+  :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:36:17: 36:22 (#0)" (Param :name (VarIdent "s" (VarIdentDisambiguate RustcId 2)) :typ (Typ Decorate (TypDecoration
+       Ref
+      ) None (Typ Datatype (Dt Path traitx::t%S) () ())
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:36:31: 36:34 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:36:31: 36:34 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 12)) :typ (Typ Int (
+      IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:37:13: 37:19 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:37:13: 37:14 (#0)" (> ReadPlace (@@ "src/lib.rs:37:13: 37:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 12))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 18)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:37:18: 37:19 (#0)" (> Const (Constant Int 0)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:38:1: 40:2 (#0)" (> Block () (@@ "src/lib.rs:39:5: 39:14 (#0)" (> Call :target (CallTarget Fun (CallTargetKind
+        Static
+       ) (Fun :path traitx::use_it) ((Typ Datatype (Dt Path traitx::t%S) () ())) ((ImplPath TraitImplPath traitx::impl&%0)) (CallTargetAttrs
+        :autospec (AutospecUsage Final) :const_var false :assume_external_allowed false)
+      ) :args ((@@ "src/lib.rs:39:12: 39:13 (#0)" (> ReadPlace (@@ "src/lib.rs:39:12: 39:13 (#0)" (Place Local (VarIdent "s" (VarIdentDisambiguate
+             RustcId 2))
+          ) (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path traitx::t%S) () ()))
+         ) (UnfinalizedReadKind :preliminary_kind (ReadKind ImmutBor) :id 19)
+        ) (Typ Decorate (TypDecoration Ref) None (Typ Decorate (TypDecoration Ref) None (Typ Datatype (Dt Path traitx::t%S) () ()))))
+      ) :post_args None :body None
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(trait traitx::t%Source)
+
+(trait_impl traitx::impl&%0 traitx::t%Source)
+
+(module_id traitx::t%handlers)
+
+(module_id traitx::t%verus_specs)
+
+(module_id traitx::)
+
+(external_fn (Fun :path traitx::untouched))
+
+(external_fn (Fun :path traitx::impl&%0::get))
+
+(arch_word_bits (ArchWordBits Either32Or64))

@@ -1,0 +1,50 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { leanAuditProgram, normalizeStatement, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
+
+const fixture = (name: string) => readFile(new URL(`./fixtures/lean-audit/${name}`, import.meta.url), "utf8");
+const captured = await fixture("audit-output.jsonl");
+const capturedAudit = (stdout = captured): LeanAudit => {
+  const parsed = parseLeanAudit(stdout, ["Probe"]);
+  return { command: "lake env lean --run PddKitAudit.lean Probe", exit_code: 0, output: "", timed_out: false, ...parsed, ok: !parsed.problems.length };
+};
+const scratch = () => mkdtemp(join(tmpdir(), "pdd-kit-lean-audit-"));
+
+test("audit output that is cut short, garbled, repeated or missing a module is a problem", () => {
+  const lines = captured.trimEnd().split("\n");
+  assert.deepEqual(parseLeanAudit(lines.slice(0, -1).join("\n"), ["Probe"]).problems, ["the audit didn't finish: its closing count is missing"]);
+  assert.deepEqual(parseLeanAudit([...lines.slice(0, 5), ...lines.slice(6)].join("\n"), ["Probe"]).problems, ["the audit printed 35 constants but counted 36"]);
+  assert.match(parseLeanAudit(["not json", ...lines].join("\n"), ["Probe"]).problems[0]!, /^line 1 isn't JSON/);
+  assert.match(parseLeanAudit(['{"name":"x"}', ...lines].join("\n"), ["Probe"]).problems[0]!, /^line 1 isn't an audit record/);
+  const repeated = parseLeanAudit([lines[3]!, ...lines.slice(0, -1), '{"constants":37}'].join("\n"), ["Probe"]).problems;
+  assert.equal(repeated.length, 1);
+  assert.match(repeated[0]!, /^the audit printed .+ twice$/);
+  assert.deepEqual(parseLeanAudit(captured, ["Probe", "Mathlib"]).problems, ["Mathlib isn't one of this project's built modules, so the audit didn't read it"]);
+});
+
+test("runLeanAudit reads the audit program's whole output and fails on a nonzero exit", async () => {
+  const dir = await scratch();
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(dir, "printed.txt"), captured);
+  await writeFile(join(bin, "lake"), `#!/bin/sh\necho "$@" > ${JSON.stringify(join(dir, "args.txt"))}\ncat ${JSON.stringify(join(dir, "printed.txt"))}\nexit \${FAKE_EXIT:-0}\n`, { mode: 0o755 });
+  const options = { signal: AbortSignal.timeout(30_000), timeoutMs: 10_000, modules: ["Probe"] };
+  const run = await runLeanAudit(dir, { ...options, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(run.ok, true, run.problems.join("\n"));
+  assert.deepEqual(run.constants, capturedAudit().constants);
+  assert.equal(run.output, "36 constants in Probe.Macros, Probe");
+  assert.equal((await readFile(join(dir, "args.txt"), "utf8")).trim(), `env lean --run ${leanAuditProgram} Probe`);
+  const failed = await runLeanAudit(dir, { ...options, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_EXIT: "1" } });
+  assert.deepEqual([failed.ok, failed.problems], [false, ["the audit exited 1"]]);
+});
+
+test("a statement is compared without its comments or whitespace, and string literals and «quoted» names keep theirs", () => {
+  assert.equal(normalizeStatement("theorem t  :\n  True -- note\n  := trivial /- block -/"), "theorem t : True := trivial");
+  assert.equal(normalizeStatement('def s := "a   b"'), 'def s := "a   b"');
+  assert.equal(normalizeStatement("def «a  b» := 1"), "def «a  b» := 1");
+});

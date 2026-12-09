@@ -1,0 +1,69 @@
+name: source install
+
+# Installs PDD Kit from its source with this checkout's installer, as the installers do while there is no stable release,
+# and checks that the native module ast_grep uses builds and loads. It takes minutes on each platform, so it runs on pull
+# requests that change the installers or the native module, every night on main, and on request. It isn't a required
+# check; a nightly failure on main is reported like any red run on main.
+
+on:
+  pull_request:
+    paths:
+      - scripts/install.sh
+      - scripts/install.ps1
+      - scripts/install.cmd
+      - packages/natives/**
+      - package.json
+      - package-lock.json
+      - tests/source-install.test.ts
+      - .github/workflows/source-install.yml
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: source-install-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  source-install:
+    name: source install (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-latest
+            os: ubuntu-latest
+            shell: sh
+          - name: macos-latest
+            os: macos-latest
+            shell: sh
+          - name: windows-latest, Windows PowerShell
+            os: windows-latest
+            shell: powershell
+          - name: windows-latest, PowerShell 7
+            os: windows-latest
+            shell: pwsh
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # rustup comes preinstalled on GitHub-hosted runners; the native build takes its stable toolchain.
+      - name: Set Rust's default toolchain
+        run: rustup default stable
+
+      - name: Install from source with this checkout's installer
+        env:
+          PDD_KIT_SOURCE_TEST: ${{ matrix.shell }}
+          GH_TOKEN: ${{ github.token }}
+        run: node --test --test-force-exit tests/source-install.test.ts

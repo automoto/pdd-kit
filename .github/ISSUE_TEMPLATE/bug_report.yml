@@ -1,0 +1,65 @@
+name: Bug report
+description: Report something in PDD Kit that doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Search the [existing issues](https://github.com/githubnext/pdd-kit/issues) first. To report a security vulnerability, follow [SECURITY.md](https://github.com/githubnext/pdd-kit/blob/main/SECURITY.md) instead. Don't include credentials, tokens or private code.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Include the exact error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps, files or commands that shows the problem.
+      placeholder: |
+        1. Run `pdd-kit tool backend src/lib.rs`
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Coding agent
+      description: The agent you used PDD Kit with, if any.
+      options:
+        - Not agent-specific
+        - Atomic
+        - Pi
+        - Claude Code
+        - Codex
+        - GitHub Copilot CLI
+        - Gemini CLI
+        - OpenCode
+        - Droid
+        - Amp
+        - Kiro
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The output of `pdd-kit --version`, your agent's version, and the proof backend involved (for example Verus, LemmaScript or TLA+).
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15 (arm64), Ubuntu 24.04 (x64), Windows 11 (x64)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: Any relevant output. It's formatted as code automatically.
+      render: text

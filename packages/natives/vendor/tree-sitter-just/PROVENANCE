@@ -1,0 +1,20 @@
+Upstream repository: https://github.com/casey/tree-sitter-just
+Upstream commit:     5685543a6e64f66335e25518c9ae8ffa1dae3d01 (2026-03-25, the crate's .cargo_vcs_info.json)
+Obtained from:       crates.io tree-sitter-just 0.2.0 (published 2026-03-25, the newest release), crate sha256
+                     bd46794f2c270f43d73b2f2c8c256992471f3493c903604da0886df984771920
+License:             the repository's LICENSE file, at that commit and since 2021, is the Apache License 2.0;
+                     the crate's Cargo.toml and the repository's package.json and tree-sitter.json declare MIT.
+                     LICENSE here is the repository's file at that commit (the crate omits it). The repository
+                     has no NOTICE file.
+Modifications:       none.
+Why vendored:        the crate requires tree-sitter ~0.25.5, which cannot link beside ast-grep-core 0.51's
+                     tree-sitter 0.27. See build.rs and src/language.rs.
+
+Files kept, which is what build.rs compiles plus the license:
+  parser.c   (the crate's src/parser.c, ABI 15) sha256 d0028b6605db1d568957e38e025a3126e88476bff1e88b0278b0c724214583b5
+  scanner.c  (the crate's src/scanner.c)        sha256 99a4ae2ff08e90a18d21fc42d324411aa0df57ebf486e06e70c0b5dd26d489e8
+  tree_sitter/alloc.h, array.h, parser.h        (the crate's src/tree_sitter/)
+  LICENSE                                       sha256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+
+Not kept: grammar.js, src/grammar.json and src/node-types.json (regenerable with the tree-sitter
+CLI), queries-flavored/, the Rust bindings, Cargo.toml and Cargo.lock, README.md.

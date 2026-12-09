@@ -1,0 +1,320 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+
+import { shellQuote } from "../../workflows/lib/processes.ts";
+import { linkOnTheWay } from "../contained.ts";
+import { leanAuditProgram } from "../lean-kit/audit.ts";
+import { verusGateCall } from "../verus/account.ts";
+import { verusRelease } from "../verus/release.ts";
+import { trustGateUsages } from "./main.ts";
+
+/** The backends the one committed trust gate serves, in the order its usage lists them. */
+export const gateBackends = ["lemmascript", "pulse-c", "pulse-csharp", "verus"] as const;
+export type GateBackend = (typeof gateBackends)[number];
+
+/** The trust gate a project commits, which every in-place backend's CI step runs with Node.js. */
+export const trustGateFile = "trust-gate.mjs";
+/** Lean's audit program, which the LemmaScript gate runs from beside the trust gate. */
+export const auditProgramFile = "PddKitAudit.lean";
+/** Where a project commits them: under .github/, beside its CI workflows. */
+export const trustGateFolder = ".github/pdd-kit";
+/**
+ * Verus's own CI script before the gate served Verus too. pdd-kit never removes it: one that looks like pdd-kit wrote it
+ * may hold checks a project added, so the person removes it, and the gate isn't current while it is there.
+ */
+const retiredVerusCheck = "trust-check.mjs";
+
+/**
+ * Whether `text` looks like the trust-check.mjs an earlier pdd-kit wrote for Verus: its opening comment and its last line,
+ * as every release wrote them. What is between them may have been changed, so this only decides whether to name the
+ * file as one to remove; a file of that name with other first or last lines is the project's own, and goes unmentioned.
+ */
+function isRetiredVerusCheck(text: string): boolean {
+  const lines = text.replace(/\r\n/g, "\n").trimEnd().split("\n");
+  return lines[0]!.startsWith("// Verus's trust account of ") && /^process\.exitCode = await checkTrust\(process\.argv\.slice\(2\), import\.meta\.url, (?:"[^"]+"|\{"version":"[^"]+".*\})\);$/.test(lines.at(-1)!);
+}
+
+/**
+ * main.ts with the modules it imports, the code `pdd-kit tool <backend> trust` runs for LemmaScript, pulse-c and
+ * pulse-csharp, as one JavaScript module that needs only Node's own modules. scripts/trust-gate.ts writes it from those
+ * files, and a test fails when it is stale.
+ */
+export const trustGateBody = new URL("./body.mjs", import.meta.url);
+/**
+ * account.ts with the modules it imports, the code `pdd-kit tool verus trust` runs, as one JavaScript module that needs
+ * only Node's own modules. scripts/verus-trust-gate.ts writes it from those files, and a test fails when it is stale.
+ */
+export const verusGateBody = new URL("../verus/trust-gate-body.mjs", import.meta.url);
+
+/** The line of a gate that names the backends it serves. */
+const servesPrefix = "// pdd-kit trust gate for: ";
+
+/**
+ * The backends the committed gate `text` serves: the ones its serves line names. A gate written before it had one
+ * served LemmaScript, pulse-c and pulse-csharp, and one that isn't a gate this pdd-kit recognizes serves none.
+ */
+function servedBackends(text: string): Set<GateBackend> {
+  const line = text.replace(/\r\n/g, "\n").split("\n").find(entry => entry.startsWith(servesPrefix));
+  if (line === undefined) return new Set(text.includes("trustGateModule") ? ["lemmascript", "pulse-c", "pulse-csharp"] : []);
+  const named = line.slice(servesPrefix.length).split(",").map(name => name.trim());
+  return new Set(gateBackends.filter(backend => named.includes(backend)));
+}
+
+/** A bundled body as its Node imports, by module, and the code after them. */
+function splitBody(body: string): { imports: Map<string, Set<string>>; code: string } {
+  const imports = new Map<string, Set<string>>();
+  const code: string[] = [];
+  for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
+    const found = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
+    if (found) for (const binding of found[1]!.split(", ")) imports.set(found[2]!, (imports.get(found[2]!) ?? new Set()).add(binding));
+    else code.push(line);
+  }
+  return { imports, code: code.join("\n").trim() };
+}
+
+/** How the gate is called for each backend it serves: the usage each backend's own code prints. */
+const usage: Record<GateBackend, string> = {
+  "lemmascript": trustGateUsages.lemmascript,
+  "pulse-c": trustGateUsages["pulse-c"],
+  "pulse-csharp": trustGateUsages["pulse-csharp"],
+  "verus": verusGateCall,
+};
+
+/** The assumptions each backend's own output shows, which the gate requires a TRUSTED comment on. */
+const assumptions: Record<GateBackend, string> = {
+  "lemmascript": "lsc's externs and Lean's axioms",
+  "pulse-c": "the outside functions PAL assumes and the raw Pulse it takes",
+  "pulse-csharp": "pal-csharp's trusted attributes",
+  "verus": "the assumptions in Verus's account of each crate",
+};
+
+/** `text` as comment lines of at most 120 characters, never breaking inside a `code` span. */
+function commentLines(text: string): string[] {
+  const words: string[] = [];
+  for (const word of text.split(" ")) {
+    if (words.length && (words.at(-1)!.split("`").length % 2 === 0)) words[words.length - 1] += ` ${word}`;
+    else words.push(word);
+  }
+  const lines: string[] = [];
+  let line = "//";
+  for (const word of words) {
+    if (line.length + 1 + word.length > 120 && line !== "//") {
+      lines.push(line);
+      line = "//";
+    }
+    line += ` ${word}`;
+  }
+  return [...lines, line];
+}
+
+/**
+ * The committed gate for `backends`: what it is and needs, the backends it serves, one import per Node module, the code
+ * of only the bodies those backends need (LemmaScript, pulse-c and pulse-csharp share one; Verus has its own), each in a
+ * scope of its own, and the lines that run the one its first argument names. Anything else it is given exits 2, and an
+ * error a body throws exits non-zero, so the gate never passes what it didn't check.
+ */
+export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promise<string> {
+  const served = gateBackends.filter(backend => backends.has(backend));
+  if (!served.length) throw new Error("a trust gate serves at least one backend");
+  const kit = served.some(backend => backend !== "verus") ? splitBody(await readFile(trustGateBody, "utf8")) : undefined;
+  const verus = served.includes("verus") ? splitBody(await readFile(verusGateBody, "utf8")) : undefined;
+  const imports = new Map<string, Set<string>>();
+  for (const part of [kit, verus]) for (const [module, bindings] of part?.imports ?? []) imports.set(module, new Set([...imports.get(module) ?? [], ...bindings]));
+  const needs = [
+    ...verus ? [`for Verus, cargo and Verus ${verusRelease.version}, the verus on PATH or, when PATH has none, the release in pdd-kit's tools folder, which it finds itself (it stops when that Verus is another release)`] : [],
+    ...served.includes("lemmascript") ? [`for LemmaScript, lsc and lake on PATH and ${auditProgramFile} beside it`] : [],
+  ];
+  const header = [
+    ...commentLines([
+      `The trust gate of this project's proofs in place, for ${served.join(", ")}, checked the way \`pdd-kit tool <backend> trust\``,
+      `checks them: every assumption the tool's own output shows (${served.map(backend => assumptions[backend]).join("; ")}) carries`,
+      "its own `// TRUSTED: <why>` comment directly above it, no TRUSTED comment sits on nothing, and an assume or an admit fails",
+      "whatever comment it has.",
+      ...verus ? ["For Verus it also expands each crate as the build and as the verifier compiles it and fails on any difference, and it verifies each proof-oriented test and requires each refuted one to fail."] : [],
+      `It needs Node.js 18 or later${needs.length ? `; ${needs.join("; ")}` : ""}.`,
+      "`pdd-kit tool <backend> trust-gate` wrote it from the code of `pdd-kit tool <backend> trust`, so both decide alike; it adds",
+      `its backend to the ones this file serves, and writes it again for a newer pdd-kit${verus ? " or Verus" : ""}.`,
+    ].join(" ")),
+    "//",
+    ...served.map(backend => `//   ${usage[backend]}`),
+    `//   node ${trustGateFolder}/${trustGateFile} --help`,
+    "//",
+    "// It exits 0 only when the account is justified, 1 when it isn't or can't be read, and 2 on a backend it doesn't serve",
+    "// or a mistake in its arguments. --help alone, or right after a backend, prints how to call it and exits 0.",
+    `${servesPrefix}${served.join(", ")}`,
+    "",
+  ].join("\n");
+  const head = [...imports].map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`).join("\n");
+  const scopes = [
+    ...kit ? [`const kitGate = await (async () => {\n${kit.code}\nreturn trustGateModule;\n})();`] : [],
+    ...verus ? [`const verusGate = await (async () => {\n${verus.code}\nreturn { checkTrust };\n})();`] : [],
+  ];
+  const run = [
+    `const served = ${JSON.stringify(served)};`,
+    `const usage = ${JSON.stringify(served.map(backend => usage[backend]).join("\n"))};`,
+    "const [backend, ...rest] = process.argv.slice(2);",
+    // Help is a call of its own: a help word followed by anything else is a mistake, never a pass.
+    "if ((backend === \"--help\" || backend === \"-h\") && !rest.length) console.log(`usage: ${usage.replaceAll(\"\\n\", \"\\n       \")}`);",
+    "else if (backend === \"--help\" || backend === \"-h\") {",
+    "  console.error(`${backend} asks for the usage alone: give it by itself, or right after the backend, never in a call that checks something.\\nusage: ${usage.replaceAll(\"\\n\", \"\\n       \")}`);",
+    "  process.exitCode = 2;",
+    "}",
+    ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256, windows: { sha256: verusRelease.windows.sha256 } })});`] : [],
+    `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
+    ...kit ? [
+      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,
+      "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
+      "  else console.log(gateResult.text);",
+      "  process.exitCode = gateResult.exitCode;",
+    ] : [],
+    "} else {",
+    `  const add = ${JSON.stringify(gateBackends)}.includes(backend) ? \` Add it with \\\`pdd-kit tool \${backend} trust-gate\\\` and commit the file it writes.\` : "";`,
+    "  console.error(`${backend === undefined ? \"trust-gate.mjs needs the backend to check first.\" : `trust-gate.mjs serves ${served.join(\", \")}, not ${backend}.${add}`}\\nusage: ${usage.replaceAll(\"\\n\", \"\\n       \")}`);",
+    "  process.exitCode = 2;",
+    "}",
+    "",
+  ].join("\n");
+  return `${header}${head}\n\n${scopes.join("\n\n")}\n\n${run}`;
+}
+
+/** What a project commits for `backends`: the trust gate, and for LemmaScript Lean's audit program beside it. */
+const committed = async (backends: ReadonlySet<GateBackend>) => new Map<string, string>([
+  [trustGateFile, await trustGateScript(backends)],
+  ...backends.has("lemmascript") ? [[auditProgramFile, await readFile(leanAuditProgram, "utf8")] as [string, string]] : [],
+]);
+
+/** The folder a project at or above `folder` commits its trust gate in: .github/pdd-kit/ of the nearest folder with a .git. */
+export function trustGateFolderOf(folder: string): string {
+  for (let at = resolve(folder); ; at = resolve(at, "..")) {
+    if (existsSync(join(at, ".git"))) return join(at, trustGateFolder);
+    if (resolve(at, "..") === at) return join(resolve(folder), trustGateFolder);
+  }
+}
+
+/**
+ * How a folder's trust gate stands for a backend: the backends it serves, the ones writing it gives (`wanted`), whether
+ * a trust-check.mjs that looks like an earlier pdd-kit's for Verus is beside it (`retired`, which the person removes),
+ * and for a missing one the file that isn't there. `leftover` is a current gate with that file still beside it.
+ */
+export type GateState = { served: Set<GateBackend>; wanted: Set<GateBackend>; retired: boolean } & ({ state: "current" | "stale" | "unserved" | "leftover" } | { state: "missing"; file: string } | { state: "linked"; link: string; folder: boolean });
+
+
+/**
+ * How `folder`'s trust gate stands for `backend`: missing, not serving it, not what this pdd-kit writes for the backends
+ * it serves (with Lean's audit program beside it for LemmaScript), or current. `wanted` is what writing it gives: the
+ * backends it serves and `backend`. A checkout with CRLF line endings, as Git on Windows writes one, holds the same files.
+ */
+export async function trustGateState(folder: string, backend: GateBackend): Promise<GateState> {
+  for (const name of [trustGateFile, auditProgramFile]) {
+    const linked = await linkOnTheWay(folder, join(folder, name));
+    if (linked !== undefined) return { state: "linked", ...linked, served: new Set(), wanted: new Set([backend]), retired: false };
+  }
+  const found = await readFile(join(folder, trustGateFile), "utf8").catch(() => undefined);
+  const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
+  // The earlier trust-check.mjs is read only when it is a file of its own: a link, or anything else, is never opened for it.
+  const retiredFile = join(folder, retiredVerusCheck);
+  const retired = (await lstat(retiredFile).catch(() => undefined))?.isFile() === true && isRetiredVerusCheck(await readFile(retiredFile, "utf8").catch(() => ""));
+  const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
+  if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
+  if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
+  for (const [name, text] of await committed(served)) {
+    const on = await readFile(join(folder, name), "utf8").catch(() => undefined);
+    if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
+    if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
+  }
+  return { state: retired ? "leftover" : "current", served, wanted, retired };
+}
+
+/**
+ * What to do about a trust-check.mjs in `folder` that looks like an earlier pdd-kit's for Verus. pdd-kit can't see the
+ * project's CI or what the file holds, so the person retires it: adds Verus to the gate when `servesVerus` is false,
+ * changes the CI call and checks it passes, moves any checks of their own, then removes the file.
+ */
+function retiredAdvice(folder: string, servesVerus: boolean): string {
+  const retired = join(folder, retiredVerusCheck);
+  const crates = verusCrates(folder);
+  const call = (crate: string) => `\`node ${trustGateFolder}/${trustGateFile} verus --crate ${shellQuote(crate)}\``;
+  const named = crates.length === 1 ? shellQuote(crates[0]!) : "CRATE";
+  const each = crates.length > 1 ? ` for each of its crates, here ${crates.slice(0, -1).map(call).join(", ")} and ${call(crates.at(-1)!)},` : "";
+  const steps = [
+    ...servesVerus ? [] : ["add Verus to the gate with `pdd-kit tool verus trust-gate`"],
+    `change your CI's Verus step from \`node ${trustGateFolder}/${retiredVerusCheck} --crate ${named}\` to \`node ${trustGateFolder}/${trustGateFile} verus --crate ${named}\`${each} and check that it passes`,
+    "move any checks of your own from it into your CI",
+    `remove it with \`git rm ${shellQuote(retired)}\``,
+  ];
+  return `${retired} looks like the trust check an earlier pdd-kit wrote for Verus. pdd-kit doesn't remove it, since it may hold checks of your own. To retire it: ${steps.join("; ")}. While it is there, the trust gate's --check fails.`;
+}
+
+/**
+ * The Verus crates of the repository whose trust gate folder is `folder` (its .github/pdd-kit/): the folders, from its top,
+ * of each Cargo.toml git tracks there with a [package.metadata.verus] table, `.` for the top. None when git can't say.
+ */
+function verusCrates(folder: string): string[] {
+  const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
+  const listed = spawnSync("git", ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
+  if (listed.status !== 0) return [];
+  return listed.stdout.split("\0").filter(Boolean)
+    .filter(manifest => /^\[package\.metadata\.verus\]/m.test((() => { try { return readFileSync(join(top, manifest), "utf8"); } catch { return ""; } })()))
+    .map(manifest => dirname(manifest))
+    // A folder whose name starts with a dash would read as an option: `./` keeps it the crate's folder.
+    .map(crate => crate.startsWith("-") ? `./${crate}` : crate).sort();
+}
+
+/** What to do about a trust gate that doesn't stand current for `backend`, said to the person or agent reading. */
+export function trustGateAdvice(folder: string, backend: GateBackend, gate: GateState): string {
+  const path = join(folder, trustGateFile);
+  if (gate.state === "linked") return `${gate.link} is a symbolic link. pdd-kit never writes or checks the trust gate through a link, since a link in a repository can point anywhere: replace it with a real ${gate.folder ? "folder" : "file"}, then run this again.`;
+  const fix = `write it again with \`pdd-kit tool ${backend} trust-gate\` and commit it`;
+  const removes = gate.retired ? ` ${retiredAdvice(folder, gate.wanted.has("verus"))}` : "";
+  if (gate.state === "missing") {
+    const what = gate.file === trustGateFile ? "the trust gate the backend's CI step runs" : `which the LemmaScript gate reads beside ${trustGateFile}`;
+    return `${join(folder, gate.file)}, ${what}, doesn't exist: write it with \`pdd-kit tool ${backend} trust-gate\` and commit it.${removes}`;
+  }
+  if (gate.state === "unserved") {
+    const missing = [...gate.wanted].filter(entry => !gate.served.has(entry));
+    return `${path} serves ${[...gate.served].join(", ") || "no backend pdd-kit knows"}, not ${missing.join(" or ")}, so ${missing.length === 1 ? "that backend's" : "their"} CI step fails: ${fix}, which adds ${missing.join(" and ")}.${removes}`;
+  }
+  if (gate.state === "leftover") return `${path} is current. ${retiredAdvice(folder, gate.wanted.has("verus"))}`;
+  return `${path} isn't the trust gate this pdd-kit writes, so CI may decide otherwise than prove: ${fix}.${removes}`;
+}
+
+/**
+ * Writes the trust gate into `folder` (the project's .github/pdd-kit/, made when it isn't there) for the backends it
+ * serves and `backend`, with Lean's audit program beside it when LemmaScript is one; or with `check` only compares, and
+ * says what it did. It never removes a file: a trust-check.mjs that looks like an earlier pdd-kit's is named, with the
+ * command that removes it. It exits 0 when it wrote the gate, or the gate is current, and 1 when `check` finds it isn't.
+ */
+export async function writeTrustGate(folder: string, backend: GateBackend, check = false): Promise<{ text: string; exitCode: number }> {
+  const gate = await trustGateState(folder, backend);
+  const path = join(folder, trustGateFile);
+  const serving = [...gate.wanted].join(", ");
+  if (gate.state === "current") return { text: `${path} is the current trust gate for ${serving}.`, exitCode: 0 };
+  // A link on the way is a refusal, said as an error, not a gate's state to report.
+  if (gate.state === "linked") throw new Error(trustGateAdvice(folder, backend, gate));
+  if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
+  if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
+  await mkdir(folder, { recursive: true });
+  const files = await committed(gate.wanted);
+  // Each file goes to a new file of its own beside it, then is renamed into place: nothing half written is left, and a
+  // rename replaces whatever is at the name rather than writing into it.
+  for (const [name, text] of files) {
+    const temporary = join(folder, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
+    await writeFile(temporary, text, { flag: "wx" });
+    await rename(temporary, join(folder, name)).catch(async error => {
+      await rm(temporary, { force: true });
+      throw error;
+    });
+  }
+  const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
+  return {
+    text: [
+      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => join(folder, name)).join(" and ")} for ${serving}.`,
+      ...gate.retired ? [retiredAdvice(folder, gate.wanted.has("verus"))] : [],
+      `Commit ${files.size > 1 ? "them" : "it"}${ciFolder}: each backend's CI step runs \`node ${trustGateFolder}/${trustGateFile} <backend> …\`, and \`pdd-kit tool <backend> trust\` decides alike.`,
+    ].join("\n"),
+    exitCode: 0,
+  };
+}

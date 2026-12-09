@@ -1,0 +1,14 @@
+{
+  "name": "pdd-kit",
+  "owner": { "name": "GitHub Next" },
+  "metadata": {
+    "description": "PDD Kit: proof-driven development skills and tools for GitHub Copilot CLI."
+  },
+  "plugins": [
+    {
+      "name": "pdd-kit",
+      "source": "./apps/copilot/.plugin-root",
+      "description": "Plan a spec, prove the code against it, and report what is proved, tested and trusted."
+    }
+  ]
+}

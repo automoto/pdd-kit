@@ -1,0 +1,21 @@
+Upstream repository: https://github.com/secure-foundations/tree-sitter-verus
+Upstream commit:     0c939ef2ec0a188c3cf24518474fb8082db02ec4 (main, 2026-08-06). The grammar last changed in
+                     f95e0bb2230022ecea9ba01811e85bb0d915d4cf (2026-07-17, "Support parsing verus! within Rust
+                     modules"); the later commits touch only CI.
+Obtained from:       a clone of that commit; the repository is not on crates.io.
+License:             MIT (LICENSE, as upstream ships it: the grammar is a fork of tree-sitter-rust and keeps its
+                     license, Copyright (c) 2017 Maxim Sokolov).
+Modifications:       none. Upstream already names the language `verus`, so it exports `tree_sitter_verus` and
+                     cannot clash with a Rust grammar.
+Why vendored:        not published to crates.io. See src/verus.rs.
+Replaces:            an in-tree fork of tree-sitter-rust (ABI 14) with no upstream commit; its scanner.c was this
+                     repository's, byte for byte.
+
+Files kept, which is what build.rs compiles plus the license:
+  parser.c   (upstream src/parser.c, ABI 15) sha256 927fcc31b62a626a0c17dc702458ac855a737c27b9780f05c5a2726dbe36c359
+  scanner.c  (upstream src/scanner.c)        sha256 190eac7ebca1977681438d79175604b28bcd2fe0527cd934264eafc1dec93259
+  tree_sitter/alloc.h, array.h, parser.h     (upstream src/tree_sitter/)
+  LICENSE
+
+Not kept: grammar.js, src/grammar.json and src/node-types.json (regenerable with the tree-sitter
+CLI), queries/, test/, examples/, bindings/, package.json, Cargo.toml and Cargo.lock, README.md.

@@ -1,0 +1,462 @@
+#!/usr/bin/env bash
+# Installs PDD Kit on macOS and Linux, or updates it: downloads the release for this machine, checks it against the
+# release's SHA-256 sums, installs it in ~/.pdd-kit/app, puts the pdd-kit command in ~/.local/bin, and runs
+# `pdd-kit setup`, which sets up PDD Kit for each coding agent on this machine.
+#
+#   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+#
+# Run from a checkout, it installs that checkout in place instead.
+set -euo pipefail
+
+readonly REPO="githubnext/pdd-kit"
+readonly BRANCH="main"
+readonly PACKAGE_NAME="@githubnext/pdd-kit"
+readonly NODE_MIN="24.20.0"
+readonly BIN_DIR="$HOME/.local/bin"
+readonly COMMAND_PATH="$BIN_DIR/pdd-kit"
+readonly COMMAND_MARK="# Installed by PDD Kit's installer."
+readonly MANAGED_APP="$HOME/.pdd-kit/app"
+# The record of what this installer put in its copy of PDD Kit, a release it unpacked or a clone: it marks the copy as
+# the installer's, and the installer's next update and pdd-kit uninstall remove only the files it lists.
+readonly RELEASE_MARK=".pdd-kit-installer"
+readonly AST_GREP_MISSING="ast_grep is unavailable until PDD Kit's native module builds. It needs Rust (https://rustup.rs) and a C compiler; install them, then run this again."
+ast_grep_missing=0
+readonly CLONE_MARK=".git/pdd-kit-installer"
+
+usage() {
+  cat <<EOF
+Usage: install.sh [--version TAG] [--minimal] [--agents LIST] [--dry-run]
+
+Installs PDD Kit in ~/.pdd-kit/app and the pdd-kit command in $BIN_DIR, then runs pdd-kit setup, which sets up
+PDD Kit for each coding agent on this machine. Running it again updates PDD Kit.
+
+Options:
+  --version TAG  Installs this release, such as v0.2.0, instead of the latest.
+  --minimal      Installs only PDD Kit and the pdd-kit command, and sets up no agent.
+  --agents LIST  Sets up only these agents, comma-separated (pdd-kit setup --help lists them).
+  --dry-run      Prints what the installer would change, and changes nothing.
+  -h, --help     Shows this help.
+
+To remove PDD Kit, run: pdd-kit uninstall
+EOF
+}
+
+version=""
+minimal=0
+agents=""
+dry_run=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version | --agents)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "install.sh: $1 needs a value." >&2; exit 2; }
+      if [ "$1" = --version ]; then version="$2"; else agents="$2"; fi
+      shift 2
+      ;;
+    --version=*) version="${1#--version=}"; shift ;;
+    --agents=*) agents="${1#--agents=}"; shift ;;
+    --minimal) minimal=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "install.sh: unknown option $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+[ "$minimal" = 0 ] || [ -z "$agents" ] || { echo "install.sh: --minimal sets up no agent, so it takes no --agents." >&2; exit 2; }
+case "$version" in
+  "" | v*) ;;
+  *) version="v$version" ;;
+esac
+
+# Whether $1 is a release tag, such as v0.2.0 or v0.3.0-rc.1: nothing else is ever put in a file name or a URL.
+is_release_tag() {
+  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+}
+[ -z "$version" ] || is_release_tag "$version" || { echo "install.sh: --version takes a release tag, such as v0.2.0." >&2; exit 2; }
+
+# Every program the installer runs comes from an absolute PATH folder: a relative entry resolves inside whatever folder
+# the installer runs in, which could hold a program of the same name.
+absolute_path() {
+  local folder kept="" IFS=:
+  set -f
+  for folder in $PATH; do
+    case "$folder" in
+      /*) kept="${kept:+$kept:}$folder" ;;
+    esac
+  done
+  set +f
+  printf '%s' "$kept"
+}
+PATH="$(absolute_path)"
+export PATH
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# Runs a command, or prints it under --dry-run. Its stdin is empty: piped to bash, this script is bash's stdin.
+run() {
+  if [ "$dry_run" = 1 ]; then
+    say "  would run: $*"
+  else
+    "$@" </dev/null
+  fi
+}
+
+version_ge() {
+  local -a have need
+  local index
+  IFS=. read -r -a have <<<"$1"
+  IFS=. read -r -a need <<<"$2"
+  for index in 0 1 2; do
+    if ((${have[index]:-0} > ${need[index]:-0})); then return 0; fi
+    if ((${have[index]:-0} < ${need[index]:-0})); then return 1; fi
+  done
+  return 0
+}
+
+check_node() {
+  command -v node >/dev/null 2>&1 || die "PDD Kit needs Node.js $NODE_MIN or later, and no node is on PATH. Install it from https://nodejs.org, then run this again."
+  local found
+  found="$(node -p process.versions.node)"
+  version_ge "$found" "$NODE_MIN" || die "PDD Kit needs Node.js $NODE_MIN or later, but node on PATH is $found ($(command -v node)). Install a newer Node.js, then run this again."
+  command -v npm >/dev/null 2>&1 || die "npm is not on PATH. It comes with Node.js; put Node.js's bin folder on PATH, then run this again."
+}
+
+# $1 as one shell word that sh reads back unchanged, whatever quotes, dollars or spaces it holds.
+sh_quote() {
+  local escaped="'\\''"
+  printf "'%s'" "${1//\'/$escaped}"
+}
+
+# The first program named $1 in an absolute PATH folder: never one that a relative PATH entry finds in the current folder.
+absolute_command() {
+  local folder IFS=:
+  set -f
+  for folder in $PATH; do
+    case "$folder" in
+      /*) if [ -x "$folder/$1" ] && [ ! -d "$folder/$1" ]; then
+        set +f
+        printf '%s\n' "$folder/$1"
+        return 0
+      fi ;;
+    esac
+  done
+  set +f
+  return 1
+}
+
+# The gh this installer signs in with, set by gh_signed_in: a signed-in gh downloads releases and clones the repository
+# with that sign-in.
+GH=""
+gh_signed_in() {
+  GH="$(absolute_command gh)" && "$GH" auth status >/dev/null 2>&1 </dev/null
+}
+
+# The checkout this script belongs to, when it runs from one.
+checkout_root() {
+  local source="${BASH_SOURCE[0]:-}"
+  [ -n "$source" ] && [ -f "$source" ] || return 1
+  local root
+  root="$(cd "$(dirname "$source")/.." && pwd)"
+  grep -q "\"name\": \"$PACKAGE_NAME\"" "$root/package.json" 2>/dev/null || return 1
+  printf '%s\n' "$root"
+}
+
+own_app() {
+  [ ! -L "$MANAGED_APP" ] && [ -d "$MANAGED_APP" ] && { [ -f "$MANAGED_APP/$RELEASE_MARK" ] || [ -f "$MANAGED_APP/$CLONE_MARK" ]; }
+}
+
+# This machine's name in release file names, or nothing when no release is built for it: musl Linux, for one.
+platform_name() {
+  local os arch
+  case "$(uname -s)" in
+    Linux)
+      if ldd --version 2>&1 | grep -qi musl; then return 0; fi
+      os=linux
+      ;;
+    Darwin) os=darwin ;;
+    *) return 0 ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=x64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) return 0 ;;
+  esac
+  printf '%s-%s\n' "$os" "$arch"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+download() {
+  curl -fsSL --retry 3 -o "$2" "$1" </dev/null
+}
+
+# The release tag to install: the one --version names, or the latest release's; nothing when the repository has none.
+release_tag() {
+  if [ -n "$version" ]; then
+    printf '%s\n' "$version"
+    return
+  fi
+  local latest=""
+  if gh_signed_in; then
+    # gh prints the API's error body on stdout when there is no release, so only a tag from a successful call counts.
+    latest="$("$GH" api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null </dev/null)" || latest=""
+  else
+    latest="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null |
+      sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  fi
+  if is_release_tag "$latest"; then printf '%s\n' "$latest"; fi
+}
+
+# Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
+# provenance with gh when gh is signed in.
+download_release() {
+  local tag="$1" file="$2" into="$3"
+  if gh_signed_in; then
+    "$GH" release download "$tag" -R "$REPO" -p "$file" -p SHA256SUMS -D "$into" --clobber </dev/null ||
+      die "Could not download $file from release $tag of $REPO."
+  else
+    if ! { download "https://github.com/$REPO/releases/download/$tag/$file" "$into/$file" &&
+      download "https://github.com/$REPO/releases/download/$tag/SHA256SUMS" "$into/SHA256SUMS"; }; then
+      die "Could not download $file from release $tag of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+    fi
+  fi
+  local expected actual
+  expected="$(awk -v name="$file" '{ sub(/^\*/, "", $2) } $2 == name { print $1 }' "$into/SHA256SUMS")"
+  actual="$(sha256_of "$into/$file")"
+  [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
+  [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
+  if [ -z "$GH" ]; then
+    return
+  elif "$GH" attestation verify --help >/dev/null 2>&1 </dev/null; then
+    "$GH" attestation verify "$into/$file" -R "$REPO" >/dev/null </dev/null ||
+      die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
+  else
+    warn "this gh can't check build provenance (gh attestation needs gh 2.49 or later); $file was checked against its SHA-256 only."
+  fi
+}
+
+# Stops unless ~/.pdd-kit, which holds the installer's copy, is a folder or not there yet: never a link to a folder
+# somewhere else, where the installer would replace and remove files it can't call its own.
+check_data_dir() {
+  local data_dir
+  data_dir="$(dirname "$MANAGED_APP")"
+  if [ -L "$data_dir" ] || { [ -e "$data_dir" ] && [ ! -d "$data_dir" ]; }; then
+    die "$data_dir is a link, or not a folder, so the installer won't put PDD Kit in it. Make it a folder, or move it away, then run this again."
+  fi
+}
+
+# Records everything in the folder $1, which this installer has just filled, as what it put there.
+record_copy() {
+  { node "$1/packages/setup/src/installed-copy.ts" record "$1" </dev/null && [ -f "$1/$RELEASE_MARK" ]; } ||
+    die "Could not record the files of the new PDD Kit in $1."
+}
+
+# Moves the folder $1 into place as the installer's copy of PDD Kit, replacing the one it made before.
+replace_app() {
+  check_data_dir
+  # The installed copy steps aside into a folder this run creates. Only the files its record lists leave it, so a file
+  # someone put there stays, in that folder, and the installer names it.
+  local aside=""
+  if [ -e "$MANAGED_APP" ] || [ -L "$MANAGED_APP" ]; then
+    own_app || die "$MANAGED_APP exists and this installer did not create it. Move it away, then run this again."
+    aside="$(mktemp -d "$MANAGED_APP.old-XXXXXX")"
+    mv "$MANAGED_APP" "$aside/app"
+  fi
+  if ! mv "$1" "$MANAGED_APP"; then
+    [ -z "$aside" ] || mv "$aside/app" "$MANAGED_APP"
+    die "Could not move the new PDD Kit into $MANAGED_APP."
+  fi
+  [ -z "$aside" ] || node "$MANAGED_APP/packages/setup/src/installed-copy.ts" remove "$aside/app" </dev/null || warn "Could not remove the previous PDD Kit in $aside."
+  [ -z "$aside" ] || rmdir "$aside" 2>/dev/null || true
+}
+
+# The folder a release is unpacked in, removed when the installer stops.
+STAGING=""
+
+# Installs release $1: unpacks it next to the installed copy, installs its dependencies there, checks that its native
+# module loads, and only then replaces the installed copy, so a failure leaves the working install as it was.
+install_release() {
+  local tag="$1" platform="$2"
+  local file="pdd-kit-${tag#v}-$platform.tar.gz"
+  check_data_dir
+  say "Installing PDD Kit $tag ($platform) in $MANAGED_APP"
+  if [ "$dry_run" = 1 ]; then
+    say "  would download $file and SHA256SUMS from release $tag of $REPO, check the file's SHA-256, and unpack it"
+    return
+  fi
+  mkdir -p "$(dirname "$MANAGED_APP")"
+  STAGING="$(mktemp -d "$MANAGED_APP.new-XXXXXX")"
+  trap 'rm -rf "$STAGING"' EXIT
+  download_release "$tag" "$file" "$STAGING"
+  tar -xzf "$STAGING/$file" -C "$STAGING" || die "Could not unpack $file."
+  local unpacked="$STAGING/pdd-kit"
+  [ -f "$unpacked/package.json" ] || die "$file holds no pdd-kit folder."
+  npm --prefix "$unpacked" ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error </dev/null ||
+    die "Installing PDD Kit's dependencies failed; the output above says why. Nothing was replaced."
+  # The workspace goes by its name: npm reads a workspace path against the folder it runs in, which can be anywhere.
+  npm --prefix "$unpacked" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives </dev/null ||
+    die "The native module of release $tag doesn't load on this machine; the output above says why. Nothing was replaced."
+  record_copy "$unpacked"
+  replace_app "$unpacked"
+  rm -rf "$STAGING"
+  trap - EXIT
+}
+
+# Installs PDD Kit from its source, for a machine no release is built for. Each run clones $REPO's $BRANCH afresh into a
+# folder of its own and builds it there, then drops the clone's .git and records the rest, so the record lists only what
+# the installer put there, and replaces the installed copy.
+install_source() {
+  check_data_dir
+  { [ ! -e "$MANAGED_APP" ] && [ ! -L "$MANAGED_APP" ]; } || own_app || die "$MANAGED_APP exists and this installer did not create it. Move it away, then run this again."
+  say "Cloning $REPO into $MANAGED_APP"
+  run mkdir -p "$(dirname "$MANAGED_APP")"
+  local clone="$MANAGED_APP.new-XXXXXX/pdd-kit"
+  if [ "$dry_run" = 0 ]; then
+    STAGING="$(mktemp -d "$MANAGED_APP.new-XXXXXX")" || die "Could not make a folder next to $MANAGED_APP."
+    trap 'rm -rf "$STAGING"' EXIT
+    clone="$STAGING/pdd-kit"
+  fi
+  if gh_signed_in; then
+    run "$GH" repo clone "$REPO" "$clone" -- --quiet --branch "$BRANCH"
+  else
+    run git clone --quiet --branch "$BRANCH" "https://github.com/$REPO.git" "$clone"
+  fi || die "Could not clone $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+  build_checkout "$clone"
+  if [ "$dry_run" = 1 ]; then return; fi
+  rm -rf "$clone/.git"
+  record_copy "$clone"
+  replace_app "$clone"
+  rm -rf "$STAGING"
+  trap - EXIT
+}
+
+# Installs a checkout's dependencies, and builds its native module when nothing loadable is there.
+build_checkout() {
+  local checkout="$1"
+  local marker="$checkout/node_modules/.package-lock.json"
+  if [ ! -f "$marker" ] || [ "$checkout/package-lock.json" -nt "$marker" ]; then
+    say "Installing dependencies in $checkout"
+    run npm --prefix "$checkout" ci --no-audit --no-fund --no-update-notifier --loglevel=error ||
+      die "Installing PDD Kit's dependencies failed; the output above says why."
+  fi
+  say "Checking the native module that ast_grep uses"
+  run npm --prefix "$checkout" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives ||
+    { warn "$AST_GREP_MISSING"; ast_grep_missing=1; }
+}
+
+# Whether $COMMAND_PATH is the regular file this installer writes; it never writes a symbolic link there.
+own_command() {
+  [ -f "$COMMAND_PATH" ] && [ ! -L "$COMMAND_PATH" ] && grep -qF "$COMMAND_MARK" "$COMMAND_PATH"
+}
+
+install_command() {
+  local app="$1"
+  if { [ -e "$COMMAND_PATH" ] || [ -L "$COMMAND_PATH" ]; } && ! own_command; then
+    die "$COMMAND_PATH exists and this installer did not write it. Move it away, then run this again."
+  fi
+  say "Installing the pdd-kit command in $COMMAND_PATH"
+  [ "$dry_run" = 1 ] && return
+  mkdir -p "$BIN_DIR"
+  local staged
+  staged="$(mktemp "$BIN_DIR/.pdd-kit.XXXXXX")"
+  # The command takes node only from an absolute PATH folder: a relative one resolves inside whatever project the command
+  # starts in, and a project could put its own node there.
+  cat >"$staged" <<EOF
+#!/bin/sh
+$COMMAND_MARK
+set -f
+node=
+IFS=:
+for folder in \$PATH; do
+  case "\$folder" in
+    /*) if [ -x "\$folder/node" ] && [ ! -d "\$folder/node" ]; then node="\$folder/node"; break; fi ;;
+  esac
+done
+unset IFS
+set +f
+if [ -z "\$node" ]; then
+  echo "pdd-kit: no node in an absolute PATH folder. Install Node.js, then try again." >&2
+  exit 1
+fi
+exec "\$node" $(sh_quote "$app/bin/pdd-kit.mjs") "\$@"
+EOF
+  chmod 755 "$staged"
+  mv -f "$staged" "$COMMAND_PATH"
+}
+
+path_has_bin_dir() {
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# How to put $BIN_DIR on PATH in the person's login shell, which agents and new terminals start from.
+path_advice() {
+  say "$BIN_DIR is not on PATH, and agents need pdd-kit there. To add it, run:"
+  case "$(basename "${SHELL:-sh}")" in
+    zsh) say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
+    bash) say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
+    fish) say "  fish_add_path ~/.local/bin" ;;
+    *) say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile" ;;
+  esac
+  say "Then open a new terminal."
+}
+
+main() {
+  check_node
+  local app checkout tag platform
+  if checkout="$(checkout_root)"; then
+    app="$checkout"
+    say "Installing PDD Kit from the checkout $checkout"
+    build_checkout "$checkout"
+  else
+    app="$MANAGED_APP"
+    tag="$(release_tag)"
+    platform="$(platform_name)"
+    if [ -n "$tag" ] && [ -n "$platform" ]; then
+      install_release "$tag" "$platform"
+    elif [ -n "$version" ]; then
+      die "Release $version has no build for this machine ($(uname -s) $(uname -m)). Run this again without --version to install from source."
+    else
+      if [ -n "$platform" ]; then
+        say "$REPO has no stable release to install; installing from its source. To install a prerelease instead, run this again with --version TAG."
+      else
+        say "No release of $REPO is built for this machine ($(uname -s) $(uname -m)); installing from its source."
+      fi
+      install_source
+    fi
+  fi
+  install_command "$app"
+
+  local setup_status=0
+  if [ "$minimal" = 0 ]; then
+    say ""
+    local -a setup=(setup)
+    [ -z "$agents" ] || setup+=(--agents "$agents")
+    [ "$dry_run" = 0 ] || setup+=(--dry-run)
+    if [ "$dry_run" = 1 ] && [ ! -x "$COMMAND_PATH" ]; then
+      say "  would run: pdd-kit ${setup[*]}"
+    else
+      "$COMMAND_PATH" "${setup[@]}" </dev/null || setup_status=$?
+    fi
+  fi
+
+  say ""
+  if [ "$dry_run" = 1 ]; then
+    say "Dry run: nothing changed."
+    return
+  fi
+  say "PDD Kit is installed in $app; the pdd-kit command is $COMMAND_PATH."
+  path_has_bin_dir || path_advice
+  [ "$minimal" = 0 ] || say "To set up your coding agents, run: pdd-kit setup"
+  say "To remove PDD Kit, run: pdd-kit uninstall"
+  # Said again last, where a person looks once the output stops.
+  [ "$ast_grep_missing" = 0 ] || warn "$AST_GREP_MISSING"
+  return "$setup_status"
+}
+
+main

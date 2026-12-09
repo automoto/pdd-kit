@@ -1,0 +1,2 @@
+p63b_auto_derived_partial_eq::verus_specs::impl&%0   ###   vstd::std_specs::cmp::PartialEqSpec   ###   p63b_auto_derived_partial_eq::S, p63b_auto_derived_partial_eq::S   ###   src/verus_specs.rs:5:1: 8:2 (#0)
+p63b_auto_derived_partial_eq::impl&%0   ###   core::cmp::PartialEq   ###   p63b_auto_derived_partial_eq::S, p63b_auto_derived_partial_eq::S   ###   src/lib.rs:14:1: 14:21 (#0)

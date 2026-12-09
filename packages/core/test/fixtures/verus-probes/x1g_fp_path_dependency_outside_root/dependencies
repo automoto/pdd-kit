@@ -1,0 +1,1 @@
+outside_dep = { path = "../../outside_dep" }

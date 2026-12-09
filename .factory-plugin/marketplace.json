@@ -1,0 +1,12 @@
+{
+  "name": "pdd-kit",
+  "description": "PDD Kit: proof-driven development skills and tools for Droid.",
+  "owner": { "name": "GitHub Next" },
+  "plugins": [
+    {
+      "name": "pdd-kit",
+      "source": "./apps/droid-plugin/.plugin-root",
+      "description": "Plan a spec, prove the code against it, and report what is proved, tested and trusted."
+    }
+  ]
+}

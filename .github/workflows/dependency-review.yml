@@ -1,0 +1,30 @@
+name: dependency review
+
+# Fails a pull request that adds a dependency with a known vulnerability of moderate severity or higher, and comments the
+# summary on the pull request when it fails. It reads the dependency changes from GitHub's dependency graph, so it needs
+# no checkout.
+
+on:
+  pull_request:
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  dependency-review:
+    name: dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Only for the summary comment. A pull request from a fork gets a read-only token, so the action logs a warning
+      # instead of commenting.
+      pull-requests: write
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: on-failure

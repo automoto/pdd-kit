@@ -1,0 +1,95 @@
+---
+name: pdd-ship
+description: >
+  Wire verified code into the project's build, packaging, and CI proof gates, and explain how to run
+  the app or use the library for any proof backend. Use for shipping, releasing, deploying, adding CI
+  proof gates, building from verified source, or showing how to run a project with verified code, and
+  after a proof passes.
+license: MIT
+---
+
+# Ship verified code and explain how to use it
+
+A proof protects users only when the artifact they run is built from the verified code, and only while
+a change that breaks the proof can't ship. This skill wires both into the project's own pipeline.
+
+Start from the project's own build, verification and integration commands: read `DEV_SETUP.md` or its
+equivalent first, and reuse its entry points, manifests, build directory and binding arrangement. In-place
+backends prove the code where it lives, so what ships is the user's own code with its ghost parts erased,
+and its SPOTs are the project's own tests; `models/tla/` holds a TLA+ model's project, as `pdd-setup`
+says. Plans are context, never build targets.
+
+For each backend in scope, `pdd-kit tool <backend> knowledge <source file>` prints its check and prove
+commands and, for CI, the install steps, the files the project commits for CI to run, and the checks to
+add, from the backend's own definition. If no verified implementation exists, say what is missing; if a
+toolchain is missing, set it up with `pdd-setup` without asking.
+
+| Backend | What ships | What CI checks, beside it |
+| --- | --- | --- |
+| `verus` | The crate itself, its contracts and its spec module erased by the plain build. | Every crate with `[package.metadata.verus]`, with `.github/pdd-kit/trust-gate.mjs verus`: each assumption's `// TRUSTED:` comment, the same items for build and verifier, the SPOTs in the crate's tests. |
+| `lemmascript` | The TypeScript itself, `//@` annotations included. | The Lean files regenerated and compared, and built in each package's Lake package (beside its `package.json`) with no `sorry`. |
+| `pulse-c` | The annotated C itself, or the C a Pulse rewrite beside it produces. | Each library's `pal.h` copy against the installed PAL's, then PAL and F* on every C file that includes `pal.h`. |
+| `pulse-csharp` | The annotated C# itself, `[Lemma]` calls erased. | Every `[Lemma]` erased, then palcs and F* on every C# file that uses PalLang. |
+| `tla` | The host's own code, unchanged: the proof is about a model, tied to the code by trace replay tests. | TLC on every configuration in `models/tla/`. |
+
+Run the real verifier and the required build and integration checks before declaring the project
+ready. A non-zero verifier or build result rules out any readiness, launch or deployment claim. Tests
+and skipped verification are not proof, and a passing binding or host test is neither a proof nor a
+cross-language equivalence. Report the exact command, directory, exit code and useful output.
+Keep `DEV_SETUP.md` to setup instructions: no walkthroughs, logs, coverage, trust decisions or run
+results. Preserve approved behavior and contracts, permissions, cancellation, budgets and unrelated
+work. Don't launch an application without an explicit run or start request ("show me how to run it"
+asks for instructions), and don't deploy or publish without explicit authorization.
+
+## Wire it in
+
+- **Build and package.** Make the build the project releases from (its release command, package build,
+  container image or deployment pipeline) compile the verified implementation into the artifact,
+  through the boundary `pdd-setup` chose (a dependency or build step for a same-language host, bindings
+  otherwise). The build must fail when the verified code doesn't build, never fall back to an
+  unverified copy of the same logic. Don't retune the host's toolchain to fit; keep separate builds
+  behind a compiled boundary when they conflict. A Rust crate that depends on `vstd` by git commit can't
+  be published to crates.io, which refuses git dependencies: when the release is a crates.io publish,
+  say so as a blocker rather than presenting the release as ready.
+- **CI gate.** In the project's existing CI, add the backend's install steps (cached by the keys it names)
+  and its check, failing the job on a non-zero exit, before any step that publishes or deploys. CI
+  installs the backend's own tools through those steps and runs them and the checks committed in the
+  project, so the gate runs alike in any repository, fork or runner: write each file the knowledge lists
+  for CI with the command it names, beside the verified code, and include it in the change; write them
+  again whenever pdd-kit or the backend's tools change. Put those steps in the workflow itself, their
+  commands as the knowledge prints them, not behind a wrapper script: a wrapper drifts from pdd-kit's
+  checks when pdd-kit changes, and reviewers can no longer see what the gate runs. Without CI, add the
+  check to the project's build or test entry point and say that nothing enforces the proof yet. Lint each
+  workflow file you add or change with the CI system's own linter (for GitHub Actions, `actionlint`): a
+  file the CI can't parse fails before any job starts and shows no check on the pull request, so a passing
+  pull request needs a run that started and passed, not just no failed check.
+- **Setup guide.** Add the build, package and CI commands to `DEV_SETUP.md` or its equivalent. Leave the
+  tools' versions to the CI steps and committed checks the knowledge writes, and point to
+  `pdd-kit tool <backend> knowledge` for install commands: a version copied into prose, here or in your
+  reply, goes stale when pdd-kit updates its tools.
+
+Then check it locally: run the release or package build, confirm the built artifact calls the verified
+code (an integration test against it), and run the CI step's commands. Editing CI files doesn't
+authorize pushing them or starting a remote run.
+
+## Run, use and deploy
+
+Give concrete usage: for an application, its run command, required configuration names (never secret
+values), endpoint if known, and how to stop it; for a library, how to import or link it and call the
+verified API, with a small consumer example. Launch only when asked; report a running process by its
+identity, output and stop command, never an invented exit code.
+
+Deploy only on an explicit request, through the project's existing infrastructure, environments,
+credentials, approvals and rollback path. Confirm unresolved production choices, never create new
+infrastructure or deploy to a substitute target, and verify the deployed result before reporting it.
+
+## Final report
+
+Write it as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
+
+- **Scope and evidence:** each command run, its directory, exit code and key output line.
+- **Build and CI wiring:** how the release artifact calls the verified code, what CI installs, and which step gates the proof.
+- **Usage:** the run command or the library import and call, even when the request didn't ask: shipping
+  isn't done until someone can use what shipped.
+- **Limits:** the code the proofs assume works without checking it, and behavior not proved yet, stated once.
+- **Launch or deploy**, only if authorized: the running process and its stop command, or the verified deployment.

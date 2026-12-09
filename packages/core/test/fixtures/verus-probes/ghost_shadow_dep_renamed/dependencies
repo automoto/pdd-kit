@@ -1,0 +1,2 @@
+ghost_alias = { package = "foo", path = "../dep_ghost" }
+foo = { package = "dep_evil", path = "../dep_evil" }

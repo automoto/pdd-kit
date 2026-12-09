@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { skillsRoot } from "./support/skills.ts";
+
+/**
+ * The rules in the workflow skills whose loss would change what an agent does: what it may do without asking, what it
+ * must never do, when work counts as reviewed or proved, and where it keeps the plan. Each check looks for the rule, in
+ * any line wrapping, so rewording a rule keeps it passing and dropping the rule fails it.
+ */
+
+/** A core skill's SKILL.md, its whitespace folded to single spaces. */
+async function skill(name: string): Promise<string> {
+  return (await readFile(join(skillsRoot, "core", name, "SKILL.md"), "utf8")).replace(/\s+/g, " ");
+}
+
+/** A core skill's SKILL.md and every reference it ships, whitespace folded. */
+async function skillWithReferences(name: string): Promise<string> {
+  const dir = join(skillsRoot, "core", name, "references");
+  const references = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".md")).sort();
+  const parts = await Promise.all(references.map(file => readFile(join(dir, file), "utf8")));
+  return [await skill(name), ...parts].join(" ").replace(/\s+/g, " ");
+}
+
+test("setup installs what a backend needs without asking, never with sudo, and is done only when the real check passes on real code", async () => {
+  const setup = await skill("pdd-setup");
+  assert.match(setup, /Do setup inline and without asking/);
+  assert.match(setup, /Never use `sudo` or a system package manager/);
+  assert.match(setup, /report the exact command for the user to run as a blocker/);
+  assert.match(setup, /Don't commit, publish, launch, deploy or touch production unless asked/);
+  assert.match(setup, /real check command exits 0 on real code/);
+  assert.match(setup, /`pdd-kit tool <backend> knowledge <source file>`/);
+  assert.match(setup, /Use the versions pdd-kit installs, never ones from a guide or memory/);
+  assert.match(setup, /setup smoke test, not a proof of application code/);
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /set up each unit's backend with `pdd-setup`, inline and without asking/);
+  assert.match(manual, /a request that needs formal verification already authorizes the setup it needs/);
+});
+
+test("a setup guide holds setup instructions only, and the run's evidence goes in the reply", async () => {
+  const setup = await skill("pdd-setup");
+  assert.match(setup, /only setup instructions: prerequisites and install commands, where the proofs live, the check command and its directory, and the host build and integration test commands\. No walkthroughs, proof coverage, trust analysis, logs or results\./);
+  assert.match(setup, /In the final response, report what changed, how the host uses the verified code, each command with its exit code, what is trusted and unproved, and any blocker/);
+  assert.match(await skill("pdd-ship"), /Keep `DEV_SETUP\.md` to setup instructions: no walkthroughs, logs, coverage, trust decisions or run results\./);
+});
+
+test("shipping makes the release build and CI gate the verified code, and never launches or deploys without an explicit request", async () => {
+  const ship = await skill("pdd-ship");
+  assert.match(ship, /The build must fail when the verified code doesn't build, never fall back to an unverified copy of the same logic/);
+  assert.match(ship, /failing the job on a non-zero exit, before any step that publishes or deploys/);
+  assert.match(ship, /Without CI, add the check to the project's build or test entry point and say that nothing enforces the proof yet/);
+  assert.match(ship, /A non-zero verifier or build result rules out any readiness, launch or deployment claim/);
+  assert.match(ship, /don't deploy or publish without explicit authorization/);
+  assert.match(ship, /Editing CI files doesn't authorize pushing them or starting a remote run/);
+  assert.match(ship, /Deploy only on an explicit request, through the project's existing infrastructure/);
+});
+
+test("the manual reads a request to verify as formal verification of the implementation, and explicit limits win", async () => {
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /formally verify the implementation against what it is meant to do/);
+  assert.match(manual, /Tests, lint, a code review, a written spec, or a model nothing ties to the code are not a substitute/);
+  assert.match(manual, /don't ask whether they meant formal verification/);
+  assert.match(manual, /Explicit limits win: "tests only", "plan only" and "explain only" mean that work and nothing more/);
+  assert.match(manual, /Don't silently reduce a codebase-wide request to one convenient function/);
+  assert.match(manual, /\| Build, ship, CI gating, run or deploy \| `pdd-ship` \|/);
+  assert.match(manual, /`pdd-plan`, then `pdd-prove` once the plan is approved/);
+  const examples = (await readFile(join(skillsRoot, "core", "pdd-kit-manual", "references", "examples.md"), "utf8")).split("\n");
+  for (const [prompt, next] of [
+    ["help verify this codebase", /Formal verification of the implementation.*`pdd-plan`.*`pdd-prove`/],
+    ["verify this repo by running tests only", /empirical evidence, with no formal claim/],
+    ["plan only: how would we verify this codebase?", /A plan and nothing else/],
+    ["explain only: what does the current proof guarantee?", /changing nothing/],
+  ] as const) {
+    const row = examples.find(line => line.includes(`"${prompt}"`));
+    assert.ok(row, `examples.md maps "${prompt}"`);
+    assert.match(row, next);
+  }
+});
+
+test("specs and proofs go in place: one spec module per crate or package, a TRUSTED comment above each assumption, and only a TLA+ model in models/", async () => {
+  for (const name of ["pdd-setup", "pdd-kit-manual"]) {
+    const text = await skill(name);
+    assert.match(text, /[Ee]ach crate or package has one spec module, inside it/, `${name}: one spec module`);
+    assert.match(text, /[Ee]very assumption carries a `\/\/ TRUSTED: <why>` comment directly above it/, `${name}: the reason sits on the assumption`);
+    assert.match(text, /TLA\+[^.]*`(?:<project root>\/)?models\/tla\/`/, `${name}: only a TLA+ model has a folder`);
+    assert.match(text, /Never copy code into a folder of its own and have the host import a proved core from there/, `${name}: no copied core`);
+  }
+  assert.match(await skill("pdd-plan"), /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
+});
+
+test("nobody is asked which backend or tool checks the code, and a question asks only what changes what the code must do", async () => {
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /Read the code, its tests, docs, issues, commit history and earlier sessions before asking anyone\./);
+  assert.match(plan, /Ask only what none of those settles and what changes what the code must do\./);
+  assert.match(plan, /Never ask which formal language, backend or tool to use\./);
+  assert.match(plan, /With nobody to ask \([^)]*\), record the assumption and go on\./);
+  assert.match(plan, /record the call in the plan as an assumed decision the reader can override/);
+  assert.match(await skill("pdd-kit-manual"), /never ask which backend or tool checks the code/);
+});
+
+test("a plan is reviewed by two independent reviewers and a proof attacked by two adversaries, each on another model family, within a round budget", async () => {
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /two reviewers, separate agents on two model families other than yours/);
+  assert.match(plan, /Each runs the checker itself/);
+  assert.match(plan, /approved when both approve in the same round/);
+  assert.match(plan, /stop after five rounds/);
+  assert.match(plan, /Start each reviewer as a sub-agent when your agent has them/);
+  assert.match(plan, /When you can't get two independent reviewers, say so: the plan is then not reviewed\./);
+  assert.match(plan, /Your own re-reading is not a review\./);
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /two adversaries, separate agents on two model families other than yours/);
+  assert.match(prove, /The proof passes when both adversaries fail to break it in the same round/);
+  assert.match(prove, /Stop after ten rounds/);
+  assert.match(prove, /Start each adversary as a sub-agent when your agent has them/);
+  assert.match(prove, /When you can't start adversaries, the proof isn't done: report it as not attacked, never as a pass\./);
+});
+
+test("proving never bends the approved spec, takes no unchecked step, and goes on through open questions on their recorded assumptions", async () => {
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /Never regenerate contracts from the plan's prose, weaken a clause, add a precondition, or change approved behavior to make a proof go through/);
+  assert.match(prove, /Add no `assume`, `admit`, `sorry` or unchecked axiom/);
+  assert.match(prove, /Nobody answers questions during a proof\. Use the plan's recorded assumption for each open question/);
+  assert.match(prove, /fix the underlying defect in the code or the proof, never by weakening the spec/);
+  assert.match(prove, /Only a pass is a proof\./);
+  assert.match(await skill("pdd-plan"), /An open question leaves the plan unapproved with its recorded assumption, and never blocks proving\./);
+});
+
+test("the agent keeps the plan folder itself: plan.md, decisions.md with the plan's status, and plan.assets/", async () => {
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /`\.pdd-kit\/plans\/<slug>\/plan\.md`/);
+  assert.match(plan, /`decisions\.md`: a `Status:` line first, `draft` or `ready to prove`/);
+  assert.match(plan, /Set the status to `ready to prove` only after `pdd-kit tool plan check` passes, both reviewers approved in the same round/);
+  assert.match(plan, /Never store credentials or tokens in plan files\./);
+  assert.match(await skill("pdd-prove"), /read `plan\.md` and `decisions\.md`\. A status other than `ready to prove` means the plan wasn't approved/);
+  assert.match(await skill("pdd-kit-manual"), /You write that folder yourself/);
+  for (const name of ["pdd-plan", "pdd-prove", "pdd-kit-manual", "create-plan-artifact"]) {
+    assert.doesNotMatch(await skillWithReferences(name), /state\.json|notes\.md/, `${name}: no file nothing writes`);
+  }
+});
+
+test("before deciding a tool can't take a construct, the agent reads the tool's source at the installed version and probes it", async () => {
+  for (const name of ["pdd-plan", "pdd-prove"]) {
+    const text = await skill(name);
+    assert.match(text, /`pdd-kit tool <backend> source`/, `${name}: names the source command`);
+    assert.match(text, /prob(?:e|ing) the construct/, `${name}: probes the construct`);
+  }
+});
+
+test("the workflow skills search code structurally with ast_grep before text search", async () => {
+  for (const name of ["pdd-plan", "pdd-prove"]) assert.match(await skill(name), /Use `ast_grep` for structural code search before text search/, name);
+});
+
+test("every workflow skill that writes for people points at pdd-voice and its words from inside the tools", async () => {
+  for (const name of ["pdd-plan", "pdd-prove", "pdd-ship", "pdd-kit-manual", "create-plan-artifact"]) {
+    assert.match(await skill(name), /\]\(\.\.\/pdd-voice\/SKILL\.md#words-from-inside-the-tools\)/, name);
+  }
+  const voice = await skill("pdd-voice");
+  assert.match(voice, /never sign as the user or anyone else/);
+  assert.match(voice, /never claim to be a person/);
+  assert.match(voice, /Never call something proved unless a checker ran and passed\./);
+});

@@ -1,0 +1,158 @@
+/** Everything a backend implements, and the registry's resolution types. The registry and resolveBackend live in registry.ts and resolve.ts. */
+export type BackendId = string;      // "verus" | "lemmascript" | "pulse-c" | "pulse-csharp" | "tla"; unique in the registry
+export type LanguageKey = string;    // normalizeLanguage() output: "rust", "c", "csharp", ...
+
+export interface Command { argv: readonly string[]; cwd?: string; timeoutMs?: number }
+export interface ToolPin { tool: string; version: string; source: string; sha256?: string }
+
+/**
+ * What a unit's code is, which decides the verifier best at it: a protocol between several actors (a distributed
+ * protocol, a workflow of actors, clients on shared state), one program's state machine (a UI screen's state handling, a
+ * connection's lifecycle), one pure function, or other stateful or async code. Absent when the plan states none.
+ */
+export type UnitSubject = "protocol" | "state-machine" | "pure-function" | "stateful-or-async";
+
+/** One scoped unit: what a backend is told about it. */
+export interface Unit { name: string; language: LanguageKey; source: string; files: readonly string[]; subject?: UnitSubject }
+
+/** How the formal artifact relates to the shipped source, per unit. */
+export type ArtifactRelation =
+  | { kind: "in-place"; erasure: Command }                         // Verus, LemmaScript, PAL, pal-csharp: the annotated source is what ships
+  | { kind: "extraction"; extractor: Command; reference: Command }  // Pulse -> C by KaRaMeL; `reference` runs the original for differential testing
+  | { kind: "model"; differential: Command };                      // TLA+: a model checked by trace replay
+
+export type Support =
+  | { ok: true; relation: ArtifactRelation; why?: string }         // why it takes the unit this way, which the plan quotes: pulse-c names the survey line that sent a unit to extraction
+  | { ok: false; reasons: readonly string[]; fallback?: BackendId };  // TLA+ refuses a unit that is neither a protocol nor a state machine; with no fallback the unit stays a trusted boundary with tests
+
+/**
+ * Where a backend's formal files go in a project. `<Pkg>`, `<Unit>` and the other `<…>` names are placeholders. A model
+ * backend's `root` is its folder, models/<id>, and every path is under it. An in-place backend's `root` is the unit's own
+ * crate or package (`<crate>`, `<package>`, ...): its `spec` is `unitSource`, the contract on the function in the user's
+ * file, `specModule` is the one module per crate or package for outside specs and shared lemmas, and every path is in
+ * that crate or package.
+ */
+export interface ProjectLayout {
+  root: string;                                  // "models/tla"; "<crate>", "<package>", ... in place
+  model?: string; env?: string;                  // absent for in-place backends, but for pulse-c's Pulse rewrite beside its C
+  spec: string; spots: string; clients: string;
+  specModule?: string;                           // in-place backends: the crate's or package's one spec module, inside it
+  trust?: string;                                // where an assumption's reason is written, where the backend says
+  crosscheck: string;
+}
+
+export interface Setup {
+  pins: readonly ToolPin[];
+  layout: ProjectLayout;
+  install: readonly Command[];                   // pdd-setup runs these without asking
+  ready: Command;                                // setup is done only when this real check exits 0
+}
+
+/** A tool that turns code into the backend's language (or back), run by an agent with the command it gets. Never a verdict. */
+export interface Translator {
+  id: string; tool: string; repository: string; pin: ToolPin;
+  direction: "to-formal" | "to-source";          // lsc, PAL, palcs | KaRaMeL
+  preference: "preferred" | "alternative";
+  languages: readonly LanguageKey[];
+  via?: { tool: string; repository: string };
+  run(unit: Unit, out: string): Command;
+  notes: string;
+}
+
+/**
+ * The commands an agent runs in a backend's project, plain argv with a working directory. They print what the checker
+ * says and exit as it does; nothing here judges a result.
+ */
+export interface BackendCommands {
+  /** Build or verify the project with the backend's own checker, the way a plan's stubs allow. */
+  check(unit: Unit): Command;
+  /** The same checker at its strictest: whatever stub, admit or assumption it can refuse, it refuses. */
+  prove(unit: Unit): Command;
+  /** Write the shipped source from the formal one, when the backend has to (Pulse through KaRaMeL). */
+  extract?(unit: Unit): Command;
+}
+
+export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
+/** A check a CI step runs that the project commits with its verified code, and the command that writes it, run once outside CI. */
+export interface CiFile { path: string; write: Command; describe: string }
+/**
+ * What a project's CI runs: `install` once, then each of `steps` in order, every one a plain command that fails the job
+ * when it exits non-zero. The steps run the backend's pinned tools and the `files` the project commits, so CI runs in any
+ * repository.
+ */
+export interface Ci { install: readonly CiStep[]; files?: readonly CiFile[]; steps: readonly CiStep[] }
+
+import type { ToolHelp } from "./tool-help.ts";
+
+/**
+ * An optional command, `pdd-kit tool <backend> <name> [args]`, that prints what a cheap check finds for an agent to
+ * read. The agent decides what it means; it never exits as a verdict.
+ */
+export interface BackendTool {
+  describe: string;
+  help?: ToolHelp | ((backendId: string) => ToolHelp);
+  writesProject?: true;
+  /** It hands the options its help doesn't list to the program it runs (TLC, apalache-mc), so `pdd-kit tool` doesn't refuse them. */
+  forwardsOptions?: true;
+  run(args: readonly string[], signal: AbortSignal): Promise<string>;
+}
+
+/** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */
+export interface BackendGate {
+  describe: string;
+  help?: ToolHelp | ((backendId: string) => ToolHelp);
+  writesProject?: true;
+  run(args: readonly string[], signal: AbortSignal): Promise<{ text: string; exitCode: number }>;
+}
+
+/** One line of source a reader should look at, with the reason and the line itself. A hit is for an agent to read, never a verdict. */
+export interface SourceMarker { line: number; marker: string; text: string }
+
+/** How questions to people speak of the backend and its formal text. */
+export interface BackendTerms {
+  /**
+   * The verifier's own trusted base, by name: the prover, its solver, its standard library and the compiler. Every proof
+   * in this backend rests on them by construction, so the plan states them as a fact in its trust section and never
+   * asks a person to accept or decline them.
+   */
+  trustedBase: readonly string[];
+  /**
+   * What people and agents call the backend besides its id: its formal language, its prover and its translator. A
+   * question that asks people to choose between backends names them, and pdd-kit never asks it: the registry decides
+   * each unit's backend and the plan states the choice and why.
+   */
+  names: readonly string[];
+}
+
+/**
+ * A proof backend is knowledge, not a gate: which languages it is the default for, whether it can take a unit,
+ * how to set it up, the commands to run, the skills that teach modelling, specifying, proving and attacking in it,
+ * and the words questions to people use for it. Nothing here decides that a proof holds.
+ */
+export interface ProofBackend {
+  id: BackendId;
+  title: string;
+  languages: readonly LanguageKey[];             // the languages it is the default backend for
+  /** Whether this backend can take the unit. `cwd` is the project the plan or the proof runs in, where the unit's files are: not always the process's working directory, which is the default when it is omitted. */
+  supports(unit: Unit, signal: AbortSignal, cwd?: string): Promise<Support>;
+  /**
+   * Makes the backend's own tool, at the version pdd-kit pins, the one this process and what it starts use, installing
+   * it first when it isn't there (see install.ts); throws ToolInstallStop when it can't. Absent when the backend's setup
+   * installs what it needs itself.
+   */
+  ensureTool?(cwd: string, signal: AbortSignal): Promise<void>;
+  setup: Setup;
+  translators: readonly Translator[];
+  commands: BackendCommands;
+  ci: Ci;
+  skills: readonly string[];                     // skills/<name>/SKILL.md, the backend's own teaching, ending in its cheat catalogue
+  tools: Readonly<Record<string, BackendTool | BackendGate>>;
+  terms: BackendTerms;
+}
+
+export interface BackendSettings { languages?: Readonly<Record<LanguageKey, BackendId>>; units?: Readonly<Record<string, BackendId>> }
+export type Resolution =
+  | { unit: string; backend: BackendId; relation: ArtifactRelation["kind"];
+      chosenBy: "plan-override" | "project-setting" | "unit-subject" | "language-default" | "fallback";
+      why: string; fellBackFrom?: BackendId }
+  | { unit: string; backend: null; refusedBy?: BackendId; reasons: readonly string[]; why: string };  // no backend, or no fallback: a trusted boundary with tests

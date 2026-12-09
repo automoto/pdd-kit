@@ -1,0 +1,147 @@
+---
+name: pdd-plan
+description: >
+  Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
+  the code itself (or a model under models/), check them, get reviewers on other model families, and write the
+  plan. Use whenever contracts for named code need defining or revising, or code needs its verification plan.
+license: MIT
+---
+
+# Plan formally verified code
+
+A proof is only as good as the spec it proves. Planning makes sure the spec says what the code's owners
+mean, and says it tightly enough that a wrong implementation can't pass, before anyone spends effort on
+a proof. Planning writes the plan, the specs, SPOTs, models and other formal files, never product
+code, and never claims the code is correct: that is `pdd-prove`'s job.
+
+## 1. Settle what the code must do
+
+Most intent is already written down. Read the code, its tests, docs, issues, commit history and earlier
+sessions before asking anyone. Use `ast_grep` for structural code search before text search (see its
+tool description).
+
+- Ask only what none of those settles and what changes what the code must do. Ask it as the invariant it
+  decides, in the domain's words. Each option is one complete version of that invariant, with what
+  choosing it changes. The question says which version the plan assumes until someone answers, and why. The
+  answer is then the property the spec states, not one case the spec must generalize. One well-chosen
+  question beats several. [pdd-voice](../pdd-voice/SKILL.md#questions-to-the-person) shows how such a question
+  reads. Ask the person in the chat, or with your agent's question prompt when it has one. Record each
+  question, its options and the answer, or the assumption while nobody answers, in
+  `.pdd-kit/plans/<slug>/decisions.md`.
+- Decide everything else yourself, including which backend checks each unit and what is trusted. Name
+  how a popular, long-maintained project handles the same case (only one you know well or checked;
+  never invent one), and record the call in the plan as an assumed decision the reader can override.
+  A precedent explains a call; it never takes an entrypoint out of the proof (step 3).
+  Never ask which formal language, backend or tool to use.
+- With nobody to ask (a batch run, or a session nobody watches), record the assumption and go on.
+
+## 2. Choose each unit's backend
+
+Prove a unit in place when its language has a backend whose tool accepts the code, because that proof is
+about the code that ships. Otherwise model it in TLA+ if it is a state machine or a protocol between several
+actors (services, processes, clients, tabs), whose guarantees are about how separate programs interleave;
+other code is a trusted boundary with tests. A frontend
+screen is a state machine whose entrypoint is the component its router or parent renders; plan that
+component in place, its state handling included, when its backend takes that code.
+
+Don't guess which backend takes a unit: `pdd-kit tool backend <file>…` asks each candidate's own tool
+and prints the backend and why (add `--subject protocol` or `--subject state-machine` when the unit is
+one). `pdd-kit tool <backend> knowledge <source file>` then prints the backend's skills, install, ready
+check, check and prove commands and layout. Load the skills it names and set the backend up with
+`pdd-setup` if it isn't ready.
+
+Tools gain features faster than their guides and your memory. Before you decide a tool can't take a
+construct the code uses (async code, a framework's types, a macro), read its source at the installed
+version (`pdd-kit tool <backend> source` checks it out and prints where its tests and refusals live), then
+probe the construct with the installed tool in a copy of the project that has the code's dependencies. An
+error about an import or a crate it can't find is about the probe's setup, not the construct. Cite the
+test, the source line or the probe's error in the plan.
+
+## 3. Write the spec, its SPOTs, and any model
+
+The proof must be about the code people run, and the project should keep its own shape. So formal text
+goes into the user's code and its existing test layout, never into a parallel copy:
+
+- **In place (Rust, TypeScript, C, C#).** A function's contract, invariants and proof hints sit on the
+  function in its own file. Specs of outside types and lemmas several files share go in the crate's or
+  package's one spec module, which only the verifier compiles. Every trusted piece carries a
+  `// TRUSTED: <why>` comment directly above it, where it is written. SPOTs are the project's own tests,
+  marked `pdd_spot`, which the verifier proves and the test runner runs; a refuted SPOT is one marked to
+  be rejected. No new crate, package or folder.
+- **Model (TLA+).** The model, its spec and SPOTs go in `models/tla/<Module>/`.
+- **Never `verified/`.** Nothing new goes there. A project that already has one keeps verifying; put new
+  work in place, and move the old work only when asked, as the backend's skill shows.
+
+The backend's skill and `knowledge` give the exact markers and file names. Writing a contract onto a
+function changes what is proved, never what the code does. Published work on similar code (`pl-research`)
+often has the invariant or spec shape you need.
+
+- **Spec.** State the behavior from step 1. A precondition only rules out inputs callers really can't
+  send; the postcondition pins the result so a wrong answer fails it. The comment above each promising
+  clause is the sentence of the invariant it states, word for word, the title the plan gives that invariant's
+  fold, as `create-plan-artifact` and the backend's skill say.
+- **SPOTs.** Small concrete behaviors the spec must imply. They catch a spec that says the wrong thing,
+  so have them written from the intent by someone who hasn't read the spec draft, such as another model.
+- **Model.** When the backend checks a model, have it written from the code by someone who hasn't seen
+  the property to prove, so it models what the code does rather than what everyone hopes it does.
+- **Each entrypoint as itself.** Each entrypoint in scope (a route handler, a command, a screen's
+  component) is specified and proved as itself. Its contract states everything it does for its caller,
+  and the proof covers its own body, async code included. A proved core it calls doesn't cover the code
+  around the call, where a missed check, the wrong row or a wrong error mapping hides. A recorded choice
+  of backend, by the engineer or an earlier plan, settles the tool and leaves this rule as it is. A
+  method written there that would leave the entrypoint a wrapper (a thin shell over a proved core) is not
+  behavior the engineer chose: plan the entrypoint itself, and say in the plan where it departs. When the
+  tool refuses one construct in the entrypoint, cite its error and change only that construct, so the
+  entrypoint's body stays proved.
+- **Trusted pieces.** What the entrypoint calls outside verification (the database, the network, the
+  framework, the browser, bindings, outside libraries) gets a contract the entrypoint's proof relies on,
+  even one that says only "it returns" when the proof needs nothing more, so a reader sees it was
+  considered. The plan's Trusted Computing Base (TCB) lists each one as an assumed decision. Its
+  `// TRUSTED:` comment in the code says why. A trusted piece is something the entrypoint calls, never the
+  entrypoint itself.
+
+## 4. Check the spec
+
+Run the backend's check: the spec must type-check and every SPOT must follow from it, and every refuted
+SPOT must be rejected. Then mutation-test the spec with the backend's `mutate` and `spec-quality` tools
+as its skill says: a mutant that survives is a clause nothing pins. Iterate with `mutate --sample <n>`, which stops at
+the first survivor, and run the full set once before `spec-quality`, which reads only a full run.
+
+## 5. Get independent review
+
+An author misses their own misreadings, and one model's blind spots are shared by everything it writes.
+So hand the intent, the code and the spec to two reviewers, separate agents on two model families other
+than yours, and have each judge whether the spec says what the code must do, strongly enough, and
+whether each entrypoint in scope is itself specified and proved, with every call outside verification a
+trusted piece with a contract. Each runs the checker itself and either approves or reports findings with
+evidence (command, exit code, output).
+
+Start each reviewer as a sub-agent when your agent has them, on a model of another family when it lets you
+choose. Give it the plan folder, the formal files and the code, never your conclusions. Without sub-agents,
+run each review in a separate session, of another agent when one is installed, or ask the person to start
+one. When you can't get two independent reviewers, say so: the plan is then not reviewed.
+Fix the findings and review again. The plan is approved when both approve in the same round with no
+intent question open; stop after five rounds and report what is still open. Your own re-reading is not
+a review.
+
+## 6. Write the plan
+
+Write it with `create-plan-artifact` at `.pdd-kit/plans/<slug>/plan.md`, or the path the person asked for,
+and put its intent review to the engineer. Keep the plan folder up to date yourself:
+
+- `plan.md`: the plan.
+- `decisions.md`: a `Status:` line first, `draft` or `ready to prove`, then each question with its options and
+  the answer, or the assumption the plan makes until someone answers.
+- `plan.assets/`: any picture the plan shows.
+
+Never store credentials or tokens in plan files. Set the status to `ready to prove` only after
+`pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
+formal spec or model and tests. An open question leaves the plan unapproved with its recorded assumption, and
+never blocks proving.
+
+## Report
+
+Say what was planned, the spec files, the check command and its result, both reviewers' verdicts, each
+open question with its assumption, and the assumed decisions, and end with that factual summary. Never
+say the code is verified or the plan approved unless the evidence above says so. Write the report, each
+reply and each question as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).

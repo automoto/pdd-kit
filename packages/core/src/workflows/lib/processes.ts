@@ -1,0 +1,171 @@
+import { spawn } from "node:child_process";
+
+import { stopChildProcessGroup } from "../../process-group.ts";
+
+/** What one finished command did: its exit code (null when killed), its output, and whether its timeout killed it. */
+export type ProcessResult = {
+  exit_code: number | null;
+  stdout: string;
+  stderr: string;
+  timed_out: boolean;
+  /** Set when the command printed more than `maxStdoutBytes`: `stdout` holds only the first part. */
+  stdout_truncated?: true;
+  /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
+  stderr_truncated?: true;
+  error?: string;
+};
+
+export type ProcessOptions = {
+  cwd: string;
+  /** How long the command may run before it is killed; without one it runs until it ends or `signal` aborts, as a check or a proof does, since neither has a wall-clock limit. */
+  timeoutMs?: number;
+  signal: AbortSignal;
+  input?: string;
+  env?: NodeJS.ProcessEnv;
+  /** At most this many bytes of stdout are kept; the rest is read and dropped. Default 64 MiB. */
+  maxStdoutBytes?: number;
+  /** At most this many characters of stderr are kept (the last part); the rest is dropped. Default 8,000. */
+  maxStderrChars?: number;
+  /** On Windows, `command`'s arguments go to the program as they are, unquoted, for one such as cmd.exe that reads its own command line. */
+  verbatim?: boolean;
+  /** Told the command's process id once it has started, for a caller that measures what it uses. */
+  onSpawn?: (pid: number) => void;
+};
+
+const defaultMaxStdoutBytes = 64 * 1024 * 1024;
+const stderrKept = 8_000;
+const ownGroup = process.platform !== "win32";
+const outputGraceMs = 1_000;
+
+/**
+ * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
+ * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
+ * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
+ * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
+ * result says it was cut.
+ */
+export function runProcess(command: readonly string[], options: ProcessOptions): Promise<ProcessResult> {
+  options.signal.throwIfAborted();
+  const [program, ...args] = command;
+  if (!program) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: "empty command" });
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: ownGroup,
+      windowsHide: true,
+      shell: false,
+      windowsVerbatimArguments: options.verbatim ?? false,
+    });
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
+    const maxStdoutBytes = options.maxStdoutBytes ?? defaultMaxStdoutBytes;
+    const maxStderrChars = Math.max(0, options.maxStderrChars ?? stderrKept);
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stdoutTruncated = false;
+    let stderr = "";
+    let stderrTruncated = false;
+    let timedOut = false;
+    let spawnError: string | undefined;
+    let exitCode: number | null | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+    const kill = () => {
+      stopChildProcessGroup(child, "SIGKILL", ownGroup);
+    };
+    const stopReading = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
+      if (exitCode !== undefined) return finish();
+      timedOut = true;
+      kill();
+    }, options.timeoutMs);
+    const onAbort = () => {
+      kill();
+      if (exitCode !== undefined) finish();
+    };
+    options.signal.addEventListener("abort", onAbort, { once: true });
+    child.stdout.on("data", (chunk: Buffer) => {
+      const room = maxStdoutBytes - stdoutBytes;
+      if (chunk.length > room) stdoutTruncated = true;
+      if (room <= 0) return;
+      const kept = chunk.length > room ? chunk.subarray(0, room) : chunk;
+      stdoutChunks.push(kept);
+      stdoutBytes += kept.length;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+      if (stderr.length > maxStderrChars) {
+        stderr = maxStderrChars > 0 ? stderr.slice(-maxStderrChars) : "";
+        stderrTruncated = true;
+      }
+    });
+    child.stdin.on("error", () => {});
+    let settled = false;
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(graceTimer);
+      options.signal.removeEventListener("abort", onAbort);
+      stopReading();
+      if (options.signal.aborted) return reject(options.signal.reason);
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      resolve({
+        exit_code: timedOut || spawnError ? null : exitCode ?? null,
+        stdout,
+        stderr,
+        timed_out: timedOut,
+        ...(stdoutTruncated ? { stdout_truncated: true as const } : {}),
+        ...(stderrTruncated ? { stderr_truncated: true as const } : {}),
+        ...(spawnError ? { error: spawnError } : {}),
+      });
+    }
+    child.on("error", error => {
+      spawnError = error.message;
+      if (child.pid === undefined) finish();
+    });
+    child.on("exit", code => {
+      exitCode = code;
+      if (timedOut || options.signal.aborted) return finish();
+      graceTimer = setTimeout(finish, outputGraceMs);
+    });
+    child.on("close", code => {
+      exitCode = code;
+      finish();
+    });
+    child.stdin.end(options.input ?? "");
+  });
+}
+
+/** What of a command's output was cut, in plain words, or undefined when all of it was kept. */
+export function truncationNote(result: ProcessResult): string | undefined {
+  const cut = [
+    ...(result.stdout_truncated ? ["its stdout was cut short"] : []),
+    ...(result.stderr_truncated ? [`only the last ${stderrKept} characters of its stderr were kept`] : []),
+  ];
+  return cut.length ? cut.join(" and ") : undefined;
+}
+
+/** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
+export function processFailure(result: ProcessResult, timeoutMs?: number): string | undefined {
+  if (result.error) return `could not start: ${result.error}`;
+  if (result.timed_out) return `timed out after ${timeoutMs} ms`;
+  if (result.exit_code !== 0) {
+    const stderr = result.stderr.trim();
+    const shown = stderr.length > 500 || result.stderr_truncated ? ` (stderr cut to its last ${Math.min(stderr.length, 500)} characters)` : "";
+    return `exited ${result.exit_code ?? "by signal"}${stderr ? `${shown}: ${stderr.slice(-500)}` : ""}`;
+  }
+  if (result.stdout_truncated) return "printed more output than is kept, so its output was cut short";
+  return undefined;
+}
+
+/** The last `length` characters of `text`, where a failing command says why. */
+export const tail = (text: string, length = 4_000) => text.length > length ? text.slice(-length) : text;
+
+const plainWord = /^[\w@%+=:,./-]+$/;
+
+/** `word` quoted for a POSIX shell. */
+export const shellQuote = (word: string) => plainWord.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;

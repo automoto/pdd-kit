@@ -1,0 +1,22 @@
+Upstream repository: https://github.com/FStarLang/tree-sitter-fstar
+Upstream commit:     f5aca8ce0122f0ac10eaeb6f3081382d59d294f2 (main, 2026-10-26)
+Obtained from:       the GitHub archive of that commit; the repository is not on crates.io.
+License:             MIT (LICENSE, as upstream ships it).
+Modifications:       none.
+Why vendored:        not published to crates.io. One repository holds both grammars, F* (`src/`) and
+                     Pulse (`pulse/src/`); Pulse's scanner includes ../../src/scanner.c, so the
+                     upstream layout is kept. See src/language.rs.
+
+Files kept, which is what build.rs compiles plus the license (all ABI 15):
+  src/parser.c         F* parser     sha256 bcecc392cbc6c8e06d6b5a10e2bd9c62bee443ee5713205a4ac1b2b2c710eee6
+  src/scanner.c                      sha256 6668c694126b1f625e7799e4798157d8abe6da9ab362bb14096c070a540921b5
+  src/unicode.h                      sha256 66e280d8dee1acfcd9a783cfe083c36c4a3b70f7ef903078ae2e26868908f125
+  src/tree_sitter/alloc.h, array.h, parser.h
+  pulse/src/parser.c   Pulse parser  sha256 b5988300da85f6074dec14aded99422bb2be02c327bee5f23b6f95775850c2af
+  pulse/src/scanner.c                sha256 e46aa6313b77977f7ce5ce3c40c8b27efcc27737341d9c52026d2b8eb9fde5ff
+  pulse/src/tree_sitter/alloc.h, array.h, parser.h
+  LICENSE
+
+Not kept: grammar.js and pulse/grammar.js, src/grammar.json and src/node-types.json (and the
+pulse/src copies; regenerable with the tree-sitter CLI), queries/, test/, bindings/, scripts/,
+package.json, package-lock.json, Cargo.toml and Cargo.lock, tree-sitter.json, README.md.

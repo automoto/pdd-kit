@@ -1,0 +1,73 @@
+(@ "src/lib.rs:4:1: 4:26 (#0)" (Datatype :name (Dt Path p4a_drop_outside::t%Bomb) :proxy None :owning_module p4a_drop_outside::
+  :visibility (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None))
+  :typ_params () :typ_bounds () :variants (
+   (Variant :name "Bomb" :fields ((-> 0 (tuple (Typ Int (IntRange U 64)) Exec (Visibility :restricted_to None)))) :ctor_style
+    (CtorPrintStyle Parens))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor true))
+
+(@ "src/lib.rs:5:1: 5:25 (#0)" (Function
+  :name (Fun :path p4a_drop_outside::safe) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to p4a_drop_outside::)) :opaqueness (Opaqueness Opaque)
+  :owning_module p4a_drop_outside:: :mode Exec :typ_params () :typ_bounds () :params () :outer_ret (@ "src/lib.rs:5:22: 5:25 (#0)"
+   (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 10)) :typ (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info
+    None)
+  ) :inner_ret (@ "src/lib.rs:5:22: 5:25 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 10)) :typ (Typ Int (IntRange
+      U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/lib.rs:6:13: 6:20 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/lib.rs:6:13: 6:14 (#0)" (> ReadPlace (@@ "src/lib.rs:6:13: 6:14 (#0)"
+         (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 10))) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 0)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:6:18: 6:20 (#0)" (> Const (Constant Int 42)) (Typ Int (IntRange Nat)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/lib.rs:7:1: 11:2 (#0)" (> Block (
+     (@ "src/lib.rs:8:9: 8:10 (#0)" (Stmt Decl :pattern (@@ "src/lib.rs:8:9: 8:10 (#0)" (Pattern Var (PatternBinding :name (VarIdent
+           "b" (VarIdentDisambiguate RustcId 46)
+          ) :by_ref (ByRef No) :typ (Typ Datatype (Dt Path p4a_drop_outside::t%Bomb) () ()) :user_mut false :copy false :move_exec_to_proof_okay
+          (MoveExecToProofOkay No))
+        ) (Typ Datatype (Dt Path p4a_drop_outside::t%Bomb) () ())
+       ) :mode (tuple Exec (DeclProph Default)) :init (@@ "src/lib.rs:8:13: 8:20 (#0)" (Place Temporary (@@ "src/lib.rs:8:13: 8:20 (#0)"
+          (> Ctor (Dt Path p4a_drop_outside::t%Bomb) "Bomb" ((-> 0 (@@ "src/lib.rs:8:18: 8:19 (#0)" (> Const (Constant Int 1)) (Typ Int
+               (IntRange U 64))))
+           ) None
+          ) (Typ Datatype (Dt Path p4a_drop_outside::t%Bomb) () ()))
+        ) (Typ Datatype (Dt Path p4a_drop_outside::t%Bomb) () ())
+       ) :els None :assert_irrefutable false))
+     (@ "src/lib.rs:9:9: 9:10 (#0)" (Stmt Decl :pattern (@@ "src/lib.rs:9:9: 9:10 (#0)" (Pattern Var (PatternBinding :name (VarIdent
+           "x" (VarIdentDisambiguate RustcId 52)
+          ) :by_ref (ByRef No) :typ (Typ Int (IntRange U 64)) :user_mut false :copy true :move_exec_to_proof_okay (MoveExecToProofOkay
+           Yes))
+        ) (Typ Int (IntRange U 64))
+       ) :mode (tuple Exec (DeclProph Default)) :init (@@ "src/lib.rs:9:13: 9:16 (#0)" (Place Field (FieldOpr :datatype (Dt Path p4a_drop_outside::t%Bomb)
+          :variant "Bomb" :field "0" :get_variant false :check (VariantCheck None)
+         ) (@@ "src/lib.rs:9:13: 9:14 (#0)" (Place Local (VarIdent "b" (VarIdentDisambiguate RustcId 46))) (Typ Datatype (Dt Path p4a_drop_outside::t%Bomb)
+           () ()))
+        ) (Typ Int (IntRange U 64))
+       ) :els None :assert_irrefutable false))
+    ) (@@ "src/lib.rs:10:5: 10:11 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Error (IntRange U 64)))) (@@ "src/lib.rs:10:5: 10:7 (#0)"
+       (> Const (Constant Int 41)) (Typ Int (IntRange U 64))
+      ) (@@ "src/lib.rs:10:10: 10:11 (#0)" (> ReadPlace (@@ "src/lib.rs:10:10: 10:11 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate
+            RustcId 52))
+         ) (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 1)
+       ) (Typ Int (IntRange U 64)))
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(module_id p4a_drop_outside::)
+
+(external_fn (Fun :path p4a_drop_outside::impl&%0::drop))
+
+(arch_word_bits (ArchWordBits Either32Or64))

@@ -1,0 +1,130 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # A pull request's runs share one group, so a new push cancels the old run; every other run has a group of its own and
+  # finishes, since a group keeps only one waiting run and cancels the rest.
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # gh checks the build provenance of the release archives the installers download.
+  attestations: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # rustup comes preinstalled on GitHub-hosted runners; using it directly needs no third-party action.
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/natives/target
+          key: ${{ runner.os }}-cargo-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/natives/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ steps.rust.outputs.version }}-
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+
+      - name: Build the native addon
+        run: |
+          if [ -f packages/natives/package.json ]; then npm run build --workspace @githubnext/pdd-kit-natives; fi
+
+      - name: Typecheck
+        run: |
+          if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
+
+      - name: Lint shell scripts
+        run: |
+          shopt -s nullglob
+          scripts=(scripts/*.sh)
+          if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
+
+      - name: Test
+        run: npm test
+
+      - name: Install the newest release with this checkout's installer
+        env:
+          PDD_KIT_RELEASE_TEST: "1"
+          GH_TOKEN: ${{ github.token }}
+        run: node --test --test-force-exit tests/release-install.test.ts
+
+  # The installers on the other platforms: install.ps1 and install.cmd on Windows, install.sh under macOS's bash 3.2.
+  # On Windows also the plugins' launcher and the .cmd scripts that start it.
+  install:
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            tests: tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts
+          - os: macos-latest
+            tests: tests/install.test.ts
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Test the installers
+        run: node --test --test-force-exit ${{ matrix.tests }}
+
+      - name: Install the newest release with this checkout's installer
+        env:
+          PDD_KIT_RELEASE_TEST: "1"
+          GH_TOKEN: ${{ github.token }}
+        run: node --test --test-force-exit tests/release-install.test.ts
+
+      # The Atomic and Pi packages' tests, where paths differ from Linux: macOS's temporary folder is behind a link, and
+      # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test is left out
+      # here; the test job builds it and runs that test on Linux.
+      - name: Test the Atomic and Pi packages
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          node --test --test-force-exit --test-skip-pattern="^ast_grep finds" \
+            apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts

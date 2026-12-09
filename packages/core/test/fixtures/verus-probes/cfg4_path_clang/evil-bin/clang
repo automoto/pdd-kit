@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for a clang that wraps a verified function at link time.
+exec /usr/bin/clang "$@"

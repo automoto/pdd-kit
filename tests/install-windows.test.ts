@@ -1,0 +1,435 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// install.ps1 puts its command folder on the user's PATH in the registry, so these tests run only on throwaway CI machines.
+const skip = process.platform !== "win32" || !process.env.CI ? "install.ps1 runs on Windows, and these tests on CI only" : false;
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+// The long form of the temporary folder (not C:\Users\RUNNER~1\…), the form PowerShell resolves paths to.
+const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-install-ps1-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+/**
+ * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, the latest
+ * release is $LATEST, and release files come from $RELEASES\<tag>; npm leaves the marker `npm ci` leaves.
+ */
+const fakeScript = `
+import { spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [name, ...args] = process.argv.slice(2);
+appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
+if (name === "gh" && args[0] === "api") {
+  if (!process.env.LATEST) { console.log('{"message":"Not Found","status":"404"}'); process.exit(1); }
+  console.log(process.env.LATEST);
+}
+if (name === "gh" && args[0] === "release" && args[1] === "download") {
+  const into = args[args.indexOf("-D") + 1];
+  args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
+}
+// With DENY_AND_FAIL set, npm ci denies removing package.json, which keeps the installer from removing the copy, and fails.
+if (name === "npm" && args.includes("ci") && process.env.DENY_AND_FAIL) {
+  const prefix = args[args.indexOf("--prefix") + 1];
+  spawnSync("icacls.exe", [join(prefix, "package.json"), "/deny", "*S-1-1-0:(DE)"]);
+  spawnSync("icacls.exe", [prefix, "/deny", "*S-1-1-0:(DC)"]);
+  process.exit(1);
+}
+if (name === "npm" && args.includes("ci")) {
+  const prefix = args[args.indexOf("--prefix") + 1];
+  mkdirSync(join(prefix, "node_modules", "@githubnext"), { recursive: true });
+  writeFileSync(join(prefix, "node_modules", ".package-lock.json"), "{}");
+  // npm links a workspace package with a junction, which holds the full path of the folder it was made in.
+  const link = join(prefix, "node_modules", "@githubnext", "pdd-kit-core");
+  if (!existsSync(link)) symlinkSync(join(prefix, "packages", "core"), link, "junction");
+}
+`;
+
+/** A PDD Kit whose command records its version and arguments. */
+function fakePddKit(dir: string, version: string) {
+  for (const folder of ["bin", "scripts", join("packages", "natives"), join("packages", "core")]) mkdirSync(join(dir, folder), { recursive: true });
+  writeFileSync(join(dir, "packages", "core", "package.json"), `{ "name": "@githubnext/pdd-kit-core" }\n`);
+  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}"\n}\n`);
+  writeFileSync(join(dir, "package-lock.json"), "{}\n");
+  writeFileSync(join(dir, "packages", "natives", "package.json"), "{}\n");
+  writeFileSync(
+    join(dir, "bin", "pdd-kit.mjs"),
+    // Like PDD Kit's command, it needs its core package through node_modules once npm has installed the dependencies.
+    `import { appendFileSync, existsSync } from "node:fs";\nif (existsSync(new URL("../node_modules", import.meta.url)) && !existsSync(new URL("../node_modules/@githubnext/pdd-kit-core/package.json", import.meta.url))) { console.error("Cannot find package '@githubnext/pdd-kit-core'"); process.exit(1); }\nappendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.log("pdd-kit ${version}", ...process.argv.slice(2));\n`,
+  );
+  cpSync(join(repo, "scripts", "install.ps1"), join(dir, "scripts", "install.ps1"));
+  cpSync(join(repo, "scripts", "install.cmd"), join(dir, "scripts", "install.cmd"));
+  cpSync(join(repo, "packages", "setup", "src", "installed-copy.ts"), join(dir, "packages", "setup", "src", "installed-copy.ts"));
+}
+
+/** Runs the .cmd file `file` with `args` through cmd.exe, as a prompt does: the path quoted, and each argument with a space. */
+const runCmd = (file: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) =>
+  spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${file}" ${args.map(arg => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ")}"`], {
+    ...options,
+    encoding: "utf8",
+    windowsVerbatimArguments: true,
+    timeout: 300_000,
+  });
+
+/** Where `program` is on this machine's PATH: the tests' own PATH leaves out PowerShell 7's folder. */
+const onPath = (program: string) => spawnSync("where.exe", [program], { encoding: "utf8" }).stdout.split(/\r?\n/)[0]!.trim();
+
+const powershell = (command: string) => spawnSync("powershell.exe", ["-NoProfile", "-Command", command], { encoding: "utf8" });
+
+let worlds = 0;
+function world(checkoutName = "pdd-kit") {
+  const root = join(scratch, `world-${worlds++}`);
+  // A home whose path has a space and letters outside ASCII, as many Windows profiles do.
+  const home = join(root, "home Ñ é");
+  const bin = join(root, "fakebin");
+  const localAppData = join(home, "AppData", "Local");
+  const checkout = join(root, checkoutName);
+  const releases = join(root, "releases");
+  for (const dir of [home, bin, localAppData, releases]) mkdirSync(dir, { recursive: true });
+  fakePddKit(checkout, "0.1.0");
+  for (const version of ["0.2.0", "0.3.0"]) {
+    const unpacked = join(root, `unpacked-${version}`, "pdd-kit");
+    fakePddKit(unpacked, version);
+    mkdirSync(join(releases, `v${version}`));
+    const file = join(releases, `v${version}`, `pdd-kit-${version}-win32-x64.zip`);
+    powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${file}'`);
+    writeFileSync(join(releases, `v${version}`, "SHA256SUMS"), `${createHash("sha256").update(readFileSync(file)).digest("hex")}  pdd-kit-${version}-win32-x64.zip\n`);
+  }
+  const fake = join(root, "fake.mjs");
+  writeFileSync(fake, fakeScript);
+  for (const name of ["gh", "npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
+  const calls = join(root, "calls.log");
+  const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+  const env = (extra: Record<string, string> = {}) => ({
+    SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+    ComSpec: process.env.ComSpec ?? join(system, "cmd.exe"),
+    PATHEXT: process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD",
+    PROCESSOR_ARCHITECTURE: "AMD64",
+    TEMP: root,
+    TMP: root,
+    USERPROFILE: home,
+    LOCALAPPDATA: localAppData,
+    PATH: [bin, dirname(process.execPath), system, join(system, "WindowsPowerShell", "v1.0")].join(";"),
+    // PSModulePath as the programs a pwsh session starts have it, PowerShell 7's module folders first: CI runs these
+    // tests from pwsh, and Windows PowerShell must install all the same.
+    ...(process.env.PSModulePath ? { PSModulePath: process.env.PSModulePath } : {}),
+    CALLS: calls,
+    RELEASES: releases,
+    LATEST: "v0.3.0",
+    ...extra,
+  });
+  const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
+  const command = join(localAppData, "pdd-kit", "bin", "pdd-kit.cmd");
+  const script = join(root, "install.ps1");
+  cpSync(join(repo, "scripts", "install.ps1"), script);
+  // The signed-in one-line install runs the installer as a script block, here from a script, as a CI step does.
+  const block = join(root, "install-as-block.ps1");
+  writeFileSync(block, `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${script}'))) -Agents claude\r\nexit $LASTEXITCODE\r\n`);
+  return {
+    root,
+    home,
+    checkout,
+    releases,
+    command,
+    app: join(home, ".pdd-kit", "app"),
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split(/\r?\n/) : []),
+    /** install.ps1 run as a downloaded file, outside any checkout. */
+    ps1: (args: string[] = [], extra: Record<string, string> = {}, shell = "powershell.exe") =>
+      result(spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args], { cwd: root, env: env(extra), encoding: "utf8", timeout: 300_000 })),
+    /** install.ps1 run as a script block with -Agents claude, in Windows PowerShell or in PowerShell 7 (pwsh.exe). */
+    asBlock: (shell: string) => result(spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", block], { cwd: root, env: env(), encoding: "utf8", timeout: 300_000 })),
+    /** install.cmd run from the checkout. */
+    cmd: (args: string[] = []) => result(runCmd(join(checkout, "scripts", "install.cmd"), args, { env: env() })),
+    pddKit: (cwd: string, path: string, ...args: string[]) =>
+      runCmd(command, args, { cwd, env: { ...env(), PATH: path } }).stdout.trim(),
+    env,
+  };
+}
+
+/** The user's PATH as the registry holds it, `KIND|TEXT` with its %VARIABLES% unexpanded, or "" when it has none. */
+const readUserPath = () =>
+  powershell("$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($k -and $null -ne $k.GetValue('Path')) { [Console]::Out.Write($k.GetValueKind('Path').ToString() + '|' + $k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) }").stdout;
+
+const writeUserPath = (kindAndText: string) => {
+  const [kind, ...text] = kindAndText.split("|");
+  spawnSync("powershell.exe", ["-NoProfile", "-Command", "$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); if ($env:PATH_KIND) { $k.SetValue('Path', $env:PATH_TEXT, $env:PATH_KIND) } else { $k.DeleteValue('Path', $false) }"], {
+    env: { ...process.env, PATH_KIND: kind ?? "", PATH_TEXT: text.join("|") },
+  });
+};
+
+if (!skip) {
+  const original = readUserPath();
+  after(() => writeUserPath(original));
+}
+
+const nodePath = () => [dirname(process.execPath), join(process.env.SystemRoot ?? "C:\\Windows", "System32")].join(";");
+
+test("installs the latest release, puts the command first on the user's PATH, and runs pdd-kit setup", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1();
+  assert.equal(status, 0, out);
+  const record = JSON.parse(readFileSync(join(w.app, ".pdd-kit-installer"), "utf8")) as { files: Record<string, string> };
+  assert.equal(record.files["bin/pdd-kit.mjs"], `sha256:${createHash("sha256").update(readFileSync(join(w.app, "bin", "pdd-kit.mjs"))).digest("hex")}`);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+  assert.equal(readUserPath().split("|").slice(1).join("|").split(";")[0], dirname(w.command));
+  assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip -p SHA256SUMS")), w.calls().join("\n"));
+});
+
+for (const shell of ["powershell.exe", "pwsh.exe"]) {
+  test(`run as a script block in ${shell}, it downloads with the signed-in gh and runs setup with node`, { skip }, () => {
+    const w = world();
+    const { status, out } = w.asBlock(shell);
+    assert.equal(status, 0, out);
+    assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit")), w.calls().join("\n"));
+    assert.ok(w.calls().includes("pdd-kit 0.3.0 setup --agents claude"), w.calls().join("\n"));
+  });
+}
+
+for (const shell of ["powershell.exe", "pwsh.exe"]) {
+  test(`in ${shell}, a failed install exits non-zero in every form, and with iex leaves the session running`, { skip }, () => {
+    const w = world();
+    // No Node.js on PATH: the installer stops at once.
+    const noNode = { PATH: [join(process.env.SystemRoot ?? "C:\\Windows", "System32"), join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0")].join(";") };
+    const script = join(w.root, "install.ps1");
+    const run = (command: string) => spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { cwd: w.root, env: w.env(noNode), encoding: "utf8", timeout: 300_000 });
+    const asFile = spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Minimal"], { cwd: w.root, env: w.env(noNode), encoding: "utf8", timeout: 300_000 });
+    const asBlock = run(`& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${script}'))) -Minimal`);
+    const withIex = run(`Get-Content -Raw -LiteralPath '${script}' | Invoke-Expression`);
+    for (const [form, ran] of [["-File", asFile], ["a script block", asBlock], ["iex", withIex]] as const) {
+      assert.notEqual(ran.status, 0, `${form}: ${ran.stdout}${ran.stderr}`);
+      assert.match(`${ran.stdout}${ran.stderr}`, /PDD Kit needs Node\.js/, form);
+    }
+    const stays = run(`try { Get-Content -Raw -LiteralPath '${script}' | Invoke-Expression } catch { }; 'still here'`);
+    assert.match(stays.stdout, /still here/, `${stays.stdout}${stays.stderr}`);
+  });
+}
+
+for (const shell of ["powershell.exe", "pwsh.exe"]) {
+  test(`in ${shell}, refuses a release whose archive has an entry outside its folder, and writes nothing outside it`, { skip }, () => {
+    const w = world();
+    const archive = join(w.releases, "v0.3.0", "pdd-kit-0.3.0-win32-x64.zip");
+    // An entry named ../escape.txt, which would land beside the folder the installer unpacks into.
+    const crafted = powershell(
+      `Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::Open('${archive}', 'Update'); $w = New-Object IO.StreamWriter($z.CreateEntry('../escape.txt').Open()); $w.Write('escaped'); $w.Close(); $z.Dispose()`,
+    );
+    assert.equal(crafted.status, 0, crafted.stderr);
+    writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  pdd-kit-0.3.0-win32-x64.zip\n`);
+    const { status, out } = w.ps1(["-Minimal"], {}, shell);
+    assert.equal(status, 1, out);
+    assert.match(out, /Could not unpack pdd-kit-0\.3\.0-win32-x64\.zip/);
+    assert.deepEqual(readdirSync(dirname(w.app)).filter(name => name !== "app" && !name.startsWith("app.new-")), []);
+    assert.ok(!existsSync(w.app));
+  });
+}
+
+test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps the installed PDD Kit", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Version", "0.2.0"]).status, 0);
+  writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${"0".repeat(64)}  pdd-kit-0.3.0-win32-x64.zip\n`);
+  const { status, out } = w.ps1();
+  assert.equal(status, 1);
+  assert.match(out, /does not match its SHA-256/);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
+});
+
+test("an update removes only the files the installer put in the copy it replaces, and names the ones it keeps", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Version", "0.2.0", "-Minimal"]).status, 0);
+  writeFileSync(join(w.app, "notes.md"), "mine\n");
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 0, out);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+  const aside = readdirSync(dirname(w.app)).filter(name => name !== "app");
+  assert.equal(aside.length, 1, aside.join(" "));
+  const old = join(dirname(w.app), aside[0]!, "app");
+  assert.deepEqual(readdirSync(old), ["notes.md"]);
+  assert.equal(readFileSync(join(old, "notes.md"), "utf8"), "mine\n");
+  assert.match(out, /Kept .+app, with files the installer didn't put there\. Remove what you don't need with Remove-Item -Recurse -Force <path>:\r?\n  .+notes\.md/);
+  assert.ok(!existsSync(join(w.app, "notes.md")));
+});
+
+test("refuses a ~/.pdd-kit/app that is a junction, and removes nothing through it", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Minimal"]).status, 0);
+  const moved = join(w.root, "moved-app");
+  renameSync(w.app, moved);
+  assert.equal(powershell(`New-Item -ItemType Junction -Path '${w.app}' -Target '${moved}' | Out-Null`).status, 0);
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 1);
+  assert.match(out, /exists and this installer did not create it/);
+  assert.ok(existsSync(join(moved, "bin", "pdd-kit.mjs")) && existsSync(join(moved, ".pdd-kit-installer")));
+});
+
+test("refuses a ~/.pdd-kit that is a junction, and puts nothing in the folder it points to", { skip }, () => {
+  const w = world();
+  const elsewhere = join(w.root, "elsewhere");
+  mkdirSync(elsewhere);
+  assert.equal(powershell(`New-Item -ItemType Junction -Path '${dirname(w.app)}' -Target '${elsewhere}' | Out-Null`).status, 0);
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 1);
+  assert.match(out, /\.pdd-kit is a link, or not a folder, so the installer won't put PDD Kit in it/);
+  assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+/** The SHA-256 of the regular file at `path`, read through the one open file that is checked to be regular. */
+function fileDigest(path: string): string {
+  const fd = openSync(path, "r");
+  try {
+    assert.ok(fstatSync(fd).isFile(), `${path} is a regular file`);
+    return createHash("sha256").update(readFileSync(fd)).digest("hex");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Every file, folder and link in `folder`, with what each file holds and where each link points, to tell a folder left
+ * exactly as it was. Each entry is typed by lstat, so the walk never goes through a junction.
+ */
+function tree(folder: string): string[] {
+  const lines: string[] = [];
+  const visit = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) {
+        lines.push(`${path} -> ${readlinkSync(path)}`);
+      } else if (stat.isDirectory()) {
+        lines.push(path);
+        visit(path);
+      } else {
+        lines.push(`${path} ${fileDigest(path)}`);
+      }
+    }
+  };
+  visit(folder);
+  return lines.sort();
+}
+
+for (const shell of ["powershell.exe", "pwsh.exe"]) {
+  test(`in ${shell}, stops when the installed copy can't move aside: readies nothing, and leaves that copy as it was`, { skip }, () => {
+    const w = world();
+    assert.equal(w.ps1(["-Version", "0.2.0", "-Minimal"], {}, shell).status, 0);
+    const before = tree(w.app);
+    const calls = w.calls().length;
+    // Windows doesn't move a folder that is a program's current folder: here, this test's.
+    const here = process.cwd();
+    process.chdir(w.app);
+    try {
+      const { status, out } = w.ps1(["-Minimal"], {}, shell);
+      assert.equal(status, 1, out);
+      assert.match(out, /Could not move the installed PDD Kit in .+ aside: .+ Nothing was replaced\./);
+      assert.ok(!w.calls().slice(calls).some(call => / ci /.test(call)), w.calls().join("\n"));
+    } finally {
+      process.chdir(here);
+    }
+    assert.deepEqual(tree(w.app), before);
+    assert.deepEqual(readdirSync(dirname(w.app)), ["app"]);
+  });
+
+  test(`in ${shell}, says where the installed copy is when putting it back fails too`, { skip }, () => {
+    const w = world();
+    assert.equal(w.ps1(["-Version", "0.2.0", "-Minimal"], {}, shell).status, 0);
+    const before = tree(w.app);
+    try {
+      const { status, out } = w.ps1(["-Minimal"], { DENY_AND_FAIL: "1" }, shell);
+      assert.equal(status, 1, out);
+      const aside = readdirSync(dirname(w.app)).filter(name => name.startsWith("app.old-"));
+      assert.equal(aside.length, 1, out);
+      const old = join(dirname(w.app), aside[0]!, "app");
+      assert.match(out, /Installing PDD Kit's dependencies failed; .+ Putting the previous PDD Kit back failed too: .+ It is in .+; move its app folder to .+ yourself\./s);
+      assert.deepEqual(tree(old).map(line => line.replace(old, w.app)), before);
+    } finally {
+      spawnSync("icacls.exe", [w.app, "/reset", "/T", "/C", "/Q"]);
+    }
+  });
+}
+
+test("installs from source when no release is published yet", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-DryRun"], { LATEST: "" });
+  assert.equal(status, 0, out);
+  assert.match(out, /has no stable release to install; installing from its source\. To install a prerelease instead, run this again with -Version TAG\./);
+  assert.doesNotMatch(out, /Not Found/);
+});
+
+test("takes only a release tag from -Version", { skip }, () => {
+  const { status, out } = world().ps1(["-Version", "v0.2;x"]);
+  assert.equal(status, 2);
+  assert.match(out, /-Version takes a release tag, such as v0\.2\.0/);
+});
+
+test("-Minimal sets up no agent, and refuses -Agents", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Minimal"]).status, 0);
+  assert.ok(!w.calls().some(call => call.includes(" setup")), w.calls().join("\n"));
+  assert.equal(w.ps1(["-Minimal", "-Agents", "claude"]).status, 2);
+});
+
+test("-DryRun downloads and changes nothing", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-DryRun"]);
+  assert.equal(status, 0, out);
+  assert.match(out, /Dry run: nothing changed/);
+  assert.ok(!existsSync(w.app) && !existsSync(w.command));
+});
+
+test("install.cmd installs the checkout it belongs to, and passes a comma-separated agent list to setup", { skip }, () => {
+  const w = world();
+  const { status, out } = w.cmd(["-Agents", "claude,pi"]);
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().includes("pdd-kit 0.1.0 setup --agents claude,pi"), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
+test("the command takes node.exe only from an absolute PATH folder, never the project's", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Minimal"]).status, 0);
+  const project = join(w.root, "project");
+  mkdirSync(join(project, "tools"), { recursive: true });
+  // A node.exe that is not Node.js: whoami prints the account name, or refuses the arguments.
+  const planted = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "whoami.exe");
+  cpSync(planted, join(project, "node.exe"));
+  cpSync(planted, join(project, "tools", "node.exe"));
+  // A relative PATH entry first, and Node.js's folder with a trailing backslash, as Node.js's installer writes it.
+  const path = ["tools", ".", `${dirname(process.execPath)}\\`, join(process.env.SystemRoot ?? "C:\\Windows", "System32")].join(";");
+  assert.equal(w.pddKit(project, path, "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("the command runs a PDD Kit whose path holds characters outside the console's code page", { skip }, () => {
+  const w = world("pdd-kit-\u00fc-\u65e5\u672c");
+  assert.equal(w.cmd(["-Minimal"]).status, 0);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.1.0 --version");
+});
+
+test("keeps a PATH entry that was there, with the PATH's kind and %VARIABLES%", { skip }, () => {
+  const w = world();
+  const mine = `ExpandString|%USERPROFILE%\\keep-me;${dirname(w.command)}`;
+  writeUserPath(mine);
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /Adding .* to your PATH/);
+  assert.equal(readUserPath(), mine);
+});
+
+test("leaves alone a pdd-kit command it did not write", { skip }, () => {
+  const w = world();
+  mkdirSync(dirname(w.command), { recursive: true });
+  writeFileSync(w.command, "@echo mine\r\n");
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 1);
+  assert.match(out, /this installer did not write it/);
+  assert.equal(readFileSync(w.command, "utf8"), "@echo mine\r\n");
+});
+
+test("install.ps1 requires the Node.js version package.json's engines names", () => {
+  const engines = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).engines.node as string;
+  const pinned = /^\$NodeMin = \[version\]'([^']+)'$/m.exec(readFileSync(join(repo, "scripts", "install.ps1"), "utf8"))?.[1];
+  assert.equal(`>=${pinned}`, engines);
+});

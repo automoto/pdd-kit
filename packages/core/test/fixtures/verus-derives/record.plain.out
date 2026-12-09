@@ -1,0 +1,104 @@
+#![feature(prelude_import)]
+#![feature(macro_derive)]
+extern crate std;
+#[prelude_import]
+use std::prelude::rust_2021::*;
+pub mod builtin {
+    pub struct B {
+        pub a: u8,
+    }
+    #[automatically_derived]
+    impl ::core::clone::Clone for B {
+        #[inline]
+        fn clone(&self) -> Self {
+            B { a: ::core::clone::Clone::clone(&self.a) }
+        }
+    }
+    #[automatically_derived]
+    impl ::core::marker::StructuralPartialEq for B { }
+    #[automatically_derived]
+    impl ::core::cmp::PartialEq for B {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool { self.a == other.a }
+    }
+    #[automatically_derived]
+    impl ::core::cmp::Eq for B {
+        #[inline]
+        #[doc(hidden)]
+        #[coverage(off)]
+        fn assert_fields_are_eq(&self) {
+            let _: ::core::cmp::AssertParamIsEq<u8>;
+        }
+    }
+}
+pub mod renamed {
+    use core::clone::Clone as Dup;
+    pub struct R {
+        pub a: u8,
+    }
+    #[automatically_derived]
+    impl ::core::clone::Clone for R {
+        #[inline]
+        fn clone(&self) -> Self {
+            R { a: ::core::clone::Clone::clone(&self.a) }
+        }
+    }
+}
+pub mod local {
+    macro_rules! Clone {
+        derive() ($v:vis struct $name:ident { $fv:vis $f:ident : $t:ty }) =>
+        {
+            #[automatically_derived] impl ::core::clone::Clone for $name
+            {
+                #[inline] fn clone(&self) -> Self
+                { $name { $f: ::core::clone::Clone::clone(&self.$f) } }
+            }
+        };
+    }
+    pub struct L {
+        pub a: u8,
+    }
+    #[automatically_derived]
+    impl ::core::clone::Clone for L {
+        #[inline]
+        fn clone(&self) -> Self {
+            L { a: ::core::clone::Clone::clone(&self.a) }
+        }
+    }
+}
+pub mod written {
+    macro_rules! make {
+        () => { #[derive(Clone)] pub struct M { pub a: u8 } }
+    }
+    pub struct M {
+        pub a: u8,
+    }
+    #[automatically_derived]
+    impl ::core::clone::Clone for M {
+        #[inline]
+        fn clone(&self) -> Self {
+            M { a: ::core::clone::Clone::clone(&self.a) }
+        }
+    }
+}
+pub mod formatted {
+    /*é*/
+     /* note */
+    pub struct F {
+        pub a: u8,
+    }
+    #[automatically_derived]
+    impl ::core::clone::Clone for F {
+        #[inline]
+        fn clone(&self) -> Self {
+            F { a: ::core::clone::Clone::clone(&self.a) }
+        }
+    }
+    #[automatically_derived]
+    impl ::core::marker::StructuralPartialEq for F { }
+    #[automatically_derived]
+    impl ::core::cmp::PartialEq for F {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool { self.a == other.a }
+    }
+}

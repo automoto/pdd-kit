@@ -1,0 +1,88 @@
+# Third-party notices
+
+This reference records the third-party content that PDD Kit includes, with its upstream source, revision and license,
+and the tools that PDD Kit downloads when you use a proof backend. It is for contributors who audit provenance or update
+copied content.
+
+## Skills adapted from other projects
+
+The following skills in `apps/skills/core/` were first copied from another repository and then changed for PDD Kit. Each
+skill keeps the upstream license file as `LICENSE.md` in its folder, records its upstream repository, path and commit in
+the `metadata` of its `SKILL.md`, and describes what PDD Kit changed in `metadata.pdd-kit-changes`. Each agent
+integration under `apps/` that ships its own copy of the skills ships these folders unchanged, license files included.
+
+| Skill | Upstream repository | Upstream path | Upstream commit | License |
+| --- | --- | --- | --- | --- |
+| `fstar-coder` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/agents/fstar-coder.md` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `fstarverifier` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/skills/fstarverifier` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `krmlextraction` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/skills/krmlextraction` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `proofdebugging` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/skills/proofdebugging` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `smtprofiling` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/skills/smtprofiling` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `specreview` | [FStarLang/proof-copilot](https://github.com/FStarLang/proof-copilot) | `plugins/proof-copilot/skills/specreview` | `c833a8cccf76fbffeaea0db18c65b4edd2ade0af` | Apache-2.0 |
+| `pal-proving` | [FStarLang/pal](https://github.com/FStarLang/pal) | `doc/skill.md` | `124d56f895fe5c09529c577e8b3ae87fe8aa7603` | Apache-2.0 |
+| `lean-mwe` | [leanprover/skills](https://github.com/leanprover/skills) | `skills/lean-mwe` | `7d3da0282e7b724b07620e45cf212f2e05e19334` | Apache-2.0 |
+| `lean-proof` | [leanprover/skills](https://github.com/leanprover/skills) | `skills/lean-proof` | `7d3da0282e7b724b07620e45cf212f2e05e19334` | Apache-2.0 |
+| `lean4` | [cameronfreer/lean4-skills](https://github.com/cameronfreer/lean4-skills) | `plugins/lean4/skills/lean4` | `3f913c66251b8712bb58e6ce83a453fa96e3f94f` | MIT |
+
+None of these upstream repositories ships a `NOTICE` file.
+
+## LemmaScript guidance
+
+`apps/skills/core/lemmascript-typescript/references/annotations.md` and `claimcheck.md` describe LemmaScript's `//@`
+annotation language, the `lsc` commands and `lsc claimcheck`. PDD Kit wrote them from these MIT-licensed sources, and
+copies no text from them:
+
+| Source | Revision | License |
+| --- | --- | --- |
+| [midspiral/lemmascript](https://github.com/midspiral/lemmascript): `SPEC.md`, `SPEC_LEAN.md` and `tools/src/` | commit `736fb7ce5ef89555b566bdbcca0c8fe057fbb205` (0.6.6) | MIT, Copyright (c) 2026 midspiral |
+| [midspiral/lemmascript-claimcheck](https://github.com/midspiral/lemmascript-claimcheck): the npm package's `README.md` and `dist/` | `lemmascript-claimcheck` 0.2.1 | MIT, Copyright (c) 2026 midspiral |
+
+## Tree-sitter grammars vendored in the native module
+
+The native module in `packages/natives/` compiles the following grammars from source files kept under
+`packages/natives/vendor/`. Each folder holds the upstream license file and a `PROVENANCE` file that records the
+upstream repository and commit, how the files were obtained, the SHA-256 of each kept file, and why the grammar is
+vendored. None of them is modified.
+
+| Folder | Upstream repository | License |
+| --- | --- | --- |
+| `tree-sitter-fstar` | [FStarLang/tree-sitter-fstar](https://github.com/FStarLang/tree-sitter-fstar) | MIT |
+| `tree-sitter-just` | [casey/tree-sitter-just](https://github.com/casey/tree-sitter-just) | Apache-2.0 (the repository's `LICENSE`; its package metadata declares MIT) |
+| `tree-sitter-lean` | [Julian/tree-sitter-lean](https://github.com/Julian/tree-sitter-lean) | MIT |
+| `tree-sitter-perl` | [ganezdragon/tree-sitter-perl](https://github.com/ganezdragon/tree-sitter-perl) | MIT |
+| `tree-sitter-verus` | [secure-foundations/tree-sitter-verus](https://github.com/secure-foundations/tree-sitter-verus) | MIT (a fork of tree-sitter-rust that keeps its license) |
+
+## Rust crates
+
+The native module builds on [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter)
+and [napi-rs](https://github.com/napi-rs/napi-rs), and on the other crates that `packages/natives/Cargo.lock` lists. Each
+crate is licensed under MIT, Apache-2.0, a choice of MIT or Apache-2.0, or another permissive license (BSD, ISC, Zlib,
+CC0-1.0, Unicode-3.0 or the Unlicense). To list each crate with its license, run the following command:
+
+```bash
+cargo metadata --format-version 1 --manifest-path packages/natives/Cargo.toml
+```
+
+## Tools that PDD Kit downloads
+
+PDD Kit includes none of the following tools. When you use a proof backend, `pdd-kit` downloads or builds the version
+that `packages/core/src/backends/` pins, checks it, and installs it for its own use. Most tools go under
+`~/.pdd-kit/tools` (or `PDD_KIT_TOOLS_HOME`). The .NET SDK and the OCaml switch that the C# backend needs come from
+their own installers when your machine has none. Each tool stays under its own license.
+
+| Tool | Project | License |
+| --- | --- | --- |
+| Verus | [verus-lang/verus](https://github.com/verus-lang/verus) | MIT |
+| Lean 4 and elan | [leanprover/lean4](https://github.com/leanprover/lean4), [leanprover/elan](https://github.com/leanprover/elan) | Apache-2.0 |
+| LemmaScript (`lsc`) | [midspiral/lemmascript](https://github.com/midspiral/lemmascript) | MIT |
+| F\* and Pulse | [FStarLang/FStar](https://github.com/FStarLang/FStar) | Apache-2.0 |
+| Z3 | [Z3Prover/z3](https://github.com/Z3Prover/z3) | MIT |
+| KaRaMeL | [FStarLang/karamel](https://github.com/FStarLang/karamel) | Apache-2.0 |
+| PAL | [FStarLang/pal](https://github.com/FStarLang/pal) | Apache-2.0 |
+| pal-csharp | [FStarLang/pal-csharp](https://github.com/FStarLang/pal-csharp) | Apache-2.0 |
+| TLA+ tools (TLC, SANY) | [tlaplus/tlaplus](https://github.com/tlaplus/tlaplus) | MIT |
+| Apalache | [apalache-mc/apalache](https://github.com/apalache-mc/apalache) | Apache-2.0 |
+| .NET SDK | [dotnet/sdk](https://github.com/dotnet/sdk) | MIT |
+| OCaml and opam | [ocaml/ocaml](https://github.com/ocaml/ocaml), [ocaml/opam](https://github.com/ocaml/opam) | LGPL-2.1 with the OCaml linking exception |
+
+TLC and Apalache run on the Java runtime that your system already has; PDD Kit doesn't install one.

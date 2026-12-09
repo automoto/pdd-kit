@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pdd-kit": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/pdd-kit-mcp"
+    },
+    "pldb": {
+      "type": "http",
+      "url": "https://pldb.kirancodes.me/mcp"
+    }
+  }
+}

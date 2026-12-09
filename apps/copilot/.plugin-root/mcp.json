@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "pdd-kit": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs"]
+    },
+    "pldb": {
+      "type": "streamable-http",
+      "url": "https://pldb.kirancodes.me/mcp"
+    }
+  }
+}

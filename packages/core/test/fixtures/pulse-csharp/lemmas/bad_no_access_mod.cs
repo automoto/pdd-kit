@@ -1,0 +1,2 @@
+[Lemma]
+void L() {}

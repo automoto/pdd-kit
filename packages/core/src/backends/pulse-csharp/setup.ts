@@ -1,0 +1,93 @@
+import { join } from "node:path";
+
+import type { Command, ToolPin } from "../types.ts";
+
+/** pal-csharp at the commit the design pins; it has no tags. */
+export const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" } as const satisfies ToolPin;
+
+/**
+ * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
+ * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
+ * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
+ * in tools/fstar/version.txt.
+ */
+export const palcsFStar = {
+    version: "pal-csharp's source build of F* PR #4798",
+    commit: "b6b10e72d9cd42a56e5b09c25208de61119bf484",
+    head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
+    merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
+    z3: "5.3.0",
+} as const;
+
+/** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
+export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
+
+/** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
+export const opamSwitch = "pal-csharp";
+const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
+
+/** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
+export const palcsPaths = (home: string) => ({
+    palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
+    annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
+    library: join(home, "pulse"),
+    libraryCache: join(home, "pulse", "_cache"),
+    fstar: join(home, "tools", "fstar", "bin", "fstar.exe"),
+    fstarVersion: join(home, "tools", "fstar", "version.txt"),
+    z3: join(home, "tools", "fstar", "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+});
+
+export const pins: readonly ToolPin[] = [
+    palcsPin,
+    { tool: "dotnet-sdk", version: "10.0.x", source: "https://dot.net" },
+    { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
+    { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
+];
+
+/** The .NET SDK 10.0 pal-csharp's CI builds with, through Microsoft's install script when no 10.0 SDK is present. */
+export const dotnetInstall: Command = { argv: ["sh", "-c", "dotnet --list-sdks 2>/dev/null | grep -q '^10\\.0\\.' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0; }"] };
+
+/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+export const ocamlInstall: Command = {
+    argv: ["sh", "-c", [
+        "set -eu",
+        "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
+        "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
+        `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
+        // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.
+        `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
+    ].join("\n")],
+};
+
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+export const palcsInstall: Command = {
+    argv: ["sh", "-c", [
+        "set -eu",
+        `d=${palcsCheckout}`,
+        `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
+        `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
+        `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+        `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
+        // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
+        // change its hash.
+        // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
+        'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
+        'dotnet build "$d/Pal.slnx"',
+        'make -C "$d" lib',
+    ].join("\n")],
+};
+
+/** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
+export const palcsSmoke: Command = {
+    argv: ["sh", "-c", [
+        "set -eu",
+        `d=${palcsCheckout}`,
+        'w="$(mktemp -d)"',
+        "trap 'rm -rf \"$w\"' EXIT",
+        "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
+        `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" "$w/Smoke.cs"`,
+        `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+    ].join("\n")],
+};

