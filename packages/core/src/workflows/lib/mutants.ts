@@ -172,10 +172,11 @@ const nameEnd = (text: string, at: number) => {
 
 /**
  * The tokens of `text` past `at`, as {@link Token}s: each name and number is one word, a raw name such as `r#type` too;
- * the longest of {@link punctuation} or one character is punctuation. `literal` reads a string or a char at `at`, and
- * `comment` a comment, each giving where it ends.
+ * the longest of {@link punctuation} or one character is punctuation. `literal` reads a string or a char at `at`,
+ * `lifetime` a lifetime, `number` a number and `comment` a comment, each giving where it ends; without `number`, a
+ * number is read as a name.
  */
-function tokenize(text: string, comment: (at: number) => number | undefined, literal: (at: number) => number | undefined, lifetime: (at: number) => number | undefined): Token[] {
+function tokenize(text: string, comment: (at: number) => number | undefined, literal: (at: number) => number | undefined, lifetime: (at: number) => number | undefined, number: (at: number) => number | undefined = () => undefined): Token[] {
     const tokens: Token[] = [];
     let at = 0;
     while (at < text.length) {
@@ -191,6 +192,7 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
         let end = literal(at);
         let kind: Token["kind"] = "literal";
         if (end === undefined && (end = lifetime(at)) !== undefined) kind = "lifetime";
+        else if (end === undefined && (end = number(at)) !== undefined) kind = "word";
         else if (end === undefined && nameCharAt(text, at)) {
             kind = "word";
             end = nameEnd(text, text.startsWith("r#", at) && nameCharAt(text, at + 2) ? at + 2 : at);
@@ -246,10 +248,39 @@ function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
         const end = text[at] === "'" ? nameEnd(text, name) : name;
         return end > name ? end : undefined;
     };
-    const tokens = tokenize(text, comment, literal, lifetime);
+    const tokens = tokenize(text, comment, literal, lifetime, at => rustNumber(text, at));
     const code = new Array<boolean>(text.length).fill(false);
     for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = true;
     return { code, tokens };
+}
+
+/**
+ * The offset just past the number that starts at `at`, by the rules of rustc's lexer; undefined when no digit is there.
+ * A number is its digits, with a base prefix (`0x`, `0o`, `0b`); a fraction when a `.` follows that starts neither a
+ * range nor a name, so `1.5`, `2.` and the `0.1` of `x.0.1` are each one number, while `1..3` and `1.max(2)` aren't;
+ * an exponent (`1e-3`); and a suffix that is a name (`1u32`, `1.5f64`, `0.5real`).
+ */
+function rustNumber(text: string, at: number): number | undefined {
+    if (!/[0-9]/.test(text[at] ?? "")) return undefined;
+    let end = at + 1;
+    const digits = (pattern: RegExp) => { while (end < text.length && pattern.test(text[end]!)) end++; };
+    const exponent = () => {
+        end++;
+        if (text[end] === "+" || text[end] === "-") end++;
+        digits(/[0-9_]/);
+    };
+    const startsName = (offset: number) => text[offset] === "_" || (offset < text.length && /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(offset)!)));
+    if (text[at] === "0" && (text[end] === "b" || text[end] === "o")) end++, digits(/[0-9_]/);
+    else if (text[at] === "0" && text[end] === "x") end++, digits(/[0-9a-fA-F_]/);
+    else digits(/[0-9_]/);
+    if (text[end] === "." && text[end + 1] !== "." && !startsName(end + 1)) {
+        end++;
+        if (/[0-9]/.test(text[end] ?? "")) {
+            digits(/[0-9_]/);
+            if (text[end] === "e" || text[end] === "E") exponent();
+        }
+    } else if (text[end] === "e" || text[end] === "E") exponent();
+    return startsName(end) ? nameEnd(text, end) : end;
 }
 
 /**
@@ -308,12 +339,12 @@ function quotedEnd(text: string, at: number, lines: boolean): number {
 }
 
 /**
- * The offsets of each token of a Rust or C file, as its own lexer reads them ({@link lexRust}, {@link lexC}); undefined
- * for another language.
+ * The kind and the offsets of each token of a Rust or C file, as its own lexer reads them ({@link lexRust}, {@link lexC});
+ * undefined for another language.
  */
-export function sourceTokens(text: string, language: MutantLanguage): { start: number; end: number }[] | undefined {
+export function sourceTokens(text: string, language: MutantLanguage): { kind: Token["kind"]; start: number; end: number }[] | undefined {
     if (language !== "rust" && language !== "c") return undefined;
-    return (language === "rust" ? lexRust(text) : lexC(text)).tokens.map(({ start, end }) => ({ start, end }));
+    return (language === "rust" ? lexRust(text) : lexC(text)).tokens.map(({ kind, start, end }) => ({ kind, start, end }));
 }
 
 /** Marks the offsets of `tokens` from the one at `from` to the one before `to`. */

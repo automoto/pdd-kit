@@ -1,13 +1,15 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import type { Resolution } from "../src/backends/types.ts";
+import { verusRust } from "../src/backends/verus/release.ts";
 import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
 import {
     judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
@@ -297,6 +299,13 @@ const boundaryCases: Array<{ name: string; path: string; text: string; spec: str
         code: ["3:>->>=", "3:2->3", "3:2->1"],
     },
     {
+        name: "a loop condition that ends in a number with a trailing dot keeps the invariant after it",
+        path: "lib.rs",
+        text: "verus! {\nfn h() -> (r: u32) ensures r <= 3, {\n    let mut x: f64 = 0.;\n    let mut i: u32 = 0;\n    while x < 1. invariant i <= 2, { x = 2.; i = 3; }\n    i\n}\n}\n",
+        spec: ["2:<=-><", "2:3->4", "2:3->2", "5:<=-><", "5:2->3", "5:2->1"],
+        code: ["3:0->1", "4:0->1", "5:<-><=", "5:1->2", "5:1->0", "5:2->3", "5:2->1", "5:3->4", "5:3->2"],
+    },
+    {
         name: "an example after a spliced C line comment is no spec",
         path: "lib.c",
         text: "// An example of PAL's syntax: \\\nint f(int x) _requires(x < 1) { return x; }\nint real(int x) { return x > 2; }\n",
@@ -352,6 +361,132 @@ test("a comment between any two tokens of a Rust or C file changes no mutant's k
             }
         }
     }
+});
+
+/** The bin folder of the pinned Rust release's toolchain (verusRust), as rustup installed it for this machine; undefined when it isn't installed. */
+const pinnedRust = (() => {
+    const toolchains = join(process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"), "toolchains");
+    const toolchain = existsSync(toolchains) ? readdirSync(toolchains).find(name => name.startsWith(`${verusRust.version}-`)) : undefined;
+    const bin = toolchain === undefined ? undefined : join(toolchains, toolchain, "bin");
+    return bin !== undefined && existsSync(join(bin, process.platform === "win32" ? "cargo.exe" : "cargo")) ? bin : undefined;
+})();
+const noPinnedRust = pinnedRust === undefined ? `the pinned Rust ${verusRust.version} isn't installed in RUSTUP_HOME's toolchains` : false;
+
+/** A token as both lexers' tokens are compared: its kind, and its UTF-16 offsets in the file. */
+type LexedToken = { kind: "word" | "number" | "literal" | "lifetime" | "punct"; start: number; end: number };
+
+/**
+ * The tokens the pinned rustc's own lexer reads in each of `sources`. A proc macro of a scratch crate gets each source
+ * as its input, lexed by rustc with real spans, and writes each token's kind and span. Doc comments, which rustc turns
+ * into `#[doc = …]` tokens, are left out, as comments are; a lifetime, which reaches a proc macro as a `'` and a name,
+ * is one token; and a punctuation character is one token, as a proc macro sees it.
+ */
+async function rustcTokens(sources: readonly string[]): Promise<LexedToken[][]> {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-rustc-lexer-"));
+    try {
+        await mkdir(join(root, "dump", "src"), { recursive: true });
+        await mkdir(join(root, "run", "src"), { recursive: true });
+        await writeFile(join(root, "dump", "Cargo.toml"), '[package]\nname = "dump"\nversion = "0.0.0"\nedition = "2021"\n[lib]\nproc-macro = true\n');
+        await writeFile(join(root, "dump", "src", "lib.rs"), [
+            "use proc_macro::{Delimiter, Span, TokenStream, TokenTree};",
+            "use std::{fmt::Write as _, io::Write as _};",
+            "fn at(s: Span) -> String { format!(\"{} {} {} {}\", s.start().line(), s.start().column(), s.end().line(), s.end().column()) }",
+            "fn walk(stream: TokenStream, out: &mut String) {",
+            "    for tree in stream {",
+            "        match tree {",
+            "            TokenTree::Group(g) => {",
+            "                let delimited = g.delimiter() != Delimiter::None;",
+            "                if delimited { writeln!(out, \"punct {}\", at(g.span_open())).unwrap(); }",
+            "                walk(g.stream(), out);",
+            "                if delimited { writeln!(out, \"punct {}\", at(g.span_close())).unwrap(); }",
+            "            }",
+            "            TokenTree::Ident(i) => writeln!(out, \"ident {}\", at(i.span())).unwrap(),",
+            "            TokenTree::Punct(p) => writeln!(out, \"{} {}\", if p.as_char() == '\\'' { \"quote\" } else { \"punct\" }, at(p.span())).unwrap(),",
+            "            TokenTree::Literal(l) => writeln!(out, \"literal {}\", at(l.span())).unwrap(),",
+            "        }",
+            "    }",
+            "}",
+            "#[proc_macro]",
+            "pub fn dump(input: TokenStream) -> TokenStream {",
+            "    let mut out = String::new();",
+            "    walk(input, &mut out);",
+            "    let path = std::env::var(\"PDD_KIT_LEX_OUT\").unwrap();",
+            "    std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap().write_all(format!(\"file\\n{out}\").as_bytes()).unwrap();",
+            "    TokenStream::new()",
+            "}",
+            "",
+        ].join("\n"));
+        await writeFile(join(root, "run", "Cargo.toml"), '[package]\nname = "run"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\ndump = { path = "../dump" }\n');
+        // Each source opens on the line after its macro's `{`, so rustc's line N is the source's line N - 1.
+        await Promise.all(sources.map((source, index) => writeFile(join(root, "run", "src", `f${index}.rs`), `dump::dump! {\n${source}\n}\n`)));
+        await writeFile(join(root, "run", "src", "lib.rs"), sources.map((_, index) => `mod f${index};\n`).join(""));
+        const out = join(root, "tokens.txt");
+        const env = { ...process.env, RUSTC: join(pinnedRust!, process.platform === "win32" ? "rustc.exe" : "rustc"), CARGO_HOME: join(root, "cargo-home"), CARGO_TARGET_DIR: join(root, "target"), PDD_KIT_LEX_OUT: out };
+        const built = spawnSync(join(pinnedRust!, process.platform === "win32" ? "cargo.exe" : "cargo"), ["build", "--offline", "--quiet"], { cwd: join(root, "run"), env, encoding: "utf8" });
+        assert.equal(built.status, 0, `the pinned rustc couldn't lex the sources: ${built.stderr}`);
+        // rustc expands the modules in the order lib.rs names them, one dump per module.
+        const dumps = (await readFile(out, "utf8")).split("file\n").slice(1);
+        return dumps.map((dump, index) => {
+            const source = sources[index]!;
+            const lines = source.split("\n");
+            const lineStarts = lines.reduce<number[]>((starts, line, at) => [...starts, at === 0 ? 0 : starts[at - 1]! + lines[at - 1]!.length + 1], []);
+            const offset = (line: number, column: number) => {
+                const text = lines[line - 2] ?? "";
+                return lineStarts[line - 2]! + [...text].slice(0, column - 1).join("").length;
+            };
+            const tokens: LexedToken[] = [];
+            for (const entry of dump.trim().split("\n")) {
+                const [kind, startLine, startColumn, endLine, endColumn] = entry.split(" ");
+                const token = { start: offset(Number(startLine), Number(startColumn)), end: offset(Number(endLine), Number(endColumn)) };
+                if (source.startsWith("//", token.start) || source.startsWith("/*", token.start)) continue;
+                const last = tokens.at(-1);
+                if (kind === "ident" && last?.kind === "punct" && last.start === token.start && last.end === token.end && source[token.start] === "'") last.kind = "lifetime";
+                else if (kind === "quote") tokens.push({ ...token, kind: "punct" });
+                else tokens.push({ ...token, kind: kind === "ident" ? "word" : kind === "literal" ? (/[0-9]/.test(source[token.start]!) ? "number" : "literal") : "punct" });
+            }
+            return tokens;
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+/** The tokens mutants.ts's Rust lexer reads in `source`, as {@link rustcTokens} gives rustc's: each punctuation character one token. */
+const ourTokens = (source: string): LexedToken[] => sourceTokens(source, "rust")!.flatMap((token): LexedToken[] => token.kind === "punct"
+    ? [...source.slice(token.start, token.end)].map((_, at) => ({ kind: "punct" as const, start: token.start + at, end: token.start + at + 1 }))
+    : [{ kind: token.kind === "word" && /[0-9]/.test(source[token.start]!) ? "number" as const : token.kind, start: token.start, end: token.end }]);
+
+/** Asserts that both lexers read each of `files` into the same tokens, naming the first token each file differs on. */
+async function sameTokens(files: ReadonlyArray<{ name: string; text: string }>) {
+    const theirs = await rustcTokens(files.map(file => file.text));
+    const differences = files.flatMap(({ name, text }, index) => {
+        const ours = ourTokens(text);
+        const show = (token: LexedToken | undefined) => (token === undefined ? "nothing" : `${token.kind} ${JSON.stringify(text.slice(token.start, token.end))} at ${token.start}`);
+        const at = ours.findIndex((token, at) => token.kind !== theirs[index]![at]?.kind || token.start !== theirs[index]![at]?.start || token.end !== theirs[index]![at]?.end);
+        const differ = at !== -1 ? at : ours.length !== theirs[index]!.length ? ours.length : -1;
+        return differ === -1 ? [] : [`${name}: mutants.ts reads ${show(ours[differ])} where rustc reads ${show(theirs[index]![differ])}`];
+    });
+    assert.deepEqual(differences, [], `${differences.length} of ${files.length} files differ`);
+}
+
+test("mutants.ts's Rust lexer reads the same tokens as the pinned rustc's lexer, in the corpus and the reviews' examples", { skip: noPinnedRust, timeout: 600_000 }, async () => {
+    const folder = join(import.meta.dirname, "fixtures", "mutants");
+    await sameTokens([
+        ...readdirSync(join(folder, "lexer", "rust")).map(file => ({ name: `lexer/rust/${file}`, text: readFileSync(join(folder, "lexer", "rust", file), "utf8") })),
+        { name: "double.rs", text: readFileSync(join(folder, "double.rs"), "utf8") },
+        // Each Rust example but the one whose comment never closes, which rustc refuses.
+        ...boundaryCases.filter(({ path, name }) => path.endsWith(".rs") && !name.startsWith("an outer comment")).map(({ name, text }) => ({ name, text })),
+    ]);
+});
+
+test("mutants.ts's Rust lexer reads the same tokens as the pinned rustc's lexer in the pinned Verus's vstd and examples", {
+    skip: noPinnedRust || (process.env.PDD_KIT_VERUS_SOURCE === undefined ? "set PDD_KIT_VERUS_SOURCE to the pinned Verus's source checkout (pdd-kit tool verus source) to read its vstd and examples" : false),
+    timeout: 1_800_000,
+}, async () => {
+    const root = process.env.PDD_KIT_VERUS_SOURCE!;
+    const files = ["source/vstd", "examples"].flatMap(folder => readdirSync(join(root, folder), { recursive: true }).map(String).filter(file => file.endsWith(".rs")).map(file => join(folder, file)));
+    assert.ok(files.length > 100, `${root} holds ${files.length} Rust files in vstd and examples`);
+    await sameTokens(files.map(file => ({ name: file, text: readFileSync(join(root, file), "utf8") })));
 });
 
 test("Rust's and C's own lexers keep each comment, string and char literal of a corpus the pinned rustc, Verus and Clang accept out of the mutants", () => {
