@@ -55,6 +55,7 @@ test("a native loader whose version check names another version fails the check"
   const { code, stderr } = run(repository(release("0.2.0", "0.2.0", "0.1.0")));
   assert.equal(code, 1);
   assert.match(stderr, /packages\/natives\/index\.js's version check \(0\.1\.0\)/);
+  assert.doesNotMatch(stderr, /\\/, "every path is written with /, on Windows too");
 });
 
 test("--set changes only the version lines, everywhere, and the check then passes", () => {

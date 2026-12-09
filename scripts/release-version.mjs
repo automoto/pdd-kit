@@ -32,12 +32,16 @@ const topLevelVersion = /^(  "version": ")([^"]+)(")/m;
 /** A dependency on another PDD Kit package, which names that package's exact version. */
 const ownDependency = /("@githubnext\/pdd-kit(?:-[a-z]+)*": ")([^"]+)(")/g;
 
-/** napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time. */
-const loader = join("packages", "natives", "index.js");
+/**
+ * napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time.
+ * The paths here are relative to the repository root and written with `/`, as `git ls-files` writes the manifests', so
+ * every message names a file one way on every system; Node reads them on Windows too.
+ */
+const loader = "packages/natives/index.js";
 const loaderVersions = [/(bindingPackageVersion !== ')([^']+)(')/g, /(expected )(\S+)( but got )/g];
 
-const crate = join("packages", "natives", "Cargo.toml");
-const crateLock = join("packages", "natives", "Cargo.lock");
+const crate = "packages/natives/Cargo.toml";
+const crateLock = "packages/natives/Cargo.lock";
 const crateVersion = /^(version = ")([^"]+)(")$/m;
 const lockedCrateVersion = /(\nname = "pdd-kit-natives"\nversion = ")([^"]+)(")/;
 
