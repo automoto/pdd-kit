@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { normalizeLanguage } from "../workflows/lib/divergence-probes.ts";
 import { isUnitPackage, modelRoot, unitSource } from "./layout.ts";
+import { inPlaceFirst, subjectModel } from "./route-rules.ts";
 import type { BackendId, ProofBackend, UnitSubject } from "./types.ts";
 
 /** Every subject a unit may have. */
@@ -17,10 +18,11 @@ export const unitSubjects = ["protocol", "state-machine", "pure-function", "stat
  * guarantees are about how separate programs interleave, which no in-place proof of one program's code states. A pure
  * function and other stateful or async code have no model: their language's backend takes them, with its own fallback.
  */
-export const subjectBackends: Readonly<Partial<Record<UnitSubject, BackendId>>> = { protocol: "tla", "state-machine": "tla" };
+export const subjectBackends: Readonly<Partial<Record<UnitSubject, BackendId>>> = Object.fromEntries(
+    unitSubjects.flatMap(subject => subjectModel(subject) === "" ? [] : [[subject, subjectModel(subject)]]));
 
 /** The subjects whose model takes a unit only when its language's own backend can't: no backend claims the language, or its tool refuses the unit. */
-export const inPlaceFirstSubjects: ReadonlySet<UnitSubject> = new Set(["state-machine"]);
+export const inPlaceFirstSubjects: ReadonlySet<UnitSubject> = new Set(unitSubjects.filter(subject => inPlaceFirst(subject)));
 
 const subjectWhy: Readonly<Record<UnitSubject, string>> = {
     protocol: "a protocol between several actors, whose guarantees hold over every interleaving its model checker explores",
@@ -41,7 +43,8 @@ export function unitSubjectOf(text: string | undefined): UnitSubject | undefined
  */
 export function subjectRule(subject: UnitSubject | undefined): { backend: BackendId | undefined; inPlaceFirst: boolean; why: string } | undefined {
     if (subject === undefined) return undefined;
-    return { backend: subjectBackends[subject], inPlaceFirst: inPlaceFirstSubjects.has(subject), why: subjectWhy[subject] };
+    const model = subjectModel(subject);
+    return { backend: model === "" ? undefined : model, inPlaceFirst: inPlaceFirst(subject), why: subjectWhy[subject] };
 }
 
 /** A folder under src/backends/ with this suffix holds code backends share and exports no backend. */

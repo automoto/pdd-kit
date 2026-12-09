@@ -221,6 +221,28 @@ test("a choice no registered backend can carry out stops the plan and says why",
     await assert.rejects(resolve(unit({ language: "go" }), {}, undefined, [ping, pong]), stops(/Its fallback ping already refused Increment\.$/));
 });
 
+test("a setting the routing rule never reaches is never read: a plan override or the unit's setting wins over an unregistered language setting, settings that aren't maps, a backend whose languages can't be read and a subject that can't be read", async () => {
+    const rust = unit({ name: "Parse", language: "rust", source: "src/parse.rs::parse", files: ["src/parse.rs"] });
+    const accepting = fakeBackend({ id: "verus", languages: ["rust"], supports: accepts(inPlace) });
+    const noLanguages = { ...fakeBackend({ id: "broken" }), languages: undefined } as unknown as ProofBackend;
+    const planned = { unit: "Parse", backend: "verus", relation: "in-place", chosenBy: "plan-override", why: "The plan names verus for Parse." };
+    assert.deepEqual(await resolve(rust, { languages: { rust: "dafny" } }, "verus", [accepting]), planned);
+    assert.deepEqual(await resolve(rust, { units: null, languages: null } as unknown as BackendSettings, "verus", [accepting]), planned);
+    assert.deepEqual(await resolve(rust, {}, "verus", [noLanguages, accepting]), planned);
+    const unreadable = Object.defineProperty(fakeBackend({ id: "unreadable" }), "languages", { get: () => { throw new Error("languages read"); } });
+    assert.deepEqual(await resolve(rust, { units: { "src/parse.rs": "verus" } }, undefined, [unreadable, accepting]),
+        { unit: "Parse", backend: "verus", relation: "in-place", chosenBy: "project-setting", why: "The project setting maps src/parse.rs to verus." });
+    const protocol = await resolve({ ...rust, subject: "protocol" }, { languages: { rust: "dafny" } }, undefined, [noLanguages, tlaModel]);
+    assert.equal(protocol.backend, "tla", "a protocol goes to TLA+ without reading the language's setting or default");
+    const unreadSubject = Object.defineProperty({ ...rust }, "subject", { get: () => { throw new Error("subject read"); } }) as Unit;
+    assert.deepEqual(await resolve(unreadSubject, {}, "verus", [accepting]), planned, "the plan's backend decides without reading the unit's subject");
+    assert.equal((await resolve(unreadSubject, { units: { "src/parse.rs": "verus" } }, undefined, [accepting])).backend, "verus", "so does the unit's setting");
+    let reads = 0;
+    const countedSubject = Object.defineProperty({ ...rust }, "subject", { get: () => { reads += 1; return "state-machine"; } }) as Unit;
+    assert.equal((await resolve(countedSubject, {}, undefined, [accepting, tlaModel])).backend, "verus");
+    assert.equal(reads, 1, "with no override the unit's subject is read once");
+});
+
 test("resolution hands the unit and signal to supports(), and an aborted signal stops it", async () => {
     const seen: { unit: Unit; signal: AbortSignal }[] = [];
     const watching = fakeBackend({ id: "watching", languages: ["python"], supports: async (target, given) => { seen.push({ unit: target, signal: given }); return { ok: true, relation: model }; } });

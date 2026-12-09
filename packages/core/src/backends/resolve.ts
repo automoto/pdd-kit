@@ -1,6 +1,7 @@
 import { languageKey, normalizeLanguage } from "../workflows/lib/divergence-probes.ts";
 import { registry } from "./registry.ts";
 import { subjectRule, unitSubjectOf } from "./registry-rules.ts";
+import { afterAnswer, firstRoute, languageApplies, type Route } from "./route-rules.ts";
 import type { BackendId, BackendSettings, ProofBackend, Resolution, Support, Unit } from "./types.ts";
 
 /** A backend the plan itself named refusing a unit: why, and the fallback the backend names. */
@@ -19,12 +20,11 @@ export class BackendResolutionStop extends Error {
 }
 
 type Choice = {
+  /** The rule's route for the unit: the rule that chose its backend, and the model its subject names. */
+  route: Route;
   backend: ProofBackend;
   chosenBy: "plan-override" | "project-setting" | "unit-subject" | "language-default";
-  explicit: boolean;
   why: string;
-  /** The model the unit's subject names, which takes the unit when this in-place choice refuses it, ahead of the backend's own fallback. */
-  model?: BackendId;
 };
 
 /** The language key a unit's language name resolves to, so `C#`, `cs` and `csharp` all mean `csharp`. */
@@ -112,41 +112,49 @@ function registered(unit: Unit, id: BackendId, backends: readonly ProofBackend[]
 /** Why a unit gets no backend at all: no backend claims its language, and its subject names no model. */
 type NoChoice = { backend: undefined; reason: string; why: string };
 
+/**
+ * The unit's first backend, as the routing rule in route-rules.ts orders the choices: the plan's override, the project
+ * setting for the unit, the model a protocol names, the project setting for its language, its language's default, then
+ * the model a state machine names. This finds what each choice names, reading a setting only when the rule can pick
+ * it, as the order before the rule did, and words why it was chosen.
+ */
 function choose(unit: Unit, language: string, settings: BackendSettings, planOverride: BackendId | undefined, backends: readonly ProofBackend[]): Choice | NoChoice {
-  if (planOverride !== undefined) {
-    return { backend: registered(unit, planOverride, backends, "The plan names"), chosenBy: "plan-override", explicit: true, why: `The plan names ${planOverride} for ${unit.name}.` };
-  }
-  const forUnit = settings.units === undefined ? undefined : unitSetting(unit, settings.units);
-  if (forUnit !== undefined) {
-    const named = `The project setting maps ${forUnit.key} to`;
-    return { backend: registered(unit, forUnit.backend, backends, named), chosenBy: "project-setting", explicit: true, why: `${named} ${forUnit.backend}.` };
-  }
-  const rule = subjectRule(unit.subject);
-  if (rule?.backend !== undefined && !rule.inPlaceFirst) {
-    const named = `${unit.name} is ${rule.why}, so it goes to`;
-    return { backend: registered(unit, rule.backend, backends, named), chosenBy: "unit-subject", explicit: false, why: `${named} ${rule.backend}.` };
-  }
-  const byLanguage = chooseByLanguage(unit, language, settings, backends);
-  if (byLanguage === undefined) {
-    if (rule?.backend !== undefined) {
-      const named = `${unit.name} is ${rule.why}. No backend verifies ${language} in place, so it goes to`;
-      return { backend: registered(unit, rule.backend, backends, named), chosenBy: "unit-subject", explicit: false, why: `${named} ${rule.backend}.` };
+  const hasPlan = planOverride !== undefined;
+  const forUnit = hasPlan || settings.units === undefined ? undefined : unitSetting(unit, settings.units);
+  const unitSubject = hasPlan || forUnit !== undefined ? undefined : unit.subject;
+  const subject = unitSubject ?? "none";
+  const byLanguage = languageApplies(hasPlan, forUnit !== undefined, subject);
+  const forLanguage = byLanguage ? Object.entries(settings.languages ?? {}).find(([key]) => languageOf(key) === language) : undefined;
+  const byDefault = byLanguage && forLanguage === undefined ? defaultBackend(language, backends) : undefined;
+  const route = firstRoute(hasPlan, planOverride ?? "", forUnit !== undefined, forUnit?.backend ?? "", subject,
+    forLanguage !== undefined, forLanguage?.[1] ?? "", byDefault !== undefined, byDefault?.id ?? "");
+  const rule = subjectRule(unitSubject);
+  const about = rule === undefined ? "" : `${unit.name} is ${rule.why}. `;
+  if (route.via === "none") return { backend: undefined, reason: `No backend verifies ${language} in place`, why: about };
+  const id = route.backend;
+  const chosen = (named: string, chosenBy: Choice["chosenBy"], why: string): Choice => ({ route, backend: registered(unit, id, backends, named), chosenBy, why });
+  switch (route.via) {
+    case "plan":
+      return chosen("The plan names", "plan-override", `The plan names ${id} for ${unit.name}.`);
+    case "unit-setting": {
+      const named = `The project setting maps ${forUnit!.key} to`;
+      return chosen(named, "project-setting", `${named} ${id}.`);
     }
-    return { backend: undefined, reason: `No backend verifies ${language} in place`, why: rule === undefined ? "" : `${unit.name} is ${rule.why}. ` };
+    case "subject-model": {
+      const named = `${unit.name} is ${rule!.why}, so it goes to`;
+      return chosen(named, "unit-subject", `${named} ${id}.`);
+    }
+    case "language-setting": {
+      const named = `The project setting maps ${forLanguage![0]} to`;
+      return chosen(named, "project-setting", `${about}${named} ${id}.`);
+    }
+    case "language-default":
+      return { route, backend: byDefault!, chosenBy: "language-default", why: `${about}${id} is the default backend for ${language}.` };
+    default: {
+      const named = `${about}No backend verifies ${language} in place, so it goes to`;
+      return chosen(named, "unit-subject", `${named} ${id}.`);
+    }
   }
-  if (rule === undefined) return byLanguage;
-  if (rule.backend === undefined) return { ...byLanguage, why: `${unit.name} is ${rule.why}. ${byLanguage.why}` };
-  return { ...byLanguage, why: `${unit.name} is ${rule.why}. ${byLanguage.why}`, model: rule.backend };
-}
-
-function chooseByLanguage(unit: Unit, language: string, settings: BackendSettings, backends: readonly ProofBackend[]): Choice | undefined {
-  const forLanguage = Object.entries(settings.languages ?? {}).find(([key]) => languageOf(key) === language);
-  if (forLanguage !== undefined) {
-    const named = `The project setting maps ${forLanguage[0]} to`;
-    return { backend: registered(unit, forLanguage[1], backends, named), chosenBy: "project-setting", explicit: false, why: `${named} ${forLanguage[1]}.` };
-  }
-  const backend = defaultBackend(language, backends);
-  return backend === undefined ? undefined : { backend, chosenBy: "language-default", explicit: false, why: `${backend.id} is the default backend for ${language}.` };
 }
 
 const refusal = (backend: ProofBackend, reasons: readonly string[]) => `${backend.id} refused it: ${reasons.join("; ") || "no reason given"}.`;
@@ -183,28 +191,31 @@ export async function resolveBackend(
     const why = `${choice.why}${choice.reason}, so ${unit.name} stays a trusted boundary with tests. If it is a protocol or a state machine, name that subject, and TLA+ checks a model of it.`;
     return { unit: unit.name, backend: null, reasons: [choice.reason], why };
   }
-  let support = await supports(choice.backend, unit, signal, cwd);
-  if (support.ok) return { unit: unit.name, backend: choice.backend.id, relation: support.relation.kind, chosenBy: choice.chosenBy, why: [choice.why, support.why].filter(Boolean).join(" ") };
-  if (choice.explicit) {
-    throw new BackendResolutionStop(unit.name, `${choice.why} ${refusal(choice.backend, support.reasons)} An explicit choice is never replaced by a fallback or a trusted boundary, so the plan stops here; change the choice or the unit.`,
-      choice.chosenBy === "plan-override" ? { backend: choice.backend.id, reasons: support.reasons, ...support.fallback === undefined ? {} : { fallback: support.fallback } } : undefined);
-  }
   let current = choice.backend;
+  let first = true;
   const steps = [choice.why];
-  const tried = new Set([current.id]);
-  while (!support.ok) {
+  const tried = [current.id];
+  for (;;) {
+    const support = await supports(current, unit, signal, cwd);
+    if (support.ok) {
+      if (first) return { unit: unit.name, backend: current.id, relation: support.relation.kind, chosenBy: choice.chosenBy, why: [choice.why, support.why].filter(Boolean).join(" ") };
+      return { unit: unit.name, backend: current.id, relation: support.relation.kind, chosenBy: "fallback", why: [...steps, ...support.why ? [support.why] : []].join(" "), fellBackFrom: choice.backend.id };
+    }
+    const next = afterAnswer(choice.route, support.ok, first, support.fallback !== undefined, support.fallback ?? "", tried);
+    if (next.action === "stop") {
+      throw new BackendResolutionStop(unit.name, `${choice.why} ${refusal(choice.backend, support.reasons)} An explicit choice is never replaced by a fallback or a trusted boundary, so the plan stops here; change the choice or the unit.`,
+        choice.chosenBy === "plan-override" ? { backend: choice.backend.id, reasons: support.reasons, ...support.fallback === undefined ? {} : { fallback: support.fallback } } : undefined);
+    }
     steps.push(refusal(current, support.reasons));
-    const model = current === choice.backend ? choice.model : undefined;
-    const fallback = model ?? support.fallback;
-    if (fallback === undefined) {
+    if (next.action === "trusted") {
       steps.push("It names no fallback, so no backend verifies this unit: it stays a trusted boundary with tests.");
       return { unit: unit.name, backend: null, refusedBy: current.id, reasons: support.reasons, why: steps.join(" ") };
     }
-    if (tried.has(fallback)) throw new BackendResolutionStop(unit.name, `${steps.join(" ")} Its fallback ${fallback} already refused ${unit.name}.`);
-    current = registered(unit, fallback, backends, model === undefined ? `${current.id} names the fallback` : `${unit.name}'s subject names the model`);
-    tried.add(current.id);
-    steps.push(model === undefined ? `It falls back to ${current.id}.` : `It goes to ${current.id}, the model its subject names.`);
-    support = await supports(current, unit, signal, cwd);
+    if (next.action === "repeat") throw new BackendResolutionStop(unit.name, `${steps.join(" ")} Its fallback ${next.backend} already refused ${unit.name}.`);
+    const viaModel = next.action === "model";
+    current = registered(unit, next.backend, backends, viaModel ? `${unit.name}'s subject names the model` : `${current.id} names the fallback`);
+    tried.push(current.id);
+    steps.push(viaModel ? `It goes to ${current.id}, the model its subject names.` : `It falls back to ${current.id}.`);
+    first = false;
   }
-  return { unit: unit.name, backend: current.id, relation: support.relation.kind, chosenBy: "fallback", why: [...steps, ...support.why ? [support.why] : []].join(" "), fellBackFrom: choice.backend.id };
 }

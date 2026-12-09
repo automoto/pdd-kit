@@ -5,12 +5,14 @@ export type LanguageKey = string;    // normalizeLanguage() output: "rust", "c",
 export interface Command { argv: readonly string[]; cwd?: string; timeoutMs?: number }
 export interface ToolPin { tool: string; version: string; source: string; sha256?: string }
 
+import type { Subject } from "./route-rules.ts";
+
 /**
  * What a unit's code is, which decides the verifier best at it: a protocol between several actors (a distributed
  * protocol, a workflow of actors, clients on shared state), one program's state machine (a UI screen's state handling, a
  * connection's lifecycle), one pure function, or other stateful or async code. Absent when the plan states none.
  */
-export type UnitSubject = "protocol" | "state-machine" | "pure-function" | "stateful-or-async";
+export type UnitSubject = Subject;
 
 /** One scoped unit: what a backend is told about it. */
 export interface Unit { name: string; language: LanguageKey; source: string; files: readonly string[]; subject?: UnitSubject }
