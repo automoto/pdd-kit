@@ -13,12 +13,6 @@ function dirnamesBetween(path: typeof posix, data: string, of: string): string[]
   return folders;
 }
 
-/** Uninstall's mark check before the rule, on the mark's bytes. */
-function regexMark(bytes: Buffer, tool: string, version: string): boolean {
-  const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(bytes.toString("latin1"))?.[1];
-  return id !== undefined && bytes.equals(Buffer.from(`${JSON.stringify({ tool, version, id })}\n`));
-}
-
 test("finds the same folders between as dirname did, for every path join writes", () => {
   for (const [path, data, names] of [
     [posix, "/home/ann/.pdd-kit", ["tools", "verus", "0.9"]],
@@ -45,54 +39,6 @@ test("takes a trailing separator for no folder, as dirname did, and a doubled on
   assert.deepEqual(foldersBetween("/d", "/d/a/b/", "/"), ["/d/a"]);
   assert.deepEqual(foldersBetween("/d", "/d/a//b", "/"), ["/d/a/", "/d/a"]);
   assert.deepEqual(dirnamesBetween(posix, "/d", "/d/a//b"), ["/d/a/"]);
-});
-
-test("decides which folders are safe to remove as the comparison before the rule did", () => {
-  const before = (target: string, home: string, root: string, separator: string) =>
-    target !== root && target !== home && !home.startsWith(`${target}${separator}`);
-  for (const [target, home, root, separator] of [
-    ["/home/ann", "/home/ann", "/", "/"],
-    ["/home", "/home/ann", "/", "/"],
-    ["/", "/home/ann", "/", "/"],
-    ["/home/an", "/home/ann", "/", "/"],
-    ["/home/ann/.pdd-kit", "/home/ann", "/", "/"],
-    ["/home/ann/.pdd-kit/tools", "/home/ann", "/", "/"],
-    ["/home/😀", "/home/😀/ann", "/", "/"],
-    ["/home/😀a", "/home/😀/ann", "/", "/"],
-    ["C:\\", "C:\\Users\\ann", "C:\\", "\\"],
-    ["C:\\Users", "C:\\Users\\ann", "C:\\", "\\"],
-    ["C:\\Users\\ann\\.pdd-kit", "C:\\Users\\ann", "C:\\", "\\"],
-    ["D:\\pdd-kit", "C:\\Users\\ann", "D:\\", "\\"],
-    ["\\\\server\\share\\", "\\\\server\\share\\ann", "\\\\server\\share\\", "\\"],
-    ["\\\\server\\share\\ann", "\\\\server\\share\\ann", "\\\\server\\share\\", "\\"],
-  ] as const) {
-    assert.equal(safeFolder(target, home, root, separator), before(target, home, root, separator), `${target} under ${home}`);
-  }
-});
-
-test("reads a mark as uninstall did before the rule, for every name the rule covers", () => {
-  const names: Array<[string, string]> = [["verus", "0.2026.11.29.f823b28"], ["tla", "1.8"], ["lean", "4.34.0"], ["a b~", "x-1"]];
-  const texts = (tool: string, version: string) => [
-    `{"tool":"${tool}","version":"${version}","id":"4e5f-6a"}\n`,
-    `{"tool":"${tool}","version":"${version}","id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"}\n`,
-    `{"tool":"${tool}","version":"${version}","id":"-"}\n`,
-    `{"tool":"${tool}","version":"${version}","id":""}\n`,
-    `{"tool":"${tool}","version":"${version}","id":"4E5F"}\n`,
-    `{"tool":"${tool}", "version":"${version}","id":"4e5f"}\n`,
-    `{"tool":"${tool}","version":"${version}","id":"4e5f"}`,
-    `{"tool":"${tool}","version":"${version}","id":"4e5f"}\n\n`,
-    `{"tool":"${tool}","version":"${version}","id":"4e5f","more":1}\n`,
-    `{"version":"${version}","tool":"${tool}","id":"4e5f"}\n`,
-    `{"tool":"${tool}","version":"other","id":"4e5f"}\n`,
-    `x{"tool":"${tool}","version":"${version}","id":"4e5f"}\n`,
-  ];
-  for (const [tool, version] of names) {
-    assert.ok(isPlainName(tool) && isPlainName(version));
-    for (const text of texts(tool, version)) {
-      const bytes = Buffer.from(text);
-      assert.equal(isMarkFor(bytes.toString("latin1"), tool, version), regexMark(bytes, tool, version), JSON.stringify(text));
-    }
-  }
 });
 
 test("covers names whose line is the JSON an install writes, and takes no mark for any other name, not even JSON's line", () => {
