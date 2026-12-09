@@ -39,7 +39,7 @@ copied into a folder of its own (never `verified/`). A model is proved where the
 - Add no `assume`, `admit`, `sorry` or unchecked axiom, and trust nothing the plan's TCB doesn't
   list. Each assumption that stays carries its `// TRUSTED: <why>` comment directly above it; the
   backend's check reads the verifier's own list, so a missing or misplaced comment fails. Its trust
-  tools (`report`, `axioms`, `trust`, as its skill says) show what is trusted.
+  tools (`report` and `trust`, as its skill says) show what is trusted.
 - When the tool refuses a construct, read its source at the installed version
   (`pdd-kit tool <backend> source`) and probe the construct before you change the code. Change only
   that construct, and keep the entrypoint's body proved.
