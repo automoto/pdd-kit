@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -77,7 +77,8 @@ test("a hit names its file from the root and the declarations it sits in, outerm
       "declare function spawn(): void;",
     ].join("\n"),
   });
-  const calls = project.getSourceFileOrThrow("/repository/src/places.ts").getDescendants().filter(node => node.getKindName() === "CallExpression");
+  // plantedProject puts its files under the folder "/repository" names on this system: on Windows, on the current drive.
+  const calls = project.getSourceFileOrThrow(join(resolve("/repository"), "src", "places.ts")).getDescendants().filter(node => node.getKindName() === "CallExpression");
   assert.deepEqual(calls.map(node => [hit(node).file, hit(node).symbol, hit(node).line]), [
     ["src/places.ts", "runGit", 1],
     ["src/places.ts", "Planner.attach", 2],
