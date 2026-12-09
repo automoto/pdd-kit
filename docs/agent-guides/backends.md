@@ -1,6 +1,6 @@
 # Backend internals
 
-This guide is for contributors who change a proof backend, its routing, its pinned tools, or its trust gate. It describes the code under [`packages/core/src/backends/`](../../packages/core/src/backends/). For what users see, see [Proof backends](../../packages/core/docs/proof-backends.md). For the rest of `packages/core` and the pin table, see [The core package](core.md).
+This guide is for contributors who change a proof backend, its routing, its pinned tools, or its trust gate. It describes the code under [`packages/core/src/backends/`](../../packages/core/src/backends/). For what users see, see [Proof backends](../../packages/core/docs/proof-backends.md). For the rest of `packages/core` and the pin table, see [The core package](core.md). For how the backends fit with the rest of PDD Kit, see [Architecture](architecture.md).
 
 ## Terms
 
