@@ -225,7 +225,7 @@ Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, 
 - **`survey` and `report`:** They run PAL on the C files, with each library's `pal_specs.h` included first (`--include`).
 - **Check, prove, and CI steps:** They fail first when a library's copy of `pal.h` is not the pinned PAL's own `test/pal.h`.
 - **`toolchain`:** It takes no C files. It finds the `fstar.exe` on `PATH`. Then it compares the SHA-256 hashes of `fstar.exe`, and of the `krml`, `krmllib`, and bundled Z3 in that F\* install, with the pins.
-- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`.
+- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`. An `nm` or dependency-file line the gate cannot read fails, and so does an `nm` letter that does not say what the link binds.
 
 </details>
 

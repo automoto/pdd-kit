@@ -1,0 +1,17 @@
+0000000000000138 (__DATA,__common) external _bss_var
+000000000000008c (__DATA,__data) non-external _data_local
+0000000000000084 (__DATA,__data) external _data_strong
+0000000000000088 (__DATA,__data) weak external _data_weak
+0000000000000078 (__TEXT,__text) external _keep
+000000000000001c (__TEXT,__text) non-external _local_fn
+0000000000000090 (__TEXT,__const) external _ro_var
+0000000000000000 (__TEXT,__text) external _strong_fn
+                 (undefined) external _undef_fn
+0000000000000024 (__TEXT,__text) external _use
+0000000000000008 (__TEXT,__text) weak external _weak_fn
+                 (undefined) weak external _weak_ref
+0000000000000000 (__TEXT,__text) non-external ltmp0
+0000000000000084 (__DATA,__data) non-external ltmp1
+0000000000000090 (__TEXT,__const) non-external ltmp2
+0000000000000138 (__DATA,__common) non-external ltmp3
+0000000000000098 (__LD,__compact_unwind) non-external ltmp4

@@ -52,8 +52,10 @@ import { realPathAsStored, shownPath } from "../../workflows/lib/repository-path
 import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { readDepfile } from "../../readers/depfile.ts";
+import { symbolClass } from "../../readers/nm.ts";
 import {
-  buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
+  buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
   type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbols, type PalCommand,
 } from "./build.ts";
 import {
@@ -222,7 +224,7 @@ async function readBoth(file: string, command: PalCommand, cwd: string, expansio
     try {
       const ranPal = await runCommand(pal.argv, pal.cwd);
       const ranBuild = await runCommand(build.argv, build.cwd);
-      const read = (path: string, from: string) => readFile(path, "utf8").then(text => openedFiles(text, from), () => undefined);
+      const read = (path: string, from: string) => readFile(path, "utf8").then(text => readDepfile(text, from), () => undefined);
       return [ranPal, ranBuild, { pal: await read(palDependencies, pal.cwd), build: await read(buildDependencies, build.cwd) }] as const;
     } finally {
       await rm(dependencies, { recursive: true, force: true });
@@ -231,6 +233,9 @@ async function readBoth(file: string, command: PalCommand, cwd: string, expansio
   if (palOutput.code !== 0) return `PAL's preprocessor fails on it: ${showCommand(pal.argv)}: ${errorTail(palOutput)}`;
   if (buildOutput.code !== 0) return `the build's preprocessor fails on it: ${showCommand(build.argv)}: ${errorTail(buildOutput)}`;
   if (opened.pal === undefined || opened.build === undefined) return "a preprocessor wrote no dependency file, so the files it opened can't be read";
+  for (const [who, depfile] of [["PAL's", opened.pal], ["the build's", opened.build]] as const) {
+    if (depfile.unread.length) return `${who} preprocessor wrote a dependency file pdd-kit can't read whole (${depfile.unread.slice(0, 3).join("; ")}), so the files it opened can't be told`;
+  }
   const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
   if (!expansions.has(key)) {
     const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
@@ -249,7 +254,7 @@ async function readBoth(file: string, command: PalCommand, cwd: string, expansio
     read: withLiteralKeys(withPalAssert(withoutPalAnnotations(tokens))),
     build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
     command: build,
-    opened: { pal: opened.pal, build: opened.build },
+    opened: { pal: opened.pal.records, build: opened.build.records },
   };
 }
 
@@ -626,8 +631,11 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       }
       prefixes.set(file, found.prefix);
       const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
+      // A letter that doesn't tell whether the symbol is a definition the link can bind (an indirect function, a
+      // unique global) can't be read as one or as none.
+      for (const type of types.filter(entry => symbolClass(entry) === "unknown")) unread.push(`${object(file)} holds ${type} ${link.name}, which doesn't tell whether the link can bind it`);
       if (file === link.binder) mine = types;
-      else for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry))) definitions.push({ file, type });
+      else for (const type of types.filter(entry => symbolClass(entry) === "strong" || symbolClass(entry) === "weak")) definitions.push({ file, type });
     }
     if (new Set(prefixes.values()).size > 1) {
       const named = [...prefixes].map(([file, prefix]) => `${object(file)} ${prefix ? `puts ${prefix} before each C name` : "names each C function as written"}`);

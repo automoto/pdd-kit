@@ -12,7 +12,6 @@ import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
-import { coffSymbols, machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix, type ObjectSymbol } from "../src/backends/pulse-c/build.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
@@ -501,123 +500,6 @@ test("pulse-c: a project the build compiles with -fvisibility=hidden has each pr
   assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
 });
 
-test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the classes ELF's nm -P gives the same C, by the compiler's own prefix, and a label pdd-kit can't read refuses the object", () => {
-  const read = (line: string) => machOSymbols(line, "_");
-  // Each row of the table: the section and label nm -m prints, and the class an ELF object's symbol of the same C has.
-  const rows: [string, string][] = [
-    ["0000000000000000 (__TEXT,__text) external _f", "T"],
-    ["0000000000000000 (__TEXT,__text) private external _f", "T"],
-    ["0000000000000000 (__TEXT,__text) weak external _f", "W"],
-    ["0000000000000000 (__TEXT,__text) weak private external _f", "W"],
-    ["0000000000000000 (__TEXT,__text) weak external automatically hidden _f", "W"],
-    ["0000000000000000 (__TEXT,__text) non-external _f", "t"],
-    ["0000000000000000 (__TEXT,__text) (was a private external) non-external _f", "t"],
-    ["0000000000000088 (__DATA,__data) external _f", "D"],
-    ["0000000000000090 (__TEXT,__const) external _f", "D"],
-    ["0000000000000098 (__DATA,__bss) private external _f", "D"],
-    ["000000000000004c (__DATA,__data) weak external _f", "V"],
-    ["000000000000008c (__DATA,__data) non-external _f", "d"],
-    ["                 (undefined) external _f", "U"],
-    ["                 (undefined) weak external _f", "w"],
-    ["0000000000000004 (common) (alignment 2^2) external _f", "C"],
-    ["0000000000000000 (__TEXT,__text) [no dead strip] external _f", "T"],
-    ["0000000000000000 (__TEXT,__text) [referenced dynamically] weak external _f", "W"],
-    ["0000000000000000 (__TEXT,__text) [referenced dynamically] external [no dead strip] _f", "T"],
-  ];
-  for (const [line, type] of rows) assert.deepEqual(read(line), [{ name: "f", type }], line);
-  // A label, section or note the table doesn't name could bind the call anywhere: the object can't be read.
-  for (const line of [
-    "0000000000000000 (__TEXT,__text) external [alt entry] _f",
-    "0000000000000000 (__TEXT,__text) external [symbol resolver] _f",
-    "0000000000000000 (__TEXT,__text) external [cold func] _f",
-    "0000000000000000 (__TEXT,__text) [Thumb] external _f",
-    "0000000000000000 (absolute) external _f",
-    "0000000000000000 (indirect) external _f",
-    "0000000000000000 (?) external _f",
-    "0000000000000000 (__TEXT,__text) constructor _f",
-    "0000000000000000 (__TEXT,__text) private non-external _f",
-    "not nm's",
-  ]) assert.match(String(read(line)), /pdd-kit can't read/, line);
-  // Exactly one prefix comes off: __f is the C function _f, and a name without the prefix (an asm label, the
-  // assembler's own) names no C function, so it never binds.
-  assert.deepEqual(read("0000000000000000 (__TEXT,__text) external __f\n0000000000000044 (__TEXT,__text) external other_pay\n0000000000000000 (__TEXT,__text) non-external ltmp0"), [{ name: "_f", type: "T" }]);
-  assert.deepEqual(posixSymbols("f T 0 0\n_g T 8 0\n", ""), [{ name: "f", type: "T" }, { name: "_g", type: "T" }]);
-  assert.deepEqual(posixSymbols("_f T 0 0\ng T 8 0\n__h W 4 0\n", "_"), [{ name: "f", type: "T" }, { name: "_h", type: "W" }]);
-  // The object's own bytes say its format, whatever the repository's macros or flags say.
-  const header = (...bytes: number[]) => Uint8Array.from(bytes);
-  assert.deepEqual(objectFormat(header(0x7f, 0x45, 0x4c, 0x46, 2, 1)), { machO: false, coff: false }, "ELF");
-  assert.deepEqual(objectFormat(header(0xcf, 0xfa, 0xed, 0xfe, 12, 0)), { machO: true, coff: false }, "64-bit Mach-O");
-  assert.deepEqual(objectFormat(header(0xce, 0xfa, 0xed, 0xfe, 7, 0)), { machO: true, coff: false }, "32-bit Mach-O");
-  for (const [what, bytes] of [["x86-64 COFF", header(0x64, 0x86, 3, 0)], ["ARM64 COFF", header(0x64, 0xaa, 3, 0)], ["i386 COFF", header(0x4c, 0x01, 3, 0)]] as const) {
-    assert.deepEqual(objectFormat(bytes), { machO: false, coff: true }, what);
-  }
-  // COFF's weak external, which nm -P letters w, defaults to the definition .weak.<symbol>.<suffix> beside it: code is a
-  // weak definition (W), data a weak object (V), the absolute 0 a weak reference (w), as ELF letters each.
-  const coff = (listing: string, prefix = "") => coffSymbols(listing, prefix);
-  assert.deepEqual(coff("pay w\n.weak.pay.default.strong T 0\n"), [{ name: "pay", type: "W" }, { name: ".weak.pay.default.strong", type: "T" }]);
-  for (const [kind, type] of [["T", "W"], ["t", "W"], ["D", "V"], ["d", "V"], ["R", "V"], ["r", "V"], ["B", "V"], ["b", "V"], ["A", "w"]] as const) {
-    assert.deepEqual(coff(`f w\n.weak.f.default.g ${kind} 0\n`)[0], { name: "f", type }, kind);
-  }
-  assert.deepEqual(coff("strong T 10\nhidden t 40\nneeded U\n"), [{ name: "strong", type: "T" }, { name: "hidden", type: "t" }, { name: "needed", type: "U" }], "every other class is ELF's");
-  // LLVM's nm letters every weak external W, a weak reference too: its default still says which it is.
-  assert.deepEqual((coff("pay W 0 0\n.weak.pay.default.strong T 0 0\nref W 0 0\n.weak.ref.default.strong A 0 0\n") as ObjectSymbol[]).filter(({ name }) => !name.startsWith(".")), [{ name: "pay", type: "W" }, { name: "ref", type: "w" }]);
-  // i386's prefix comes off the symbol, and its default spells the symbol with it.
-  assert.deepEqual(coff("_pay w\n.weak._pay.default._strong T 0\n", "_"), [{ name: "pay", type: "W" }]);
-  // A weak external whose default is missing, of another class, or two can't be read: the object is refused.
-  // An absolute default other than 0, or two defaults even of one class, can't be read either.
-  for (const listing of ["f w\n", "f w\n.weak.f.default.g U\n", "f w\n.weak.f.default.g C 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g D 0\n",
-    "f w\n.weak.f.default.g A 7\n", "f W 0 0\n.weak.f.default.g A 7 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g T 8\n",
-    // LLVM letters a weak reference W too, so a W, like a w, is read only by its default.
-    "f W 0 0\n", "f V 0 0\n"]) {
-    assert.match(String(coff(listing)), /a weak external whose default .*pdd-kit can't read/, listing);
-  }
-  assert.match(String(objectFormat(header(0x42, 0x43, 0xc0, 0xde))), /LLVM bitcode, as -flto makes/);
-  for (const [what, bytes] of [["a universal Mach-O", header(0xca, 0xfe, 0xba, 0xbe)], ["nothing", header()]] as const) {
-    assert.match(String(objectFormat(bytes)), /a format pdd-kit doesn't read/, what);
-  }
-  // The prefix is read from a probe's listing: underscores only, before the one name nothing else spells.
-  const probe = "pdd_kit_probe_0123456789abcdef";
-  assert.equal(probePrefix(`${probe} T 0 0\n`, probe), "");
-  assert.equal(probePrefix(`_${probe} T 0 0\n`, probe), "_");
-  assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
-  for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
-});
-
-// A real COFF object, from clang targeting MinGW, read by each nm the host has: its weak function, weak data and weak
-// reference read as ELF letters them, whichever nm lists them. On Windows, the gate's own tests read mingw gcc's objects.
-test("pulse-c: a COFF object's weak function, weak data and weak reference read as W, V and w, by GNU's nm and LLVM's", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-coff-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, "w.c"), "__attribute__((weak)) int pay(int x) { return x; }\n__attribute__((weak)) int counter = 1;\nextern int ref(void) __attribute__((weak));\nint strong(void) { return ref ? ref() : counter; }\n");
-  const made = spawnSync("clang", ["--target=x86_64-w64-windows-gnu", "-c", "w.c", "-o", "w.o"], { cwd: dir, encoding: "utf8" });
-  if (made.status !== 0) return t.skip("clang can't make a COFF object for x86_64-w64-windows-gnu on this host");
-  assert.deepEqual(objectFormat(await readFile(join(dir, "w.o"))), { machO: false, coff: true });
-  let read = 0;
-  for (const nm of ["nm", "llvm-nm"]) {
-    const listed = spawnSync(nm, ["-P", "w.o"], { cwd: dir, encoding: "utf8" });
-    if (listed.status !== 0) continue;
-    read++;
-    const symbols = coffSymbols(listed.stdout, "");
-    assert.ok(typeof symbols === "object", `${nm}: ${String(symbols)}`);
-    const of = (name: string) => (symbols as ObjectSymbol[]).find(symbol => symbol.name === name)?.type;
-    assert.deepEqual([of("pay"), of("counter"), of("ref"), of("strong")], ["W", "V", "w", "T"], nm);
-  }
-  if (!read) t.skip("no nm on this host reads a COFF object");
-});
-
-test("pulse-c: the files a compiler opened are the first rule's prerequisites, not the empty rules -MP adds for each header", () => {
-  const repo = resolve("/repo");
-  const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
-  assert.deepEqual(openedFiles(dependencies, repo), [join(repo, "a.c"), join(repo, "pal.h"), join(repo, "inc", "b.h")]);
-  // Make's escapes come off (a space, a #, a $), and a Windows path keeps its own backslashes.
-  assert.deepEqual(openedFiles("a.o: my\\ file.h odd\\#name.h cost$$.h \\\\\\ spaced\\\\x.h\n", repo), [join(repo, "my file.h"), join(repo, "odd#name.h"), join(repo, "cost$.h"), resolve(repo, "\\ spaced\\\\x.h")]);
-  assert.deepEqual(openedFiles("a.o: C:\\Users\\RUNNER~1\\AppData\\a.c C:\\Users\\RUNNER~1\\pal.h\n", repo), [resolve(repo, "C:\\Users\\RUNNER~1\\AppData\\a.c"), resolve(repo, "C:\\Users\\RUNNER~1\\pal.h")]);
-  // GCC escapes a tab in a name as it does a space.
-  assert.deepEqual(openedFiles("a.o: tab\\\tname.h next.h\n", repo), [join(repo, "tab\tname.h"), join(repo, "next.h")]);
-  // A name that ends in a backslash before the space after it: make writes it doubled, and reads one.
-  assert.deepEqual(openedFiles("a.o: odd\\\\ next.h\n", repo), [resolve(repo, "odd\\"), join(repo, "next.h")]);
-});
-
 test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {
   const root = await project(t, { "pal.h": testPalHeader, "inc.h": "#include <stdint.h>\n", "a.c": "#include \"pal.h\"\n#include \"inc.h\"\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
@@ -729,6 +611,20 @@ test("pulse-c: another C file the build compiles but whose object's symbols can'
   process.env.NM = nm;
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but b\.o can't be read \(nm -[Pm] exits 3 .*\), so whether it defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: another object that holds the function as an indirect function, whose nm letter doesn't tell whether the link binds it, refuses the link", { skip: process.platform === "linux" ? false : "an indirect function is an ELF symbol of GNU systems" }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // b.c defines pay too, as an indirect function, which nm letters i: a.o's T pay isn't the one definition in the
+    // repository's C, and a link that takes b.o's binds each call to whatever resolve_pay returns.
+    "b.c": "#include <stdint.h>\nstatic int32_t other(int32_t x) { return x; }\nstatic int32_t (*resolve_pay(void))(int32_t) { return other; }\nint32_t pay(int32_t x) __attribute__((ifunc(\"resolve_pay\")));\n",
+  });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but b\.o holds i pay, which doesn't tell whether the link can bind it$/m, result.text);
   assert.equal(result.ok, false);
 });
 

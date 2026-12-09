@@ -1,0 +1,12 @@
+0000000000000210 (__DATA,__common) external _bss_var
+0000000000000088 (__DATA,__data) non-external _data_local
+0000000000000080 (__DATA,__data) external _data_strong
+0000000000000084 (__DATA,__data) weak external _data_weak
+0000000000000070 (__TEXT,__text) external _keep
+0000000000000020 (__TEXT,__text) non-external _local_fn
+000000000000008c (__TEXT,__const) external _ro_var
+0000000000000000 (__TEXT,__text) external _strong_fn
+                 (undefined) external _undef_fn
+0000000000000030 (__TEXT,__text) external _use
+0000000000000010 (__TEXT,__text) weak external _weak_fn
+                 (undefined) weak external _weak_ref

@@ -1,0 +1,202 @@
+{
+  "tools": {
+    "gcc": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "g++": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+    "nm": "GNU nm (GNU Binutils for Ubuntu) 2.46",
+    "llvm-nm": "Ubuntu LLVM version 21.1.8"
+  },
+  "listings": [
+    {
+      "file": "symbols.gcc.nm.txt",
+      "source": "symbols.c",
+      "compiler": "gcc",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "ede5f0512fdbb5a1f9cb38bb23257ed736dbce1922055dbc39a7f53bbc759500"
+    },
+    {
+      "file": "symbols.gcc.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "gcc",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "b645f6394ad021ad0d7f8f8b1a32cd546c363a079d9b57d1c554841af250774c"
+    },
+    {
+      "file": "ifunc.gcc.nm.txt",
+      "source": "ifunc.c",
+      "compiler": "gcc",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "cb45a99f23853fde62f5d1a9da76ad48c5ec03e9c7db7729101de4ffc17b08b9"
+    },
+    {
+      "file": "ifunc.gcc.llvm-nm.txt",
+      "source": "ifunc.c",
+      "compiler": "gcc",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "cb45a99f23853fde62f5d1a9da76ad48c5ec03e9c7db7729101de4ffc17b08b9"
+    },
+    {
+      "file": "unique.g++.nm.txt",
+      "source": "unique.cpp",
+      "compiler": "g++",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "757fe1d81d3cd0c4f367c4b66cba8c949e14f00c6e902a36fbb5a3dc129693f5"
+    },
+    {
+      "file": "unique.g++.llvm-nm.txt",
+      "source": "unique.cpp",
+      "compiler": "g++",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "757fe1d81d3cd0c4f367c4b66cba8c949e14f00c6e902a36fbb5a3dc129693f5"
+    },
+    {
+      "file": "symbols.clang.x86_64-linux-gnu.nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "x86_64-linux-gnu",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "0d3217393d66dc8a37215f6895e5f35ac919c0223998f84aeb106f50077541ae"
+    },
+    {
+      "file": "symbols.clang.x86_64-linux-gnu.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "x86_64-linux-gnu",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "351939bb6b9e7f27c4c39fcc08cfb4a379497622bbc5caa3bd2ce0f12c5d3049"
+    },
+    {
+      "file": "symbols.clang.aarch64-linux-gnu.nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "aarch64-linux-gnu",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "7ddc3f66b35d655d5f0deb9254bca30874c03078de98ab9e7773baf31a637a11"
+    },
+    {
+      "file": "symbols.clang.aarch64-linux-gnu.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "aarch64-linux-gnu",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "08f18fb74c7bb528d8faf18dbcf689a596c0c63d772f84c15b240f7a7f3810dc"
+    },
+    {
+      "file": "ifunc.clang.x86_64-linux-gnu.nm.txt",
+      "source": "ifunc.c",
+      "compiler": "clang",
+      "target": "x86_64-linux-gnu",
+      "format": "elf",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "f8d16bccd2ff2fccb5407931999956fdd8cf18040f0e5be9a741c85ca5c2a41d"
+    },
+    {
+      "file": "ifunc.clang.x86_64-linux-gnu.llvm-nm.txt",
+      "source": "ifunc.c",
+      "compiler": "clang",
+      "target": "x86_64-linux-gnu",
+      "format": "elf",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "f8d16bccd2ff2fccb5407931999956fdd8cf18040f0e5be9a741c85ca5c2a41d"
+    },
+    {
+      "file": "symbols.clang.x86_64-w64-mingw32.nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "x86_64-w64-mingw32",
+      "format": "coff",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "d7b129faa815d2ff5bb7e74b5d447f51a8be1ecac6977756a5c7443b44ea04bc"
+    },
+    {
+      "file": "symbols.clang.x86_64-w64-mingw32.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "x86_64-w64-mingw32",
+      "format": "coff",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "050e21f964eb405aa1f0d4ef7373a4654a3c9fec65b03785c38ee5dad34ab4db"
+    },
+    {
+      "file": "symbols.clang.i686-w64-mingw32.nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "i686-w64-mingw32",
+      "format": "coff",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "e5f5e7dc390e9c269309976de367014c40439e79b8d1581672e7d0c33c451c26"
+    },
+    {
+      "file": "symbols.clang.i686-w64-mingw32.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "i686-w64-mingw32",
+      "format": "coff",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "5ab239ae5c906d9db3fb5a2abca018434486fabc0245d5ac836b78ff6caf02b5"
+    },
+    {
+      "file": "symbols.clang.aarch64-w64-mingw32.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "aarch64-w64-mingw32",
+      "format": "coff",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "06ea60cdc55f2759abf017cd6cfafc015e5e4b2d7c228ab701c375a7632ec31c"
+    },
+    {
+      "file": "symbols.clang.arm64-apple-macos11.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "arm64-apple-macos11",
+      "format": "macho",
+      "nm": "llvm-nm",
+      "flag": "-m",
+      "sha256": "6d697f7d79210928c5a5a184a8c8e873348aec338b75518d06e4368809ba041a"
+    },
+    {
+      "file": "symbols.clang.x86_64-apple-macos11.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "clang",
+      "target": "x86_64-apple-macos11",
+      "format": "macho",
+      "nm": "llvm-nm",
+      "flag": "-m",
+      "sha256": "e8ed1d3516eda68302e24066224973d80612f5b718b4abd7510823b23870eff1"
+    }
+  ],
+  "unreadable": [
+    {
+      "object": "symbols.clang.aarch64-w64-mingw32.o",
+      "nm": "nm",
+      "why": "nm: symbols.clang.aarch64-w64-mingw32.o: file format not recognized"
+    }
+  ]
+}

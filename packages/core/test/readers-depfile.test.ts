@@ -4,10 +4,17 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { openedFiles } from "../src/backends/pulse-c/build.ts";
+import { readDepfile } from "../src/readers/depfile.ts";
+
+/** The files a dependency file names, read whole: a line the reader can't read fails the test. */
+const openedFiles = (text: string, cwd: string) => {
+  const read = readDepfile(text, cwd);
+  assert.deepEqual(read.unread, [], text);
+  return read.records;
+};
 
 // The dependency files gcc and clang write themselves, read back to the files the compiler opened: a name with a space,
 // one with a #, one with a $, and a folder with a space on the way, each as make escapes it, and on Windows a drive
@@ -42,4 +49,37 @@ test("pulse-c: the file with a tab in its name that GCC's own -MD dependency fil
   assert.equal(ran.status, 0, ran.stderr);
   const opened = openedFiles(await readFile(join(dir, "a.d"), "utf8"), dir).map(file => realpathSync(file));
   assert.ok(opened.includes(realpathSync(join(dir, "tab\tname.h"))), `tab\\tname.h is among ${opened.join(", ")}`);
+});
+
+test("readers: the files a compiler opened are the first rule's prerequisites, not the empty rules -MP adds for each header", () => {
+  const repo = resolve("/repo");
+  const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
+  assert.deepEqual(openedFiles(dependencies, repo), [join(repo, "a.c"), join(repo, "pal.h"), join(repo, "inc", "b.h")]);
+  // Make's escapes come off (a space, a #, a $), and a Windows path keeps its own backslashes.
+  assert.deepEqual(openedFiles("a.o: my\\ file.h odd\\#name.h cost$$.h \\\\\\ spaced\\\\x.h\n", repo), [join(repo, "my file.h"), join(repo, "odd#name.h"), join(repo, "cost$.h"), resolve(repo, "\\ spaced\\\\x.h")]);
+  assert.deepEqual(openedFiles("a.o: C:\\Users\\RUNNER~1\\AppData\\a.c C:\\Users\\RUNNER~1\\pal.h\r\n", repo), [resolve(repo, "C:\\Users\\RUNNER~1\\AppData\\a.c"), resolve(repo, "C:\\Users\\RUNNER~1\\pal.h")]);
+  // GCC escapes a tab in a name as it does a space.
+  assert.deepEqual(openedFiles("a.o: tab\\\tname.h next.h\n", repo), [join(repo, "tab\tname.h"), join(repo, "next.h")]);
+  // A name that ends in a backslash before the space after it: make writes it doubled, and reads one.
+  assert.deepEqual(openedFiles("a.o: odd\\\\ next.h\n", repo), [resolve(repo, "odd\\"), join(repo, "next.h")]);
+});
+
+test("readers: a dependency file is read whole: a line that isn't a rule, a rule with no target, a first rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a bare $ and no rule at all are unread", () => {
+  const repo = resolve("/repo");
+  const unread = (text: string) => readDepfile(text, repo).unread;
+  assert.deepEqual(unread(""), ["it holds no rule"]);
+  assert.deepEqual(unread("\n\n"), ["it holds no rule"]);
+  assert.match(unread("a.o: a.c\nnot a rule\n").join("\n"), /"not a rule" isn't a rule/);
+  assert.match(unread("a.o: a.c\nb.o: b.c\n").join("\n"), /a second rule names "b\.c"/);
+  assert.match(unread("a.o: a.c $(HOME)/b.h\n").join("\n"), /holds a \$ that isn't Make's \$\$ escape/);
+  // GCC and clang name the file they compiled first, and escape every backslash they don't leave a path's own.
+  assert.deepEqual(unread(": a.c\n"), ['": a.c" names no target']);
+  assert.deepEqual(unread("a.o: a.c\n: b.h\n"), ['": b.h" names no target', 'a second rule names "b.h"']);
+  assert.deepEqual(unread("a.o:\n"), ["its first rule names no prerequisite"]);
+  assert.deepEqual(unread("a.o:\npal.h:\n"), ["its first rule names no prerequisite"]);
+  assert.deepEqual(unread("a.o: a.c \\"), ["its first rule holds \"\\\", a backslash that escapes nothing"]);
+  assert.deepEqual(readDepfile("a.o: a.c b\\", repo).records, [join(repo, "a.c"), join(repo, "b")]);
+  assert.equal(readDepfile("a.o: a.c b\\", repo).unread.length, 1);
+  // What a rule names is still read beside what can't be: the caller refuses on the unread line, never on a guess.
+  assert.deepEqual(readDepfile("a.o: a.c\njunk\n", repo).records, [join(repo, "a.c")]);
 });

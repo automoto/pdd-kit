@@ -116,7 +116,9 @@ same contract, as a SPOT's call into its library is in CI, needs none when the b
 defines it with external linkage, strongly, and no other C file of the repository defines it; a `static` or weak
 definition, or a second one, fails. Every function PAL proves a body for with external linkage must be, in its file's
 object, that one strong definition (`T`): one the object holds only as a call, not at all, or weakly fails, as a C99
-`inline` without `extern`, an asm label or a weak attribute leaves it; only a function declared `static` is exempt. A unit's own prove sees only its files, so a call
+`inline` without `extern`, an asm label or a weak attribute leaves it; only a function declared `static` is exempt. A line
+of `nm`'s listing or of a compiler's dependency file that the gate can't read fails, and so does a symbol whose `nm`
+letter doesn't say what the link binds (`i`, an indirect function; `u`, a unique global). A unit's own prove sees only its files, so a call
 into a file outside the unit needs a TRUSTED comment there.
 
 | Tool | What it prints |

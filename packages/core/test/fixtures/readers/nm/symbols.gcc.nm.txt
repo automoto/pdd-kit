@@ -1,0 +1,13 @@
+_GLOBAL_OFFSET_TABLE_ U         
+bss_var B 0 4
+data_local d 4 4
+data_strong D 0 4
+data_weak V 8 4
+keep T 61 11
+local_fn t f f
+ro_var R 0 4
+strong_fn T 0 f
+undef_fn U         
+use T 2d 34
+weak_fn W 1e f
+weak_ref w         

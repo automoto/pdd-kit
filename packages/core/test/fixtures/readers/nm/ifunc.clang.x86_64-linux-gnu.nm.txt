@@ -1,0 +1,4 @@
+ifunc_fn i 10 d
+impl t 20 b
+resolver t 10 d
+use_ifunc T 0 b

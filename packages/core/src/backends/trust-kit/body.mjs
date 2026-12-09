@@ -1487,6 +1487,228 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/depfile.ts
+const module_readers_depfile = (() => {
+/** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
+const separator = /(?<!\\):(?:\s|$)/;
+/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
+const word = /(?:\\.|[^\s\\])+/g;
+/**
+ * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
+ * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
+ * renames lines, never what the compiler opened.
+ *
+ * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * with no rule at all are unread, so what the compiler opened can't be told from it.
+ */
+function readDepfile(dependencies, cwd) {
+    const unread = [];
+    const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
+    const rules = lines.filter(line => separator.test(line));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
+    if (first === undefined)
+        unread.push("it holds no rule");
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    const files = [];
+    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
+    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
+    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
+    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
+    const words = first?.match(word) ?? [];
+    // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
+    if (first !== undefined && !words.length)
+        unread.push("its first rule names no prerequisite");
+    if (first?.replace(word, "").trim())
+        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
+    for (const name of words) {
+        if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
+            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+        else
+            files.push(resolve(cwd, unescaped(name)));
+    }
+    return { records: files, unread };
+}
+return { readDepfile };
+})();
+
+// readers/nm.ts
+const module_readers_nm = (() => {
+/**
+ * Readers of what an object holds, as its own bytes and `nm` say: the object's format from its first bytes, and the
+ * symbols of an `nm -P` listing (ELF and COFF) or an `nm -m` listing (Mach-O). Each reads its input whole: every line is
+ * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
+ * rather than guess what the object defines.
+ */
+const classes = new Map([
+    ..."TDBRGSA".split("").map(letter => [letter, "strong"]),
+    ..."WVCc".split("").map(letter => [letter, "weak"]),
+    ..."Uwv".split("").map(letter => [letter, "undefined"]),
+    ..."tdbrgsa".split("").map(letter => [letter, "local"]),
+]);
+/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
+const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
+/** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
+function symbolClass(type) {
+    return classes.get(type) ?? "unknown";
+}
+/**
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
+ */
+function objectFormat(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46))
+        return { machO: false, coff: false };
+    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
+        return { machO: false, coff: true };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { machO: true, coff: false };
+    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
+        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+function probePrefix(listing, name) {
+    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+    if (found.length !== 1)
+        return undefined;
+    const prefix = found[0].slice(0, -name.length);
+    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/**
+ * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
+ * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ */
+function posixLines(listing) {
+    const entries = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
+        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
+        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
+            unread.push(line.trim());
+        else
+            entries.push([parsed[1], parsed[2], parsed[3]]);
+    }
+    return { entries, unread };
+}
+/** The symbols `nm -P` lists of an ELF object, by C name, and each line that isn't a symbol with a letter nm documents. */
+function posixSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+/**
+ * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has,
+ * and each line it can't read. COFF has no weak definition of its own: a weak function or variable is a weak external
+ * that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one that defaults
+ * to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a weak external is
+ * read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`. A weak external with
+ * no default listed, two defaults, a default of another class, or an absolute one other than 0 is unread, so the account
+ * refuses rather than guess what binds. A default's name holds the symbol as the object spells it, before the prefix
+ * comes off.
+ */
+function coffSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        let read = type;
+        if (/^[wWvV]$/.test(type)) {
+            const defaults = entries.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
+            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
+            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
+            if (!read) {
+                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                continue;
+            }
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type: read });
+    }
+    return { records, unread };
+}
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
+ */
+function machOSymbols(listing, prefix) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
+        const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null) {
+            unread.push(line.trim());
+            continue;
+        }
+        const [, address, where, described, symbol] = parsed;
+        // A symbol the object needs from another one has no address, and every other one has its own.
+        if ((address === undefined) !== (where === "undefined")) {
+            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            continue;
+        }
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined) {
+            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            continue;
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -1498,12 +1720,13 @@ const module_backends_pulse_c_build = (() => {
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
  * modules, since the committed trust gate carries it.
  */
+const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
-/** Runs `argv` in `cwd`, giving back its exit code and output. */
-function runCommand(argv, cwd) {
+/** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
+function runCommand(argv, cwd, env = process.env) {
     return new Promise(done => {
-        const child = spawn(argv[0], argv.slice(1), { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -1640,145 +1863,10 @@ function buildCommand(database, includes, file, mode, cwd) {
         return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, file], cwd: database.directory };
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
-/**
- * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
- * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
- */
-function openedFiles(dependencies, cwd) {
-    // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
-    const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
-    const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
-    const files = [];
-    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
-    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
-    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
-        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
-        files.push(resolve(cwd, unescaped(word)));
-    return files;
-}
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
-/**
- * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
- * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
- * time, after every object's code is merged, which no listing of one object tells.
- */
-function objectFormat(header) {
-    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
-    if (bytes(0x7f, 0x45, 0x4c, 0x46))
-        return { machO: false, coff: false };
-    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
-        return { machO: false, coff: true };
-    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
-        return { machO: true, coff: false };
-    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
-        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
-    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
-}
-/**
- * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
- * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
- * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
- * but underscores before its name, tells nothing.
- */
-function probePrefix(listing, name) {
-    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
-    if (found.length !== 1)
-        return undefined;
-    const prefix = found[0].slice(0, -name.length);
-    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
-}
-/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
-const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
-/** The symbols `nm -P` lists of an ELF object, by C name. */
-function posixSymbols(listing, prefix) {
-    const symbols = [];
-    for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: type });
-    }
-    return symbols;
-}
-/**
- * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has;
- * or why the object can't be read. COFF has no weak definition of its own: a weak function or variable is a weak
- * external that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one
- * that defaults to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a
- * weak external is read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`.
- * A weak external with no default listed, two defaults, a default of another class, or an absolute one other than 0
- * can't be read, so the account refuses rather than guess what binds. A default's name holds the symbol as the object
- * spells it, before the prefix comes off.
- */
-function coffSymbols(listing, prefix) {
-    const listed = listing.split("\n").map(line => line.trim().split(/\s+/)).filter((parts) => parts.length >= 2 && !!parts[0]);
-    const symbols = [];
-    for (const [symbol, type] of listed) {
-        let read = type;
-        if (/^[wWvV]$/.test(type)) {
-            const defaults = listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
-            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
-            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
-            if (!read)
-                return `nm -P lists ${symbol} as a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "it doesn't list"}, which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        }
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: read });
-    }
-    return symbols;
-}
-/**
- * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
- * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
- * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
- * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
- */
-const machOLabels = new Map([
-    ["external", ["T", "D"]],
-    ["private external", ["T", "D"]],
-    ["weak external", ["W", "V"]],
-    ["weak private external", ["W", "V"]],
-    ["weak external automatically hidden", ["W", "V"]],
-    ["non-external", ["t", "d"]],
-    ["(was a private external) non-external", ["t", "d"]],
-]);
-/** The labels of a symbol the object needs from another one. */
-const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
-/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
-const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
-/**
- * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
- * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
- */
-function machOSymbols(listing, prefix) {
-    const symbols = [];
-    for (const line of listing.split("\n").filter(entry => entry.trim())) {
-        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
-        if (parsed === null)
-            return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
-        const [, where, described, symbol] = parsed;
-        const notes = described.match(/\[[^\]]*\]/g) ?? [];
-        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
-        const unknown = notes.find(note => !machONotes.has(note));
-        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
-        const type = unknown !== undefined ? undefined
-            : where === "undefined" ? machOUndefined.get(label)
-                : where === "common" ? (label === "external" ? "C" : undefined)
-                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
-                        : undefined;
-        if (type === undefined)
-            return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type });
-    }
-    return symbols;
-}
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -1800,6 +1888,8 @@ async function objectSymbols(file, command) {
         if (typeof format === "string")
             return { reason: format, compiled: true };
         const flag = format.machO ? "-m" : "-P";
+        // nm's listing is read as nm prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const listing = (path) => runCommand([nm, flag, path], dir, { ...process.env, LC_ALL: "C" });
         const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
         const source = join(dir, "probe.c");
         // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
@@ -1807,15 +1897,17 @@ async function objectSymbols(file, command) {
         const probed = compile(source, join(dir, "probe.o"));
         const probe = await runCommand(probed.argv, probed.cwd);
         const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
-        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await listing(join(dir, "probe.o")) : undefined;
         const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
         if (prefix === undefined)
             return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
-        const listed = await runCommand([nm, flag, object], dir);
+        const listed = await listing(object);
         if (listed.code !== 0)
             return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
-        const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
-        return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
+        const read = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+        if (read.unread.length)
+            return { reason: `nm ${flag} lists ${read.unread.length === 1 ? "a line" : `${read.unread.length} lines`} pdd-kit can't read as a symbol the link binds (${read.unread.slice(0, 3).join("; ")}${read.unread.length > 3 ? "; …" : ""}), so what ${showCommand(built.argv)} compiles defines can't be told`, compiled: true };
+        return { prefix, symbols: read.records };
     }
     finally {
         await rm(dir, { recursive: true, force: true });
@@ -1835,7 +1927,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -2556,7 +2648,9 @@ const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
-const { buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { readDepfile } = module_readers_depfile;
+const { symbolClass } = module_readers_nm;
+const { buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
@@ -2696,7 +2790,7 @@ async function readBoth(file, command, cwd, expansions) {
         try {
             const ranPal = await runCommand(pal.argv, pal.cwd);
             const ranBuild = await runCommand(build.argv, build.cwd);
-            const read = (path, from) => readFile(path, "utf8").then(text => openedFiles(text, from), () => undefined);
+            const read = (path, from) => readFile(path, "utf8").then(text => readDepfile(text, from), () => undefined);
             return [ranPal, ranBuild, { pal: await read(palDependencies, pal.cwd), build: await read(buildDependencies, build.cwd) }];
         }
         finally {
@@ -2709,6 +2803,10 @@ async function readBoth(file, command, cwd, expansions) {
         return `the build's preprocessor fails on it: ${showCommand(build.argv)}: ${errorTail(buildOutput)}`;
     if (opened.pal === undefined || opened.build === undefined)
         return "a preprocessor wrote no dependency file, so the files it opened can't be read";
+    for (const [who, depfile] of [["PAL's", opened.pal], ["the build's", opened.build]]) {
+        if (depfile.unread.length)
+            return `${who} preprocessor wrote a dependency file pdd-kit can't read whole (${depfile.unread.slice(0, 3).join("; ")}), so the files it opened can't be told`;
+    }
     const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
     if (!expansions.has(key)) {
         const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
@@ -2727,7 +2825,7 @@ async function readBoth(file, command, cwd, expansions) {
         read: withLiteralKeys(withPalAssert(withoutPalAnnotations(tokens))),
         build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
         command: build,
-        opened: { pal: opened.pal, build: opened.build },
+        opened: { pal: opened.pal.records, build: opened.build.records },
     };
 }
 /** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
@@ -3150,10 +3248,14 @@ async function palTrust(options) {
             }
             prefixes.set(file, found.prefix);
             const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
+            // A letter that doesn't tell whether the symbol is a definition the link can bind (an indirect function, a
+            // unique global) can't be read as one or as none.
+            for (const type of types.filter(entry => symbolClass(entry) === "unknown"))
+                unread.push(`${object(file)} holds ${type} ${link.name}, which doesn't tell whether the link can bind it`);
             if (file === link.binder)
                 mine = types;
             else
-                for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry)))
+                for (const type of types.filter(entry => symbolClass(entry) === "strong" || symbolClass(entry) === "weak"))
                     definitions.push({ file, type });
         }
         if (new Set(prefixes.values()).size > 1) {

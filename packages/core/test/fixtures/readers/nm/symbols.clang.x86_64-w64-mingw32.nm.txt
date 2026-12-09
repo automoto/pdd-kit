@@ -1,0 +1,26 @@
+.bss b 0 
+.data d 0 
+.debug$S N 0 
+.llvm_addrsig n 0 
+.pdata p 0 
+.rdata r 0 
+.rdata$.refptr.weak_ref r 0 
+.refptr.weak_ref R 0 
+.text t 0 
+.weak.data_weak.default.strong_fn D 4 
+.weak.weak_fn.default.strong_fn T 10 
+.weak.weak_ref.default.strong_fn A 0 
+.xdata r 0 
+@feat.00 a 0 
+bss_var B 0 
+data_local d 8 
+data_strong D 0 
+data_weak w         
+keep T 70 
+local_fn t 20 
+ro_var R 0 
+strong_fn T 0 
+undef_fn U         
+use T 30 
+weak_fn w         
+weak_ref w         
