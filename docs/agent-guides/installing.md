@@ -1,12 +1,14 @@
 # Installing and removing PDD Kit
 
-This guide is for maintainers who change the installers (`scripts/install.sh`, `scripts/install.ps1`), `pdd-kit setup` or `pdd-kit uninstall` (`packages/setup`). They follow one rule: remove only what PDD Kit provably made. When in doubt, keep the file or folder and name it.
+This guide is for maintainers who change the installers ([`scripts/install.sh`](../../scripts/install.sh), [`scripts/install.ps1`](../../scripts/install.ps1), [`scripts/install.cmd`](../../scripts/install.cmd)), `pdd-kit setup` or `pdd-kit uninstall` ([`packages/setup/`](../../packages/setup/)). They follow one rule: remove only what PDD Kit provably made. When in doubt, keep the file or folder and name it.
+
+Setup's steps for each agent are in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts), one entry per agent: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode and Amp. Each entry runs the agent's own commands to install and remove its integration.
 
 ## What PDD Kit owns, and how it knows
 
 | What | Where | Mark |
 | --- | --- | --- |
-| The installer's copy | `~/.pdd-kit/app` | `.pdd-kit-installer`, the record of each file with its SHA-256 and each link with its target, under the install's ID. `packages/setup/src/installed-copy.ts` writes it only into a folder the installer just made. |
+| The installer's copy | `~/.pdd-kit/app` | `~/.pdd-kit/app/.pdd-kit-installer`, the record of each file with its SHA-256 and each link with its target, under an ID that is new for each install. `packages/setup/src/installed-copy.ts` writes it only into a folder the installer just made. |
 | The `pdd-kit` command | `~/.local/bin/pdd-kit`; on Windows, `%LOCALAPPDATA%\pdd-kit\bin\pdd-kit.cmd` and `pdd-kit.mjs` | A marking line in the file |
 | The command's `PATH` entry (Windows) | The user's `PATH` in the registry | `%LOCALAPPDATA%\pdd-kit\added-to-path`, written when the installer adds it |
 | Setup's record | `~/.pdd-kit/setup.json` | Its path |
@@ -20,7 +22,7 @@ An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or 
 - **An update** moves the new copy into place from a new folder next to the installed one. From the old copy it removes only recorded files that still hold what the installer put there. Anything else stays in `~/.pdd-kit/app.old-…/app`, and the installer names it.
 - **A source install**, for a machine with no release, clones afresh and builds on each run. It removes the clone's `.git` before it records the copy.
 - **`pdd-kit uninstall`** removes each agent's integration, the command, its `PATH` entry, and the installer's copy as an update removes the old one.
-  - `--purge` also removes setup's record, and each marked folder in `~/.pdd-kit/tools`, whole.
+  - `--purge` also removes setup's record, and each marked folder in `~/.pdd-kit/tools`, whole, with anything a person put inside it.
   - It lists what it removes, with sizes, and what it keeps, before it asks. When done, it names what it kept.
 
 ## What this protects
@@ -35,6 +37,19 @@ Not defended: another process of the same user that replaces `~/.pdd-kit`, or a 
 
 ## Tests
 
+From a checkout with `npm ci` run in it, run one file, such as the `install.sh` tests:
+
+```bash
+node --test --test-force-exit tests/install.test.ts
+```
+
+The tests use fake releases and temporary folders, so they never touch your `~/.pdd-kit`. The Windows tests run only on Windows. To install real archives built from your branch with its installers, without publishing anything, run the release workflow by hand. See [Test a release without publishing](releasing.md#test-a-release-without-publishing).
+
+<details>
+<summary>Each test file, and what it covers</summary>
+
+These test files cover the installers, setup and uninstall:
+
 | Test | What it covers |
 | --- | --- |
 | `tests/install.test.ts` | `install.sh` with fake releases, `gh`, `npm` and `git`: the record, updates, links, staging folders |
@@ -42,3 +57,5 @@ Not defended: another process of the same user that replaces `~/.pdd-kit`, or a 
 | `packages/setup/test/uninstall.test.ts` | What `pdd-kit uninstall` removes, keeps and names, with and without `--purge`, and changes while it asks |
 | `packages/setup/test/setup-windows.test.ts` | Setup and uninstall on Windows CI: `.cmd` agents, Amp's junction, the `PATH` entry |
 | `packages/core/test/backends-install.test.ts` | The toolchain mark |
+
+</details>

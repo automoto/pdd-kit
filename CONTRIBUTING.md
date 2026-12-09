@@ -1,6 +1,6 @@
 # Contributing to PDD Kit
 
-This guide is for developers who change PDD Kit's code, skills or docs.
+This guide is for developers who change PDD Kit's code, skills or docs. It shows how to prepare a checkout, run the tests, find the guide for each common task, and open a pull request.
 
 - Contributions are [released](https://docs.github.com/site-policy/github-terms/github-terms-of-service#6-contributions-under-repository-license) to the public under the [project's open source license](LICENSE.md).
 - This project follows a [Code of Conduct](CODE_OF_CONDUCT.md). When you take part, you agree to its terms.
@@ -13,36 +13,127 @@ This guide is for developers who change PDD Kit's code, skills or docs.
 
 ## Prepare a checkout
 
-You need [Node.js](https://nodejs.org) 24.20 or later, Git, and a stable [Rust](https://rustup.rs) toolchain with `cargo` and a C compiler (MSVC on Windows). Run these commands:
+You need these tools:
+
+- [Node.js](https://nodejs.org) 24.20 or later, and Git.
+- A stable [Rust](https://rustup.rs) toolchain with `cargo`, and a C compiler: GCC or Clang on Linux (on Debian and Ubuntu, `sudo apt install build-essential`), Xcode's command line tools on macOS (`xcode-select --install`), MSVC on Windows. They build the native module, the Rust code behind the `ast_grep` search tool.
+- [ShellCheck](https://www.shellcheck.net), if you change a shell script in `scripts/`.
+
+To prepare the checkout, run these commands:
 
 ```bash
 git clone https://github.com/githubnext/pdd-kit.git
 cd pdd-kit
-npm ci                 # the dependencies of every workspace
-npm run build:native   # the native module behind ast_grep
+npm ci                                                 # the dependencies of every workspace in apps/ and packages/
+npm run build:native                                   # builds the native module; it takes a few minutes
+npm run ensure --workspace @githubnext/pdd-kit-natives # prints "PDD Kit's native module loads."
 ```
 
-Node.js runs the TypeScript files directly, so there is no TypeScript build. The [repository map](docs/agent-guides/project-and-development.md#repository-map) shows where each part lives.
+`npm ci` does not build the native module. Run `npm run build:native` again after you pull a change to `packages/natives/`. Node.js runs the TypeScript files directly, so nothing else needs a build.
 
-## Run the checks
+## Run the tests
 
-Continuous integration (CI) runs these checks. Run them before you push:
+Run the same checks as continuous integration (CI):
 
 ```bash
 npm run typecheck
 npm test
-shellcheck scripts/*.sh   # when you change a shell script in scripts/
+shellcheck scripts/*.sh   # when you change a shell script
 ```
 
-The tests use a temporary home and agent configuration, and never install into your agents.
+Run them from the repository root. `npm test` runs every `*.test.ts` file in `tests/`, `packages/*/test/` and `apps/*/test/`, but not the type check. A passing run ends with `fail 0`. A test that cannot run on this machine skips, and its line ends with `#` and the reason. Without the native module, a test that needs it ends with this reason:
 
-## Follow the repository rules
+```text
+# the native module isn't built: run `npm run build:native`
+```
 
-Follow the hard rules in [AGENTS.md](AGENTS.md). After you change a skill in `apps/skills/core/`, refresh the plugins' copies and commit them:
+To run one test file, or the tests in it whose names match a pattern, run:
 
 ```bash
-npm run sync:skill-copies
+node --test --test-force-exit packages/core/test/ast-grep.test.ts
+node --test --test-force-exit --test-name-pattern="NAME" packages/core/test/ast-grep.test.ts
 ```
+
+Replace `NAME` with part of a test's name.
+
+The tests use a temporary home folder and temporary agent configuration. They never install into your agents.
+
+## Where things live
+
+The skills are in `apps/skills/core/`, and each agent's integration is in `apps/<agent>/`. The `pdd-kit` command, the proof backends and `ast_grep` are in `packages/core/`, with the native module in `packages/natives/`. Tests are in `tests/` and in each package's `test/` folder.
+
+<details>
+<summary>What each folder holds</summary>
+
+| Folder | What it holds |
+| --- | --- |
+| `apps/skills/core/` | The skills: the instructions, in Markdown, that a coding agent follows to plan, prove and ship code |
+| `apps/<agent>/` | One integration for each coding agent, such as `apps/atomic-extension/` for Atomic or `apps/codex/` for Codex. An integration adds the skills, the `ast_grep` tool and the `pdd-kit` command to its agent. For every agent and its folder, see [The integrations](docs/agent-guides/agent-integrations.md#the-integrations). |
+| `packages/core/` | The `pdd-kit` command, the proof backends (`src/backends/`) and the `ast_grep` tool (`src/tools/`, `src/mcp/`) |
+| `packages/natives/` | The native module: the Rust search engine behind `ast_grep` |
+| `packages/setup/` | `pdd-kit setup` and `pdd-kit uninstall`, which add PDD Kit to each agent and remove it |
+| `scripts/` | The installers (`install.sh`, `install.ps1`, `install.cmd`), the release scripts, and `sync-skill-copies.ts` |
+| `tests/` | The tests that cover more than one package |
+| `docs/agent-guides/` | The guides for contributors |
+
+</details>
+
+For every folder, see the [repository map](docs/agent-guides/project-and-development.md#repository-map). For how the parts work together, see [Architecture](docs/agent-guides/architecture.md).
+
+## Common tasks
+
+Find your task in this table:
+
+| Task | Guide |
+| --- | --- |
+| Add a proof backend | [Add a backend](docs/agent-guides/backends.md#add-a-backend) |
+| Add or change a skill | [Add a skill](docs/agent-guides/skills.md#add-a-skill) |
+| Add an agent integration | [Add an agent integration](docs/agent-guides/agent-integrations.md#add-an-agent-integration) |
+| Change a pinned proof tool | [Change a pinned tool](docs/agent-guides/core.md#change-a-pinned-tool) |
+| Change the installer, setup or uninstall | [Installing and removing](docs/agent-guides/installing.md) |
+| Cut a release | [Publish a release](docs/agent-guides/releasing.md#publish-a-release) |
+| Fix a failed check on a pull request | [Debug a failing check](#debug-a-failing-check) |
+
+After you add or change a skill, copy it into the plugins, then test:
+
+```bash
+npm run sync:skill-copies   # writes the plugins' copies of apps/skills/core/
+npm test
+```
+
+Commit the plugins' copies with the skill. `npm test` fails while a copy differs from its skill.
+
+Every change also follows the hard rules in [AGENTS.md](AGENTS.md).
+
+## Debug a failing check
+
+Find the check's name on the pull request, and open its **Details** to read the job's log. To run the check on your machine, find its local command in this table. The install of the newest release runs only in CI.
+
+<details>
+<summary>Each check, what it runs, and its local command</summary>
+
+A pull request runs these checks:
+
+| Check | What it runs | Run it locally |
+| --- | --- | --- |
+| `test (ubuntu-latest)` | `npm ci`, the native build, the type check, ShellCheck and `npm test`, then an install of the newest release | The commands in [Run the tests](#run-the-tests) |
+| `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
+| `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
+| `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
+| `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |
+| `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
+| `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
+
+The install of the newest release downloads the latest published release, and installs it with this checkout's installer.
+
+The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
+
+```bash
+npm ci
+node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts
+```
+
+</details>
 
 ## Open a pull request
 

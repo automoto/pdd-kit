@@ -1,34 +1,51 @@
 # The core package
 
-This guide is for contributors who change `packages/core` (`@githubnext/pdd-kit-core`), the part of PDD Kit that no agent owns. Integrations import it or run its command. It imports no agent's SDK.
+This guide is for contributors who change [`packages/core`](../../packages/core/) (`@githubnext/pdd-kit-core`), the part of PDD Kit that no agent owns. Integrations import it or run its command. It imports no agent's SDK. Paths on this page are relative to `packages/core/`, and commands run from the repository root.
 
 ## What it holds
 
+`bin/` holds the `pdd-kit` command, and `src/` holds its code: the proof backends, plan checks, `ast_grep` and the MCP server.
+
+<details>
+<summary>Each folder and what it owns</summary>
+
 | Path | What it owns |
 | --- | --- |
-| `bin/` | `pdd-kit.mjs` and its wrappers `pdd-kit` (sh, Git Bash), `pdd-kit.ps1`, `pdd-kit.cmd`. The root `bin/pdd-kit.mjs` forwards here. |
-| `src/cli.ts` | The command line, `help` and `--version` |
-| `src/session.ts` | `sessionEnvironment` and `pldbServer` |
-| `src/backends/` | The five backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`) |
-| `src/plans/` | `pdd-kit tool plan check`: the plan's shape, Glossary, and scenarios against the unit's tests |
-| `src/workflows/lib/` | Mutation testing, differential probes, verdicts and the spec-quality gate |
-| `src/tools/`, `src/mcp/` | `ast_grep` and `pdd-kit mcp` ([ast-grep.md](ast-grep.md)) |
-| `docs/` | The installed user guides that help text points to: `readable-plan.md`, `proof-backends.md`, `spec-quality.md`, `ast-grep.md` |
-| `scripts/` | Files the backends run: the Verus bundle installer, archive unpacking, tree hashing, trust-gate body generators |
-| `node.mjs` | The Node.js entry. Node.js does not strip types under `node_modules`, so it loads `register-typescript.mjs` first. Bun and TypeScript-loading agents take `src/index.ts`. |
+| [`bin/`](../../packages/core/bin/) | `pdd-kit.mjs` and its wrappers `pdd-kit` (sh, Git Bash), `pdd-kit.ps1`, `pdd-kit.cmd`. The root `bin/pdd-kit.mjs` forwards here. |
+| [`src/cli.ts`](../../packages/core/src/cli.ts) | The command line, `help` and `--version` |
+| [`src/session.ts`](../../packages/core/src/session.ts) | `sessionEnvironment` and `pldbServer` |
+| [`src/backends/`](../../packages/core/src/backends/) | The five proof backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`). See [Proof backends](backends.md). |
+| [`src/plans/`](../../packages/core/src/plans/) | `pdd-kit tool plan check`: the plan's shape, Glossary, and scenarios against the unit's tests |
+| [`src/workflows/lib/`](../../packages/core/src/workflows/lib/) | Mutation testing, differential probes, verdicts and the spec-quality gate |
+| [`src/tools/`](../../packages/core/src/tools/), [`src/mcp/`](../../packages/core/src/mcp/) | `ast_grep` and `pdd-kit mcp` ([ast-grep.md](ast-grep.md)) |
+| [`docs/`](../../packages/core/docs/) | The installed user guides that help text points to: `readable-plan.md`, `proof-backends.md`, `spec-quality.md`, `ast-grep.md` |
+| [`scripts/`](../../packages/core/scripts/) | Files the backends run: the Verus bundle installer, archive unpacking, tree hashing, the trust-gate body generators, and the Rust pin check |
+| [`node.mjs`](../../packages/core/node.mjs) | The Node.js entry. Node.js does not strip types under `node_modules`, so it loads `register-typescript.mjs` first. Bun and TypeScript-loading agents take `src/index.ts`. |
+
+</details>
 
 ## What it exports
 
 `src/index.ts` is the whole API. A test fails when `node.mjs` lists other names.
 
-- `sessionEnvironment({ cwd, env?, home? })`: the folders that an agent puts first on `PATH`, in order, and the variables that it sets.
+<details>
+<summary>Each export</summary>
+
+- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets.
   - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`), then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
   - It installs nothing, and never puts a project folder on `PATH`: a repository can hold a `.verus` folder with any `version.json`.
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
 - `astGrepTool`, `astGrepParams`, `runAstGrep`, `astGrepSummary`, `astGrepDoc` and `ToolError`: `ast_grep` for the native integrations.
 
+</details>
+
 ## The `pdd-kit` command
+
+From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists its commands, and `pdd-kit tool --help` lists each backend's tools.
+
+<details>
+<summary>Each command, and the file that holds it</summary>
 
 - `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check` and `env`. `pdd-kit tool --help` lists them.
 - `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr.
@@ -36,9 +53,11 @@ This guide is for contributors who change `packages/core` (`@githubnext/pdd-kit-
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
 - `pdd-kit help [COMMAND]`, `--help` and `--version` (`src/cli.ts`).
 
+</details>
+
 ## Pins live in code only
 
-Archive and package pins carry SHA-256 checksums. Source checkouts and npm packages carry exact versions or Git commits.
+A pin is the exact version of a proof tool that PDD Kit installs. Archive and package pins carry SHA-256 checksums. Source checkouts and npm packages carry exact versions or Git commits.
 
 | Area | Pin file | Exports |
 | --- | --- | --- |
@@ -52,7 +71,42 @@ Archive and package pins carry SHA-256 checksums. Source checkouts and npm packa
 
 `pdd-kit tool BACKEND source` gets a tool's source at its pinned commit. Never read the source from `main` or a README.
 
+### Change a pinned tool
+
+To move a proof tool to a new release, follow these steps:
+
+1. Open the tool's pin file from the table, such as `src/backends/tla/pins.ts` for `tlaToolsPin`.
+1. Set the new `version` and download `url`. When the pin also has a `commit`, set it to the commit that the release tag points to:
+
+   ```bash
+   git ls-remote https://github.com/OWNER/REPO "refs/tags/TAG^{}" "refs/tags/TAG"
+   ```
+
+   Replace `OWNER/REPO` with the tool's GitHub repository, such as `tlaplus/tlaplus`, and `TAG` with the release tag, such as `v1.7.4`. Use the `^{}` line when it is there: that is the commit of an annotated tag.
+1. Set each `sha256` to the checksum of the file that the URL downloads:
+
+   ```bash
+   curl -fsSL URL | sha256sum        # macOS: shasum -a 256
+   ```
+
+   Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
+1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
+1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
+
+A skill never names the version, so no skill changes.
+
+## Trust gates
+
+A trust gate is a check that a verified project commits as `.github/pdd-kit/trust-gate.mjs` and runs in CI. It lists every assumption that the proofs rely on, and fails unless each one has its reason. Its code is generated: see [Trust gates](backends.md#trust-gates).
+
 ## Tests
+
+To run the core's tests, run:
+
+```bash
+node --test --test-force-exit "packages/core/test/**/*.test.ts"   # all of them
+node --test --test-force-exit packages/core/test/tla-backend.test.ts   # one file
+```
 
 - Every `test/` file except the `ast_grep` and `pdd-kit mcp` tests first imports `test/support/setup.ts`. It sets `ATOMIC_OFFLINE=1` and a fresh temporary home and tools folder (`PDD_KIT_TOOLS_HOME`), and allows `fetch` only to loopback.
 - Tests that need the native module skip off CI when it is not built, and fail on CI (`test/support/native-addon.ts`).
