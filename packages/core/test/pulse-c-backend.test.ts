@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -19,7 +19,7 @@ import { missingSkills, registryProblems } from "../src/backends/registry-rules.
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import type { Command, ProofBackend, Unit } from "../src/backends/types.ts";
 import { createHash } from "node:crypto";
 import { unitSource } from "../src/backends/layout.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
@@ -45,6 +45,22 @@ const targetFact = "assume Palow_little_endian : Pulse.Lib.C.Palow.Target.little
 /** One C function as PAL translates it: its interface and its implementation, with `body`. */
 const incModule = (body = "  (var_x `Int32.add` 1l)") => ({ module: "Func_inc", decl: "inc", fsti: `${header("Func_inc")}${signature}\n`, fst: `${header("Func_inc")}${targetFact}\n\n${signature}\n{\n${body}\n}\n` });
 const rewrite = (module: string, body = "  (x + 1)") => `module ${module}\n#lang-pulse\nopen Pulse\n\nfn ${module.toLowerCase()} (x: nat)\n  requires emp\n  returns r: nat\n  ensures pure (r > x)\n{\n${body}\n}\n`;
+
+/**
+ * Writes `text` as `target`'s Pulse rewrite in the folder its extractor runs in, runs the extractor there with `run`, and
+ * returns the C file KaRaMeL wrote beside the rewrite. The faked extraction test and the real one both go through it, so the
+ * real one, which CI doesn't run, follows where extraction happens.
+ */
+async function extractRewrite(project: string, target: Unit, text: string, run: (command: Command, cwd: string) => Promise<unknown>) {
+    const command = pulse.commands.extract!(target);
+    const folder = join(project, command.cwd!);
+    const module = extractionModule(target);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, `${module}.fst`), text);
+    await run(command, folder);
+    const c = join(folder, `${module}.c`);
+    return { c, text: await readFile(c, "utf8") };
+}
 
 interface Fakes { root: string; project: string; pal: string; fstarRoot: string; palLog: string }
 
@@ -225,13 +241,8 @@ test("the runner commands translate with PAL and check every module with F*, and
     assert.notEqual(refused.code, 0, "PAL exits 0 when it reports errors, so the command reads diagnostics.json");
     assert.match(refused.out, /unsupported construct/);
 
-    await mkdir(join(project, "src", "Counter"), { recursive: true });
-    await writeFile(join(project, "src", "Counter", "Counter.fst"), rewrite("Counter"));
-    const extract = async () => {
-        const command = pulse.commands.extract!({ name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] });
-        execFileSync(command.argv[0]!, command.argv.slice(1), { cwd: join(project, command.cwd!), stdio: "pipe" });
-        return readFile(join(project, "src", "Counter", "Counter.c"), "utf8");
-    };
+    const counterUnit: Unit = { name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] };
+    const extract = async () => (await extractRewrite(project, counterUnit, rewrite("Counter"), async (command, cwd) => execFileSync(command.argv[0]!, command.argv.slice(1), { cwd, stdio: "pipe" }))).text;
     const first = await extract();
     assert.match(first, /int Counter_counter\(int x\)/, "the C follows the rewrite");
     assert.equal(await extract(), first, "extracting the same rewrite writes the same bytes, so a diff against the committed C shows an edit");
@@ -579,15 +590,14 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     assert.match(await print("toolchain"), /MATCH +bin\/fstar\.exe/);
 
     // The extraction path, with the pinned F* release's Custard and its bundled KaRaMeL: a Pulse rewrite in KaRaMeL's subset becomes C that compiles.
-    await mkdir(join(project, "verified", "pulse-c", "extract"), { recursive: true });
-    await writeFile(join(project, "verified", "pulse-c", "extract", "Counter.fst"), "module Counter\n#lang-pulse\nopen Pulse\nmodule U32 = FStar.UInt32\n\nfn counter (x: U32.t)\n  requires pure (U32.v x < 100)\n  returns r: U32.t\n  ensures pure (U32.v r == U32.v x + 1)\n{\n  U32.add x 1ul\n}\n");
-    const extractor = pulse.commands.extract!({ name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] });
-    const extracted = async () => { await execFileAsync(extractor.argv[0]!, extractor.argv.slice(1), { cwd: join(project, extractor.cwd!), env, timeout: 900_000 }); return readFile(join(project, "verified", "pulse-c", "extract", "Counter", "Counter.c"), "utf8"); };
+    const counterUnit: Unit = { name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] };
+    const counterRewrite = "module Counter\n#lang-pulse\nopen Pulse\nmodule U32 = FStar.UInt32\n\nfn counter (x: U32.t)\n  requires pure (U32.v x < 100)\n  returns r: U32.t\n  ensures pure (U32.v r == U32.v x + 1)\n{\n  U32.add x 1ul\n}\n";
+    const extracted = () => extractRewrite(project, counterUnit, counterRewrite, (command, cwd) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env, timeout: 900_000 }));
     const first = await extracted();
-    assert.match(first, /counter/, "KaRaMeL wrote C for the rewrite");
-    assert.equal(await extracted(), first, "extracting the same rewrite again writes the same bytes");
-    const fstarHome = join(await realpath(join(env.HOME ?? "", ".local", "fstar")));
-    execFileSync("cc", ["-c", "-o", "/dev/null", "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), join(project, "verified", "pulse-c", "extract", "Counter", "Counter.c")], { stdio: "pipe" });
+    assert.match(first.text, /counter/, "KaRaMeL wrote C for the rewrite");
+    assert.equal((await extracted()).text, first.text, "extracting the same rewrite again writes the same bytes");
+    const fstarHome = dirname(dirname(await realpath(execFileSync("sh", ["-c", "command -v fstar.exe"], { env, encoding: "utf8" }).trim())));
+    execFileSync("cc", ["-c", "-o", "/dev/null", "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), first.c], { stdio: "pipe" });
 });
 
 /** The probes of both reviews of the pulse-c trust gate, each a library and what the gate must say of it: prove on `unit`'s files, or with `ci`, the CI step over every file. */
