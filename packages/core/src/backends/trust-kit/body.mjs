@@ -520,9 +520,23 @@ const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.t
  * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
  */
 const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
-/** {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. */
-const patternsOf = (platforms) => systemPatterns.filter(([platform]) => platforms.includes(platform));
-return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf };
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
+    if (!platforms.includes(platform))
+        return [];
+    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
+    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+});
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
 // backends/unzip.ts
@@ -3229,8 +3243,10 @@ const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
- * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
- * (its Linux builds need glibc), so pal-csharp can't be installed there.
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
+ * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
+ * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
+ * no ARM64 Windows build. So pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -3243,7 +3259,6 @@ const palcsFStar = {
         "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
         "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
         "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
-        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
     },
 };
 /**

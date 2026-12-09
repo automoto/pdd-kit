@@ -13,8 +13,10 @@ export const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
- * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
- * (its Linux builds need glibc), so pal-csharp can't be installed there.
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
+ * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
+ * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
+ * no ARM64 Windows build. So pal-csharp can't be installed there.
  */
 export const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -27,7 +29,6 @@ export const palcsFStar = {
         "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
         "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
         "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
-        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
     },
 } as const;
 

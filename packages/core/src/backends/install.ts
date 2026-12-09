@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
-import { hostPlatform, platformsText } from "./system.ts";
+import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import type { Command } from "./types.ts";
 
@@ -65,11 +65,11 @@ export const platformOf = (platform: NodeJS.Platform = process.platform, arch: N
 
 /**
  * Stops `tool`'s install before any of its commands runs on a platform `needs` (a tool it installs, such as F* for PAL)
- * has no build for: `platforms` are those its pin has one for, as Platform names them.
+ * has no build for: `platforms` are those its pin has one for, as Platform names them. Windows on ARM64 takes an x64
+ * build, as the sh lines of the install do (see system.ts's buildHere).
  */
-export function requireBuild(tool: Pick<PinnedTool, "tool" | "version">, needs: string, platforms: readonly string[]): void {
-  const here = platformOf();
-  if (platforms.includes(here)) return;
+export function requireBuild(tool: Pick<PinnedTool, "tool" | "version">, needs: string, platforms: readonly string[], here: string = platformOf()): void {
+  if (buildHere(platforms, here) !== undefined) return;
   throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: it needs ${needs}, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs ${needs} on ${platformsText(platforms)}: check this unit on one of those platforms.`);
 }
 
@@ -181,7 +181,9 @@ function glibcAtLeast(version: string, floor: string): boolean {
  */
 function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const here = platformOf();
-  const row = Object.hasOwn(table.files, here) ? table.files[here as Platform] : undefined;
+  // Windows on ARM64 takes an x64 build where there is no ARM64 one, as the sh lines of an install do.
+  const build = buildHere(Object.keys(table.files), here);
+  const row = build === undefined ? undefined : table.files[build as Platform];
   if (row === undefined) {
     const there = Object.keys(table.files);
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${platformsText(there)}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);

@@ -66,5 +66,20 @@ export const platformsText = (platforms: readonly string[]) => platforms.map(pla
 export const buildGuardLine = (what: string, builds: readonly string[], rows: readonly (readonly [string, string])[] = patternsOf(builds)) =>
   `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
 
-/** {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. */
-export const patternsOf = (platforms: readonly string[]) => systemPatterns.filter(([platform]) => platforms.includes(platform));
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+export const patternsOf = (platforms: readonly string[]): (readonly [string, string])[] => systemPatterns.flatMap(([platform, patterns]): (readonly [string, string])[] => {
+  if (!platforms.includes(platform)) return [];
+  const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")![1];
+  return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+});
+
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+export const buildHere = (platforms: readonly string[], here: string = hostPlatform()) =>
+  platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;

@@ -12,8 +12,9 @@ import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { palTool, pulseC } from "../src/backends/pulse-c/index.ts";
 import { fstarArchive, fstarBuilds, fstarChecksums, fstarInstallCommand } from "../src/backends/pulse-c/toolchain.ts";
 import { palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
+import { palcsFStar } from "../src/backends/pulse-csharp/setup.ts";
 import { rustupInstallLines } from "../src/backends/rustup.ts";
-import { buildGuardLine, systemLine, systemLineOf } from "../src/backends/system.ts";
+import { buildGuardLine, buildHere, patternsOf, systemLine, systemLineOf } from "../src/backends/system.ts";
 import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
@@ -52,7 +53,7 @@ const families: { family: string; ci: Command; setup: Command; stop: string }[] 
     family: "pulse-csharp",
     ci: pulseCsharp.ci.install[0]!.run,
     setup: pulseCsharp.setup.install[0]!,
-    stop: "pal-csharp's Z3 5.3.0 has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64, win32-x64",
+    stop: "pal-csharp's Z3 5.3.0 has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64",
   },
 ];
 
@@ -149,6 +150,26 @@ test("a pin that gains a musl build installs it with no other change where the p
   assert.equal(guard.status, 7, guard.stderr);
 });
 
+test("Windows on ARM64 takes an x64 build where a pin has no ARM64 one, alike in Node and in the sh lines, whichever way its shell reads the machine", { skip: posix ? false : "an sh test" }, () => {
+  assert.equal(buildHere(["linux-x64", "win32-x64"], "win32-arm64"), "win32-x64");
+  assert.equal(buildHere(["win32-arm64", "win32-x64"], "win32-arm64"), "win32-arm64");
+  assert.equal(buildHere(["linux-x64"], "win32-arm64"), undefined);
+  assert.equal(buildHere(["darwin-x64"], "darwin-arm64"), undefined, "macOS on ARM64 takes no x64 build: its shell reads the machine as arm64");
+  assert.doesNotThrow(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", Object.keys(fstarBuilds), "win32-arm64"));
+  assert.throws(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", ["linux-x64"], "win32-arm64"), ToolInstallStop);
+  // pal-csharp's F* fetches its Z3 with a script that reads Git for Windows' sh as no Windows at all, so its Z3 has no
+  // Windows build to take, on x64 or on ARM64.
+  for (const here of ["win32-x64", "win32-arm64"]) assert.equal(buildHere(Object.keys(palcsFStar.z3Builds), here), undefined, here);
+  // A pin with an ARM64 Windows build of its own keeps it apart.
+  assert.deepEqual(patternsOf(["win32-arm64", "win32-x64"]).map(([platform]) => platform), ["win32-arm64", "win32-x64"]);
+  // F*'s pin has an x64 Windows build alone: Git for Windows' x64 shell on ARM64 reads the machine as x86_64, its ARM64
+  // shell as aarch64, and the step takes the x64 archive under each.
+  for (const system of ["MINGW64_NT-10.0-26200-ARM64-x86_64", "MINGW64_NT-10.0-26200-aarch64", "MINGW64_NT-10.0-26100-x86_64"]) {
+    const os = spawnSync("sh", ["-c", [`system='${system}'`, `case "$system" in`, ...fstarInstallCommand().argv.at(-1)!.split("\n").filter(line => /^ {2}\S.*\) os=/.test(line)), "  *) os=none ;;", "esac", 'printf "%s %s" "$os" "$a"'].join("\n")], { encoding: "utf8" });
+    assert.equal(os.stdout, `windows ${fstarBuilds["win32-x64"]!.archive}`, `${system}: ${os.stderr}`);
+  }
+});
+
 test("pdd-kit's own install of a tool that needs another stops before anything runs where that one has no build", () => {
   const tool = { tool: "widget", version: "1.0" };
   assert.doesNotThrow(() => requireBuild(tool, "F* 1", [platformOf()]));
@@ -166,7 +187,7 @@ test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop 
       && error.message === `verus ${verusRelease.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this unit on one of those platforms.`);
     const stops: [PinnedTool, string][] = [
       [palTool, `pal ${palTool.version} isn't installed: it needs F* 2026.10.25, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs F* 2026.10.25 on linux-x64 with glibc, win32-x64: check this unit on one of those platforms.`],
-      [palcsTool, `pal-csharp ${palcsTool.version} isn't installed: it needs pal-csharp's Z3 5.3.0, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pal-csharp's Z3 5.3.0 on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64, win32-x64: check this unit on one of those platforms.`],
+      [palcsTool, `pal-csharp ${palcsTool.version} isn't installed: it needs pal-csharp's Z3 5.3.0, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pal-csharp's Z3 5.3.0 on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64: check this unit on one of those platforms.`],
     ];
     for (const [tool, message] of stops) assert.throws(() => tool.install(home), (error: unknown) => error instanceof ToolInstallStop && error.message === message);
     const fix = missingVerus({ env: { PATH: "" }, problems: [] }, verusRelease)!.fix;
