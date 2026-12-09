@@ -1,381 +1,101 @@
-# Proof backends and tool pins
+# Proof backends
 
-This reference is for contributors and engineers who change backend routing, read a trust gate's result, or add a proof backend. It explains how PDD Kit picks a backend, what each backend checks, where its files live, and how pinned tools install.
+This page is for people who use PDD Kit through their coding agent. It tells you which [proof backend](../../../docs/reference/glossary.md#proof-backend) proves your code, and how to choose one. It also shows what PDD Kit adds to your repository, and how to fix a failing trust gate. To change or add a backend, see [Backend internals](../../../docs/agent-guides/backends.md).
 
-Related pages:
+## Which backend proves your code
 
-- For mutation and differential checks, see [Spec quality and assertions](spec-quality.md).
-- For the parts of a plan, see [Read a PDD Kit plan](readable-plan.md).
-- For the pin table and the rest of the core package, see [The core package](../../../docs/agent-guides/core.md).
+PDD Kit proves code [in place](../../../docs/reference/glossary.md#in-place) when a backend's [proof tool](../../../docs/reference/glossary.md#proof-tool) accepts it. A protocol or a state machine can instead get a TLA+ [model](../../../docs/reference/glossary.md#model). A [unit](../../../docs/reference/glossary.md#unit) is the code that one [plan](../../../docs/reference/glossary.md#plan) proves, such as a function and its helpers. Its subject is the kind of behavior it has, such as a protocol or a state machine. Your agent names the subject in the plan.
 
-## How PDD Kit picks a backend
+| Your code | Backend | How it proves |
+| --- | --- | --- |
+| Rust | **Verus** | In place. |
+| TypeScript | **LemmaScript** | In place. LemmaScript translates the TypeScript and its `//@` contracts to Lean. |
+| C | **Pulse for C** | In place with PAL, the C annotations of Pulse. When PAL refuses a construct, PDD Kit writes that part again in Pulse and extracts it back to C. |
+| C# | **Pulse for C#** | In place with `palcs`, the C# compiler for Pulse. |
+| A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
+| A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
+| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it [trusted](../../../docs/reference/glossary.md#trusted), not [proved](../../../docs/reference/glossary.md#proved). |
 
-PDD Kit proves your code in place when an in-place backend's pinned tool accepts it. A unit goes to a TLA+ model in three cases:
+**Verus on Linux:** Verus's Linux release ships a Z3 solver that needs glibc 2.38 or later, such as on Ubuntu 24.04 or later, or Debian 13 or later. Ubuntu 22.04 and Debian 12 have an older glibc.
 
-- The plan or a project setting names `tla`.
-- The unit is a protocol between several actors.
-- The unit is a state machine, and no in-place backend takes its code.
+Before PDD Kit commits to an in-place backend, it runs that backend's tool on your existing files. If the tool refuses them, the unit falls back as the table shows, and the plan says why. TLA+ takes a unit by its subject, and checks a model instead of your files.
 
-Any other unit that no backend takes stays a trusted boundary with tests. A pinned tool decides what a backend supports. PDD Kit keeps no fixed list.
-
-The following diagram shows how `resolveBackend` picks a backend, asks its tool, and handles a refusal. It tries each backend at most one time, so resolution always ends:
-
-```mermaid
-flowchart TB
-    unit["Unit<br/>files, language, subject"]:::actor --> pick{"Resolve choice<br/>1. Plan override / path<br/>2. Protocol → tla<br/>3. Lang setting / in-place<br/>4. State machine → tla"}:::pdd
-    pick -- "No backend<br/>claims it" --> trust["Trusted boundary<br/>with tests (backend: null)"]:::actor
-    pick --> probe["Install pin & run<br/>backend.supports()"]:::pin
-    probe -- "Accepts" --> ok["Use backend"]:::proved
-    probe -- "Refuses & explicit<br/>(override / path)" --> stop["Stop<br/>BackendResolutionStop"]:::fail
-    probe -- "Refuses & default" --> machine{"State machine?"}:::ext
-    machine -- "Yes" --> tla["Install pin & run<br/>tla supports()"]:::pin
-    machine -- "No" --> trust
-    tla -- "Accepts" --> ok
-    tla -- "Refuses" --> trust
-
-    classDef pdd fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
-    classDef pin fill:#ede9fe,stroke:#6d28d9,color:#4c1d95
-    classDef proved fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef ext fill:#fef3c7,stroke:#b45309,color:#78350f
-    classDef actor fill:#f1f5f9,stroke:#475569,color:#0f172a
-    classDef fail fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
-```
-
-### Choice order
-
-`choose()` in `packages/core/src/backends/resolve.ts` picks the first backend in this order:
-
-1. The backend that the plan names for the unit. This choice is explicit.
-2. The project setting for the unit or its path, in `.pdd-kit/backends.json`. This choice is explicit.
-3. `tla`, when the unit's subject is `protocol`.
-4. The project setting for the unit's language.
-5. The in-place backend that claims the language.
-6. `tla`, when no backend claims the language and the unit's subject is `state-machine`.
-
-With none of these, the unit stays a trusted boundary with tests. `pdd-kit tool backend` then says to name the subject if the unit is a protocol or a state machine.
-
-### What happens when the tool refuses
-
-`supports()` runs the pinned tool on the files that exist: Verus with `--no-verify`, PAL without `--palow-permissive`, `palcs`, or `lsc`. A tool error becomes a refusal. `supports()` never checks files that a plan did not create yet.
-
-The following table shows what `resolveBackend` does after a refusal:
-
-| Case | Result |
-| --- | --- |
-| An explicit choice refuses | Throws `BackendResolutionStop`. An explicit choice never falls back. |
-| A choice by language refuses, and the unit's subject is `state-machine` | Tries `tla`. |
-| The refusing backend names a `fallback` | Tries it, then each next fallback. A fallback that already refused throws `BackendResolutionStop`. No backend names a fallback now. |
-| Nothing is left to try | Keeps the unit as a trusted boundary with tests (`backend: null`). |
-| A pinned tool is missing | Installs the pin before it asks the tool. A failed install throws `ToolInstallStop`, which names the tool, version, error, and required hosts. |
-
-To see the backend that PDD Kit picks for a unit, and why, run `pdd-kit tool backend FILE`. Replace `FILE` with the unit's source file.
-
-## Backends
-
-PDD Kit registers five backends. The following table shows what each backend proves and its own commands under `pdd-kit tool BACKEND`:
-
-| Backend | Languages | How it proves | Backend commands |
-| --- | --- | --- | --- |
-| **Verus** | `rust` | In place | `report`, `trust`, `build`, `scaffold`, `trust-gate` |
-| **LemmaScript** | `javascript` (TypeScript) | In place, on Lean | `report`, `trust`, `trust-gate` |
-| **Pulse for C** | `c` | In place with PAL, or a Pulse rewrite that KaRaMeL extracts | `survey`, `report`, `toolchain`, `trust`, `trust-gate` |
-| **Pulse for C#** | `csharp` | In place with `palcs` | `report`, `il`, `trust`, `trust-gate` |
-| **TLA+** | Subjects: `protocol`, and `state-machine` when no in-place backend takes it | Model and trace replay | `tlc`, `cfg`, `apalache` |
-
-Every backend also has `mutate`, `differential`, `spec-quality`, `source`, and `knowledge`.
-
-The following table shows where each backend keeps its files and its pins. Pin files are under `packages/core/src/backends/`:
-
-| Backend | In-place spec module | Other files | Pin files |
-| --- | --- | --- | --- |
-| **Verus** | `<crate>/src/verus_specs.rs` (`#[cfg(verus_only)]`) | Crate files, `// TRUSTED:` comments, `pdd_spot` tests, `.github/pdd-kit/trust-gate.mjs` | `verus/release.ts` |
-| **LemmaScript** | None (`//@ extern` on `declare function`) | Lean beside the TypeScript, the Lake configuration beside `package.json`, SPOTs in `*.test.ts`, `.github/pdd-kit/trust-gate.mjs` and `PddKitAudit.lean` | `lemmascript/lsc.ts` |
-| **Pulse for C** | `<library>/pal_specs.h` (`--include`) | A copy of `pal.h`, `// TRUSTED:` comments, C test SPOTs, a `<Module>/` Pulse rewrite, `.github/pdd-kit/trust-gate.mjs` | `pulse-c/pal.ts`, `pulse-c/toolchain.ts` |
-| **Pulse for C#** | `<project>/PalSpecs.cs` (compiled only with `PAL` defined) | `// TRUSTED:` comments, `[Conditional("PAL")]` lemmas and void intrinsics, test project SPOTs, `.github/pdd-kit/trust-gate.mjs` | `pulse-csharp/setup.ts` |
-| **TLA+** | None | `models/tla/<Module>/`: the spec, configurations, SPOTs, and `crosscheck/` | `tla/pins.ts` |
-
-## Trust gates
-
-Each in-place backend has a trust gate. The gate runs while PDD Kit proves the code, and again in your continuous integration (CI). It checks three things:
-
-- Each assumption that the tool reports has its own `// TRUSTED: <why>` comment, and each comment has its assumption.
-- The proof has no hidden admits.
-- The build that ships compiles the same code that the proof tool checked.
-
-Each in-place backend has two gate commands:
-
-- `pdd-kit tool BACKEND trust` runs the gate. It exits `1` when the account is not justified.
-- `pdd-kit tool BACKEND trust-gate` writes `.github/pdd-kit/trust-gate.mjs`. One file serves every in-place backend that a project uses. A write keeps the backends that the file already serves and adds this backend. The file holds the code of only those backends.
-
-`trust-gate --check` writes nothing. It exits `1` unless the file is current and serves the backend.
-
-CI runs `node .github/pdd-kit/trust-gate.mjs BACKEND …`. The following table shows its exit codes:
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | The account is justified. For Verus with `--expect`, the account matches the `--expect` list. |
-| `1` | The account is not justified, it does not match the `--expect` list, or the gate cannot read it. |
-| `2` | The file does not serve the backend, or an argument has a mistake. |
-
-## Backend details
-
-### Verus
-
-Verus proves Rust in place, `async` functions included when Verus accepts them. Its code is in `packages/core/src/backends/verus/`.
-
-**Scaffold a crate.** `pdd-kit tool verus scaffold --crate DIR` adds only the entries that are missing. It does not change the functions that exist. It adds these entries:
-
-- The `vstd` dependency and `[package.metadata.verus] verify = true`.
-- The `unexpected_cfgs` lints for `verus_only`, `verus_keep_ghost`, and `pdd_refute`.
-- `#[cfg(verus_only)] mod verus_specs;` in the crate root, and `src/verus_specs.rs`.
-
-The following table shows the exit codes of `scaffold`:
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Scaffold wrote its files and ran the check command, whether Verus proved the crate or not. Run `pdd-kit tool verus trust` for the verdict. |
-| `1` | Scaffold refuses the state of the repository, or a step fails. Examples: a symbolic link on the path to a file it writes, a stopped install, or a failed `cargo verus new`. |
-| `2` | A usage mistake. Examples: no crate and no `--name`, a name that Cargo refuses, or the manifest of a workspace. |
-
-**Run the trust gate.** `pdd-kit tool verus trust` reads two inputs: the Verus Intermediate Representation (VIR) log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). It applies these rules:
-
-- These items each need their own `// TRUSTED: <why>` comment directly before them:
-  - `external_body` functions, consts, and statics.
-  - `assume_specification`, `external_fn_specification`, `external_type_specification`, and `external_trait_specification`.
-  - `exec_allows_no_decreases_clause`, and build scripts (`build.rs`).
-  - Unverified impls of a trait that Verus knows or that `rustc` uses (lang items, auto traits).
-  - Each `unsafe impl`, and each unverified `Drop` impl on a type that Verus knows.
-- Several impls at one place use `// TRUSTED(<trait>): <why>`. A stray comment fails.
-- A hand-written `#[automatically_derived]` fails.
-- An impl that the built-in derive of `rustc` writes needs no comment. See [Derives the compiler writes](#derives-the-compiler-writes).
-- `assume`, `admit`, and `assume_termination` always fail, in code and in tests.
-- Verus's own `assume(has_resolved(…))` is checked with `--no-cheating --no-verify`. It is never allowed in a `#[verus::trusted]` function.
-
-**Check tests and targets.** The gate verifies `pdd_spot` tests with `--tests`. It confirms that each `pdd_refute` test fails alone. It refuses build scripts that detect Verus, and specs written outside `verus_specs.rs`. It also notes when the project build uses a different `rustc` than Verus.
-
-**Run the gate in CI.** `pdd-kit tool verus trust-gate` adds Verus to `.github/pdd-kit/trust-gate.mjs`. CI then runs the same account as `trust`, with only Node.js, Cargo, and the pinned Verus release. `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` exits `1` in two cases:
-
-- The account does not end with `trust account: justified`, and its verdict is not `matches` for its `--expect` list.
-- The Verus on `PATH` is a different release.
-
-<details>
-<summary>Build-versus-Verus parity (<code>expand.ts</code>)</summary>
-
-The check compares the expanded items of the plain build with those of the Verus build. It fails on each difference, except these:
-
-- The ghost-only `verus_specs` module.
-- Validated imports for Verus only: `::vstd::prelude::*`, `crate::verus_specs`, or full-path ghost imports that agree with `cargo metadata`.
-- Trusted `#[cfg(not(verus_keep_ghost))] mod` modules, with no trait impls or link attributes.
-- Trusted `#[cfg_attr(not(verus_keep_ghost), <attr>)]` items.
-
-</details>
-
-<details>
-<summary>Trust boundary and build environment (<code>account.ts</code>)</summary>
-
-The account does not trust committed repository files or the caller's environment. It trusts programs installed under system directories and Rust toolchain directories. A host where an attacker can change installed system programs is out of scope.
-
-**Environment.** Every account command runs through `accountRunner`, with only the environment that it needs:
-
-- `HOME`, the Rust homes, the locale, and the network settings.
-- A `PATH` of trusted directories only.
-- `VERUS_Z3_PATH`, which points to the Z3 binary beside the real `verus`.
-
-**Trusted directories.** The account follows symlinks to the real toolchain. It then trusts these directories:
-
-- The system directories.
-- The `bin` directory of `CARGO_HOME`, and the Rustup home (`RUSTUP_HOME`). For both, it trusts the defaults and the folders that the caller names.
-- The `verus` directory in `PDD_KIT_TOOLS_HOME` (default `~/.pdd-kit/tools`). `verus trust` installs the pinned release there when it finds no Verus that it trusts. The CI install step also puts the release there.
-- The directory of the resolved binary of the running Node.js.
-- The real location of a toolchain or Verus release that the Rustup home or the tools folder links to. This includes the `bin` directories of that copy.
-
-Nothing in the project, its repository, or temporary directories is trusted.
-
-**What runs outside the account.** `ready`, `check`, and the `node`, `git`, and `pdd-kit` of a CI job run in the caller's environment. The account itself runs through its fail-closed runner. It uses the pinned release in the PDD Kit tools folder and only the trusted directories. So the caller cannot change a failing proof into a pass with a program, an environment variable, or a file. This holds on a host whose system programs and Rust toolchain are as installed.
-
-`ready` runs no program of the release or of the project. It checks the files of the release and its `version.json`, and that a crate is configured. The account starts no program that it cannot trust. It removes a trusted folder from its own `PATH` in two cases:
-
-- A program that the account would run from the folder is not trusted.
-- The Verus in the folder would start a `rust_verify`, `z3`, or `cvc5` from beside itself that is not trusted.
-
-**Program resolution.** The build starts some programs by name: `cargo`, `rustc`, `rustup` proxies, `cc` or the configured linker, `ld`, `verus`, `rust_verify`, and `z3`. The account finds each one on the caller's `PATH` and follows directory and file symlinks. Each program must be in a trusted directory. If a program is not, the account fails and names the program.
-
-- On POSIX, the account checks the first executable file that matches the name. In directories that are not trusted, it compares names without case, because some file systems ignore case, such as macOS APFS.
-- On Windows, the account checks each extension that a program could select in the crate directory or on `PATH`: Rust `Command` (`.exe`), Node.js (`.com`, `.exe`, current directory first), `cmd` (`PATHEXT`), and PowerShell (`.ps1`).
-
-A property test checks this rule on generated POSIX and Windows `PATH` layouts.
-
-**Build-config refusals.** The account fails on configuration that can make `rustc` compile or link code that differs from what `cargo metadata` reports:
-
-- `[env]` keys, compiler wrappers, or a different `rustc`.
-- `[source]` replacements, `paths`, `[patch]`, and `[unstable]`.
-- Build-script overrides, and an `[alias]` for `verus`.
-- `rustflags` other than lints and code generation, and link arguments other than plain standard-linker options.
-- Profile keys that change runtime semantics, and `.json` targets.
-- Registry indexes that the project sets.
-- Caller environment variables that give other code, programs, flags, or search paths to `rustc`, a C compiler, the linker, or the loader.
-
-Each refusal names the key and its file (or the variable), the program that the account found on `PATH`, and the fix.
-
-</details>
-
-#### Derives the compiler writes
-
-The proofs already trust `rustc`. So the Verus account counts each impl that a built-in derive of `rustc` writes as part of the compiler. Such an impl needs no `// TRUSTED:` comment. The account still lists it as `compiler-trusted`, with the derive and the built-in macro.
-
-For example, a crate named `backend` has this `src/lib.rs`:
-
-```rust
-use vstd::prelude::*;
-
-verus! {
-#[derive(Clone, Copy)]
-pub enum Kind { Dog, Cat }
-} // verus!
-```
-
-To see how the account counts the derives of the type, run the following command:
+To see the backend for a unit, and why, run `pdd-kit tool backend` with the unit's file, and `::` and the function's name. The [installer](../../../docs/reference/glossary.md#the-installer) puts the `pdd-kit` command on your `PATH`:
 
 ```bash
-pdd-kit tool verus trust --crate backend
+pdd-kit tool backend src/parser.rs::parse
 ```
 
-The account lists the three impls that the two derives write, and needs no comment for them. Each line names a place in your own file, so a crate with more lines above the type shows other line numbers:
+The output names the backend and the reason:
 
 ```text
---- 3 impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment
-compiler-trusted  impl core::clone::TrivialClone for backend::Kind  src/lib.rs:5  (#[derive(Clone)] at src/lib.rs:4 is rustc's built-in core::clone::Clone, by rustc's own record of the build, and the impl is what it writes, token for token)
-compiler-trusted  impl core::clone::Clone for backend::Kind  src/lib.rs:5  (#[derive(Clone)] at src/lib.rs:4 is rustc's built-in core::clone::Clone, by rustc's own record of the build, and the impl is what it writes, token for token)
-compiler-trusted  impl core::marker::Copy for backend::Kind  src/lib.rs:5  (#[derive(Copy)] at src/lib.rs:4 is rustc's built-in core::marker::Copy, by rustc's own record of the build, and the impl is what it writes, token for token)
+parse (src/parser.rs, rust): verus, in place
+verus is the default backend for rust.
 ```
 
-A crate checked against a trust list with `--expect` needs no line for the methods of such an impl either. The earlier `verified/verus/` layout keeps such a list.
+For a language with no backend, such as Python, the output says that the unit stays a trusted boundary:
+
+```text
+f (src/app.py, python): no backend verifies it; it stays a trusted boundary with tests
+```
+
+### Choose a backend yourself
+
+To fix the backend for a language or for part of your project, create `.pdd-kit/backends.json` in your project's root folder, and commit it:
+
+```json
+{
+  "languages": { "typescript": "lemmascript" },
+  "units": { "src/parser/": "verus" }
+}
+```
+
+- **`languages`:** Maps a language to a backend ID. If that backend refuses a unit, the unit falls back as usual.
+- **`units`:** Maps a unit name, a file, or a folder to a backend ID. Paths start at the project root, and the longest matching folder wins. This choice is explicit: if the backend refuses the unit, the plan stops and tells you why, instead of falling back.
+
+Both keys are optional. The backend IDs are `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`, in lowercase. To choose a backend for one plan only, tell your agent which backend to use.
+
+### Each backend's commands
+
+Your agent runs these commands while it proves. You can also run them yourself, as `pdd-kit tool BACKEND COMMAND`. For the options and an example, add `--help`.
 
 <details>
-<summary>When an impl counts as the compiler's</summary>
+<summary>Commands for each backend</summary>
 
-An impl counts as the compiler's only when all three checks hold:
+Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec quality](spec-quality.md)), `source`, and `knowledge`. Each in-place backend also has `trust` and `trust-gate` (see [Trusted assumptions and the trust gate](#trusted-assumptions-and-the-trust-gate)). The other commands are these:
 
-- **Same tokens:** The impl is token for token what the built-in derive writes for the same type definition, in a file with nothing imported. The crate's edition is 2018 or later.
-- **Same macro:** `rustc` records its own macro expansions (`-Zunpretty=expanded,hygiene -Zverbose-internals`, with the Rust release that Verus uses). This record shows two things. In that expansion, the derive on the type wrote the impl. And this derive is the macro that `rustc` means by that name where nothing is imported.
-- **Same attribute:** The record shows that the derive ran under the built-in `derive` attribute of `rustc`, written around it. No other attribute macro ran from that place.
-
-The account expands the crate two times: one time without the record, and one time with it. The two expansions must have the same derived impls, one for one and token for token. If they differ, no impl of a derive counts as the compiler's, and the account fails with `UNREAD`.
-
-Each other derive needs its `// TRUSTED:` comment. Such a derive can have the name of a built-in and write the trait of that built-in. The account then names the macro that `rustc` ran for it, or the attribute that ran it. The impl fails as `FORGED`, whatever its comment, in two places:
-
-- On a type declared in `verus!`. There, Verus reads `#[automatically_derived]` as the mark of a built-in derive.
-- Where a source writes the text of the impl, as a `macro_rules!` derive does.
-
-This applies to the following derives, also when they write the exact tokens of the built-in:
-
-- A proc-macro derive with the name of a built-in, imported directly (`use other::Clone;`) or through a re-export.
-- A crate's own `macro_rules!` derive with the name of a built-in.
-- A built-in imported under another name (`use core::clone::Clone as Dup;`).
-- An attribute macro imported as `derive`, also one that forwards the built-in derive.
-- A derive that a `macro_rules!` body writes, or one on a type inside the body of a function.
-
-A glob import of a derive with the name of a built-in (`use other::*;`) does not compile. `rustc` reports that the name is ambiguous.
-
-**Limit.** These checks read two expansions of the crate, and the build that ships compiles the crate again. A proc macro can know how `rustc` runs it. So a macro can pass for the built-in if it does both of these things:
-
-- It writes the exact tokens of the built-in in the expansion that the account compares.
-- It lets the built-in derive run in the expansion that `rustc` records.
-
-The account then credits the code of the built-in, token for token. The other expansion comparisons in the account make the same assumption. They assume that the crate's macros write the same code each time `rustc` expands the crate.
+| Backend | Command | What it does |
+| --- | --- | --- |
+| **Verus** | `scaffold --crate DIR` | Adds only what the crate is missing: the `vstd` dependency, `[package.metadata.verus] verify = true`, the cfg lints, and `src/verus_specs.rs`. Then it installs Verus if needed, and runs a first check. It exits `0` whether Verus proved the crate or not. Run `trust` for the verdict. |
+| **Verus** | `report` | Runs Verus from a clean build, and prints the result for each package and function. |
+| **Verus** | `build` | Prints the environment, Cargo configuration, and build-graph settings that can change a Verus build. |
+| **LemmaScript** | `report FILE [--axioms]` | Runs `lsc` on a TypeScript file, and reports its specs, warnings, drift, and soundness checks. `--axioms` also runs Lean's axiom audit on the built modules beside the file. |
+| **Pulse for C** | `survey` | Lists the C constructs that PAL cannot verify in place. |
+| **Pulse for C** | `report` | Runs PAL and F\* on C files, and reports the diagnostics, the verification status, and escapes. |
+| **Pulse for C** | `toolchain` | Finds the `fstar.exe` on your `PATH`. Then it checks that F\*, and the KaRaMeL and Z3 in that F\* install, match their pinned SHA-256 checksums. |
+| **Pulse for C#** | `report` | Runs `palcs` and F\* on C# files, and reports the diagnostics, the verification status, and escapes. |
+| **Pulse for C#** | `il` | Checks the compiled C# for `PalLang` calls left in production code, and for `.csproj` files that define `PAL` in a Release or Debug build. |
+| **TLA+** | `tlc SPEC_FILE` | Runs the TLC model checker, and gives one outcome: `PASS`, `COUNTEREXAMPLE` with its trace, `UNCHECKED`, or `ERROR`. `UNCHECKED` means that TLC did not check every state, for example after a timeout or a depth bound. |
+| **TLA+** | `cfg` | Writes a checked TLC configuration from a JSON description of the model. |
+| **TLA+** | `apalache` | Runs the pinned Apalache symbolic model checker with your arguments. |
 
 </details>
 
-### LemmaScript
+## What PDD Kit adds to your repository
 
-LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. Its code is in `packages/core/src/backends/lemmascript/`, with the Lean toolchain, build and axiom audit in `lean-kit/`. It has three checks:
+In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Only TLA+ models get their own folder, `models/tla/`. PDD Kit adds these files:
 
-- **Soundness checks (`support.ts`):** Catches three things that `lsc` accepts but cannot prove soundly: mutable closure captures, default parameters that are not literals, and module-scope state.
-- **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
-- **Trust gate (`trust`, `trust-gate`):** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it.
+| Backend | Spec module (one for each crate or project) | [SPOTs](../../../docs/reference/glossary.md#spot) | Other files |
+| --- | --- | --- | --- |
+| **Verus** | `<crate>/src/verus_specs.rs` | Your crate's tests, marked `pdd_spot` | `.github/pdd-kit/trust-gate.mjs` |
+| **LemmaScript** | None | `*.test.ts` | Lean files and a Lake configuration beside `package.json`, `.github/pdd-kit/trust-gate.mjs` |
+| **Pulse for C** | `<library>/pal_specs.h` | Your C tests | A copy of `pal.h`, any Pulse rewrite in `<Module>/`, `.github/pdd-kit/trust-gate.mjs` |
+| **Pulse for C#** | `<project>/PalSpecs.cs` | Your C# test project | `.github/pdd-kit/trust-gate.mjs` |
+| **TLA+** | None | `models/tla/<Module>/` | The model, its configurations, and its crosscheck in `models/tla/<Module>/` |
 
-<details>
-<summary>What the LemmaScript trust gate refuses</summary>
+A spec module holds the specs of outside types and shared lemmas. It builds only for the proof tool, never for your release.
 
-The trust gate fails on these items:
-
-- `//@ skip`, except on whole refuted-SPOT functions in `*.test.ts` files that nothing imports.
-- An incomplete `//@ verify`.
-- `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, or axioms that are not externs.
-
-Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment. The gate resolves imports with the TypeScript compiler of `lsc`.
-
-</details>
-
-### Pulse for C
-
-Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, the backend writes that C again in Pulse, and KaRaMeL extracts it back to C. Its code is in `packages/core/src/backends/pulse-c/` and `fstar-kit/`. It has two kinds of checks.
-
-**Toolchain checks (`survey`, `report`, `toolchain`):**
-
-- Each check includes `pal_specs.h` before the C files.
-- They check that the committed `pal.h` matches the pinned PAL.
-- They compare the SHA-256 hashes of `fstar.exe`, `krml`, `krmllib`, and Z3 with the pins.
-
-**Trust gate (`trust`, `trust-gate`):** The gate decides only from PAL and F\* output: the modules, the intermediate representation (IR), `source_range_info.json`, and F\* JSON messages.
-
-<details>
-<summary>What the Pulse for C trust gate refuses</summary>
-
-The gate fails on these items:
-
-- `_pal_admit`, and assumes or admits that are not from PAL.
-- F\* escapes beyond the three target facts of PAL.
-- `#line` directives, or a mismatch of the C standard.
-- A repository file that preprocesses differently under PAL and under the build's `$CC`, with `pal.h` annotations removed. This catches `#ifdef C2PULSE` or `__clang__` drift.
-- A proved function with external linkage that is not the only strong (`T`) object definition in `nm`.
-
-Each unproved outside function, each `_include_pulse` module, and each `_inline_pulse` needs a `// TRUSTED:` comment.
-
-</details>
-
-### Pulse for C#
-
-Pulse for C# proves C# that carries `[Requires]` and `[Ensures]`, with `palcs` and F\*. Its code is in `packages/core/src/backends/pulse-csharp/`. It has two checks.
-
-**Production Intermediate Language (IL) check (`il`):** The check builds the C# files with no `PAL` definition. It lists two kinds of items:
-
-- Each method body outside `[Spec]` and `[Lemma]` that still calls `PalLang`.
-- Each `.csproj` file whose `Release` or `Debug` `DefineConstants` include `PAL`.
-
-The check, prove, and CI commands of the backend also fail on each `[Lemma]` that has no `[Conditional("PAL")]`.
-
-**Trust gate (`trust`, `trust-gate`):** The gate confirms that `palcs` and an MSBuild Release build compile the same non-ghost members, tokens, bindings, and overflow semantics.
-
-<details>
-<summary>What the Pulse for C# trust gate refuses</summary>
-
-The gate fails on these items:
-
-- `[Admit]` (`PALCS0900`) and `Pal.Assume` (`PALCS0902`).
-- F\* escapes, and generated F\* assumes or admits.
-
-These compiler-bound trust items need a `// TRUSTED:` comment each: `[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, `[SpecBinding]`, `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`, `[NonNull]`, and `Pal.InlinePulse`.
-
-</details>
-
-### TLA+
-
-TLA+ checks protocols between several actors, and state machines that no in-place backend takes, UI screens included. Its code is in `packages/core/src/backends/tla/`. It uses TLC (`tla2tools.jar`), and Apalache for optional symbolic checks. It has three commands:
-
-- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing.
-- **`cfg`:** Writes a validated TLC configuration from a JSON model.
-- **`apalache`:** Runs the pinned Apalache with the arguments that you give.
-
-## Proof layout
-
-In-place backends keep contracts, invariants, and proof hints on your functions, in your own files. Only the model backend, TLA+, uses a separate directory: `models/tla/`. In-place projects follow these rules:
-
-- Each crate or package has one spec module, compiled only for verification.
-- Every assumption has `// TRUSTED: <why>` directly before it.
-- SPOTs are in your own tests, marked `pdd_spot` (or `pdd_refute` for a refuted SPOT).
-
-The following tree shows the in-place layout of a Verus crate at `backend/`:
+The following tree shows a Verus crate at `backend/`:
 
 ```text
 backend/Cargo.toml                vstd, [package.metadata.verus] verify = true, unexpected_cfgs lints
@@ -385,99 +105,219 @@ backend/src/verus_specs.rs        outside-type specs and shared lemmas, each wit
 .github/pdd-kit/trust-gate.mjs    CI trust gate for every verified crate
 ```
 
-### Plans that share a crate
+## Trusted assumptions and the trust gate
 
-Several plans can verify one crate, each built in parallel on its own branch. Before any build starts, the person or agent that coordinates the plans does these steps:
+A proof can rest on assumptions, such as the contract of a library function that the proof tool cannot check. Each assumption needs a comment directly above it that says why you trust it:
 
-1. Run `scaffold`.
-2. Add the spec of each outside type that a plan needs to the spec module, with its `// TRUSTED:` comment.
-3. Merge that pull request (PR).
+```rust
+// TRUSTED: the standard library's sort keeps every element.
+```
 
-The builds never edit the spec module. A build that needs a spec that the module lacks stops and asks the coordinator for it. So the builds run in parallel with no file conflicts. Each plan checks its own files and the spec module, and CI checks the whole crate.
+The trust gate checks three things:
+
+- Each assumption that the proof tool reports has its own `// TRUSTED:` comment, and each comment has its assumption.
+- The proof has no hidden shortcut that skips a proof, such as `assume` or `admit`.
+- Your release build compiles the same code that the proof tool checked.
+
+To run the gate, and to add it to CI, use these commands:
+
+| Command | What it does |
+| --- | --- |
+| `pdd-kit tool BACKEND trust` | Runs the gate and prints the trust account: each assumption, with its comment. It exits `1` unless the account is justified. |
+| `pdd-kit tool BACKEND trust-gate` | Writes `.github/pdd-kit/trust-gate.mjs`. One file serves every in-place backend in your project. Commit it. |
+| `pdd-kit tool BACKEND trust-gate --check` | Writes nothing. It exits `1` unless the committed file is current and serves the backend. |
+| `pdd-kit tool BACKEND knowledge` | Prints the CI steps for the backend: install its pinned tools, then run the gate. |
+
+Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, or `pulse-csharp`. Each backend's `trust --help` lists its arguments.
+
+### Add the gate to CI
+
+To add the proof to CI, ask your agent: "Ship the proof, and add it to CI." Its `pdd-ship` [skill](../../../docs/reference/glossary.md#skill) writes the steps into your CI workflow. To write them yourself, do these steps:
+
+1. Run `pdd-kit tool BACKEND trust-gate`, and commit `.github/pdd-kit/trust-gate.mjs`.
+2. Run `pdd-kit tool BACKEND knowledge`. Its CI section lists the install steps for the pinned tools, then the steps that check the proof.
+3. Add each of those steps to your CI job, in order. Each step must fail the job on a non-zero exit.
+
+The CI job does not run PDD Kit, so it does not need PDD Kit's Node.js 24.20 or later. It needs Node.js 18 or later, for `trust-gate.mjs`. For Verus, it also needs Cargo, and on Linux, glibc 2.38 or later.
+
+The check step runs the proof tool and then the gate, so a broken proof fails the build. For Verus, the knowledge output starts its CI section like this:
+
+```text
+CI, so the project's CI fails when the proof breaks, before anything is published or deployed. ...
+Then each of these, failing the job on a non-zero exit:
+- For every crate with [package.metadata.verus], verify it and run the committed .github/pdd-kit/trust-gate.mjs verus ...
+```
+
+<details>
+<summary>A sample GitHub Actions job for Verus</summary>
+
+The job runs on a runner with glibc 2.38 or later, such as GitHub's Ubuntu 24.04 runner. The steps install the pinned tools and run the committed gate, so the runner needs Node.js 18 or later, for `trust-gate.mjs`, and not PDD Kit. Each `run` value is a step that `pdd-kit tool verus knowledge` prints:
+
+```yaml
+name: Proof
+on: [push, pull_request]
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install rustup, where the runner has none
+        run: INSTALL_RUSTUP_STEP
+      - name: Install the Rust channel that Verus names
+        run: INSTALL_RUST_STEP
+      - name: Install the pinned Verus release
+        run: INSTALL_VERUS_STEP
+      - name: Verify every crate, and run the trust gate
+        run: CHECK_STEP
+```
+
+Replace `INSTALL_RUSTUP_STEP`, `INSTALL_RUST_STEP`, `INSTALL_VERUS_STEP`, and `CHECK_STEP` with the four commands in the CI section of the knowledge output, in that order. Write a command that has several lines as a YAML block, `run: |`. After you update PDD Kit, print the steps again, because the pinned versions in them can change.
+
+</details>
+
+TLA+ has no trust gate. Its CI steps run TLC on every configuration in `models/tla`, and fail on a violation, an error, or an unchecked result.
+
+In CI, the gate prints the backend in its command, `node .github/pdd-kit/trust-gate.mjs BACKEND`. It exits `0` when the account is justified, and `1` when it is not. It exits `2` when the committed file does not serve the backend: run `pdd-kit tool BACKEND trust-gate` again, and commit the file.
+
+## Fix a failing trust gate
+
+To see what fails, run the same gate on your machine, such as `pdd-kit tool verus trust --crate CRATE` for the crate that CI names. Its output matches what CI prints. The output is the trust account: one line for each assumption, then the verdict. A failing Verus account ends like this:
+
+```text
+MISSING    external_body backend::cart::total  src/cart.rs:12  (no "// TRUSTED: <why>" in the comments directly above it)
+STRAY      src/cart.rs:30  "// TRUSTED: rounding is exact" sits on nothing the verifier takes on trust
+trust account: NOT JUSTIFIED
+```
+
+The following table shows what each line means, and the fix:
+
+| Line | Meaning | Fix |
+| --- | --- | --- |
+| `justified` | The assumption has its comment. | None. |
+| `MISSING` | An assumption has no `// TRUSTED: <why>` directly above it. | Add the comment, with the reason that you trust it. Several impls on one line need one `// TRUSTED(<trait>): <why>` line each, where `<trait>` names the impl's trait. |
+| `STRAY` | A `// TRUSTED:` comment sits on nothing that the proof tool takes on trust. | Remove the comment, or move it to the assumption it explains. |
+| `ASSUMPTION` | The code uses `assume`, `admit`, or `assume_termination`, which are never trusted. | Prove the step instead, or ask your agent to. |
+| `HAND-WRITTEN #[automatically_derived]` | An impl carries the mark that only a derive may write. | Remove the attribute. |
+| `FORGED` or `UNREAD` | A derive is not the compiler's own, or its expansion cannot be read. | See [Derives that need no comment](#derives-that-need-no-comment-verus). |
+| `VERUS:` or `NOT SET UP` | Verus is missing or not the pinned release, or the crate is not configured for Verus. | Follow the fix that the line names, such as `pdd-kit tool verus scaffold --crate CRATE`. |
+| `trust account: DIFFERS from trusted.txt` | A project in the earlier layout has a `trusted.txt` list that does not match. | Move the project in place. See [Move an existing project in place](#move-an-existing-project-in-place). |
+
+After you fix the code, run `trust` again until it ends with `trust account: justified`.
+
+<details>
+<summary>The gate for LemmaScript, Pulse for C, and Pulse for C#</summary>
+
+These gates print the same `justified`, `MISSING`, and `STRAY` lines, with the same fixes. A failing account ends with the count of its problems:
+
+```text
+MISSING    the outside function ext_double, whose contract PAL assumes  lib/pal_specs.h:5  (no "// TRUSTED: <why>" in the comments directly above it)
+trust account: 1 problem(s): read the lines above
+```
+
+To run each gate on your machine, use these commands:
+
+| Backend | Command |
+| --- | --- |
+| **LemmaScript** | `pdd-kit tool lemmascript trust FILE.ts...` |
+| **Pulse for C** | `pdd-kit tool pulse-c trust --run PAL_OUT FILE.c...` |
+| **Pulse for C#** | `pdd-kit tool pulse-csharp trust --out PALCS_OUT --palcs PALCS_DIR FILE.cs...` |
+
+`PAL_OUT` and `PALCS_OUT` are the folders where PAL and `palcs` wrote their output. `PALCS_DIR` is the `pal-csharp` checkout. Each command's `--help` lists the other options. Other lines name a refused construct, such as an admit, and why it fails. For the full list, see [What each backend's gate refuses](#what-each-backends-gate-refuses).
+
+</details>
+
+<a id="what-each-backends-gate-refuses"></a>
+
+<details>
+<summary>What each backend's gate refuses</summary>
+
+**Verus:**
+
+- These items each need their own `// TRUSTED: <why>` comment:
+  - `external_body` items, and `assume_specification`.
+  - `external_fn_specification`, `external_type_specification`, and `external_trait_specification` items.
+  - `exec_allows_no_decreases_clause`, and build scripts (`build.rs`).
+  - Unverified impls of a trait that Verus knows or `rustc` uses, and each `unsafe impl`.
+  - Each unverified `Drop` impl on a type that Verus knows.
+- Several impls at one place use `// TRUSTED(<trait>): <why>`.
+- `assume`, `admit`, and `assume_termination` always fail, in code and in tests. A hand-written `#[automatically_derived]` fails.
+- `pdd_spot` tests must verify, and each `pdd_refute` test must fail alone.
+- Build scripts that detect Verus fail, and so do specs outside the spec module.
+- The gate fails when the Verus on `PATH` is not the pinned release.
+
+**LemmaScript:**
+
+- Each function that `lsc` reads needs a proved `.spec` theorem.
+- `//@ skip` fails, except on whole refuted-SPOT functions in test files that nothing imports. An incomplete `//@ verify` fails.
+- `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
+- Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment.
+
+**Pulse for C:**
+
+- `_pal_admit`, assumes or admits that are not from PAL, and escapes beyond what PAL allows fail.
+- `#line` directives fail, and so does a C standard that differs from the build's.
+- A file must read the same to PAL and to your compiler, so `#ifdef C2PULSE` or `__clang__` tricks fail.
+- A proved function with external linkage must be the only definition of its symbol.
+- Each unproved outside function, each `_include_pulse` module, and each `_inline_pulse` needs a `// TRUSTED:` comment.
+
+**Pulse for C#:**
+
+- `[Admit]`, `Pal.Assume`, and escapes to F\* fail.
+- These items need a `// TRUSTED:` comment each: `[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, `[SpecBinding]`, `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`, `[NonNull]`, and `Pal.InlinePulse`.
+- `palcs` and a Release build must compile the same code. `pdd-kit tool pulse-csharp il` also fails a production build that still calls `PalLang`, or that defines `PAL`.
+
+</details>
+
+<a id="derives-that-need-no-comment-verus"></a>
+
+<details>
+<summary>Derives that need no comment (Verus)</summary>
+
+The proofs already trust the Rust compiler. So an impl that a built-in derive of `rustc` writes, such as `#[derive(Clone, Copy)]`, needs no `// TRUSTED:` comment. The account still lists it as `compiler-trusted`:
+
+```text
+compiler-trusted  impl core::clone::Clone for backend::Kind  src/lib.rs:5  (#[derive(Clone)] at src/lib.rs:4 is rustc's built-in core::clone::Clone, by rustc's own record of the build, and the impl is what it writes, token for token)
+```
+
+A derive that only shares a built-in's name needs its comment. On a type in `verus!`, such a derive fails as `FORGED`, whatever its comment. If the account cannot read the derives, it fails with `UNREAD`. For the exact rules, see [Backend internals](../../../docs/agent-guides/backends.md#compiler-derives).
+
+</details>
 
 <a id="moving-an-existing-project-in-place"></a>
 
-### Move an existing project in place
+## Move an existing project in place
 
-Projects that use `verified/<backend>/` still work, but no scaffold creates those directories. To move such a project in place, follow the steps for its backend.
-
-**Verus:**
+Projects that keep proofs in `verified/<backend>/` still work, but PDD Kit no longer creates that folder. To move a Verus project in place, do these steps:
 
 1. Run `pdd-kit tool verus scaffold --crate CRATE`.
 2. Move shared specs and lemmas into `src/verus_specs.rs`.
 3. Move function contracts and `pdd_spot` tests into the crate.
 4. Replace `trusted.txt` with `// TRUSTED: <why>` comments.
-5. Run `pdd-kit tool verus trust --crate CRATE`. Confirm that it exits `0` with `trust account: justified`.
+5. Run `pdd-kit tool verus trust --crate CRATE`. Confirm that it ends with `trust account: justified`.
 6. Delete `verified/verus/`.
-7. Run `pdd-kit tool verus trust-gate` to write `.github/pdd-kit/trust-gate.mjs`.
+7. Run `pdd-kit tool verus trust-gate`, and commit `.github/pdd-kit/trust-gate.mjs`.
 
-Replace `CRATE` with the crate's directory.
+Replace `CRATE` with the crate's folder. For other backends:
 
-**Other backends:**
+- **TLA+:** Move `verified/tla/<Module>/` to `models/tla/<Module>/`, and move each top-level `crosscheck/<Unit>/` into its model folder.
+- **LemmaScript:** Move the Lake configuration beside `package.json`, update its relative paths, and move SPOTs into `*.test.ts`.
+- **Pulse for C and Pulse for C#:** Move SPOTs into your test project, and any Pulse rewrite to `<Module>/` beside the C files.
 
-- **TLA+:** Move `verified/tla/<Module>/` to `models/tla/<Module>/`. Move each top-level `crosscheck/<Unit>/` into its model directory.
-- **LemmaScript:** Move the Lake configuration beside `package.json`, and update its relative paths. Move SPOTs into `*.test.ts`.
-- **Pulse for C and Pulse for C#:** Move SPOTs into the C or C# test project. Move any Pulse rewrite to `<Module>/` beside the C files.
+<details>
+<summary>Several plans that share one crate</summary>
 
-## Tool pins and installs
+Several plans can prove one crate in parallel, each on its own branch. First, whoever coordinates them runs `scaffold`. Then they add every outside-type spec that the plans need to the spec module, with its `// TRUSTED:` comment, and merge that pull request. The builds never edit the spec module, so they do not conflict. A build that needs a missing spec stops and asks.
 
-PDD Kit installs each pinned tool the first time a request needs it:
+</details>
 
-- **Tools folder (`packages/core/src/backends/install.ts`):** Pinned tools install to `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`). Each install stages in a temporary directory, then renames atomically.
-- **Checkouts:** PAL and `pal-csharp` checkouts go to `.pdd-kit/vendor/`, unless `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names another folder.
-- **Offline mode:** When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set, `pinnedToolHome` downloads nothing. It throws `ToolInstallStop` if a pin is missing.
-- **Source checkouts (`packages/core/src/backends/source.ts`):** `pdd-kit tool BACKEND source` checks the tool's upstream repository out at its exact pinned commit. It shows where the tool's tests and refusal checks are.
+## Where the proof tools install
 
-## Key invariants
+PDD Kit installs each pinned proof tool the first time a request needs it, and checks it against its pin:
 
-Backend registration and pin management keep three rules:
-
-- **Code owns every pin.** Every release tag, commit SHA, and SHA-256 checksum is in code. See the [pin table](../../../docs/agent-guides/core.md#pins-live-in-code-only). Skills never name pins.
-- **One directory per backend.** Each directory `packages/core/src/backends/<id>/` without `-kit` in its name exports a valid `ProofBackend` that matches its camelCase name. No two backends claim the same language key, and each claim is a language key (`registry-rules.ts`).
-- **One spec module per crate or package.** Outside-type specs are there one time, so the proof tool never sees a spec two times.
-
-## Source files
-
-The following table maps each part of the proof backends to its main source files:
-
-| Path | Role |
-| --- | --- |
-| `packages/core/src/backends/registry.ts`, `registry-rules.ts` | Registers the five backends. Holds the subject rules, directory conventions, and registry validation. |
-| `packages/core/src/backends/resolve.ts`, `types.ts`, `layout.ts` | Backend resolution, `supports()` probes, fallbacks, and the in-place and model layout paths. |
-| `packages/core/src/backends/install.ts`, `source.ts` | Checksummed per-version installs, and pinned upstream source checkouts. |
-| `packages/core/src/backends/trust-kit/` | The one committed trust gate (`trust-gate.mjs`). It holds the runner that LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
-| `packages/core/src/backends/lean-kit/`, `fstar-kit/` | Shared code: the Lean toolchain, build and axiom audit that LemmaScript uses, and the F\* and Pulse code. A `-kit` directory exports no backend. |
-| `packages/core/src/backends/<id>/index.ts` | The `ProofBackend` export of each backend: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`. |
-
-## Run the backend tests
-
-To run the backend tests and diagnostics from a repository checkout, do these steps:
-
-1. Build the `ast_grep` native module, which the tests load:
-
-   ```bash
-   npm run build:native
-   ```
-
-2. Run the backend unit tests:
-
-   ```bash
-   node --test packages/core/test/backends-*.test.ts packages/core/test/backend-*.test.ts \
-     packages/core/test/verus-*.test.ts packages/core/test/lean-*.test.ts \
-     packages/core/test/lemmascript-backend.test.ts packages/core/test/pulse-c-backend.test.ts \
-     packages/core/test/pulse-csharp-backend.test.ts packages/core/test/tla-backend.test.ts
-   ```
-
-3. Print the backend for a source file, and why PDD Kit picks it:
-
-   ```bash
-   node bin/pdd-kit.mjs tool backend SOURCE_FILE
-   ```
-
-   Replace `SOURCE_FILE` with a source file in your repository, such as `src/lib.rs`.
-
-4. Optional: Print the skills, pins, install commands, layout, and CI steps of Verus:
-
-   ```bash
-   node bin/pdd-kit.mjs tool verus knowledge
-   ```
+- **Tools folder:** `~/.pdd-kit/tools/<tool>/<version>/`. To use another folder, set `PDD_KIT_TOOLS_HOME`.
+- **PAL and `palcs` checkouts:** PDD Kit selects the checkout that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names. Without the variable, it selects the one in `.pdd-kit/vendor/` in your project, which setup can make. If that checkout is not built at the pinned commit, PDD Kit installs one in the tools folder.
+- **Offline:** To work offline, set `ATOMIC_OFFLINE=1` or `PI_OFFLINE=1`. PDD Kit then downloads nothing, and stops if a tool is missing. An empty value, `0`, `false`, `no`, or `off` leaves offline mode off.
+- **Source:** To read a tool's source at the exact pinned version, run `pdd-kit tool BACKEND source`.

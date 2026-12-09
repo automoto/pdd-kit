@@ -1,0 +1,302 @@
+# Backend internals
+
+This guide is for contributors who change a proof backend, its routing, its pinned tools, or its trust gate. It describes the code under [`packages/core/src/backends/`](../../packages/core/src/backends/). For what users see, see [Proof backends](../../packages/core/docs/proof-backends.md). For the rest of `packages/core` and the pin table, see [The core package](core.md).
+
+## Terms
+
+These words have the same meaning as in the [glossary](../reference/glossary.md):
+
+- **Unit:** The code that one plan proves, such as a function and its helpers.
+- **Subject:** The kind of behavior that a unit has: `protocol`, `state-machine`, `pure-function`, or `stateful-or-async`. The plan names it, and `pdd-kit tool backend --subject` sets it.
+- **In-place and model backends:** An in-place backend proves the code itself. A model backend (TLA+) checks a model of it, tied to the code by tests.
+- **Trusted boundary with tests:** A unit that no backend proves. Its tests check it, and the report marks it trusted.
+- **Trust account:** The gate's list of each assumption in the proof, with its `// TRUSTED:` comment.
+- **PAL, `palcs`, and `lsc`:** The proof front ends of Pulse for C, Pulse for C#, and LemmaScript.
+
+## Source map
+
+The following table maps each part of the backends to its code:
+
+| Path | What it holds |
+| --- | --- |
+| [`registry.ts`](../../packages/core/src/backends/registry.ts), [`registry-rules.ts`](../../packages/core/src/backends/registry-rules.ts) | The registered backends, the subject rules, the folder conventions, and the registry checks. |
+| [`resolve.ts`](../../packages/core/src/backends/resolve.ts), [`which-backend.ts`](../../packages/core/src/backends/which-backend.ts) | Backend routing, `supports()` calls, refusals, and `pdd-kit tool backend`, which reads `.pdd-kit/backends.json`. |
+| [`types.ts`](../../packages/core/src/backends/types.ts), [`layout.ts`](../../packages/core/src/backends/layout.ts) | The `ProofBackend` interface, and the in-place and model file layouts. |
+| [`install.ts`](../../packages/core/src/backends/install.ts), [`source.ts`](../../packages/core/src/backends/source.ts) | Checksummed installs, one folder for each tool and version, and checkouts of a tool's source at its pin. |
+| [`trust-kit/`](../../packages/core/src/backends/trust-kit/) | The one committed trust gate, `trust-gate.mjs`: the runner that LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
+| [`lean-kit/`](../../packages/core/src/backends/lean-kit/), [`fstar-kit/`](../../packages/core/src/backends/fstar-kit/) | Shared code: the Lean toolchain, build, and axiom audit that LemmaScript uses, and the F\* and Pulse code. A `-kit` folder exports no backend. |
+| `<id>/index.ts` | Each backend's `ProofBackend`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`. |
+| [`spec-quality-tools.ts`](../../packages/core/src/backends/spec-quality-tools.ts), [`../workflows/lib/`](../../packages/core/src/workflows/lib/) | `mutate`, `differential`, and `spec-quality`. |
+
+## Routing
+
+`resolveBackend` in `resolve.ts` picks one backend for a unit. `choose()` takes the first match in this order:
+
+1. The backend that the plan names. This choice is explicit.
+2. The `units` setting in `.pdd-kit/backends.json` for the unit's name, source, path, or folder. An example is `{ "units": { "src/parser/": "verus" } }`. The longest folder wins. This choice is explicit.
+3. `tla`, when the unit's subject is `protocol`.
+4. The setting for the unit's language, under `languages`.
+5. The backend that claims the language.
+6. `tla`, when no backend claims the language and the subject is `state-machine`.
+
+With none of these, the unit stays a trusted boundary with tests (`backend: null`). `tla` runs no tool in `supports()`: it takes each `protocol` or `state-machine` unit, because TLC checks a model, not the code.
+
+For an in-place backend, `supports()` then runs the backend's pinned tool on the files that exist. Verus runs with `--no-verify`, PAL without `--palow-permissive`, and `palcs` and `lsc` as they are. A tool error becomes a refusal with reasons. `supports()` never checks a file that a plan has not created yet. It never consults a list of constructs.
+
+After a refusal, `resolveBackend` does this:
+
+| Case | Result |
+| --- | --- |
+| An explicit choice refuses | Throws `BackendResolutionStop`. An explicit choice never falls back. |
+| A choice by language refuses, and the subject is `state-machine` | Tries `tla`. |
+| The refusing backend names a `fallback` | Tries it, then each next fallback. A fallback that already refused throws `BackendResolutionStop`. No backend names a fallback now. |
+| Nothing is left to try | Returns a trusted boundary with tests (`backend: null`). |
+| A pinned tool is missing | Installs it first. A failed install throws `ToolInstallStop` with the tool, version, error, and download hosts. |
+
+Each backend is tried at most one time, so resolution always ends. The tests are in [`backends-registry.test.ts`](../../packages/core/test/backends-registry.test.ts) and [`backends-mixed.test.ts`](../../packages/core/test/backends-mixed.test.ts).
+
+## Registry rules
+
+`registry-rules.ts` and `backends-registry.test.ts` keep these rules:
+
+- Each folder under `src/backends/` without `-kit` in its name exports one `ProofBackend`, named in camelCase after the folder, such as `pulseC` for `pulse-c`. The registry lists each of them.
+- Backend IDs are unique, and no two backends claim the same language key.
+- A model backend keeps everything in `models/<id>/`. An in-place backend has no folder of its own. Its spec is on the unit's source, and the rest is in the unit's own crate or package.
+- A backend holds knowledge, not a verdict: commands, CI steps, and skills. Each skill that it names exists as `apps/skills/core/<name>/SKILL.md`.
+- No check or prove command has a wall-clock limit.
+
+## Pinned tools and installs
+
+- Each pin is in code, with a SHA-256 checksum, an exact version, or a Git commit. See the [pin table](core.md#pins-live-in-code-only).
+- Each backend's pin files, under `packages/core/src/backends/`, are these:
+  - **Verus:** `verus/release.ts`.
+  - **LemmaScript:** `lemmascript/lsc.ts`, and `lean-kit/pins.ts` for the Lean toolchain and elan.
+  - **Pulse for C:** `pulse-c/pal.ts` and `pulse-c/toolchain.ts`.
+  - **Pulse for C#:** `pulse-csharp/setup.ts`.
+  - **TLA+:** `tla/pins.ts`.
+- `pinnedToolHome()` in `install.ts` installs each tool into `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`), and reuses a copy that an earlier run installed. A relocatable tool installs into a temporary folder beside that place, and moves in whole when it is complete. A tool that is not relocatable, such as the PAL and `pal-csharp` checkouts, which build in place, installs in its folder directly.
+- For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
+- When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set to a value other than empty, `0`, `false`, `no`, or `off`, `pinnedToolHome()` downloads nothing. It throws `ToolInstallStop` when a pin is missing.
+- `pdd-kit tool BACKEND source` (`source.ts`) clones the tool's upstream repository at its exact pinned commit.
+
+## Trust gates
+
+`trust-kit/` builds the one file that a project commits, `.github/pdd-kit/trust-gate.mjs`. `pdd-kit tool BACKEND trust-gate` writes it with the code of only the backends that the project uses. `trust-gate --check` compares the committed file with the file that this PDD Kit writes. The gate's code is generated into two committed files: `packages/core/src/backends/trust-kit/body.mjs`, and `packages/core/src/backends/verus/trust-gate-body.mjs` for the Verus account. The Verus account files are `account.ts`, `vir.ts`, `trust.ts`, `ascii.ts`, `rusttext.ts`, `derives.ts`, `justify.ts`, and `expand.ts`, in `packages/core/src/backends/verus/`. After a change to `trust-kit/`, to an account file, or to a module that they import, run these commands from the repository root:
+
+```bash
+node packages/core/scripts/trust-gate.ts
+node packages/core/scripts/verus-trust-gate.ts
+node --test --test-force-exit packages/core/test/trust-gate.test.ts packages/core/test/verus-trust-gate.test.ts
+```
+
+Commit both files. The tests fail when a committed body differs from what the compiler writes from the code.
+
+### Verus trust account
+
+[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
+
+<details>
+<summary>Build-versus-Verus parity (<code>expand.ts</code>)</summary>
+
+[`verus/expand.ts`](../../packages/core/src/backends/verus/expand.ts) compares the expanded items of the plain build with those of the Verus build. It fails on each difference, except these:
+
+- The ghost-only `verus_specs` module.
+- Validated imports for Verus only: `::vstd::prelude::*`, `crate::verus_specs`, or full-path ghost imports that agree with `cargo metadata`.
+- Trusted `#[cfg(not(verus_keep_ghost))] mod` modules, with no trait impls or link attributes.
+- Trusted `#[cfg_attr(not(verus_keep_ghost), <attr>)]` items.
+
+</details>
+
+<details>
+<summary>Trust boundary and build environment</summary>
+
+The account does not trust committed repository files or the caller's environment. It trusts programs installed under system folders and Rust toolchain folders. A host where an attacker can change installed system programs is out of scope.
+
+**Environment.** Every account command runs through `accountRunner`, with only the variables in `passedVariables`: `HOME` and the user's folders, the locale and temporary folders, the proxy and certificate settings, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, and Cargo's registry tokens and network settings. It adds a `PATH` of trusted folders, and `VERUS_Z3_PATH`, which points to the Z3 beside the real `verus`.
+
+**Trusted folders,** after the account follows symlinks to the real toolchain:
+
+- The system folders: `/usr`, `/bin`, `/sbin`, `/opt`, `/nix/store`, `/home/linuxbrew/.linuxbrew`, `/Library/Developer`, and `/Applications`. On Windows: `SystemRoot`, `ProgramFiles`, and `ProgramFiles(x86)`.
+- The `bin` folder of `CARGO_HOME`, and `RUSTUP_HOME`: the defaults and the folders that the caller names.
+- The `verus` folder in `PDD_KIT_TOOLS_HOME`. `verus trust` installs the pinned release there when it finds no Verus that it trusts, and so does the CI install step.
+- The folder of the resolved binary of the running Node.js.
+- The real location of a toolchain or Verus release that the Rustup home or the tools folder links to, with that copy's `bin` folders.
+
+Nothing in the project, its repository, or a temporary folder is trusted. These rules also apply:
+
+- `ready`, `check`, and the `node`, `git`, and `pdd-kit` of a CI job run in the caller's environment. The account runs only through its fail-closed runner.
+- `ready` runs no program of the release or the project.
+- The account removes a trusted folder from its own `PATH` when a program that it would run from there is not trusted.
+- It also removes the folder when the Verus there would start an untrusted `rust_verify`, `z3`, or `cvc5`.
+
+**Program resolution.** The build starts `cargo`, `rustc`, `rustup` proxies, `cc` or the configured linker, `ld`, `verus`, `rust_verify`, and `z3` by name. The account finds each on the caller's `PATH`, follows symlinks, and fails with the program's name unless it is in a trusted folder. On POSIX, it checks the first executable that matches the name, and compares names without case in untrusted folders. On Windows, it checks each extension that Rust `Command`, Node.js, `cmd` (`PATHEXT`), or PowerShell could select. A property test checks this on generated POSIX and Windows `PATH` layouts.
+
+**Build-config refusals.** The account fails on configuration that can make `rustc` compile or link code other than what `cargo metadata` reports:
+
+- `[env]` keys, compiler wrappers, or another `rustc`.
+- `[source]` replacements, `paths`, `[patch]`, and `[unstable]`.
+- Build-script overrides, and an `[alias]` for `verus`.
+- `rustflags` other than lints and code generation, and link arguments other than plain standard-linker options.
+- Profile keys that change runtime semantics, and `.json` targets.
+- Registry indexes that the project sets.
+- Caller variables that give other code, programs, flags, or search paths to `rustc`, a C compiler, the linker, or the loader.
+
+Each refusal names the key and its file, or the variable. It also names the program found on `PATH`, and the fix.
+
+</details>
+
+<a id="compiler-derives"></a>
+
+<details>
+<summary>Compiler derives</summary>
+
+An impl counts as the compiler's, and needs no `// TRUSTED:` comment, only when three checks hold:
+
+- **Same tokens:** The impl is token for token what the built-in derive writes for the same type, in a file with nothing imported. The crate's edition is 2018 or later.
+- **Same macro:** `rustc` records its own expansions (`-Zunpretty=expanded,hygiene -Zverbose-internals`, with Verus's Rust). The record shows that the derive on the type wrote the impl. It also shows that the derive is the macro that `rustc` means by that name where nothing is imported.
+- **Same attribute:** The record shows that the derive ran under `rustc`'s built-in `derive` attribute, with no other attribute macro run from that place.
+
+The account expands the crate two times, without and with the record. The derived impls must match one for one and token for token. Otherwise, no derive counts, and the account fails with `UNREAD`.
+
+A derive that has a built-in's name but is not the built-in needs its comment. It fails as `FORGED` in two places: on a type in `verus!`, and where a source writes the impl's text, as a `macro_rules!` derive does. This rule covers these derives:
+
+- A proc-macro derive, imported directly or through a re-export.
+- A crate's own `macro_rules!` derive.
+- A built-in imported under another name.
+- An attribute macro imported as `derive`.
+- A derive that a `macro_rules!` body writes, or that is inside a function.
+
+A glob import of such a derive does not compile.
+
+**Limit:** A proc macro can tell how `rustc` runs it. So a macro can pass for the built-in. It writes the built-in's exact tokens in one expansion, and lets the built-in run in the recorded one. The account then credits the built-in's code. Like the other expansion comparisons, these checks assume that the crate's macros write the same code each time.
+
+</details>
+
+## Backend checks
+
+Each backend's own checks, beside routing and the trust gate:
+
+<details>
+<summary>Verus (<code>verus/</code>)</summary>
+
+- **`scaffold`:** Adds only the missing entries, and never changes the functions that exist. The entries are these:
+  - The `vstd` dependency, and `[package.metadata.verus] verify = true`.
+  - The `unexpected_cfgs` lints for `verus_only`, `verus_keep_ghost`, and `pdd_refute`.
+  - `#[cfg(verus_only)] mod verus_specs;` in the crate root, and `src/verus_specs.rs`.
+
+  It exits `1` when it refuses the repository's state, or when a step fails. An example is a symbolic link on the path to a file that it writes. It exits `2` for a usage mistake, such as the manifest of a workspace.
+- **`trust`:** Besides the account, it checks Verus's own `assume(has_resolved(…))` with `--no-cheating --no-verify`, and never allows it in a `#[verus::trusted]` function. It verifies `pdd_spot` tests with `--tests`, and confirms that each `pdd_refute` test fails alone. It notes when the project build uses a different `rustc` than Verus.
+- **In CI:** `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` runs the same account with only Node.js, Cargo, and the pinned Verus release. It exits `1` when the account does not end with `trust account: justified` (or `matches` its `--expect` list), or when the Verus on `PATH` is another release.
+
+</details>
+
+<details>
+<summary>LemmaScript (<code>lemmascript/</code>, with <code>lean-kit/</code>)</summary>
+
+LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
+
+- **Soundness checks (`support.ts`):** Catches three things that `lsc` accepts but cannot prove soundly: mutable closure captures, default parameters that are not literals, and module-scope state.
+- **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
+- **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`.
+
+</details>
+
+<details>
+<summary>Pulse for C (<code>pulse-c/</code>, with <code>fstar-kit/</code>)</summary>
+
+Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, the backend writes that C again in Pulse, and KaRaMeL extracts it back to C.
+
+- **`survey` and `report`:** They run PAL on the C files, with each library's `pal_specs.h` included first (`--include`).
+- **Check, prove, and CI steps:** They fail first when a library's copy of `pal.h` is not the pinned PAL's own `test/pal.h`.
+- **`toolchain`:** It takes no C files. It finds the `fstar.exe` on `PATH`. Then it compares the SHA-256 hashes of `fstar.exe`, and of the `krml`, `krmllib`, and bundled Z3 in that F\* install, with the pins.
+- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`.
+
+</details>
+
+<details>
+<summary>Pulse for C# (<code>pulse-csharp/</code>)</summary>
+
+Pulse for C# proves C# that carries `[Requires]` and `[Ensures]`, with `palcs` and F\*.
+
+- **Production IL check (`il`):** Builds the C# files with no `PAL` definition. It lists each method body outside `[Spec]` and `[Lemma]` that still calls `PalLang`, and each `.csproj` file whose `Release` or `Debug` `DefineConstants` include `PAL`. The check, prove, and CI commands also fail on each `[Lemma]` that has no `[Conditional("PAL")]`.
+- **Trust gate:** Confirms that `palcs` and an MSBuild Release build compile the same non-ghost members, tokens, bindings, and overflow semantics. It fails on `[Admit]` (`PALCS0900`), `Pal.Assume` (`PALCS0902`), F\* escapes, and generated F\* assumes or admits.
+
+</details>
+
+<details>
+<summary>TLA+ (<code>tla/</code>)</summary>
+
+TLA+ checks protocols between several actors, and state machines that no in-place backend takes, UI screens included. It uses TLC (`tla2tools.jar`), and Apalache for optional symbolic checks.
+
+- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing.
+- **`cfg`:** Writes a validated TLC configuration from a JSON model.
+- **`apalache`:** Runs the pinned Apalache with the arguments that you give.
+
+</details>
+
+## Spec-quality internals
+
+- `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs `--check` on the unchanged copy. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
+- It skips comments and strings, except LemmaScript `//@` annotations and pal-csharp `[Requires]` and `[Ensures]` strings. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
+- `--sample` and `--budget` reuse the cache in `--work`. Its key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`. A full run never reads the cache.
+- `spec-quality` (`workflows/lib/spec-quality.ts`) holds the bars in `specQualityThresholds`. It refuses partial, stopped, cached, or errored runs, and stale reports: each report records the SHA-256 of every changed, `--input`, manifest, and `--source` file.
+- A claimed equivalent mutant passes only when a `--review` entry, keyed by mutant ID and file hash, confirms it as `equivalent` with a cited command.
+- The tests are `packages/core/test/spec-quality*.test.ts` and `mutate-runs.test.ts`.
+
+## Test a backend
+
+Run these commands from the repository root. For the full setup of a fresh checkout, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
+
+1. Install the dependencies, and build the native module, which the tests load:
+
+   ```bash
+   npm ci
+   npm run build:native
+   ```
+
+2. Run the backend tests:
+
+   ```bash
+   node --test --test-force-exit packages/core/test/backends-*.test.ts packages/core/test/backend-*.test.ts \
+     packages/core/test/verus-*.test.ts packages/core/test/lemmascript-backend.test.ts \
+     packages/core/test/pulse-c-backend.test.ts packages/core/test/pulse-csharp-backend.test.ts \
+     packages/core/test/tla-backend.test.ts
+   ```
+
+   The tests run offline, in a temporary home and tools folder, so they install no proof tool. A pass ends with `fail 0`.
+
+3. To run only the tests in one file whose names match, add `--test-name-pattern`:
+
+   ```bash
+   node --test --test-force-exit --test-name-pattern="explicit override" packages/core/test/backends-registry.test.ts
+   ```
+
+4. To see the routing for a file, and a backend's knowledge, run the `pdd-kit` command from the checkout:
+
+   ```bash
+   node bin/pdd-kit.mjs tool backend src/lib.rs
+   node bin/pdd-kit.mjs tool verus knowledge
+   ```
+
+## Add a backend
+
+Before you start, open an [issue](https://github.com/githubnext/pdd-kit/issues), as [CONTRIBUTING.md](../../CONTRIBUTING.md) asks for a new backend. The TLA+ backend in [`tla/`](../../packages/core/src/backends/tla/) is a small model to copy. Paths are under `packages/core/src/backends/` unless they start with `packages/` or `apps/`. To add a backend, do these steps:
+
+1. Create `<id>/index.ts`. Export a `ProofBackend` (see [`types.ts`](../../packages/core/src/backends/types.ts)), named in camelCase after the folder.
+2. Pin the tool in `<id>/pins.ts`, with its version and a SHA-256 checksum or commit. In the same file, write the function that installs it with `pinnedToolHome()` from `install.ts`. Call that function from `ensureTool` in `index.ts`. You do not edit `install.ts`.
+3. Implement `supports()` in `<id>/support.ts`: run the pinned tool on the unit's existing files, and turn its errors into refusal reasons.
+4. Add the backend's `pdd-kit tool` commands in `<id>/tools.ts`, its user words in `<id>/terms.ts`, and its source checkout in `<id>/sources.ts`. `tool-cli.ts` reads the registry, so it does not change.
+5. If its language is new, add the language's row, with its aliases and file extensions, to `divergenceProbes` in [`packages/core/src/workflows/lib/divergence-probes.ts`](../../packages/core/src/workflows/lib/divergence-probes.ts). That row defines the language key.
+6. Add the backend to `registry` in `registry.ts`. Claim only language keys that no other backend claims.
+7. For an in-place backend, add its trust gate:
+   1. Write the gate in `<id>/trust.ts`, with the helpers in `trust-kit/sites.ts`.
+   2. Add the ID to `gateBackends` in `trust-kit/file.ts`. Then add its usage to `trustGateUsages`, and its branch to `trustGate()`, in `trust-kit/main.ts`.
+   3. Add `trust: trustTool(...)` and `"trust-gate": trustGateTool(...)` to `<id>/tools.ts`.
+   4. Regenerate the gate's body, as [Trust gates](#trust-gates) shows.
+8. Write the backend's skill in `apps/skills/core/<name>/SKILL.md`, and name it in the backend's `skills` list. Use the backend ID as `<name>`, as `verus` and `tla` do. Then run `npm run sync:skill-copies`, and commit the copies that it writes under `apps/*/.plugin-root/skills/`.
+9. Add `packages/core/test/<id>-backend.test.ts`, and add the backend to the expected list in `backends-registry.test.ts`.
+10. Update every docs list of the backends:
+    - The pin table in [core.md](core.md#pins-live-in-code-only), and its count of backends.
+    - The tables and the list of backend IDs in [Proof backends](../../packages/core/docs/proof-backends.md#which-backend-proves-your-code).
+    - The `#proof-backend` entry in the [glossary](../reference/glossary.md#proof-backend).
+11. Run `npm run typecheck` and `npm test`.

@@ -1,10 +1,29 @@
-# Spec quality and assertions
+# Spec quality
 
-This reference is for developers and reviewers who run the spec-quality checks. A weak or vacuous spec can pass a proof and promise nothing. SPOTs, `mutate`, and `differential` catch such specs. A SPOT (Small Proof-Oriented Test) is a concrete example that the proof checker proves from the spec alone. The `spec-quality` gate reads the reports of `mutate` and `differential`. For the backends that run each check, see [Proof backends and tool pins](proof-backends.md).
+This page is for people who want to know how PDD Kit checks that a [spec](../../../docs/reference/glossary.md#spec) promises something real, and what the results mean. A weak spec can pass a proof and still promise nothing. For example, a postcondition of `ensures true` is always proved, and says nothing.
 
-## How the checks fit together
+## Who runs the checks
 
-The following diagram shows how `mutate` and `differential` feed the `spec-quality` gate:
+You do not have to run them. Your agent runs these checks while it plans and proves:
+
+- **While it plans,** it checks the spec: each clause must matter.
+- **While it proves,** it checks the code: the proof must reject changed code.
+
+The plan and the final report show the result. To run a check by hand, see [Run the checks by hand](#run-the-checks-by-hand).
+
+## How the checks work
+
+The checks use these words:
+
+- **[SPOT](../../../docs/reference/glossary.md#spot):** A small, concrete example that the proof tool proves from the spec alone.
+- **[Unit](../../../docs/reference/glossary.md#unit):** The code that one plan proves, such as a function and its helpers.
+- **Mutant:** A copy of your spec, model, or code with one small change at one place, or site, such as `<` changed to `<=`. A good spec or proof rejects it.
+- **Killed or survived:** A mutant is killed when a check fails on it. It survives when every check still passes. A survivor is a gap: something nothing checks.
+- **Equivalent mutant:** A survivor whose change makes no observable difference. A reviewer on another model family must confirm each one. A model family is the AI models of one maker. So the reviewer is a different AI from the one that wrote the spec.
+- **Intent suite (`T`):** The inputs that the plan's tests give for the unit.
+- **Differential test:** PDD Kit runs your real code and a second version on the same inputs, and compares the results. The second version is a TLA+ [model](../../../docs/reference/glossary.md#model), or C that PDD Kit extracts from a Pulse rewrite. For TLA+, a replay feeds traces, which are recorded runs of your real code, into the model checker.
+
+The following diagram shows how the checks feed one gate:
 
 ```mermaid
 flowchart LR
@@ -25,23 +44,55 @@ flowchart LR
     classDef fail fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
 ```
 
+## Read the result
+
+The gate gives one of three results:
+
+| Result | Meaning | What happens next |
+| --- | --- | --- |
+| `PASS` | Every bar is met. | Nothing. |
+| `FAIL` | A bar, a file hash, or a survivor check failed. | Your agent strengthens the spec, the proof, or the tests, and runs the checks again. |
+| `PENDING REVIEW` | The only open items are survivors that your agent claims are equivalent. | Your agent asks a reviewer on another model family to check each claim, and runs the gate again with the review. The gate passes when each claim is confirmed. A claim that the reviewer rejects, or cannot settle, counts as a survivor, so the gate fails. |
+
+A survivor tells you what is unchecked:
+
+| Run | What changed | What a survivor means |
+| --- | --- | --- |
+| Spec | A spec clause | A clause that no SPOT or test checks. |
+| Model | The TLA+ model, or the extracted C | Behavior that neither the differential test nor the model check or proof catches. |
+| Code | The proved code | A change to the code that the proof still accepts. |
+
+## Quality bars
+
+A spec passes when it clears these bars. The mutation bars apply to every unit:
+
+| Bar | Requirement |
+| --- | --- |
+| Mutation score | 100% of mutants that are not equivalent are killed. |
+| Mutants for each run | 10 or more for a spec, 20 or more for a model or code, or every site when there are fewer. |
+| Equivalent mutants | 20% or less of a run, each confirmed by a reviewer. |
+| Timeouts | 10% or less of a run's mutants. |
+
+The differential bars apply only to a unit with a TLA+ model or extracted C:
+
+| Bar | Requirement |
+| --- | --- |
+| Generated inputs | 1,000 or more, or 100 or more traces for a TLA+ replay. |
+| Edge cases | At least as many as the inputs of the intent suite `T`, and one or more. |
+| Disagreements | 0. |
+| Random seed | Recorded, so the run can repeat. |
+| Line coverage | 80% or more of the real code. When the language has no coverage tool, the run must say why. |
+
+A pass is strong evidence, not a mathematical proof: it checks only small one-place changes, and only the inputs that ran.
+
+## Run the checks by hand
+
+Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds.
 
 <details>
-<summary>Review checklist for contracts and tests</summary>
+<summary>Commands, placeholders, and exit codes</summary>
 
-Before you accept a contract or a test, ask what broken behavior fails it, and what valid input must still pass. Look for these problems:
-
-- **Vacuous preconditions:** An impossible precondition, such as `amount < 0 && amount > 0`, lets any body verify.
-- **Trivial postconditions:** `ensures true` accepts any output.
-- **Callers that are too constrained:** A precondition that needs sorted input hides bugs when real callers pass unsorted data.
-- **Gaps in the API:** Keep invariants across operations, specify unchanged state on errors, and put trusted contracts beside the guarantees that use them.
-- **Mocked boundaries:** Integration tests must call the real code across bindings, never mocks on both sides.
-
-</details>
-
-## Run the checks
-
-Each backend has the same three commands. For every option, run `pdd-kit tool BACKEND TOOL --help`. The common options are:
+Each backend has the same three commands. For every option, run `pdd-kit tool BACKEND TOOL --help`:
 
 ```bash
 pdd-kit tool BACKEND mutate --kind {spec|model|code} --check 'COMMAND' \
@@ -54,142 +105,45 @@ pdd-kit tool BACKEND differential CROSSCHECK_DIR --out REPORT_FILE \
 pdd-kit tool BACKEND spec-quality --unit UNIT --report REPORT_FILE... \
   [--phase {plan|prove}] [--relation {in-place|model|extraction}] \
   [--source FILE]... [--spec FILE]... [--spot FILE]... \
-  [--proof FILE]... [--claims CLAIMS_FILE] [--review REVIEW_FILE]...
+  [--proof FILE]... [--tests COUNT] [--coverage-note TEXT] \
+  [--claims CLAIMS_FILE] [--review REVIEW_FILE]...
 ```
 
+Replace the following:
 
-<details>
-<summary>Placeholders</summary>
-
-- `BACKEND`: The backend ID: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `tla`.
+- `BACKEND`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `tla`.
 - `TOOL`: `mutate`, `differential`, or `spec-quality`.
-- `COMMAND`: The shell command that checks each mutant.
-- `WORK_DIR`: A scratch directory outside your project.
-- `REPORT_FILE`: The output path of the JSON report.
-- `FILE`: A source, spec, SPOT, proof, or `--input` file.
-- `SECONDS`: A time limit in seconds.
-- `COUNT`: A positive count of worker jobs, sample mutants, or test cases.
-- `CROSSCHECK_DIR`: The unit's crosscheck directory, or its `manifest.json`.
-- `SEED`: A random seed, so that generated inputs repeat.
-- `UNIT`: The name of the unit that the gate checks.
-- `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of independent reviews.
+- `COMMAND`: The command that checks each mutant. It must exit `0` on a pass and `1` to `127` on a failure.
+- `WORK_DIR`: A scratch folder outside your project. `mutate` copies the project there, so your checkout stays as it is.
+- `REPORT_FILE`: The JSON report to write or read.
+- `FILE`: A file to change, or with `--input`, a file that `COMMAND` reads, so the report records its hash.
+- `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
+- `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
+- The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
+- `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
+- `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
+
+For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant when Verus verifies the SPOTs in `tests/spots.rs`, and `--input` records the hash of that file. Plain `cargo test` is not enough, because it builds the code without its contracts:
+
+```bash
+pdd-kit tool verus mutate --kind spec \
+  --check 'cargo verus verify --test spots' \
+  --work /tmp/mut-work --out /tmp/mut-spec.json \
+  --input tests/spots.rs src/lib.rs
+```
+
+The output starts with the summary:
+
+```text
+MUTATION spec: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...
+```
+
+Each report is a JSON file. In `mutate`'s report, each mutant has its `file`, `line`, `before` and `after` text, and an `outcome`, such as `survived`. To kill it, add a SPOT or a contract that the changed code breaks.
+
+`--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when `--check` fails on the unchanged files.
+
+The claims file lists each claimed survivor, as `[{"id": "...", "reason": "..."}]`. The review file holds one decision for each claim: `equivalent`, `distinguishable` with the input that tells them apart, or `unsure`. It cites each command that the reviewer ran.
 
 </details>
 
-### `mutate`
-
-`mutate` copies the project into `--work`, outside the project, and confirms that the unchanged project passes `--check`. Each mutant then changes one place: a comparison, arithmetic, a logical operator, a boolean, a negation, an integer constant, or a removed TLA+ conjunct.
-
-Each mutant has one of these outcomes:
-
-| Outcome | When | Effect on the gate |
-| --- | --- | --- |
-| Killed | `--check` exits `1` to `127`. | Counts toward the score. |
-| Survived | `--check` exits `0`. | Fails the gate, unless a reviewer confirms it is equivalent. |
-| Timed out | Runs past `--timeout`. A parallel run tries it again alone. | Counts as killed. Over 10% timeouts fail the run. |
-| Error | A signal, or exit code `128` or more. | Fails the gate. |
-
-Each `--kind` value changes and needs these files:
-
-| `--kind` | Changed files | Required check and `--input` files | What a survivor means |
-| --- | --- | --- | --- |
-| `spec` | Spec clauses | SPOTs, the intent suite `T`, and held-out checks. Every SPOT file is in `--input`. | A spec clause that nothing checks. |
-| `model` | The formal model, or the extracted code | The differential run, plus the prove command after the proof. The manifest and its files are in `--input`. | Behavior that neither the differential tests nor the proofs catch. |
-| `code` | The proved code | The prove command of the backend. The spec, the proofs, and the checker configurations are in `--input`. | The proof still accepts changed code. |
-
-<details>
-<summary>File rules, parallel runs, and fast iteration</summary>
-
-- **Files it skips:** Comments and strings, except LemmaScript `//@` annotations and pal-csharp `[Requires]` and `[Ensures]` strings.
-- **Files it refuses:** Symlinks, files with more than one hard link, and files in linked dependency directories. Examples: `node_modules`, `.venv`, `venv`, `.lake/packages`, and `.pdd-kit/vendor`.
-- **Hashes:** Pass each file that `--check` reads through `--input`, so the report hashes it.
-- **Parallel runs:** Mutants run in parallel, each in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU use and peak memory. A mutant that times out or ends abnormally runs again alone.
-- **Fixed paths:** Set `--jobs 1` when `--check` writes to a fixed path outside the project.
-- **Fast iteration:** `--sample COUNT` and `--budget SECONDS` stop at the first survivor and use the cache in `--work`. The cache key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`.
-- **Full runs:** A full run never reads the cache. Before you call `spec-quality`, run the full set one time without `--sample` or `--budget`.
-
-</details>
-
-### `differential`
-
-`differential` runs the `manifest.json` of a unit's crosscheck directory. A pairwise harness compares the original code with the extracted code or a port. A TLA+ replay harness replays traces into TLC.
-
-<details>
-<summary>Crosscheck directories and harness protocols</summary>
-
-The crosscheck directory is one of these. `UNIT` is the unit name, and `MODULE` is the name of the TLA+ module or the Pulse rewrite:
-
-- `models/tla/MODULE/crosscheck/`
-- `LIBRARY/MODULE/crosscheck/`, beside a Pulse rewrite of C
-- `crosscheck/UNIT/`, in the earlier layout
-
-The two harnesses work as follows:
-
-- **Pairwise harness:** Passes `PDD_SEED` and `PDD_CASES` to `generate`. Then it sends each edge case and `$PDD_CASES` generated inputs, as line-delimited JSON, to the original code and to the extracted code or port. The edge cases are the intent suite `T`, divergence probes, and boundaries.
-- **TLA+ replay harness:** Replays `$PDD_CASES` traces into TLC, and reads `{"cases","edge_cases","disagreements","examples"}` from the last output line.
-
-</details>
-
-### `spec-quality`
-
-`spec-quality` reads the JSON reports and runs no other tool. Its exit codes are:
-
-| Exit code | Result | Meaning |
-| --- | --- | --- |
-| `0` | `PASS` | Every bar is met. |
-| `1` | `FAIL` | A bar, a hash, or a survivor check failed. |
-| `2` | Usage error | An argument or option is missing or not valid. |
-| `3` | `PENDING REVIEW` | Only equivalence claims wait for an independent reviewer. |
-
-## Required runs
-
-Each phase and artifact relation needs these runs:
-
-| Phase | In place (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`) | Model (`tla`) | Extraction (`--relation extraction`) |
-| --- | --- | --- | --- |
-| `--phase plan` | `spec` mutants | `spec` and `model` mutants, and `differential` | `spec` and `model` mutants, and `differential` |
-| `--phase prove` | `code` mutants | `model` mutants, and `differential` | `code` mutants, and `differential` |
-
-## Quality bars
-
-The four mutation bars apply to every mutation run:
-
-| Bar | Requirement |
-| --- | --- |
-| Mutation score | 100% of mutants that are not equivalent are killed. |
-| Mutants for each run | `>= 10` for `spec`, `>= 20` for `model` or `code`, or every site when there are fewer. |
-| Equivalent mutants | `<= 20%` of a run. An independent reviewer on another model family confirms each one. |
-| Timeouts | `<= 10%` of a run's mutants. Otherwise, raise `--timeout`. |
-
-The five differential bars apply to each `differential` run, which only model and extraction units need:
-
-| Bar | Requirement |
-| --- | --- |
-| Generated inputs | `>= 1,000` inputs, or `>= 100` traces for a TLA+ replay. |
-| Edge cases | `>= N` edge cases, where `N` is the `--tests` count, or `1` when that count is `0`. |
-| Disagreements | `0` |
-| Random seed | Recorded in the report. |
-| Line coverage | `>= 80%` of the real code. When the language has no coverage tool, `--coverage-note` must tell why. |
-
-The harness feeds the intent suite `T` and the divergence probes as edge cases. The gate checks only their count.
-
-## Integrity rules and limits
-
-A pass is strong empirical evidence, not a mathematical proof. The gate checks only mutation operators that change one place, and only the inputs that ran.
-
-<details>
-<summary>The four integrity rules</summary>
-
-- **Fresh hashes:** Each report records the SHA-256 hashes of the changed files, the `--input` files, the manifest, and the `--source` files. Any edit makes the report stale.
-- **Full runs only:** `spec-quality` refuses mutation reports that are partial, stopped, cached, or have errors.
-- **File roles:** `spec` runs change only `--spec` files. `model` runs change none of them. `code` runs need `--spec`.
-- **Reviewed equivalent mutants:** A claimed survivor (`--claims`) passes only when an independent reviewer confirms it as `equivalent`, with a cited command. The review (`--review`) is keyed by mutant ID and file hash.
-
-</details>
-
-<a id="whats-next"></a>
-
-## Next steps
-
-- To see how a plan shows these results, read [Read a PDD Kit plan](readable-plan.md).
-- The code is in `packages/core/src/workflows/lib/` (`mutants.ts`, `spec-quality.ts`, `verdicts.ts`, `divergence-probes.ts`) and `packages/core/src/backends/spec-quality-tools.ts`. The tests are `packages/core/test/spec-quality*.test.ts` and `mutate-runs.test.ts`.
+To see how the checks work inside PDD Kit, see [Backend internals](../../../docs/agent-guides/backends.md#spec-quality-internals).
