@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
@@ -194,29 +194,55 @@ test("a checked Lean zip without one toolchain folder holding bin/lean installs 
   }
 });
 
-test("an install that loses the race for the toolchain folder takes out only its own unpacked folder, never one already there", { skip: skipWithoutZip }, async () => {
+test("an install that loses the race for the toolchain folder uses the winner's when it holds bin/lean, stops when it doesn't, and never writes into it", { skip: skipWithoutZip }, async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
   try {
     const { folder, sha256 } = await fakeLeanRelease(root);
     const elanHome = join(root, "elan-home");
-    const toolchain = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0");
+    const toolchains = join(elanHome, "toolchains");
+    const toolchain = join(toolchains, "leanprover--lean4---v4.34.0");
     const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
-    const place = '[ -e "$dest" ] || command -p mv "$1" "$dest"';
+    const place = 'command -p mv "$work/place/${dest##*/}" "$toolchains/"';
     assert.ok(leanScript(folder, sha256).includes(place));
-    // Another install makes the folder, holding a folder of the same name as the run's, before the run's look: the run
-    // moves nothing, and that folder stays.
-    const before = leanScript(folder, sha256).replace(place, `command -p mkdir -p "$dest/\${1##*/}"\ncommand -p touch "$dest/\${1##*/}/kept" "$dest/winner"\n${place}`);
-    await run("sh", ["-c", before], { env });
-    assert.deepEqual((await readdir(toolchain)).sort(), ["lean-4.34.0-test", "winner"]);
-    assert.equal(await exists(join(toolchain, "lean-4.34.0-test", "kept")), true, "a folder the run didn't unpack is left as it is");
-    assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"], "the run's work folder is gone");
+    // Another install puts its toolchain there between the run's look and its move: the move fails, and the run uses
+    // that one, as it made it.
+    const late = leanScript(folder, sha256).replace(place, `command -p mkdir -p "$dest/bin" && command -p touch "$dest/bin/lean" "$dest/winner"\n${place}`);
+    await run("sh", ["-c", late], { env });
+    assert.deepEqual((await readdir(toolchain, { recursive: true })).sort(), ["bin", join("bin", "lean"), "winner"], "the winner's folder is as it made it, with nothing of the run's inside");
+    assert.deepEqual(await readdir(toolchains), ["leanprover--lean4---v4.34.0"], "the run's own folder is gone");
     await rm(toolchain, { recursive: true });
-    // Another install makes it between the run's look and its mv: mv puts the run's folder inside it, and the run takes
-    // that one out again, by the device and inode it recorded.
-    const between = leanScript(folder, sha256).replace(place, '[ -e "$dest" ] || { command -p mkdir "$dest"; command -p touch "$dest/winner"; command -p mv "$1" "$dest"; }');
-    await run("sh", ["-c", between], { env });
-    assert.deepEqual(await readdir(toolchain), ["winner"], "the winner's folder is as it made it");
-    assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"]);
+    // A folder of the name without bin/lean: the run stops, and leaves it as it is.
+    const foreign = leanScript(folder, sha256).replace(place, `command -p mkdir -p "$dest" && command -p touch "$dest/kept"\n${place}`);
+    const stopped = await run("sh", ["-c", foreign], { env }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(stopped?.code, 1);
+    assert.match(stopped!.stderr, /^the toolchain couldn't be moved to .*leanprover--lean4---v4\.34\.0, and no toolchain with bin\/lean is there, so nothing was installed$/m);
+    assert.deepEqual(await readdir(toolchain), ["kept"]);
+    assert.deepEqual(await readdir(toolchains), ["leanprover--lean4---v4.34.0"]);
+    await rm(toolchain, { recursive: true });
+    // The run unpacks inside elan's own toolchains folder, so its move is a rename on one filesystem, never a copy.
+    const staged = join(root, "staged");
+    const where = leanScript(folder, sha256).replace(place, `command -p printf '%s\\n' "$work" > "$STAGED"\n${place}`);
+    await run("sh", ["-c", where], { env: { ...env, STAGED: staged } });
+    assert.equal(dirname(await readFile(staged, "utf8").then(text => text.trim())), toolchains);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("two installs of the pinned Lean toolchain at once leave one toolchain and none of their own folders, and both succeed", { skip: skipWithoutZip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  try {
+    const { folder, sha256 } = await fakeLeanRelease(root);
+    const elanHome = join(root, "elan-home");
+    const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([run("sh", ["-c", leanScript(folder, sha256)], { env }), run("sh", ["-c", leanScript(folder, sha256)], { env })]);
+      const toolchain = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0");
+      assert.equal(await readFile(join(toolchain, "bin", "lean"), "utf8"), "#!/bin/sh\necho fake lean\n");
+      assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"]);
+      assert.equal((await readdir(toolchain)).includes("leanprover--lean4---v4.34.0"), false, "no toolchain inside another");
+      await rm(toolchain, { recursive: true });
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

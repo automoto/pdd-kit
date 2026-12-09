@@ -133,10 +133,12 @@ export function elanInstallLines(): string[] {
  * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
  * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
  * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
- * one toolchain folder, which must hold `bin/lean`, into place. A toolchain folder already there is left as it is, and so
- * is everything in it. When another process makes it in the moment between the run's look and its `mv`, the run's folder
- * lands inside it, and the run takes out only that folder: the one whose device and inode it recorded before the `mv`.
- * It runs no elan, so it needs none on PATH. It is one command a line, so `.join("\n")` is the script.
+ * one toolchain folder, which must hold `bin/lean`, into place: it gives the folder elan's name inside its own folder,
+ * then moves it into `toolchains`. That move fails when a folder of the name is there and holds anything, on Linux, macOS
+ * and Windows alike, so the run never writes into a folder another install made. A toolchain folder already there is
+ * left as it is, and so is everything in it. When another install puts one there between the run's look and its move,
+ * the run uses it if it holds `bin/lean`, and stops otherwise. It runs no elan, so it needs none on PATH. It is one
+ * command a line, so `.join("\n")` is the script.
  */
 export function leanToolchainInstallLines(): string[] {
   return [
@@ -153,11 +155,9 @@ export function leanToolchainInstallLines(): string[] {
     'command -p unzip -oq "$work/$archive" -d "$work/lean"',
     'set -- "$work/lean"/*',
     '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
-    'identity() { command -p stat -c %d:%i "$1" 2>/dev/null || command -p stat -f %d:%i "$1" 2>/dev/null || :; }',
-    'unpacked="$(identity "$1")"',
-    `[ -n "$unpacked" ] || { command -p printf '%s\\n' "the unpacked toolchain folder's device and inode can't be read, so nothing was installed" >&2; exit 1; }`,
-    '[ -e "$dest" ] || command -p mv "$1" "$dest"',
-    '[ "$(identity "$dest/${1##*/}")" != "$unpacked" ] || command -p rm -rf "$dest/${1##*/}"',
+    'command -p mkdir "$work/place"',
+    'command -p mv "$1" "$work/place/${dest##*/}"',
+    `command -p mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { command -p printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
   ];
 }
 
