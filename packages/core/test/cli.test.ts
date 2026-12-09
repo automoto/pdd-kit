@@ -7,6 +7,8 @@ import { delimiter, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { commands, parseCommandLine } from "../src/cli.ts";
+import { isCommandWord } from "../src/cli-route.ts";
 import * as core from "../src/index.ts";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -63,6 +65,36 @@ test("a command pdd-kit doesn't have exits 2 and says where the commands are lis
   assert.equal(code, 2);
   assert.match(stderr, /pdd-kit has no command "provision"\./);
   assert.match(stderr, /Run pdd-kit help/);
+});
+
+test("the command line rule's command words are pdd-kit's commands, and no other word", () => {
+  for (const command of commands) assert.equal(isCommandWord(command), true, command);
+  for (const word of ["", "Tool", "tools", "provision", "--help", "help ", "version"]) assert.equal(isCommandWord(word), false, word);
+});
+
+test("pdd-kit's request for help without a topic carries no topic, as the command line rule's own result is adapted", () => {
+  assert.deepStrictEqual(parseCommandLine(["--help"]), { command: "help" });
+  assert.deepStrictEqual(parseCommandLine(["help"]), { command: "help" });
+  assert.deepStrictEqual(parseCommandLine(["help", "setup", "x"]), { command: "usage-error", problem: 'pdd-kit help takes one command, not "setup x".' });
+  assert.deepStrictEqual(parseCommandLine(["help", "mcp"]), { command: "help", topic: "mcp" });
+  assert.deepStrictEqual(parseCommandLine(["-h", "uninstall"]), { command: "help" });
+});
+
+test("pdd-kit hands tool, setup and uninstall their words before parseArgs reads any, and reads its own options otherwise", () => {
+  assert.deepStrictEqual(parseCommandLine(["tool", "verus", "--bogus", "-h"]), { command: "tool", args: ["verus", "--bogus", "-h"] });
+  assert.deepStrictEqual(parseCommandLine(["setup", "--bogus"]), { command: "setup", args: ["--bogus"] });
+  assert.deepStrictEqual(parseCommandLine(["uninstall"]), { command: "uninstall", args: [] });
+  assert.deepStrictEqual(parseCommandLine(["help", "setup"]), { command: "setup", args: ["--help"] });
+  assert.deepStrictEqual(parseCommandLine(["--bogus"]), { command: "usage-error", problem: "pdd-kit has no option --bogus." });
+  assert.deepStrictEqual(parseCommandLine(["--help=yes"]), { command: "usage-error", problem: "pdd-kit --help takes no value." });
+  assert.deepStrictEqual(parseCommandLine(["--version", "tool"]), { command: "usage-error", problem: "--version takes no command." });
+  assert.deepStrictEqual(parseCommandLine(["--", "provision"]), { command: "usage-error", problem: 'pdd-kit has no command "provision".' });
+});
+
+test("an option pdd-kit doesn't have exits 2", () => {
+  const { code, stderr } = run(process.execPath, [pddKit, "--bogus"]);
+  assert.equal(code, 2);
+  assert.match(stderr, /pdd-kit has no option --bogus\./);
 });
 
 test("the PATH a session gets runs this pdd-kit as the bare pdd-kit command", { skip: process.platform === "win32" && "the sh wrapper; Windows runs pdd-kit.cmd" }, async () => {

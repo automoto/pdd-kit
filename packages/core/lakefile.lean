@@ -23,7 +23,7 @@ lean_lib ProcessGroupRules where
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where

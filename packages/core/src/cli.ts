@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { formatEntries, formatToolHelp, type ToolHelp } from "./backends/tool-help.ts";
+import { routeLeadingWords, routeParsed } from "./cli-route.ts";
 
 /** This pdd-kit's version, from its package.json. */
 export const pddKitVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -76,18 +77,13 @@ export function usage(topic?: "mcp"): string {
 
 const usageHint = "Run pdd-kit help for every command and option, or pdd-kit help <command> for one.";
 
-const isCommand = (word: string | undefined): word is Command => (commands as readonly string[]).includes(word ?? "");
-
 /**
  * The request `args` (pdd-kit's arguments, without node and the script) make. `pdd-kit tool` hands everything after
  * `tool` to the tool as it is, options included, so only the words before it are pdd-kit's.
  */
 export function parseCommandLine(args: readonly string[]): CliRequest {
-  if (args[0] === "tool") return { command: "tool", args: args.slice(1) };
-  // setup and uninstall read their own options, and print their own help.
-  const [first, second, ...more] = args;
-  if (first === "setup" || first === "uninstall") return { command: first, args: args.slice(1) };
-  if (first === "help" && (second === "setup" || second === "uninstall") && more.length === 0) return { command: second, args: ["--help"] };
+  const leading = routeLeadingWords([...args]);
+  if (leading.command !== "parse") return leading;
   let parsed;
   try {
     parsed = parseArgs({
@@ -103,23 +99,8 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
     if (code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" && option) return { command: "usage-error", problem: `pdd-kit ${/--[a-z-]+/.exec(option)?.[0] ?? option} takes no value.` };
     return { command: "usage-error", problem: (error as Error).message };
   }
-  const { values, positionals } = parsed;
-  const [command, ...rest] = positionals;
-  if (command !== undefined && !isCommand(command)) return { command: "usage-error", problem: `pdd-kit has no command "${command}".` };
-  if (values.version) return command === undefined ? { command: "version" } : { command: "usage-error", problem: "--version takes no command." };
-  if (command === undefined) return values.help ? { command: "help" } : { command: "usage-error", problem: "Name a command." };
-  if (command === "tool") {
-    if (values.help && !rest.length) return { command: "tool", args: ["--help"] };
-    return { command: "usage-error", problem: "pdd-kit tool comes first, with nothing before it: pdd-kit tool <backend> <tool> [args…]." };
-  }
-  if (command === "mcp") {
-    if (values.help) return { command: "help", topic: "mcp" };
-    return rest.length === 0 ? { command: "mcp" } : { command: "usage-error", problem: `pdd-kit mcp takes no arguments, not "${rest.join(" ")}".` };
-  }
-  const [topic, ...extra] = rest;
-  if (topic !== undefined && (!isCommand(topic) || extra.length)) return { command: "usage-error", problem: `pdd-kit help takes one command, not "${rest.join(" ")}".` };
-  if (topic === "tool") return { command: "tool", args: ["--help"] };
-  return topic === "mcp" ? { command: "help", topic } : { command: "help" };
+  const request = routeParsed(parsed.positionals, parsed.values.help === true, parsed.values.version === true);
+  return request.command === "help" && request.topic === undefined ? { command: "help" } : request;
 }
 
 /**
