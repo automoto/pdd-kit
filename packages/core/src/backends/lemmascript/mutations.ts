@@ -48,9 +48,11 @@ type Morph = {
   Project: new (options: object) => {
     addSourceFileAtPath(path: string): unknown;
     resolveSourceFileDependencies(): unknown;
-    getProgram(): { compilerObject: { getSourceFile(name: string): { fileName: string } | undefined } };
+    getProgram(): { compilerObject: LscProgram };
   };
 };
+/** The slice of a TypeScript program this file and accessors.ts touch; the .mjs checks read the rest. */
+type LscProgram = { getSourceFile(name: string): { fileName: string } | undefined; getTypeChecker(): unknown };
 
 /**
  * The ts-morph of the lemmascript package behind the `lsc` that `runLsc` runs, the one in PATH's absolute folders
@@ -131,16 +133,24 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
   }
 }
 
-function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
-  // lsc's own project, as its runFile makes it (tools/src/lsc.ts): the nearest tsconfig.json with the files it names, or
-  // strict ESNext with the ESNext library, then the file and what it imports.
+/**
+ * lsc's own program for `path`, as its runFile makes it (tools/src/lsc.ts): the nearest tsconfig.json with the files it
+ * names, or strict ESNext with the ESNext library, then the file and what it imports; and `also`'s files and what they
+ * import, when a check needs the unit's other files beside it.
+ */
+export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const project = tsConfigFilePath === undefined
     ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
     : new morph.Project({ tsConfigFilePath });
   project.addSourceFileAtPath(path);
+  for (const other of also) project.addSourceFileAtPath(other);
   project.resolveSourceFileDependencies();
-  const program = project.getProgram().compilerObject;
+  return project.getProgram().compilerObject;
+}
+
+function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
+  const program = lscProgram(morph, path);
   const source = program.getSourceFile(path);
   if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
   const names = new Set<string>();

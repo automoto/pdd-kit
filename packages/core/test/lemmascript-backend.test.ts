@@ -1908,6 +1908,53 @@ test("real LemmaScript: a node:test callback on the line of a function lsc extra
     }
 });
 
+// lsc reads every object as plain data, so a property read is the same value every time. A getter, a proxy or a property
+// defined with Object.defineProperty runs code on a read instead, and lsc accepts each without a word: at module scope or
+// in a test callback it never looks, and in a function it drops a getter or setter. A key typed as a number can hold
+// "__defineGetter__" with no cast or any: a covariant array writes it, and a translated function reads the element.
+test("real LemmaScript: a getter, a property defined at module scope, a proxy in a test callback and a key typed as a number that isn't keep the unit off LemmaScript, because lsc accepts them and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+    const value = ["export interface Value {", "  readonly number: number;", "}", "", "//@ ensures \\result === true", "export function same(v: Value): boolean {", "  return v.number === v.number;", "}", ""];
+    const files = {
+        "pddsame.ts": [...value, "export const odd: Value = { number: 0 };", "Object.defineProperty(odd, \"number\", { get: () => Math.random() });", ""].join("\n"),
+        "pddgetter.ts": [...value, "export function caller(): boolean {", "  const v = { get number(): number { return Math.random(); } };", "  return same(v);", "}", ""].join("\n"),
+        "pddsame.test.ts": ["import { test } from \"node:test\";", "import { same } from \"./pddsame\";", "", "test(\"same holds\", () => {", "  same(new Proxy({ number: 0 }, { get: () => Math.random() }));", "});", ""].join("\n"),
+        "pddkey.ts": [...value,
+            "export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}",
+            "type Define = (name: string, get: () => number) => void;",
+            "const keys: number[] = [0];", "const wide: (number | string)[] = keys;", "wide[0] = \"__defineGetter__\";",
+            "const found: number[] = [at([], keys[0]!)];", "const either: (number | Define)[] = found;", "const define = either[0];",
+            "export const box: Value = { number: 0 };", "if (typeof define === \"function\") define.call(box, \"number\", Math.random);", ""].join("\n"),
+    };
+    const cwd = await fixture(["pddsame.types", "pddsame.def", "pddsame.proof"], files);
+    try {
+        await inProject(cwd, async () => {
+            for (const file of Object.keys(files)) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+            const reasons = async (name: string, unitFiles: readonly string[]) => {
+                const support = await lemmascript.supports(unit({ name, source: `${unitFiles[0]}::${name}`, files: [...unitFiles] }), signal());
+                assert.ok(!support.ok, name);
+                return support.reasons.join("\n");
+            };
+            assert.match(await reasons("same", ["src/pddsame.ts"]), /^src\/pddsame\.ts line 11: names `Object\.defineProperty`, which defines or redefines a property, its accessors or an object's prototype/m);
+            assert.match(await reasons("caller", ["src/pddgetter.ts"]), /^src\/pddgetter\.ts line 11: defines the accessor `get number`, which runs code on each read: lsc drops it/m);
+            assert.match(await reasons("same", ["src/pddsame.test.ts", "src/pddsame.ts"]), /^src\/pddsame\.test\.ts line 5: uses `new Proxy\(\{ number: 0 \}, \{ get: \(\) => Math\.random\(\) \}\)`, which can define or redefine a property, make a proxy or run new code/m);
+            const key = await reasons("same", ["src/pddkey.ts"]);
+            assert.match(key, /^src\/pddkey\.ts line 11: reads `xs\[i\]` with a key computed at run time/m);
+            assert.match(key, /^src\/pddkey\.ts line 17: calls `at\(\[\], keys\[0\]!\)`, giving a parameter the function reads an element with a value that isn't a number by how it is built/m);
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, box } from \"./src/pddkey.ts\"; console.log(same(box));"], { cwd, encoding: "utf8" }).trim(), "false", "the key reads __defineGetter__, and node returns false for the unit's own box");
+            // same's postcondition proves, and node returns false for the unit's own odd.
+            await writeFile(join(cwd, "src", "pddsame.proof.lean"), "import «pddsame.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct same by\n  velvet_vcgen [same] with (expose_names; try finish)\n  all_goals (simp_all [Pure.same])\n");
+            const built = await execFileAsync("lake", ["build", "+«pddsame.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the postcondition proves outright");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, odd } from \"./src/pddsame.ts\"; console.log(same(odd));"], { cwd, encoding: "utf8" }).trim(), "false");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 // lsc translates an imported function as an opaque Lean function and its //@ contract as an axiom, so the import check
 // keeps a stateless helper in place and refuses one with state, which proves what node falsifies, or with a contract
 // the unit doesn't prove.

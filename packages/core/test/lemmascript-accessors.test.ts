@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Project, ts } from "ts-morph";
+
+import { accessorProblems } from "../src/backends/lemmascript/accessors.mjs";
+import { lemmascript } from "../src/backends/lemmascript/index.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import type { Unit } from "../src/backends/types.ts";
+import { clampDefinition, clampReport, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+
+// ts-morph is this checkout's devDependency, the version the pinned lsc carries, so the corpus parses as lsc does.
+
+/** The accessors, proxies, property definitions and run-time keys accessors.mjs finds in `file`, one of `files` (each a path and its lines) read as one program, each as `line kind text`. */
+const problemsIn = (files: Record<string, readonly string[]>, file: string) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+    for (const [path, lines] of Object.entries(files)) project.createSourceFile(path, `${lines.join("\n")}\n`);
+    const program = project.getProgram().compilerObject;
+    return accessorProblems(ts, program, program.getSourceFile(file)).map(problem => `${problem.line} ${problem.kind} ${problem.text}`).sort();
+};
+/** What accessors.mjs finds in a unit of one file, `lines`. */
+const problems = (lines: readonly string[]) => problemsIn({ "/unit.ts": lines }, "/unit.ts");
+
+/** A unit whose own module scope feeds `__defineGetter__` into a key typed as a number, with no cast and no `any`: a covariant array writes it, a translated function reads the element, and typeof narrowing calls it. */
+const covariantKey = [
+    "export function same(v: { readonly number: number }): boolean {",
+    "  return v.number === v.number;",
+    "}",
+    "export function at(xs: number[], i: number): number {",
+    "  return xs[i]!;",
+    "}",
+    "type Define = (name: string, get: () => number) => void;",
+    "const keys: number[] = [0];",
+    "const wide: (number | string)[] = keys;",
+    "wide[0] = \"__defineGetter__\";",
+    "const found: number[] = [at([], keys[0]!)];",
+    "const either: (number | Define)[] = found;",
+    "const define = either[0];",
+    "export const box = { number: 0 };",
+    "if (typeof define === \"function\") define.call(box, \"number\", Math.random);",
+];
+
+/**
+ * Each way around a narrower check found so far, as a unit whose own TypeScript defines or redefines a property its
+ * proved code reads: each must be refused. The first rows are the original cases; then UNIV-RV's call through a computed
+ * key at module scope, FORMAL-LEAD's reach through globalThis, template-literal keys, wrapped keys and `constructor`.
+ */
+const escapes: Record<string, string[]> = {
+    "an object-literal getter": ["export const v = { get n(): number { return Math.random(); } };"],
+    "a setter": ["export const v = { k: 0, set n(x: number) { } };"],
+    "a class getter": ["export class C { get n(): number { return 1; } }"],
+    "an accessor field": ["export class C { accessor n = 1; }"],
+    "a Proxy": ["export const v = new Proxy({ n: 0 }, { get: () => Math.random() });"],
+    "Reflect.set": ["const v = { n: 0 };", "Reflect.set(v, \"n\", 1);"],
+    "Object.defineProperty": ["export const v = { n: 0 };", "Object.defineProperty(v, \"n\", { get: () => Math.random() });"],
+    "Object.assign": ["export const v = Object.assign({ n: 0 }, { n: 1 });"],
+    "__defineGetter__": ["export const v = { n: 0 };", "(v as any).__defineGetter__(\"n\", Math.random);"],
+    "a call through a computed key at module scope": ["export const odd = { n: 0 };", "const key = \"__define\" + \"Getter__\";", "(odd as any)[key](\"n\", Math.random);"],
+    "globalThis.Proxy": ["export const v = new globalThis.Proxy({ n: 0 }, {});"],
+    "globalThis[\"Reflect\"]": ["const v = { n: 0 };", "(globalThis as any)[\"Reflect\"].set(v, \"n\", 1);"],
+    "a template-literal element key": ["export const v = { n: 0 };", "(v as any)[`__defineGetter__`](\"n\", Math.random);"],
+    "a template-literal object key": ["export const v = { [`__proto__`]: { n: 1 } };"],
+    "a parenthesized key": ["export const v = { n: 0 };", "(v as any)[(\"__defineGetter__\")](\"n\", Math.random);"],
+    "a key behind a cast": ["export const v = { n: 0 };", "const p = (v as any)[\"__proto__\" as const];"],
+    "constructor to Object.create": ["export const v = ({} as any).constructor.create(null, { n: { get: () => Math.random() } });"],
+    "constructor to Function": ["export const P = ((() => 0) as any).constructor(\"return Proxy\")();"],
+    "Object.keys aliased": ["const keys = Object.keys;", "export const n = keys({ a: 1 }).length;"],
+    "this at module scope": ["export const g = this;"],
+    "a destructured definer": ["const { defineProperty } = Object;"],
+    "a record read by a computed key": ["export function pick(rec: Record<string, number>, k: string): number {", "  return rec[k]!;", "}"],
+    "a computed object-literal key": ["const key = \"__pro\" + \"to__\";", "export const v = { [key]: { n: 1 } };"],
+    "a computed class member": ["const key = \"n\";", "export class C { [key](): number { return 1; } }"],
+    "a union receiver read by a number": ["export function pick(x: number[] | Record<string, number>, i: number): number {", "  return x[i]!;", "}"],
+    "an array read by a string or number key": ["export function pick(xs: number[], k: number | string): number {", "  return xs[k as number]!;", "}"],
+    "a record cast to an array": ["export function pick(rec: Record<string, number>, i: number): number {", "  return (rec as unknown as number[])[i]!;", "}"],
+    "an any key": ["export function pick(xs: number[], k: any): number {", "  return xs[k]!;", "}"],
+    "a user-declared Array": ["interface Array<T> { [i: number]: T; length: number }", "export function pick(xs: Array<number>, i: number): number {", "  return xs[i]!;", "}"],
+    "an augmented global Array": ["declare global { interface Array<T> { evil: number } }", "export function pick(xs: number[], i: number): number {", "  return xs[i]!;", "}"],
+    "an Array a script file augments": ["interface Array<T> { evil: number }", "function pick(xs: number[], i: number): number {", "  return xs[i]!;", "}", "const v = pick([1], 0);"],
+    "an element written by a computed key": ["export function put(xs: number[], i: number): number {", "  xs[i] = 1;", "  return 0;", "}"],
+    "an element changed by a computed key": ["export function bump(xs: number[], i: number): number {", "  xs[i]!++;", "  delete xs[i];", "  return 0;", "}"],
+    "a string key on an array": ["export function pick(xs: number[], k: string): unknown {", "  return (xs as unknown as Record<string, unknown>)[k];", "}"],
+    "a key cast in a local binding": ["export function pick(xs: number[], s: string): number {", "  const k: number = s as unknown as number;", "  return xs[k]!;", "}"],
+    "a key from JSON.parse": ["const k: number = JSON.parse('\"__defineGetter__\"');", "export const f = [0][k];"],
+    "a let assigned something other than a number": ["export function pick(xs: number[], s: string): number {", "  let k = 0;", "  k = s.length > 0 ? JSON.parse(s) : 0;", "  return xs[k]!;", "}"],
+    "a for-of key": ["export function sum(xs: number[], ks: number[]): number {", "  let s = 0;", "  for (const k of ks) s = s + xs[k]!;", "  return s;", "}"],
+    "a callback's index": ["export const v = [1, 2].map((x, i) => [3, 4][i]!);"],
+    "a parameter fed through a covariant array": covariantKey,
+    "a function with a key parameter used as a value": ["export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "export const table = [at];"],
+    "a function with a key parameter called through call": ["export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "export const v = at.call(undefined, [], 0);"],
+    "a key parameter spread over": ["export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "const args: [number[], number] = [[], 0];", "export const v = at(...args);"],
+    "a replaced Math.floor": ["Math.floor = (() => \"constructor\") as unknown as (x: number) => number;", "export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"],
+    "a Math member outside the numeric list": ["interface Math { valueOf(): number }", "const xs: number[] = [0];", "const v = xs[Math.valueOf()];"],
+    "a key parameter its arguments can change": ["export function at(xs: number[], i: number): number {", "  arguments[1] = \"constructor\";", "  return xs[i]!;", "}"],
+    "a key built with + from something that isn't a number": ["const k: number = JSON.parse('\"__proto__\"') + JSON.parse('\"\"');", "export const p = [0][k];"],
+    "a key written by a destructuring": ["export function pick(xs: number[], s: string): number {", "  let k = 0;", "  [k] = JSON.parse(s);", "  return xs[k]!;", "}"],
+    "a key written by a destructuring's default": ["export function select(xs: number[]): number {", "  let i = 0;", "  [i = 0] = [\"length\"] as unknown as number[];", "  ({ k: i = 0 } = { k: \"length\" } as unknown as { k: number });", "  return xs[i]!;", "}"],
+    "a Math of the unit's own": ["const Math = { floor: (x: number): number => (\"constructor\" as unknown as number) + x };", "export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"],
+    "a named function expression calling itself": ["export const at = function inner(xs: number[], i: number, depth: number): number {", "  if (depth === 0) {", "    const keys: number[] = [0];", "    const wide: (number | string)[] = keys;", "    wide[0] = \"__defineGetter__\";", "    return inner([], keys[0]!, 1);", "  }", "  return xs[i]!;", "};"],
+    "a key parameter its module's dynamic import can reach": ["export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "export const later = import(\"./unit\");"],
+};
+
+test("every way around a narrower accessor check found so far is refused: the original cases, a call through a computed key, globalThis, template-literal, wrapped and cast keys, constructor, an alias, module-scope this, and keys typed as numbers that aren't", () => {
+    for (const [name, lines] of Object.entries(escapes)) assert.notDeepEqual(problems(lines), [], name);
+});
+
+test("each construct is named with its line and kind", () => {
+    assert.deepEqual(problems([
+        "export interface Value {",
+        "  readonly number: number;",
+        "}",
+        "//@ ensures \\result === true",
+        "export function same(v: Value): boolean {",
+        "  return v.number === v.number;",
+        "}",
+        "export function caller(): boolean {",
+        "  const v = { get number(): number { return Math.random(); } };",
+        "  return same(v);",
+        "}",
+        "const shared = { k: 0, set number(x: number) { } };",
+        "export class Box {",
+        "  accessor size = 1;",
+        "}",
+        "export const odd: Value = { number: 0 };",
+        "const key = \"__define\" + \"Getter__\";",
+        "(odd as any)[key](\"number\", Math.random);",
+        "Object.defineProperty(odd, \"number\", { value: 1 });",
+        "const p = new globalThis.Proxy(odd, {});",
+        "const keys = Object.keys;",
+        "export const g = this;",
+    ]), [
+        "12 setter set number",
+        "14 auto-accessor accessor size",
+        "18 computed-call (odd as any)[key](\"number\", Math.random)",
+        "18 dynamic-key (odd as any)[key]",
+        "19 global Object.defineProperty",
+        "19 name Object.defineProperty",
+        "20 global globalThis.Proxy",
+        "21 global Object.keys",
+        "22 module-this this",
+        "9 getter get number",
+    ]);
+});
+
+test("plain data stays: Object's read-only members called directly, arrays and strings indexed by a number, types, and members that only share a name", () => {
+    assert.deepEqual(problems([
+        "export interface Sized {",
+        "  get size(): number;",
+        "}",
+        "type Box = { get width(): number; set width(w: number) };",
+        "export function plain(m: Map<string, number>, o: { get: number; set: number; Proxy: number }, p: Sized, b: Box, xs: number[], pair: [number, string], s: string, grid: number[][], i: number, j: number): number {",
+        "  m.set(\"a\", 1);",
+        "  const keys = Object.keys(o).length + Object.values(o).length + Object.entries(o).length;",
+        "  const frozen = Object.isFrozen(Object.freeze({ n: 1 }));",
+        "  const t: ProxyHandler<object> | undefined = undefined;",
+        "  const elements = xs[i]! + pair[0] + s[i]!.length + grid[i]![j]! + xs[xs.length - 1]! + (xs[-1] ?? 0) + o[\"get\"];",
+        "  return keys + elements + o.get + o.set + o.Proxy + p.size + b.width + (frozen ? 1 : 0) + (t === undefined ? 0 : 1) + (Object.is(1, 1) ? 1 : 0);",
+        "}",
+        "export class Counter {",
+        "  constructor(readonly start: number) {}",
+        "  next(): number { return this.start + 1; }",
+        "}",
+    ]), []);
+});
+
+test("a key that isn't a number by how it is built is refused where it is read, and the call or mention that feeds it in the file that makes it", () => {
+    assert.deepEqual(problems(covariantKey), ["11 key-argument at([], keys[0]!)", "5 dynamic-key xs[i]"]);
+    const files = {
+        "/unit.ts": ["export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}"],
+        "/unit.test.ts": [
+            "import { at as getAt } from \"./unit\";",
+            "import * as u from \"./unit\";",
+            "const keys: number[] = [0];",
+            "const wide: (number | string)[] = keys;",
+            "wide[0] = \"constructor\";",
+            "export const found = getAt([], keys[0]!) + getAt([], 1);",
+            "export const all = Object.values(u);",
+        ],
+    };
+    assert.deepEqual(problemsIn(files, "/unit.ts"), ["2 dynamic-key xs[i]"]);
+    assert.deepEqual(problemsIn(files, "/unit.test.ts"), ["6 key-argument getAt([], keys[0]!)", "7 key-function u"]);
+    assert.deepEqual(problemsIn({ "/unit.ts": files["/unit.ts"] }, "/unit.ts"), [], "a caller outside the unit is assumed to pass the number its parameter declares");
+    // A namespace another one exports or re-exports, used as a value through it, lets the functions in it be called without a name.
+    for (const barrel of [["export * as inner from \"./unit\";"], ["import * as inner from \"./unit\";", "export { inner };"]]) {
+        const nested = { "/unit.ts": files["/unit.ts"], "/barrel.ts": barrel };
+        assert.deepEqual(problemsIn({ ...nested, "/unit.test.ts": ["import * as ns from \"./barrel\";", "export const v = ns.inner.at([], 0);"] }, "/unit.ts"), [], `ns.inner.at(…) is a direct call, through ${barrel.join(" ")}`);
+        for (const [name, lines] of Object.entries({
+            "the outer namespace as a value": ["import * as ns from \"./barrel\";", "export const all = Object.values(ns);"],
+            "the inner namespace as a value": ["import * as ns from \"./barrel\";", "export const all = Object.values(ns.inner);"],
+            "the inner namespace by a key": ["import * as ns from \"./barrel\";", "export const all = ns[\"inner\"];"],
+        })) assert.deepEqual(problemsIn({ ...nested, "/unit.test.ts": lines }, "/unit.ts"), ["2 dynamic-key xs[i]"], `${name}, through ${barrel.join(" ")}`);
+    }
+    // Each way another file of the unit can feed the parameter is refused where the element is read, too.
+    for (const [name, lines] of Object.entries({
+        "a namespace as a value": ["import * as u from \"./unit\";", "export const all = Object.values(u);"],
+        "a spread": ["import { at } from \"./unit\";", "const prefix: [number[]] = [[]];", "const wide: unknown[] = prefix;", "wide.push(\"__proto__\");", "export const v = at(...prefix, 0);"],
+        "a value": ["import { at } from \"./unit\";", "export const table = [at];"],
+        "a namespace member by a wrapped literal": ["import * as ns from \"./unit\";", "const keys: number[] = [0];", "const wide: (number | string)[] = keys;", "wide[0] = \"__defineGetter__\";", "export const x = ns[(\"at\")]([], keys[0]!);"],
+    })) assert.deepEqual(problemsIn({ "/unit.ts": files["/unit.ts"], "/unit.test.ts": lines }, "/unit.ts"), ["2 dynamic-key xs[i]"], name);
+});
+
+test("keys that are numbers by how they are built stay: loop counters, arithmetic, Math calls, recursion, and parameters only ever given numbers", () => {
+    assert.deepEqual(problems([
+        "export function find(arr: number[], target: number): number {",
+        "  let lo = 0;",
+        "  let hi = arr.length - 1;",
+        "  while (lo <= hi) {",
+        "    const mid = Math.floor((lo + hi) / 2);",
+        "    if (arr[mid] === target) return mid;",
+        "    if (arr[mid]! < target) lo = mid + 1;",
+        "    else hi = mid - 1;",
+        "  }",
+        "  return -1;",
+        "}",
+        "export function prefix(xs: string[], k: number): string {",
+        "  if (k === 0) return \"\";",
+        "  return prefix(xs, k - 1) + xs[k - 1]!;",
+        "}",
+        "export function total(xs: number[]): number {",
+        "  let s = 0;",
+        "  for (let i = 0; i < xs.length; i++) s = s + xs[i]!;",
+        "  return s;",
+        "}",
+        "function at(xs: number[], i: number): number {",
+        "  return xs[i]!;",
+        "}",
+        "export function ends(xs: number[]): number {",
+        "  return at(xs, 0) + at(xs, xs.length - 1) + Math.PI;",
+        "}",
+    ]), []);
+});
+
+test("supports() refuses a unit that defines a getter, naming the line, and the report prints it with the plain-data assumption", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
+    const report = { functions: [{ name: "same", line: 5, params: [{ name: "v", tsType: "Value" }], returnType: "boolean", requires: [], ensures: ["\\result === true"], contract: [] }], externs: [] };
+    const source = ["export interface Value {", "  readonly number: number;", "}", "//@ ensures \\result === true", "export function same(v: Value): boolean {", "  return v.number === v.number;", "}", "export const odd: Value = { get number(): number { return Math.random(); } };", ""].join("\n");
+    const cwd = await lemmascriptProject({
+        files: { "src/same.ts": source },
+        units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } }, "src/same.ts": { report, gen: { "src/same.def.lean": "x\n" } } },
+    });
+    const restore = await fakeTools();
+    try {
+        await inProject(cwd, async () => {
+            const unit: Unit = { name: "same", language: "typescript", source: "src/same.ts::same", files: ["src/same.ts"] };
+            const support = await lemmascript.supports(unit, AbortSignal.timeout(300_000));
+            assert.ok(!support.ok);
+            assert.match(support.reasons.join("\n"), /^src\/same\.ts line 8: defines the accessor `get number`, which runs code on each read: lsc drops it/m);
+            const out: string[] = [];
+            await runTool("lemmascript", "report", ["src/same.ts"], { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(300_000));
+            assert.match(out.join(""), /^ACCESSOR src\/same\.ts:8: defines the accessor `get number`/m);
+            assert.match(out.join(""), /^ASSUMES values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit\.$/m);
+        });
+    } finally {
+        restore();
+    }
+});

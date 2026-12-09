@@ -9,6 +9,7 @@ import { programOnPath } from "../path-program.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { changeProblems } from "./mutations.ts";
@@ -100,6 +101,8 @@ const report: BackendTool = {
     else for (const marker of tsMarkers(source)) lines.push(`TS ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
     const codeBesideSpots = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
     const unit = codeBesideSpots !== file && await read(codeBesideSpots) !== undefined ? [file, codeBesideSpots] : [file];
+    for (const problem of accessorProblemsIn(file, unit)) lines.push(`ACCESSOR ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+    lines.push(`ASSUMES ${plainDataAssumption}.`);
     for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
     // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
     const beside = unit.length > 1 ? await lscExtract(codeBesideSpots, cwd, signal) : undefined;

@@ -130,7 +130,7 @@ it to `roots`. Don't use `lsc check` in their place: how it finds a lakefile is 
 `pdd-kit tool lemmascript source` makes), and the one it finds may not be the package's. `report` prints `lsc extract`'s
 functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a default that isn't a literal, closures over
 what can change, functions that use module-level state, names declared again or in a block on its own, changes to arrays and objects the Lean doesn't follow and calls it
-can't read, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
+can't read, accessors, proxies and property definitions, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
@@ -208,8 +208,16 @@ functions the plan leaves alone, the plan says whether to prove them too or move
 for it.
 
 **Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
-LemmaScript proofs assume the values a unit reads are plain data, with no getters, setters or proxies: `lsc` models every object
-as plain data, so a getter behind a value can make the TypeScript do what the proof rules out.
+LemmaScript proofs assume the values a unit reads are plain data of the types they declare, with no getters, setters or proxies,
+and an unchanged standard library: `lsc` models every object as plain data, so a getter behind a value can make the TypeScript
+do what the proof rules out. Inside the unit the backend refuses, anywhere in its files, everything that could define or redefine a property: a getter, setter or `accessor`
+field; `Object`, `Reflect`, `Proxy`, `globalThis`, `global`, `window`, `self`, `eval` and `Function`, except a direct call
+of `Object.keys`, `values`, `entries`, `fromEntries`, `is`, `hasOwn`, `getOwnPropertyNames`, `freeze` or `isFrozen`; a
+member such as `defineProperty`, `assign`, `__defineGetter__`, `__proto__` or `constructor`, however it is spelled; `this`
+at module scope; and a member read or called through a key computed at run time, except an array, tuple or string read
+by a number built from number literals, arithmetic and `Math` calls, or held in a `let`, `const` or parameter that only
+ever holds such a number. Call a function with such a parameter directly, by its name. `report` prints each as `ACCESSOR`.
+A value a caller outside the unit passes in stays the assumption, and `report` says so.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
@@ -233,7 +241,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.

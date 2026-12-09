@@ -1,0 +1,72 @@
+/**
+ * Accessors, proxies and property definitions, which `lsc` 0.6.6's Lean doesn't model, and the check that keeps them
+ * out of a unit.
+ *
+ * lsc models every object as plain data: a property read is a field read, the same value every time, and a write is a
+ * field update. A getter or setter runs code on each read or write, a `Proxy` traps them all, and
+ * `Object.defineProperty`, `Reflect` and `__defineGetter__` install either on any object. lsc accepts an object literal
+ * or a class that defines a getter or setter without a word and drops it (`{ get n() { … } }` becomes `{ }`), so a
+ * proof about reading the property holds while the TypeScript the unit runs reads something else. It refuses the
+ * property-definition calls only where it translates them, not at module scope, in a test callback or behind another
+ * name or a key computed at run time. So accessors.mjs doesn't list the ways to define a property: it refuses, anywhere
+ * in the unit's files, every construct that could define or redefine one but a short list of forms it admits.
+ *
+ * A getter or proxy a caller outside the unit hands in is out of reach: LemmaScript proofs assume the values a unit
+ * reads from its callers are plain data, and `report` says so.
+ */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { accessorProblems, type AccessorProblem } from "./accessors.mjs";
+import { lscMorph, lscProgram } from "./mutations.ts";
+
+/** The plain-data assumption, as `report` prints it. */
+export const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit";
+
+/** How a unit keys an element read so the check admits it. */
+const numberKey = "Index an array or a string only with a number built from number literals, arithmetic and `Math` calls, or a `let`, `const` or parameter that only ever holds one";
+
+/** Why one problem is refused. */
+function detail(problem: AccessorProblem): string {
+  const plain = "lsc's Lean reads every object as plain data, a field the same on each read, so a proof can hold what the TypeScript falsifies";
+  switch (problem.kind) {
+    case "getter":
+    case "setter":
+    case "auto-accessor":
+      return `defines the accessor \`${problem.text}\`, which runs code on each ${problem.kind === "setter" ? "write" : "read"}: lsc drops it (\`{ get n() { … } }\` becomes \`{ }\`), and ${plain}. Keep the value in a plain field, and compute it in a function`;
+    case "global":
+      return `uses \`${problem.text}\`, which can define or redefine a property, make a proxy or run new code: only \`Object.keys\`, \`values\`, \`entries\`, \`fromEntries\`, \`is\`, \`hasOwn\`, \`getOwnPropertyNames\`, \`freeze\` and \`isFrozen\`, called directly, are admitted, and ${plain}`;
+    case "module-this":
+      return `uses \`this\` at module scope, the module's own object, and ${plain}`;
+    case "name":
+      return `names \`${problem.text}\`, which defines or redefines a property, its accessors or an object's prototype, or reaches \`Object\` and \`Function\` from any object, and ${plain}`;
+    case "computed-call":
+      return `calls \`${problem.text}\`, a member named at run time, which can be \`__defineGetter__\` or another that defines a property, and ${plain}. Call members by their names`;
+    case "dynamic-key":
+      return `reads \`${problem.text}\` with a key computed at run time, which can name \`__defineGetter__\`, \`constructor\` or \`__proto__\` on any object, and ${plain}. ${numberKey}, read a field by its name, or use a \`Map\``;
+    case "key-argument":
+      return `calls \`${problem.text}\`, giving a parameter the function reads an element with a value that isn't a number by how it is built, so it can name \`__defineGetter__\`, \`constructor\` or \`__proto__\`, and ${plain}. ${numberKey}`;
+    case "key-function":
+      return `uses \`${problem.text}\` other than by calling it directly, so the values its callers give a parameter it reads an element with can't be checked, and ${plain}. Call the function by its name`;
+  }
+}
+
+/**
+ * Everything in `file` that could define or redefine a property on an object, each with its line and the reason; one
+ * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
+ * can't be read). `unit` is the unit's files, read beside it so the calls each makes count.
+ */
+export function accessorProblemsIn(file: string, unit: readonly string[] = [file], env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
+  const morph = lscMorph(env);
+  if (typeof morph === "string") return [{ detail: `can't be read for accessors and proxies, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
+  const path = resolve(file);
+  if (!existsSync(path)) return [{ detail: "can't be read for accessors and proxies" }];
+  try {
+    const program = lscProgram(morph, path, unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other)));
+    const source = program.getSourceFile(path);
+    if (source === undefined) return [{ detail: "can't be read for accessors and proxies" }];
+    return accessorProblems(morph.ts, program, source).map(problem => ({ line: problem.line, detail: detail(problem) }));
+  } catch (error) {
+    return [{ detail: `can't be read for accessors and proxies: ${error instanceof Error ? error.message : String(error)}` }];
+  }
+}
