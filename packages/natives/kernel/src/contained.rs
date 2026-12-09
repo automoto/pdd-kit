@@ -1,10 +1,12 @@
 //! Which text names one entry of a folder, for the writes `pdd-kit tool verus scaffold` makes one name at a time
-//! through folder handles. Verus proves this function. It decides by the name's bytes alone: a name it accepts may
+//! through folder handles. Verus proves these functions. They decide by the names' bytes alone: a name they accept may
 //! still be one a file system refuses.
 
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_only)]
+use vstd::utf8::encode_utf8;
 
 verus! {
 
@@ -53,6 +55,31 @@ pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
         at += 1;
     }
     !(windows && (bytes[len - 1] == b'.' || bytes[len - 1] == b' '))
+}
+
+/// The first of `parts`, the names a walk below a folder opens one after another, that doesn't name one entry of a
+/// folder, under Windows' rules when `windows` is set, or none when each one does. Each part is read as its UTF-8 bytes.
+pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
+    ensures
+        // A walk passes the check only when each of its parts names one entry of a folder
+        r is None ==> forall|i: int| 0 <= i < parts@.len() ==> names_one_entry(encode_utf8(#[trigger] parts@[i]@), windows),
+        // A walk that fails the check is refused for its first part that doesn't name one entry of a folder
+        r matches Some(at) ==> at < parts@.len() && !names_one_entry(encode_utf8(parts@[at as int]@), windows)
+            && forall|i: int| 0 <= i < at ==> names_one_entry(encode_utf8(#[trigger] parts@[i]@), windows),
+{
+    let mut at = 0;
+    while at < parts.len()
+        invariant
+            at <= parts@.len(),
+            forall|i: int| 0 <= i < at ==> names_one_entry(encode_utf8(#[trigger] parts@[i]@), windows),
+        decreases parts@.len() - at,
+    {
+        if !is_one_name(parts[at].as_str(), windows) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
 
 } // verus!

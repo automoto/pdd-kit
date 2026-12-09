@@ -24,7 +24,7 @@ use cap_std::fs::{Dir, File, OpenOptions};
 use napi::bindgen_prelude::Function;
 use napi::{Error, Result};
 use napi_derive::napi;
-use pdd_kit_natives_kernel::contained::is_one_name;
+use pdd_kit_natives_kernel::contained::first_not_one_name;
 
 /// Why an edit left its file as it was: the file can't be written, though it reads.
 #[napi(object)]
@@ -42,15 +42,6 @@ pub struct ContainedEdit {
     pub refused: Option<WriteRefusal>,
 }
 
-/// `part` as a path of one name, when [`is_one_name`] says it is one.
-fn name(part: &str) -> io::Result<&Path> {
-    if is_one_name(part, cfg!(windows)) {
-        Ok(Path::new(part))
-    } else {
-        Err(io::Error::new(io::ErrorKind::InvalidInput, format!("\"{part}\" isn't one name in a folder")))
-    }
-}
-
 /// The folders a walk has entered below its bound folder, each opened through the one before and none through a link.
 struct Walk<'a> {
     /// The bound folder the walk starts from.
@@ -66,9 +57,8 @@ impl Walk<'_> {
         self.folders.last().unwrap_or(self.root)
     }
 
-    /// Opens the folder `part` inside the walk's last folder, without following a link there.
-    fn enter(&mut self, part: &str, create: bool, target: &Path) -> Result<()> {
-        let part = name(part).map_err(|error| Error::from_reason(error.to_string()))?;
+    /// Opens the folder `part`, one name, inside the walk's last folder, without following a link there.
+    fn enter(&mut self, part: &Path, create: bool, target: &Path) -> Result<()> {
         if create {
             if let Err(error) = self.last().create_dir(part) {
                 if error.kind() != io::ErrorKind::AlreadyExists {
@@ -145,16 +135,20 @@ fn bound(folder: u32) -> Result<(Dir, PathBuf)> {
     Ok((root, found.path.clone()))
 }
 
-/// The folders of `parts` but the last, entered from `root`, at `path`, and the file's name and full path.
+/// The folders of `parts` but the last, entered from `root`, at `path`, and the file's name and full path. Every part is
+/// one name in a folder, by [`first_not_one_name`] under the rules of the system this runs on, or the walk is refused
+/// before it makes or opens any part of the path below the folder it already holds.
 fn walk_to<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], create: bool) -> Result<(Walk<'r>, &'p Path, PathBuf)> {
     let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
+    if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
+        return Err(Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[at])));
+    }
     let target = parts.iter().fold(path.to_path_buf(), |path, part| path.join(part));
     let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
     for part in folders {
-        walk.enter(part, create, &target)?;
+        walk.enter(Path::new(part), create, &target)?;
     }
-    let file = name(file).map_err(|error| Error::from_reason(error.to_string()))?;
-    Ok((walk, file, target))
+    Ok((walk, Path::new(file), target))
 }
 
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the

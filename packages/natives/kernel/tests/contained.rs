@@ -1,7 +1,7 @@
 //! The proof-oriented tests (SPOTs) of the one-name rule: Verus proves each from is_one_name's contract alone, and
 //! `cargo test` runs it on the real code. Each refuted one must fail to verify.
 
-use pdd_kit_natives_kernel::contained::is_one_name;
+use pdd_kit_natives_kernel::contained::{first_not_one_name, is_one_name};
 #[cfg(verus_only)]
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
@@ -187,6 +187,125 @@ fn refute_windows_trailing_dot_is_a_name() {
         assert("name.".spec_bytes() =~= seq![0x6eu8, 0x61u8, 0x6du8, 0x65u8, 0x2eu8]);
     }
     runtime_assert(is_one_name("name.", true));
+}
+
+/// pdd_spot: a walk whose every part is one name is refused for none of them, on every system.
+#[test]
+fn spot_walk_of_names() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("src");
+        assert("src"@ =~= seq!['s', 'r', 'c']);
+        assert(is_ascii("src"));
+        assert("src".spec_bytes() =~= seq![0x73u8, 0x72u8, 0x63u8]);
+        reveal_strlit("lib.rs");
+        assert("lib.rs"@ =~= seq!['l', 'i', 'b', '.', 'r', 's']);
+        assert(is_ascii("lib.rs"));
+        assert("lib.rs".spec_bytes() =~= seq![0x6cu8, 0x69u8, 0x62u8, 0x2eu8, 0x72u8, 0x73u8]);
+    }
+    let parts = ["src".to_owned(), "lib.rs".to_owned()];
+    runtime_assert(first_not_one_name(&parts, false).is_none());
+    runtime_assert(first_not_one_name(&parts, true).is_none());
+}
+
+/// pdd_spot: a walk is refused for its first part that isn't one name, never for a later one.
+#[test]
+fn spot_walk_refused_at_its_first_bad_part() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("src");
+        assert("src"@ =~= seq!['s', 'r', 'c']);
+        assert(is_ascii("src"));
+        assert("src".spec_bytes() =~= seq![0x73u8, 0x72u8, 0x63u8]);
+        reveal_strlit("..");
+        assert(".."@ =~= seq!['.', '.']);
+        assert(is_ascii(".."));
+        assert("..".spec_bytes() =~= seq![0x2eu8, 0x2eu8]);
+        reveal_strlit("a/b");
+        assert("a/b"@ =~= seq!['a', '/', 'b']);
+        assert(is_ascii("a/b"));
+        assert("a/b".spec_bytes() =~= seq![0x61u8, 0x2fu8, 0x62u8]);
+    }
+    let parts = ["src".to_owned(), "..".to_owned(), "a/b".to_owned()];
+    runtime_assert(first_not_one_name(&parts, false) == Some(1usize));
+    let first = ["..".to_owned(), "a/b".to_owned()];
+    runtime_assert(first_not_one_name(&first, false) == Some(0usize));
+}
+
+/// pdd_refute: a walk with .. in it is refused.
+#[cfg(pdd_refute = "walk_with_dot_dot_is_opened")]
+#[test]
+fn refute_walk_with_dot_dot_is_opened() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("src");
+        assert("src"@ =~= seq!['s', 'r', 'c']);
+        assert(is_ascii("src"));
+        assert("src".spec_bytes() =~= seq![0x73u8, 0x72u8, 0x63u8]);
+        reveal_strlit("..");
+        assert(".."@ =~= seq!['.', '.']);
+        assert(is_ascii(".."));
+        assert("..".spec_bytes() =~= seq![0x2eu8, 0x2eu8]);
+    }
+    let parts = ["src".to_owned(), "..".to_owned()];
+    runtime_assert(first_not_one_name(&parts, false).is_none());
+}
+
+/// pdd_refute: a walk is refused for its first bad part, not a later one.
+#[cfg(pdd_refute = "walk_refused_at_a_later_part")]
+#[test]
+fn refute_walk_refused_at_a_later_part() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("..");
+        assert(".."@ =~= seq!['.', '.']);
+        assert(is_ascii(".."));
+        assert("..".spec_bytes() =~= seq![0x2eu8, 0x2eu8]);
+        reveal_strlit("a/b");
+        assert("a/b"@ =~= seq!['a', '/', 'b']);
+        assert(is_ascii("a/b"));
+        assert("a/b".spec_bytes() =~= seq![0x61u8, 0x2fu8, 0x62u8]);
+    }
+    let parts = ["..".to_owned(), "a/b".to_owned()];
+    runtime_assert(first_not_one_name(&parts, false) == Some(1usize));
+}
+
+/// pdd_spot: a walk follows the rule of the system it runs on: a colon is refused on Windows only.
+#[test]
+fn spot_walk_follows_the_systems_rule() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("a:b");
+        assert("a:b"@ =~= seq!['a', ':', 'b']);
+        assert(is_ascii("a:b"));
+        assert("a:b".spec_bytes() =~= seq![0x61u8, 0x3au8, 0x62u8]);
+        reveal_strlit("lib.rs");
+        assert("lib.rs"@ =~= seq!['l', 'i', 'b', '.', 'r', 's']);
+        assert(is_ascii("lib.rs"));
+        assert("lib.rs".spec_bytes() =~= seq![0x6cu8, 0x69u8, 0x62u8, 0x2eu8, 0x72u8, 0x73u8]);
+    }
+    let parts = ["a:b".to_owned(), "lib.rs".to_owned()];
+    runtime_assert(first_not_one_name(&parts, false).is_none());
+    runtime_assert(first_not_one_name(&parts, true) == Some(0usize));
+}
+
+/// pdd_refute: on Windows a walk through a stream name is refused.
+#[cfg(pdd_refute = "windows_walk_through_a_stream_is_opened")]
+#[test]
+fn refute_windows_walk_through_a_stream_is_opened() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("src");
+        assert("src"@ =~= seq!['s', 'r', 'c']);
+        assert(is_ascii("src"));
+        assert("src".spec_bytes() =~= seq![0x73u8, 0x72u8, 0x63u8]);
+        reveal_strlit("file.rs:stream");
+        assert("file.rs:stream"@ =~= seq!['f', 'i', 'l', 'e', '.', 'r', 's', ':', 's', 't', 'r', 'e', 'a', 'm']);
+        assert(is_ascii("file.rs:stream"));
+        assert("file.rs:stream".spec_bytes() =~= seq![0x66u8, 0x69u8, 0x6cu8, 0x65u8, 0x2eu8, 0x72u8, 0x73u8, 0x3au8, 0x73u8, 0x74u8, 0x72u8, 0x65u8, 0x61u8, 0x6du8]);
+    }
+    let parts = ["src".to_owned(), "file.rs:stream".to_owned()];
+    runtime_assert(first_not_one_name(&parts, true).is_none());
 }
 
 } // verus!

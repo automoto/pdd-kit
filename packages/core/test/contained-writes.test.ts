@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
+
 import { containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -221,6 +223,32 @@ test("after close, a write fails and writes nothing", native, async t => {
   files.close();
   await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /That folder is closed, so nothing was written below it\./);
   assert.deepEqual(await readdir(root), []);
+});
+
+test("a write is refused for a part that isn't one name before any folder on its way is made", native, async t => {
+  const root = await folder(t);
+  // The native module itself: contained-writes.ts resolves each path first, and `resolve` removes a .. inside it.
+  const addon = await loadNativeBinding();
+  const bound = addon.containedOpen(root);
+  try {
+    assert.throws(() => addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
+  } finally {
+    addon.containedClose(bound);
+  }
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("a write follows the one-name rule of the system it runs on: a folder name ending in a dot is refused on Windows only", native, async t => {
+  const root = await folder(t);
+  const path = join(root, "crate.", "src", "lib.rs");
+  const write = (await bind(t, root)).writeNew(path, "text\n");
+  if (windows) {
+    await assert.rejects(write, /"crate\." isn't one name in a folder/);
+    assert.deepEqual(await readdir(root), []);
+  } else {
+    assert.equal(await write, true);
+    assert.equal(await readFile(path, "utf8"), "text\n");
+  }
 });
 
 /** The race below: a child process that swaps `src` for a link to `outside` and back, as fast as it can, until killed. */
