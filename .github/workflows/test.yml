@@ -126,6 +126,66 @@ jobs:
 
   # The installers on the other platforms: install.ps1 and install.cmd on Windows, install.sh under macOS's bash 3.2.
   # On Windows also the plugins' launcher and the .cmd scripts that start it.
+
+  # Clippy holds the native module to its folder handle. packages/natives/clippy.toml names each std::fs function that
+  # changes a file or folder by its path, following any link on the way. The shipped code changes files only in
+  # src/contained.rs, through a handle; tests may use them. Clippy reads only the code one target compiles, so each
+  # system's code is checked for its own target: Linux and Windows on their runners, macOS on Linux through zig.
+  native-file-changes:
+    name: native file changes (clippy, ${{ matrix.system }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, host: ubuntu-latest, target: x86_64-unknown-linux-gnu, clippy: cargo clippy }
+          - { system: windows, host: windows-latest, target: x86_64-pc-windows-msvc, clippy: cargo clippy }
+          - { system: macos, host: ubuntu-latest, target: aarch64-apple-darwin, clippy: cargo-zigbuild clippy }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      # zig and cargo-zigbuild from PyPI, pinned as release.yml pins them for its musl builds.
+      - name: Install zig and cargo-zigbuild
+        if: matrix.system == 'macos'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          printf '%s\n' \
+            'ziglang==0.15.2 --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130' \
+            'cargo-zigbuild==0.23.4 --hash=sha256:0a149a2a07b9513d422efa9cc23e1add9741f08abe86845fa418eaeb4cca7931' \
+            > "$RUNNER_TEMP/zig-requirements.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: -r "$RUNNER_TEMP/zig-requirements.txt"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - name: Cache cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/natives/target
+          key: ${{ runner.os }}-cargo-clippy-${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/natives/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-clippy-${{ matrix.target }}-${{ steps.rust.outputs.version }}-
+
+      - name: No file changes by path outside the contained module
+        working-directory: packages/natives
+        run: ${{ matrix.clippy }} --locked --workspace --target ${{ matrix.target }} -- -A clippy::all -D clippy::disallowed_methods
+
   install:
     name: install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

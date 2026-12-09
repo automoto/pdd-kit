@@ -1,0 +1,24 @@
+# The native module changes files only through a folder handle bound once, in src/contained.rs, which walks one name
+# at a time without following a link. Each function here changes a file or folder by its path, following any link on
+# the way, so a committed link or one swapped in while pdd-kit works could send the change elsewhere. CI runs
+# `cargo clippy -- -D clippy::disallowed_methods` over the crate's shipped code; its tests may use them.
+disallowed-methods = [
+  { path = "std::fs::write", reason = "write through a folder handle in contained.rs" },
+  { path = "std::fs::create_dir", reason = "make folders through a folder handle in contained.rs" },
+  { path = "std::fs::create_dir_all", reason = "make folders through a folder handle in contained.rs" },
+  { path = "std::fs::DirBuilder::create", reason = "make folders through a folder handle in contained.rs" },
+  { path = "std::fs::remove_file", reason = "remove through a folder handle in contained.rs" },
+  { path = "std::fs::remove_dir", reason = "remove through a folder handle in contained.rs" },
+  { path = "std::fs::remove_dir_all", reason = "remove through a folder handle in contained.rs" },
+  { path = "std::fs::rename", reason = "rename through a folder handle in contained.rs" },
+  { path = "std::fs::copy", reason = "copy through a folder handle in contained.rs" },
+  { path = "std::fs::hard_link", reason = "link through a folder handle in contained.rs" },
+  { path = "std::fs::soft_link", reason = "link through a folder handle in contained.rs" },
+  { path = "std::fs::set_permissions", reason = "change permissions through an open handle in contained.rs" },
+  { path = "std::fs::File::create", reason = "create files through a folder handle in contained.rs" },
+  { path = "std::fs::File::create_new", reason = "create files through a folder handle in contained.rs" },
+  { path = "std::fs::OpenOptions::open", reason = "open files to write through a folder handle in contained.rs" },
+  { path = "std::os::unix::fs::symlink", reason = "link through a folder handle in contained.rs", allow-invalid = true },
+  { path = "std::os::windows::fs::symlink_file", reason = "link through a folder handle in contained.rs", allow-invalid = true },
+  { path = "std::os::windows::fs::symlink_dir", reason = "link through a folder handle in contained.rs", allow-invalid = true },
+]
