@@ -58,12 +58,13 @@ const sourceOf = (source: string, files: readonly string[]): string => {
  * backend that parses every file of a unit, as LemmaScript's closure check does, must not be refused by its test runner.
  * Its subject, when it names one, is kept as the backends take it; a unit with none, or with a word that names none, has none.
  */
-export const asUnit = (unit: { name: string; language: string; source: string; files: readonly string[]; subject?: string }): Unit => {
+export const asUnit = (unit: { name: string; language: string; source: string; files: readonly string[]; subject?: string; spots?: readonly string[] }): Unit => {
   const source = sourceOf(unit.source, unit.files);
-  const files = [...new Set(unit.files.map(pathOfFile))];
+  const spots = [...new Set((unit.spots ?? []).map(pathOfFile))];
+  const files = [...new Set(unit.files.map(pathOfFile))].filter(file => !spots.includes(file));
   const code = files.filter(file => !isTestFile(file) || file === source.split("::")[0]);
   const subject = unitSubjectOf(unit.subject);
-  return { name: unit.name, language: languageOf(unit.language), source, files: code.length ? code : files, ...subject === undefined ? {} : { subject } };
+  return { name: unit.name, language: languageOf(unit.language), source, files: code.length ? code : files, ...subject === undefined ? {} : { subject }, ...spots.length ? { spots } : {} };
 };
 
 const pathOf = (source: string) => source.split("::")[0] ?? source;

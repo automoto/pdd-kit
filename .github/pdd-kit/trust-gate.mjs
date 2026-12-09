@@ -1804,6 +1804,20 @@ function lineTokens(text, file, line) {
 }
 const marker = /^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"((?:\s+\d+)*)\s*$/;
 /**
+ * A line marker's file name with its escapes undone: `\\` and `\"`, and `\ooo`, one byte of the name in octal, as clang
+ * and GCC write each byte of a name outside printable ASCII. The bytes are the name's UTF-8.
+ */
+const markerFile = (quoted) => {
+    const bytes = [];
+    for (const [, octal, escaped, plain] of quoted.matchAll(/\\([0-7]{1,3})|\\(.)|([^\\]+)/gs)) {
+        if (octal !== undefined)
+            bytes.push(parseInt(octal, 8) & 0xff);
+        else
+            bytes.push(...Buffer.from(escaped ?? plain, "utf8"));
+    }
+    return Buffer.from(bytes).toString("utf8");
+};
+/**
  * The tokens of a preprocessor's `-E` output, each at the file and line its line markers give. A line that is still a
  * directive (`#pragma`, `#ident`) is one token of kind `pragma`, its text with its spacing evened out and its own
  * tokens kept, since a `#pragma clang attribute` can carry an attribute.
@@ -1818,7 +1832,7 @@ function preprocessedTokens(output) {
         const mark = marker.exec(text);
         if (mark) {
             line = Number(mark[1]);
-            file = mark[2].replace(/\\(.)/g, "$1");
+            file = markerFile(mark[2]);
             const flags = mark[3].trim().split(/\s+/);
             if (flags.includes("1"))
                 stack = [...stack, file];

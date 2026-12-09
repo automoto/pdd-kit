@@ -175,9 +175,9 @@ test("setup pins PAL and the F* release, builds PAL from its pinned commit, and 
     assert.equal(pulse.setup.layout.spec, unitSource, "the contract sits on the C function itself");
     assert.equal(pulse.setup.layout.specModule, "<library>/pal_specs.h");
     const check = pulse.commands.check(unit("Inc", "src/inc.c")).argv[2]!;
-    assert.match(check, /for dir in \$\(pal_dirs '?src\/inc\.c'?\); do\n {4}set -- "\$@" -I "\$dir"; incs="\$incs -I \$dir"\n {4}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; spec_headers="\$spec_headers \$dir\/pal_specs\.h"; \}\ndone\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
-    assert.match(check, /cmp -s "\$h" "\$d\/test\/pal\.h" \|\| \{ echo "\$h is not the pinned PAL's own test\/pal\.h/, "a library's copy of pal.h must be the pinned PAL's own");
-    assert.match(check, /"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/);
+    assert.match(check, /\nprintf '%s\\n' src\/inc\.c > "\$lists\/sources"\n[^]*\n {2}pal_dirs "\$lists\/sources" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
+    assert.match(check, /cmp -s "\$h" "\$d\/test\/pal\.h" \|\| fail "\$h is not the pinned PAL's own test\/pal\.h/, "a library's copy of pal.h must be the pinned PAL's own");
+    assert.match(check, /run_with "\$lists\/sources" "\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "each source reaches PAL as one argument of its own");
     assert.equal(pulse.setup.install.length, 4);
     const script = palInstall.argv[2]!;
     assert.match(script, /git clone https:\/\/github\.com\/FStarLang\/pal "\$d"/);
@@ -282,7 +282,8 @@ test("PAL's include path holds each C file's folder and the folder each quoted i
     execFileSync("git", ["init", "-q", root]);
     execFileSync("git", ["add", "-A"], { cwd: root });
     const script = pulse.commands.check(unit("Ring", "src/ringbuf.c")).argv[2]!.split("\n");
-    const setup = script.slice(script.findIndex(line => line.startsWith("pal_dirs()")), script.findIndex(line => line.startsWith("\"$d/target/debug/pal\"")));
+    // The check up to its PAL run over the unit's sources, with PAL's arguments then in "$@".
+    const setup = [...script.slice(0, script.findIndex(line => line.trim().startsWith('run_with "$lists/sources" "$d/target/debug/pal"'))), "fi"];
     const args = shellSync('eval "$test_setup"\nprintf \'%s\\n\' "$@"', { shell: "sh", options: ["-eu"], vars: { test_setup: setup.join("\n") }, cwd: root }).trim().split("\n");
     assert.deepEqual(args, ["-I", "include", "-I", "src", "--include", "src/pal_specs.h", "-I", "vendor"]);
     // Each folder read by its real path, whichever spelling the survey gives it: on macOS the temporary folder is behind a link.
@@ -311,8 +312,9 @@ test("CI checks every C file that includes pal.h directly or through a header th
     execFileSync("git", ["init", "-q", root]);
     execFileSync("git", ["add", "-A"], { cwd: root });
     const script = pulse.ci.steps[0]!.run.argv[2]!.split("\n");
-    const discovery = script.slice(script.findIndex(line => line.startsWith("includes()")), script.findIndex(line => line.startsWith("pal_files=")) + 1);
-    const found = shellSync('eval "$test_discovery"\nprintf \'%s\\n\' "$pal_files"', { shell: "sh", options: ["-eu"], vars: { test_discovery: discovery.join("\n") }, cwd: root });
+    // The step's discovery, from its shell functions to the list of C files it translates, without its check of pal.h's copies.
+    const discovery = script.slice(script.findIndex(line => line.startsWith("fail()")), script.findIndex(line => line.endsWith('> "$lists/pal-files"')) + 1).filter(line => !line.includes("pal-copies"));
+    const found = shellSync('lists="$(mktemp -d)"\neval "$test_discovery"\ncat "$lists/pal-files"', { shell: "sh", options: ["-eu"], vars: { test_discovery: discovery.join("\n") }, cwd: root });
     assert.deepEqual(found.trim().split("\n").sort(), ["lib/ringbuf.c", "lib/w.c", "tests/t.c"]);
 });
 
@@ -320,9 +322,9 @@ test("CI installs the pinned toolchain, checks each library's copy of pal.h is t
     assert.deepEqual(pulse.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Install", "Check"]);
     assert.equal(pulse.ci.steps.length, 1);
     const script = pulse.ci.steps[0]!.run.argv[2]!;
-    assert.match(script, /\nfor c in \$pal_files; do\n/);
-    assert.match(script, /for h in \$\(git ls-files "pal\.h" "\*\/pal\.h" 2>\/dev\/null\); do\n {2}cmp -s "\$h" "\$d\/test\/pal\.h"/);
-    assert.match(script, /\n {2}for dir in \$\(pal_dirs "\$c"\); do\n {6}set -- "\$@" -I "\$dir"; incs="\$incs -I \$dir"\n {6}grep -q pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; spec_headers="\$spec_headers \$dir\/pal_specs\.h"; \}\n {2}done\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
+    assert.match(script, /\nwhile IFS= read -r c <&3; do\n[^]*\ndone 3< "\$lists\/pal-files"\n/);
+    assert.match(script, /grep -e '\^pal\\\.h\$' -e '\/pal\\\.h\$' "\$lists\/tracked" > "\$lists\/pal-copies"[^\n]*\nwhile IFS= read -r h; do cmp -s "\$h" "\$d\/test\/pal\.h"/);
+    assert.match(script, /\n {2}pal_dirs "\$lists\/one" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}holds pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
     assert.match(script, /--report_assumes warn/);
     assert.ok(!script.includes("pdd-kit "), "CI needs no pdd-kit command");
 });

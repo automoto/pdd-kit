@@ -18,16 +18,19 @@ export const shellLine = (command: Command) => `${command.cwd === undefined ? ""
  * A unit of `files` in the backend's language, named by the placeholder `<Unit>`, as the runner commands are shown for.
  * A path written Windows' way, with backslashes, reads as the same path with slashes, as the commands' shell lines write it.
  */
-const unitOf = (backend: ProofBackend, files: readonly string[]) => {
+const unitOf = (backend: ProofBackend, files: readonly string[], spots: readonly string[] = []) => {
     const paths = files.map(file => file.replaceAll("\\", "/"));
-    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths });
+    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths, spots: spots.map(file => file.replaceAll("\\", "/")) });
 };
 
 /** The backend's own check command for a unit of `files` in the project at `project` (the working directory when omitted). */
-export const checkCommand = (backend: ProofBackend, files: readonly string[], project?: string) => backend.commands.check(unitOf(backend, files), project);
+export const checkCommand = (backend: ProofBackend, files: readonly string[], project?: string, spots?: readonly string[]) => backend.commands.check(unitOf(backend, files, spots), project);
 
 /** The backend's own prove command for a unit of `files` in the project at `project` (the working directory when omitted). */
-export const proveCommand = (backend: ProofBackend, files: readonly string[], project?: string) => backend.commands.prove(unitOf(backend, files), project);
+export const proveCommand = (backend: ProofBackend, files: readonly string[], project?: string, spots?: readonly string[]) => backend.commands.prove(unitOf(backend, files, spots), project);
+
+/** The files the backend compiles as one unit with `files` in the project at `project`, when it tells them (`BackendCommands.sources`). */
+export const sourcesOf = (backend: ProofBackend, files: readonly string[], project: string, signal: AbortSignal) => backend.commands.sources?.(unitOf(backend, files), project, signal);
 
 const list = (commands: readonly Command[]) => commands.map(command => `\`${shellLine(command)}\``).join("; then ");
 

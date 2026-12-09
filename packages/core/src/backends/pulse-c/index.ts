@@ -24,65 +24,116 @@ import { pulseCSources } from "./sources.ts";
 export const specHeader = "pal_specs.h";
 
 /**
- * A shell function, `pal_dirs <file.c>…`, that prints, one per line, the folders PAL needs on its include path for those
- * files: each file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed
- * through the headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a
- * Makefile's `-Iinclude` has it. A path relative to the including file needs nothing, since PAL looks beside the file
- * first. Headers are looked for among the project's tracked files.
+ * Shell functions pulse-c's commands share. Each list of files is a file of its own in `$lists`, one name a line, so a
+ * name reaches every program as one argument, whatever characters it has.
+ * - `fail <message>` prints the message and stops the run.
+ * - `tracked <list>` writes the files git tracks, each name as `git ls-files -z` gives it, verbatim; a name that starts
+ *   with `-` is written `./-…`, so no program reads it as an option. A listing git can't give stops the run, and so does
+ *   a name with a line break, which a line can't hold. Outside a git work tree the list is empty.
+ * - `holds <text> <file>` says whether the file holds the text, and `includes <file> <names>` whether it has an
+ *   `#include "…"` or `<…>` of a header whose name, the path's last part, is a line of the list `names`. A file either
+ *   can't read stops the run.
+ * - `run_with <list> <command>…` runs the command with each line of the list as one more argument.
+ * - `canon <path>` prints the path's real path: its folder's, then each link the file itself is followed through.
+ * - `pal_dirs <list>` prints, one a line, the folders PAL needs on its include path for the C files in the list: each
+ *   file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed through the
+ *   headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a Makefile's
+ *   `-Iinclude` has it. A path relative to the including file needs nothing, since PAL looks beside the file first.
+ *   Headers are looked for among `$lists/tracked`.
  */
-const palDirsFunction = [
-    "pal_dirs() {",
-    '    found=""; todo="$*"; seen=""',
-    '    for f in "$@"; do found="$found $(dirname "$f")"; done',
-    '    while [ -n "$todo" ]; do',
-    '        next=""',
-    "        for f in $todo; do",
-    "            for p in $(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' \"$f\" 2>/dev/null); do",
-    '                case " $seen " in *" $p "*) continue;; esac',
-    '                seen="$seen $p"',
-    '                for h in $(git ls-files -- "$p" "*/$p" 2>/dev/null); do',
-    '                    root="${h%"$p"}"; root="${root%/}"',
-    '                    found="$found ${root:-.}"; next="$next $h"',
-    "                done",
-    "            done",
-    "        done",
-    '        todo="$next"',
+const palShellFunctions = [
+    'fail() { echo "$*" >&2; exit 1; }',
+    "tracked() {",
+    '    : > "$1"',
+    "    git rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0",
+    `    git ls-files -z > "$1.z" || fail "git can't list the files it tracks, so pulse-c can't tell which C files to translate"`,
+    `    n="$(tr -cd '\\n' < "$1.z" | wc -c)"`,
+    `    [ $n -eq 0 ] || fail "a file git tracks has a line break in its name, which pulse-c can't pass on as one name: rename it"`,
+    `    tr '\\000' '\\n' < "$1.z" | sed 's#^-#./-#' > "$1"`,
+    "}",
+    `holds() { r=0; grep -Fq -e "$1" "$2" || r=$?; [ "$r" -le 1 ] || fail "$2 can't be read, so pulse-c can't tell whether it holds $1"; return "$r"; }`,
+    "includes() {",
+    `    sed -n -e 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\\([^"]*\\)".*/\\1/p' -e t -e 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*<\\([^>]*\\)>.*/\\1/p' "$1" > "$lists/included" || fail "$1 can't be read, so pulse-c can't tell which headers it includes"`,
+    '    while IFS= read -r included; do grep -Fxq -e "${included##*/}" "$2" && return 0; done < "$lists/included"',
+    "    return 1",
+    "}",
+    'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
+    // A file by its real path: its folder's, then each link the file itself is followed through, so each name PAL opens a
+    // header by is that header.
+    "canon() {",
+    '    c="$1"; n=0',
+    "    while :; do",
+    `        case "$c" in (*/*) q="\${c%/*}";; (*) q=.;; esac`,
+    `        q="$(cd -P -- "\${q:-/}" 2>/dev/null && pwd -P)" || return 1`,
+    `        c="\${q%/}/\${c##*/}"`,
+    '        [ -L "$c" ] || break',
+    '        n=$((n + 1)); [ "$n" -le 40 ] || return 1',
+    '        t="$(readlink -- "$c")" || return 1',
+    `        case "$t" in (/*) c="$t";; (*) c="\${q%/}/$t";; esac`,
     "    done",
-    "    printf '%s\\n' $found | sort -u",
+    `    printf '%s\\n' "$c"`,
+    "}",
+    "pal_dirs() {",
+    `    : > "$lists/dirs"; : > "$lists/dirs-seen"; cp "$1" "$lists/dirs-todo"`,
+    `    while IFS= read -r f; do case "$f" in (*/*) printf '%s\\n' "\${f%/*}";; (*) echo .;; esac; done < "$1" >> "$lists/dirs"`,
+    '    while [ -s "$lists/dirs-todo" ]; do',
+    '        : > "$lists/dirs-next"',
+    "        while IFS= read -r f; do",
+    `            sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f" > "$lists/dirs-quoted" || fail "$f can't be read, so pulse-c can't tell the folders of the headers it includes"`,
+    "            while IFS= read -r p; do",
+    '                [ -n "$p" ] || continue',
+    '                grep -Fxq -e "$p" "$lists/dirs-seen" && continue',
+    `                printf '%s\\n' "$p" >> "$lists/dirs-seen"`,
+    `                grep -F -e "$p" "$lists/tracked" > "$lists/dirs-found" || [ $? -eq 1 ] || fail "grep can't read the list of tracked files"`,
+    "                while IFS= read -r h; do",
+    '                    case "$h" in ("$p") r=.;; (*/"$p") r="${h%/"$p"}";; (*) continue;; esac',
+    `                    printf '%s\\n' "$r" >> "$lists/dirs"; printf '%s\\n' "$h" >> "$lists/dirs-next"`,
+    '                done < "$lists/dirs-found"',
+    '            done < "$lists/dirs-quoted"',
+    '        done < "$lists/dirs-todo"',
+    '        mv "$lists/dirs-next" "$lists/dirs-todo"',
+    "    done",
+    '    sort -u "$lists/dirs"',
     "}",
 ];
 
-/**
- * Shell lines that put into "$@" an `-I` for each folder `pal_dirs` gives for `files` (shell words), and a `--include` of
- * the library spec header any of them holds, so only verification reads it; none when the shell condition `noSpecs`
- * holds. `$incs` gets the `-I`s alone, and `$spec_headers` each spec header preincluded.
- */
-const palArguments = (files: string, noSpecs?: string) => [
-    "set --",
-    'incs=""; spec_headers=""',
-    `for dir in $(pal_dirs ${files}); do`,
-    '    set -- "$@" -I "$dir"; incs="$incs -I $dir"',
-    `    ${noSpecs === undefined ? "" : `${noSpecs} || `}[ ! -e "$dir/${specHeader}" ] || { set -- "$@" --include "$dir/${specHeader}"; spec_headers="$spec_headers $dir/${specHeader}"; }`,
-    "done",
+/** Shell lines that list the files git tracks (see `tracked`) in `$lists/tracked`, and its C files and headers apart. */
+const palTrackedFiles = [
+    'tracked "$lists/tracked"',
+    `grep '\\.c$' "$lists/tracked" > "$lists/c-files" || [ $? -eq 1 ] || fail "grep can't read the list of tracked files"`,
+    `grep '\\.h$' "$lists/tracked" > "$lists/h-files" || [ $? -eq 1 ] || fail "grep can't read the list of tracked files"`,
 ];
 
 /**
- * Shell lines that set `$pal_files` to every tracked C file that includes pal.h, directly or through a header that does,
- * however deep: the headers are followed by name until no new one includes a header found so far. Each loop tests with
- * `if`, so a last file that includes none doesn't end the loop, and the script under `set -e`, with a failure. A library's own header
- * with its annotated prototypes includes pal.h, and a C file that includes only that header is still PAL's to check. A
- * file that includes a header of the same name as one of those is checked too, which costs a translation and hides
- * nothing.
+ * Shell lines that put into "$@" an `-I` for each folder `pal_dirs` gives for the files in `list` (a shell word naming a
+ * list), and a `--include` of the library spec header any of them holds, so only verification reads it; none when the
+ * shell condition `noSpecs` holds. `$lists/incs` gets the folders, and `$lists/spec-headers` each spec header
+ * preincluded, one a line.
  */
-const palFilesShell = [
-  'includes() { for n in $names; do grep -Eq "#[[:space:]]*include[[:space:]]*[\\"<]([^\\">]*/)?$n[\\">]" "$1" && return 0; done; return 1; }',
-  'names="pal.h"',
-  "while :; do",
-  '  more="$(git ls-files "*.h" | while read -r h; do b="$(basename "$h")"; case " $names " in (*" $b "*) continue;; esac; if includes "$h"; then echo "$b"; fi; done | sort -u | tr "\\n" " ")"',
-  '  [ -n "${more% }" ] || break',
-  '  names="$names $more"',
-  "done",
-  'pal_files="$(git ls-files "*.c" | while read -r c; do if includes "$c"; then echo "$c"; fi; done)"',
+const palArguments = (list: string, noSpecs?: string) => [
+    "set --",
+    ': > "$lists/incs"; : > "$lists/spec-headers"',
+    `pal_dirs ${list} > "$lists/pal-dirs"`,
+    "while IFS= read -r dir; do",
+    `    set -- "$@" -I "$dir"; printf '%s\\n' "$dir" >> "$lists/incs"`,
+    `    ${noSpecs === undefined ? "" : `${noSpecs} || `}[ ! -e "$dir/${specHeader}" ] || { set -- "$@" --include "$dir/${specHeader}"; printf '%s\\n' "$dir/${specHeader}" >> "$lists/spec-headers"; }`,
+    'done < "$lists/pal-dirs"',
+];
+
+/**
+ * Shell lines that list in `$lists/pal-names` pal.h and every tracked header that includes it, directly or through a
+ * header that does, however deep: the headers are followed by name until no new one includes a header found so far. A
+ * library's own header with its annotated prototypes includes pal.h, and a C file that includes only that header is
+ * still PAL's to check. A file that includes a header of the same name as one of those is checked too, which costs a
+ * translation and hides nothing.
+ */
+const palNames = [
+    'echo pal.h > "$lists/pal-names"',
+    "while :; do",
+    "    more=",
+    `    while IFS= read -r h; do grep -Fxq -e "\${h##*/}" "$lists/pal-names" && continue; includes "$h" "$lists/pal-names" || continue; printf '%s\\n' "\${h##*/}" >> "$lists/pal-names"; more=1; done < "$lists/h-files"`,
+    '    [ -n "$more" ] || break',
+    "done",
 ];
 
 /**
@@ -91,10 +142,15 @@ const palFilesShell = [
  * differently.
  */
 const palHeaderCopies = [
-    'for h in $(git ls-files "pal.h" "*/pal.h" 2>/dev/null); do',
-    '  cmp -s "$h" "$d/test/pal.h" || { echo "$h is not the pinned PAL\'s own test/pal.h: copy it again from $d/test/pal.h" >&2; exit 1; }',
-    "done",
+    `grep -e '^pal\\.h$' -e '/pal\\.h$' "$lists/tracked" > "$lists/pal-copies" || [ $? -eq 1 ] || fail "grep can't read the list of tracked files"`,
+    `while IFS= read -r h; do cmp -s "$h" "$d/test/pal.h" || fail "$h is not the pinned PAL's own test/pal.h: copy it again from $d/test/pal.h"; done < "$lists/pal-copies"`,
 ];
+
+/** A name as a list holds it: one that starts with `-` as `./-…`, so no program reads it as an option. */
+const listed = (name: string) => name.startsWith("-") ? `./${name}` : name;
+
+/** A shell line that writes `names` to the list file `list` (a shell word), one a line. */
+const listOf = (list: string, names: readonly string[]) => names.length ? `printf '%s\\n' ${names.map(shellQuote).join(" ")} > ${list}` : `: > ${list}`;
 
 export const pulseCLayout = {
     root: "<library>",
@@ -162,15 +218,19 @@ export const palInstall: Command = {
     ].join("\n")],
 };
 
-/** The F* flags that check one generated module the way PAL's own tests do: its libraries from their checked files, PAL's library and the generated modules searched. */
-const fstarFlags = `--cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out"`;
+/**
+ * The F* flags that check one generated module the way PAL's own tests do: its libraries from their checked files, PAL's
+ * library and the generated modules, in `out` (a shell word), searched.
+ */
+const fstarFlagsIn = (out: string) => `--cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include ${out}`;
+const fstarFlags = fstarFlagsIn('"$w/out"');
 
 /**
- * F* on every module PAL wrote into `$w/out`, interfaces first, with `flags`: each module's JSON messages are kept in
- * `<module file>.messages`, which the trust gate reads, and printed.
+ * F* on every module PAL wrote into `out` (a shell word, `$w/out` unless given), interfaces first, with `flags`: each
+ * module's JSON messages are kept in `<module file>.messages`, which the trust gate reads, and printed.
  */
-const fstarEachModule = (flags: string, indent = "") => [
-    `${indent}for f in "$w"/out/*.fsti "$w"/out/*.fst; do`,
+const fstarEachModule = (flags: string, indent = "", out = '"$w"/out') => [
+    `${indent}for f in ${out}/*.fsti ${out}/*.fst; do`,
     `${indent}  [ -e "$f" ] || continue`,
     `${indent}  s=0; fstar.exe ${flags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`,
     `${indent}  cat "$f.messages"`,
@@ -185,47 +245,129 @@ const fstarEachModule = (flags: string, indent = "") => [
  * diagnostics.json other than `{}` is printed and stops the run. `--report_assumes warn` has F* print each escape hatch
  * it sees. The check stops there; prove then runs the trust gate (`pdd-kit tool pulse-c trust`, see trust.ts) on what PAL
  * and F* wrote, and under CI (the CI variable set to anything but empty, 0 or false) fails unless the committed trust
- * gate is the one this pdd-kit writes, since the CI step decides with it.
+ * gate is the one this pdd-kit writes, since the CI step decides with it. Every file reaches PAL, F* and the trust gate
+ * as one argument of its own (see `palShellFunctions`).
  */
-function palAndFStar(unit: Pick<Unit, "files">, strict: boolean): Command {
-    const files = unit.files.filter(file => file.endsWith(".c"));
+function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Command {
+    const files = unit.files.filter(file => file.endsWith(".c")).map(listed);
+    const headerFiles = unit.files.filter(file => file.endsWith(".h")).map(listed);
+    const headers = [...new Set(headerFiles.map(file => file.split("/").pop()!))];
+    const spots = (unit.spots ?? []).filter(file => file.endsWith(".c")).map(listed);
+    // A list holds one name a line, so a name with a line break can't be one.
+    const broken = [...files, ...headerFiles, ...spots].filter(name => name.includes("\n"));
+    if (broken.length) return { argv: ["sh", "-c", `echo ${shellQuote(`${broken.join(", ")}: a name with a line break can't be passed on as one name by pulse-c's check: rename ${broken.length === 1 ? "it" : "them"}.`)} >&2; exit 1`] };
+    const fstarIn = (out: string, indent: string) => strict
+        ? fstarEachModule(fstarFlagsIn(`"${out}"`), indent, `"${out}"`)
+        : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
+    const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 1; }`;
     return {
         argv: ["sh", "-c", [
             "set -eu",
             `d="${home}"`,
-            ...palHeaderCopies,
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
-            ...palDirsFunction,
-            ...palArguments(files.map(shellQuote).join(" ")),
-            `"$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" ${files.map(shellQuote).join(" ")}`,
-            '[ "$(cat "$w/out/diagnostics.json")" = "{}" ] || { cat "$w/out/diagnostics.json"; exit 1; }',
+            'lists="$w/lists"; mkdir "$lists"',
+            ...palShellFunctions,
+            ...palTrackedFiles,
+            ...palHeaderCopies,
+            // The sources: the unit's C, and each tracked C file that includes one of its headers, never a SPOT, and never a
+            // test, by its folder or its name as a unit's tests are told: its main calls the code as no specification can.
+            listOf('"$lists/sources"', files),
+            ...headers.length ? [
+                listOf('"$lists/unit-names"', headers),
+                // A tracked header that is the same file as one of the unit's, through a link either way (include/ring.h →
+                // ring_impl.h), names it too: a C file that includes it reads the unit's header. git tracks a link as a file of
+                // its own, never the files through a link to a folder, so only a header that is a link, or one that a link
+                // of the unit's leads to, can be one.
+                listOf('"$lists/unit-headers"', headerFiles),
+                ': > "$lists/unit-real"; unit_links=""',
+                `while IFS= read -r u; do [ ! -L "$u" ] || unit_links=1; r="$(canon "$u")" && printf '%s\\n' "$r" >> "$lists/unit-real"; done < "$lists/unit-headers"`,
+                `while IFS= read -r h; do grep -Fxq -e "\${h##*/}" "$lists/unit-names" && continue; [ -L "$h" ] || [ -n "$unit_links" ] || continue; r="$(canon "$h")" || continue; grep -Fxq -e "$r" "$lists/unit-real" || continue; printf '%s\\n' "\${h##*/}" >> "$lists/unit-names"; done < "$lists/h-files"`,
+                `while IFS= read -r c; do grep -Fxq -e "$c" "$lists/sources" && continue; case "/$c" in (*/test/* | */tests/* | */__tests__/* | */test_*.c | *_test.c | *.test.c | *.spec.c) continue;; esac; includes "$c" "$lists/unit-names" || continue; holds pdd_spot "$c" && continue; printf '%s\\n' "$c" >> "$lists/sources"; done < "$lists/c-files"`,
+            ] : [],
+            // The SPOTs: the unit's, and each one the CI step translates, every tracked C file holding pdd_spot that includes
+            // pal.h, directly or through a header that does, each once.
+            listOf('"$lists/spots"', spots),
+            ...palNames,
+            `while IFS= read -r c; do holds pdd_spot "$c" || continue; includes "$c" "$lists/pal-names" || continue; grep -Fxq -e "$c" "$lists/spots" && continue; grep -Fxq -e "$c" "$lists/sources" && continue; printf '%s\\n' "$c" >> "$lists/spots"; done < "$lists/c-files"`,
+            '[ -s "$lists/sources" ] || [ -s "$lists/spots" ] || fail "no C file to check: the unit names none, and no tracked C file includes its headers or holds a SPOT"',
+            ...headerFiles.length ? headersRead(headerFiles) : [],
+            ': > "$lists/trust"',
+            'if [ -s "$lists/sources" ]; then',
+            ...palArguments('"$lists/sources"').map(line => `  ${line}`),
+            '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out"',
+            diagnostics("$w/out"),
+            ...fstarIn("$w/out", "  "),
+            ...strict ? [...trustGateInputs('"$lists/sources"', "  "), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            "fi",
+            // Each SPOT alone, as the CI step translates one: with the library's headers, never a preincluded spec header,
+            // so its assert stays PAL's. The list is read on its own descriptor, so no program in the loop reads it.
+            "i=0",
+            "while IFS= read -r c <&3; do",
+            '  i=$((i + 1)); o="$w/spot$i"',
+            `  printf '%s\\n' "$c" > "$lists/spot"`,
+            ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
+            '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c"',
+            diagnostics("$o"),
+            ...fstarIn("$o", "  "),
+            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o"), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            'done 3< "$lists/spots"',
             ...strict ? [
-                ...fstarEachModule(fstarFlags),
-                ...trustGateInputs(files.map(shellQuote).join(" ")),
-                `pdd-kit tool pulse-c trust --run "$w/out" ${files.map(shellQuote).join(" ")} $spec_gate`,
+                'run_with "$lists/trust" pdd-kit tool pulse-c trust',
                 `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool pulse-c trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${trustGateFolder}" ;; esac`,
-            ] : [`for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlags} --report_assumes warn "$f"; done`],
+            ] : [],
         ].join("\n")],
     };
 }
 
 /**
- * Shell lines, after PAL has translated `files` into `$w/out` and F* has checked it, that keep what the trust gate reads
- * beside it: PAL's command line, from which it runs PAL's preprocessor and the build's on each file; PAL's IR
- * (`--print-ir`); and PAL's translation of each preincluded spec header on its own, which places each contract the
- * header states. `$spec_gate` gets the gate's arguments for those headers.
+ * Shell lines that stop the check unless PAL reads each of `headers`, the unit's, as it translates the sources and each
+ * SPOT: each must be among the headers PAL's preprocessor, the clang PAL is built with, opens for one of them with PAL's
+ * arguments (`-H` prints each, one a line), or a spec header PAL preincludes for one. A SPOT of other code, or a run of
+ * no file at all, would otherwise pass for a header nothing reads, such as a spec header no C file sits beside. Files
+ * are compared by their real paths, every link followed, so each name of one is one.
  */
-const trustGateInputs = (files: string, indent = "") => [
-    `printf '%s\\n' "$d/target/debug/pal" -I "$d/test" "$@" > "$w/out/${palArgvFile}"`,
-    `"$d/target/debug/pal" -I "$d/test" "$@" --print-ir ${files} > "$w/out/${palIrFile}"`,
-    'spec_gate=""',
+const headersRead = (headers: readonly string[]) => [
+    'cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    ': > "$lists/opened"',
+    `opened() { f="$1"; shift; "$cc" -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0 -I "$d/test" "$@" -E -H "$f" < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }; sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" >> "$lists/opened"; cat "$lists/spec-headers" >> "$lists/opened"; }`,
+    'if [ -s "$lists/sources" ]; then',
+    ...palArguments('"$lists/sources"').map(line => `  ${line}`),
+    '  while IFS= read -r c <&3; do opened "$c" "$@"; done 3< "$lists/sources"',
+    "fi",
+    "while IFS= read -r c <&3; do",
+    `  printf '%s\\n' "$c" > "$lists/spot"`,
+    ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
+    '  opened "$c" "$@"',
+    'done 3< "$lists/spots"',
+    'sort -u "$lists/opened" > "$lists/opened-names"',
+    ': > "$lists/opened-real"',
+    `while IFS= read -r p; do r="$(canon "$p")" && printf '%s\\n' "$r" >> "$lists/opened-real"; done < "$lists/opened-names"`,
+    listOf('"$lists/unit-headers"', headers),
+    "while IFS= read -r h <&3; do",
+    '  want="$(canon "$h")" || want=""',
+    `  [ -n "$want" ] && grep -Fxq -e "$want" "$lists/opened-real" || fail "$h is read by no C file pulse-c's check translates, so the check would pass without it: name a C file that reads it among the unit's files (with mutate, an --input), one that includes it or, for ${specHeader}, one beside it or that includes a header beside it"`,
+    'done 3< "$lists/unit-headers"',
+];
+
+/**
+ * Shell lines, after PAL has translated the files in `list` (a shell word naming a list) into `out` and F* has checked
+ * it, that keep what the trust gate reads beside it: PAL's command line, one argument a line, from which it runs PAL's
+ * preprocessor and the build's on each file; PAL's IR (`--print-ir`); and PAL's translation of each preincluded spec
+ * header on its own, which places each contract the header states. `$lists/spec-gate` gets the gate's arguments for
+ * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace.
+ */
+const trustGateInputs = (list: string, indent = "", out = "$w/out") => [
+    `printf '%s\\n' "$d/target/debug/pal" -I "$d/test" "$@" > "${out}/${palArgvFile}"`,
+    `run_with ${list} "$d/target/debug/pal" -I "$d/test" "$@" --print-ir > "${out}/${palIrFile}"`,
+    ': > "$lists/spec-gate"',
     "s=0",
-    "for h in $spec_headers; do",
-    '    s=$((s + 1))',
-    '    "$d/target/debug/pal" -I "$d/test" $incs --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
-    '    spec_gate="$spec_gate --spec $h --spec-out $w/spec$s"',
-    "done",
+    "while IFS= read -r h <&4; do",
+    "    s=$((s + 1))",
+    '    set --; while IFS= read -r dir; do set -- "$@" -I "$dir"; done < "$lists/incs"',
+    '    "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
+    `    printf '%s\\n' --spec "$h" --spec-out "$w/spec$s" >> "$lists/spec-gate"`,
+    'done 4< "$lists/spec-headers"',
 ].map(line => `${indent}${line}`);
 
 /** setup is done when the pinned PAL translates a smoke C file with no error and the pinned F* verifies every module it wrote. */
@@ -308,8 +450,20 @@ export const pulseC = {
         preference: "preferred",
         languages: ["c"],
         run: (unit, out) => {
-            const files = unit.files.filter(file => file.endsWith(".c"));
-            return { argv: ["sh", "-c", [`d="${home}"`, ...palDirsFunction, ...palArguments(files.map(shellQuote).join(" ")), `exec "$d/target/debug/pal" -I "$d/test" "$@" --outdir ${shellQuote(out)} ${files.map(shellQuote).join(" ")}`].join("\n")] };
+            const files = unit.files.filter(file => file.endsWith(".c")).map(listed);
+            const broken = files.filter(name => name.includes("\n"));
+            if (broken.length) return { argv: ["sh", "-c", `echo ${shellQuote(`${broken.join(", ")}: a name with a line break can't be passed on as one name to PAL: rename ${broken.length === 1 ? "it" : "them"}.`)} >&2; exit 1`] };
+            return { argv: ["sh", "-c", [
+                "set -eu",
+                `d="${home}"`,
+                'lists="$(mktemp -d)"',
+                "trap 'rm -rf \"$lists\"' EXIT",
+                ...palShellFunctions,
+                ...palTrackedFiles,
+                listOf('"$lists/files"', files),
+                ...palArguments('"$lists/files"'),
+                `run_with "$lists/files" "$d/target/debug/pal" -I "$d/test" "$@" --outdir ${shellQuote(out)}`,
+            ].join("\n")] };
         },
         notes: "One Pulse module per C declaration. PAL exits 0 even when it reports errors; they are diagnostics.json's error entries, and TranslationErrors.fst then holds `let _ = assert False`, so F* fails too.",
     }, {
@@ -329,7 +483,6 @@ export const pulseC = {
         prove: unit => palAndFStar(unit, true),
         extract: unit => extractorCommand(unit),
         checksTogether: true,
-        checkSkipsSpots: true,
     },
     ci: {
         install: [
@@ -349,26 +502,31 @@ export const pulseC = {
                 argv: ["sh", "-c", [
                     "set -eu",
                     `d="${home}"`,
-                    ...palHeaderCopies,
-                    ...palFilesShell,
-                    ...palDirsFunction,
                     'top="$(mktemp -d)"',
                     "trap 'rm -rf \"$top\"' EXIT",
-                    'runs=""',
+                    'lists="$top/lists"; mkdir "$lists"',
+                    ...palShellFunctions,
+                    ...palTrackedFiles,
+                    ...palHeaderCopies,
+                    ...palNames,
+                    `{ while IFS= read -r c; do ! includes "$c" "$lists/pal-names" || printf '%s\\n' "$c"; done < "$lists/c-files"; } > "$lists/pal-files"`,
+                    ': > "$lists/trust"',
                     "i=0",
-                    'for c in $pal_files; do',
+                    // Each C file on its own, the list read on its own descriptor, so no program in the loop reads it.
+                    "while IFS= read -r c <&3; do",
                     '  i=$((i + 1)); w="$top/$i"',
+                    `  printf '%s\\n' "$c" > "$lists/one"`,
                     // A proof-oriented test (pdd_spot) gets no preincluded spec header: pal.h's checked `assert` would
                     // come first, and the test's own <assert.h> would put the C library's back, which PAL doesn't check.
-                    ...palArguments('"$c"', 'grep -q pdd_spot "$c"').map(line => `  ${line}`),
+                    ...palArguments('"$lists/one"', 'holds pdd_spot "$c"').map(line => `  ${line}`),
                     `  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" "$c"`,
                     '  [ "$(cat "$w/out/diagnostics.json")" = "{}" ] || { cat "$w/out/diagnostics.json"; exit 1; }',
                     ...fstarEachModule(fstarFlags, "  "),
-                    ...trustGateInputs('"$c"', "  "),
+                    ...trustGateInputs('"$lists/one"', "  "),
                     '  rm -rf "$w/cache"',
-                    '  runs="$runs --run $w/out $c $spec_gate"',
-                    "done",
-                    `[ -z "$runs" ] || node ${trustGateFolder}/${trustGateFile} pulse-c --whole $runs`,
+                    `  { printf '%s\\n' --run "$w/out" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`,
+                    'done 3< "$lists/pal-files"',
+                    `[ ! -s "$lists/trust" ] || run_with "$lists/trust" node ${trustGateFolder}/${trustGateFile} pulse-c --whole`,
                 ].join("\n")],
             },
         }],

@@ -130,9 +130,9 @@ Replace the following:
 - `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
 - `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
 
-Without `--check`, `mutate` checks each file's mutants with the backend's own command for that file, the one that `pdd-kit tool BACKEND knowledge FILE` names. For `--kind code`, that is the prove command, as after the proof. For `--kind spec` or `--kind model`, it is the check, as while planning, which verifies the SPOTs too. Each reads the contracts. A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives.
+Without `--check`, `mutate` checks each file's mutants with the backend's own command for that file, the one that `pdd-kit tool BACKEND knowledge FILE` names. For `--kind code`, that is the prove command, as after the proof. A SPOT pins a contract and never the code, so a code run leaves out the SPOTs that `--input` names. The prove command still verifies the SPOTs that it finds itself, as the CI step does. For `--kind spec` or `--kind model`, it is the check, as while planning, which verifies the SPOTs too. Each reads the contracts.
 
-For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
+A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives. For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
 
 ```bash
 pdd-kit tool verus mutate --kind spec \
@@ -142,7 +142,11 @@ pdd-kit tool verus mutate --kind spec \
 
 To check each mutant with a command of your own, pass it with `--check`, such as `--check 'cargo verus verify --test spots'`, which verifies only the SPOT target. With `--check`, `--cwd DIR` runs it in a folder of the project.
 
-PAL and palcs compile only the files they are given. So for pulse-c and pulse-csharp, one command covers the unit's sources. Those are the files you change, and the `--input` files that are neither a test nor a SPOT. Their check does not verify the SPOTs yet, and only the SPOTs catch a spec mutant that weakens a contract. So for these two backends, `--kind spec` needs `--check` with the command that verifies the SPOTs.
+PAL and palcs compile only the files they are given. So for pulse-c and pulse-csharp, one command covers the unit's sources, while the files that you do not change stay as they are.
+
+For pulse-c, those are the files you change and the `--input` files that are neither a test nor a SPOT. They also include the tracked C files that include a header you change. A header you change that none of these files or the SPOTs reads stops the check. For pulse-csharp, they are the files that the unit's `.csproj` compiles, which `dotnet msbuild` lists in the project's folder. There, the project's `global.json` picks the SDK, as for its own build, and `mutate` prints that SDK's version. That `dotnet` comes from `PATH` and must have the pinned .NET SDK.
+
+Only the SPOTs catch a spec mutant that weakens a contract. So the check of pulse-c and pulse-csharp also verifies the unit's SPOTs, as their CI step translates them. The SPOTs are the files with `pdd_spot` among the `--input` files, pulse-c's tracked C files, and the files of pulse-csharp's project. PAL translates each SPOT alone, with the library's headers and without its spec header. The palcs run takes the SPOTs with the project's files.
 
 The output starts with the summary:
 

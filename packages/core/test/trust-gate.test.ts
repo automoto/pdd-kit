@@ -13,6 +13,7 @@ import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemma
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { coffSymbols, machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix, type ObjectSymbol } from "../src/backends/pulse-c/build.ts";
+import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -437,6 +438,13 @@ test("pulse-c: another file's body proves an outside function only when the buil
   const linked = await gate();
   assert.equal(linked.ok, true, linked.text);
   assert.match(linked.text, /^linked {5}ext {2}b\.o holds T ext, the one definition of it in the repository's C$/m);
+});
+
+// clang and GCC write each byte of a name outside printable ASCII in a line marker as an octal escape: the name read back
+// is the file's own, so a SPOT named café_spots.c is the file the compiler opened.
+test("pulse-c: a line marker's file name reads as the file's own name, its octal, quote and backslash escapes undone", () => {
+  const tokens = preprocessedTokens('# 1 "tests/caf\\303\\251 \\"spots\\"\\\\.c"\nint x;\n');
+  assert.deepEqual(tokens.map(token => token.file), ['tests/café "spots"\\.c', 'tests/café "spots"\\.c', 'tests/café "spots"\\.c']);
 });
 
 test("pulse-c: the files compared are the ones each compiler opened, so a #line directive on a file's first line hides neither it nor a header, and a line marker naming a file never opened fails", async t => {

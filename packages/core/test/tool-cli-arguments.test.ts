@@ -2,11 +2,12 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
 import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
@@ -241,24 +242,22 @@ async function knowledgeProve(backend: string, file: string): Promise<string> {
 
 // A plain build or test run never reads the contracts, so a mutant of a contract passes it and survives: without --check,
 // mutate checks each mutant with the backend's own command, the one its knowledge names for the file: its check while
-// planning, which verifies the SPOTs too, and its prove command for the code after the proof. pulse-c's and
-// pulse-csharp's check doesn't verify the SPOTs, so a spec run there needs --check.
+// planning, which verifies the SPOTs too, and its prove command for the code after the proof.
 test("mutate without --check runs the backend's own check for a spec, and its prove command for code, as knowledge names them, and --check replaces either", async t => {
   for (const [backend, file] of Object.entries(units)) {
     const dir = await folder(t);
     const project = join(dir, "project");
     await mkdir(join(project, file, ".."), { recursive: true });
     await writeFile(join(project, file), "x = = 1 {\n");
-    const run = (kind: string, ...check: string[]) => tool(backend, "mutate", "--kind", kind, ...check, "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), file);
+    // pulse-csharp first reads the unit's project, whose one file is the unit's, with dotnet.
+    if (backend === "pulse-csharp") await writeFile(join(project, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+    const dotnet = backend === "pulse-csharp" ? await standInDotnet(dir, palcsSdkPin.version, [join(project, file)]) : undefined;
+    const run = (kind: string, ...check: string[]) => (dotnet === undefined ? <T>(go: () => Promise<T>) => go() : <T>(go: () => Promise<T>) => withPath(dotnet, go))(
+      () => tool(backend, "mutate", "--kind", kind, ...check, "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), file));
     const spec = await run("spec");
-    if (backend === "pulse-c" || backend === "pulse-csharp") {
-      assert.equal(spec.code, 2, `${backend}: ${spec.out}${spec.err}`);
-      assert.ok(spec.err.includes("--kind spec needs --check here: this backend's own check doesn't verify the unit's SPOTs yet"), `${backend}: ${spec.err}`);
-    } else {
-      assert.equal(spec.code, 1, `${backend}: ${spec.out}${spec.err}`);
-      assert.ok(spec.err.includes(`fails on the unmutated files`), `${backend}: ${spec.err}`);
-      assert.ok(spec.err.includes(`\n$ ${await knowledgeCheck(backend, file)}\n`), `${backend} runs its knowledge's check: ${spec.err}`);
-    }
+    assert.equal(spec.code, 1, `${backend}: ${spec.out}${spec.err}`);
+    assert.ok(spec.err.includes(`fails on the unmutated files`), `${backend}: ${spec.err}`);
+    assert.ok(spec.err.includes(`\n$ ${await knowledgeCheck(backend, file)}\n`), `${backend} runs its knowledge's check: ${spec.err}`);
     const code = await run("code");
     assert.equal(code.code, 1, `${backend}: ${code.out}${code.err}`);
     assert.ok(code.err.includes(`\n$ ${await knowledgeProve(backend, file)}\n`), `${backend} runs its knowledge's prove command: ${code.err}`);
@@ -491,8 +490,7 @@ test("pulse-c's own command in mutate's copies finds a header and its pal_specs.
   git(project, "init", "-q", "-b", "main");
   git(project, "add", "src", "include");
   git(project, "commit", "-q", "-m", "init");
-  const bin = await standInPddKit(dir);
-  const run = () => withPath(bin, () => tool("pulse-c", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/ring.c"));
+  const run = () => tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/ring.c");
   const passed = await run();
   assert.equal(passed.code, 0, passed.err);
   // A library pal.h that isn't the pinned PAL's own fails the check in the copies, as it does in the project.
@@ -569,71 +567,256 @@ async function standInPddKit(dir: string): Promise<string> {
   return bin;
 }
 
-// palcs compiles only the files it's given, so a C# file that calls into another of its unit fails alone; and a test or a
-// SPOT is never one of the unit's sources: an xunit test doesn't compile for palcs.
-test("pulse-csharp's own command covers the unit's C# sources, the mutated ones and the --input ones, never a test or a SPOT", async t => {
+/**
+ * A folder holding a `dotnet` that answers `--version` with `sdk`, in any folder, and `msbuild` with the Compile items
+ * `compile` of a project that references pal-csharp's annotations, writing the folder it ran in to `msbuild-folder`
+ * beside it.
+ */
+async function standInDotnet(dir: string, sdk: string, compile: readonly string[]): Promise<string> {
+  const bin = join(dir, "dotnet-bin");
+  await mkdir(bin, { recursive: true });
+  const items = JSON.stringify({ Items: { Compile: compile.map(file => ({ FullPath: file })), PackageReference: [{ Identity: "Pal.Annotations" }] } });
+  await writeFile(join(bin, "dotnet"), `#!/bin/sh\ncase "$1" in --version) echo ${JSON.stringify(sdk)};; msbuild) pwd -P > '${join(dir, "msbuild-folder")}'; printf '%s\\n' '${items}';; *) exit 1;; esac\n`, { mode: 0o755 });
+  return bin;
+}
+
+// palcs compiles only the files it's given: a unit's sources are its project's Compile items, and its SPOTs are translated
+// beside them, never a test of the runner's own. A weakened Ensures verifies against the code, and only the SPOT kills it.
+test("pulse-csharp's own check covers the unit's project and its SPOTs, never another test, so a SPOT kills a weakened contract", async t => {
   const dir = await folder(t);
   const project = join(dir, "project");
-  for (const folder of ["src", "tests", "Counter.Tests"]) await mkdir(join(project, folder), { recursive: true });
-  await writeFile(join(project, "src", "Counter.cs"), "static class Counter {\n  [Requires(\"x < 100\")]\n  [Ensures(\"Result == x + 1\")]\n  public static int Inc(int x) => Step.One(x - 1) + 1;\n}\n");
-  await writeFile(join(project, "src", "Step.cs"), "static class Step {\n  [Ensures(\"Result == x + 1\")]\n  public static int One(int x) => x + 1;\n}\n");
-  await writeFile(join(project, "tests", "CounterTests.cs"), "using Xunit;\npublic class CounterTests { [Fact] public void Inc() => Assert.Equal(2, Counter.Inc(1)); }\n");
-  await writeFile(join(project, "Counter.Tests", "CounterSpots.cs"), "using Xunit;\npublic class CounterSpots { [Fact] public void pdd_spot_inc() => Assert.Equal(2, Counter.Inc(1)); }\n");
+  for (const folder of ["src", "Counter.Tests"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+  await writeFile(join(project, "src", "Counter.cs"), "static class Counter {\n  [Requires(\"x < 100\")]\n  [Ensures(\"Result == x + 1\")]\n  public static int Inc(int x) => Step.One(x);\n}\n");
+  await writeFile(join(project, "src", "Step.cs"), "static class Step {\n  public static int One(int x) => x + 1;\n}\n");
+  await writeFile(join(project, "Counter.Tests", "CounterTests.cs"), "using Xunit;\npublic class CounterTests { [Fact] public void Inc() => Assert.Equal(2, Counter.Inc(1)); }\n");
+  await writeFile(join(project, "Counter.Tests", "CounterSpots.cs"), "public class CounterSpots { public static void pdd_spot_inc() => Pal.Assert(Counter.Inc(1) == 2); }\n");
   // pal-csharp where pdd-setup vendors it: a palcs that compiles Counter.cs only beside Step.cs, refuses an xunit file,
-  // and proves Inc as it was written.
+  // and holds Inc to its Requires, and to its Ensures only through the SPOT.
   const palcs = join(project, ".pdd-kit", "vendor", "pal-csharp", "src", "Pal.Tool", "bin", "Debug", "net10.0");
   await mkdir(palcs, { recursive: true });
   await writeFile(join(palcs, "palcs"), [
     "#!/bin/sh",
     'mkdir -p "$2" && echo \'{}\' > "$2/diagnostics.json"',
     'case " $* " in *" src/Step.cs "*) ;; *) echo "error CS0103: The name \'Step\' does not exist"; exit 1;; esac',
-    'case " $* " in *Tests/*) echo "error CS0246: The type or namespace name \'Xunit\' could not be found"; exit 1;; esac',
-    "grep -qF 'Step.One(x - 1) + 1' src/Counter.cs",
+    'case " $* " in *CounterTests.cs*) echo "error CS0246: The type or namespace name \'Xunit\' could not be found"; exit 1;; esac',
+    'case " $* " in *alias/*) echo "error CS0101: The namespace already contains a definition for \'Counter\'"; exit 1;; esac',
+    "grep -qF 'x < 100' src/Counter.cs || exit 1",
+    'case " $* " in *Spots.cs*) grep -qF \'Result == x + 1\' src/Counter.cs || exit 1;; esac',
     "",
   ].join("\n"), { mode: 0o755 });
   const out = join(dir, "out.json");
-  const run = await withPath(await standInPddKit(dir), () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out,
-    "--input", "src/Step.cs", "--input", "tests/CounterTests.cs", "--input", "Counter.Tests/CounterSpots.cs", "src/Counter.cs"));
-  assert.equal(run.code, 0, run.err);
-  const report = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { file: string; outcome: string }[] };
-  assert.ok(report.check.includes("/palcs\" -o \"$w/out\" --print-ir src/Counter.cs src/Step.cs >"), `the prove command, over the unit's two sources: ${report.check}`);
-  assert.ok(report.mutants.length > 0);
-  assert.deepEqual(report.mutants.filter(({ file, outcome }) => file !== "src/Counter.cs" || outcome !== "killed"), [], "only Counter.cs is mutated, and each of its code's mutants is killed");
+  // A mutated file named again as an --input under another name, through a link of the project's own, is one file.
+  await symlink("src", join(project, "alias"));
+  const run = (bin: string) => withPath(bin, () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out,
+    "--input", "Counter.Tests/CounterSpots.cs", "--input", "Counter.Tests/CounterTests.cs", "--input", "alias/Counter.cs", "src/Counter.cs"));
+  const passed = await run(await standInDotnet(join(dir, "good"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs")]));
+  assert.equal(passed.code, 0, passed.err);
+  // MSBuild reads the project in its own folder, where the project's global.json picks the SDK its build uses, and mutate
+  // names that SDK.
+  assert.equal((await readFile(join(dir, "good", "msbuild-folder"), "utf8")).trim(), await realpath(join(project, "src")));
+  assert.match(passed.out, new RegExp(`\\nSources: the Compile items of src/App\\.csproj, evaluated in its folder by \\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")}, the SDK dotnet selects in that folder\\.\\n`));
+  const report = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
+  assert.ok(report.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs Counter.Tests/CounterSpots.cs "), report.check);
+  assert.ok(report.mutants.some(({ after }) => after.includes("Ensures")), "the Ensures has mutants");
+  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed"), [], "each, the Ensures' included, is killed");
+  // No 10.0 SDK, or no Compile item: it stops before anything is copied.
+  for (const [name, sdks, compile, says] of [["old", "8.0.100", [join(project, "src", "Counter.cs")], new RegExp(`\\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")} exactly`)], ["empty", palcsSdkPin.version, [], /with no Compile item outside obj and bin/]] as const) {
+    await rm(join(dir, "work"), { recursive: true, force: true });
+    const refused = await run(await standInDotnet(join(dir, name), sdks, compile));
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.err, says);
+    assert.equal(existsSync(join(dir, "work")), false, "nothing is copied");
+  }
+  // A SPOT the unit's project compiles is translated with it, as the CI step translates that project, with no --input.
+  await writeFile(join(project, "src", "InlineSpots.cs"), "public class InlineSpots { public static void pdd_spot_inc() => Pal.Assert(Counter.Inc(1) == 2); }\n");
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const inline = await withPath(await standInDotnet(join(dir, "inline"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs"), join(project, "src", "InlineSpots.cs")]),
+    () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/Counter.cs"));
+  assert.equal(inline.code, 0, inline.err);
+  const inlined = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { outcome: string }[] };
+  assert.ok(inlined.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs src/InlineSpots.cs "), inlined.check);
+  assert.deepEqual(inlined.mutants.filter(({ outcome }) => outcome !== "killed"), [], "the project's own SPOT kills the Ensures' mutants");
+  // A code run's prove leaves the SPOTs out: a SPOT pins a contract, never the code, and one of a test project would be
+  // compiled where the project's own build never compiles it.
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const good = await standInDotnet(join(dir, "good"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs")]);
+  const code = await withPath(good, () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "Counter.Tests/CounterSpots.cs", "src/Counter.cs"));
+  const proved = code.err.split("\n").find(line => line.includes("/palcs\" -o "));
+  assert.ok(proved !== undefined && proved.includes(" src/Counter.cs src/Step.cs") && !code.err.includes("CounterSpots"), `${code.out}${code.err}`);
+  // A SPOT the project compiles stays among its Compile items, in a code run too, though --input names it as well.
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const compiled = await standInDotnet(join(dir, "compiled"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs"), join(project, "src", "InlineSpots.cs")]);
+  const inlineCode = await withPath(compiled, () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "src/InlineSpots.cs", "src/Counter.cs"));
+  const inlineProved = inlineCode.err.split("\n").find(line => line.includes("/palcs\" -o "));
+  assert.ok(inlineProved !== undefined && inlineProved.includes(" src/Counter.cs src/Step.cs src/InlineSpots.cs"), `${inlineCode.out}${inlineCode.err}`);
+  // And a spec run, the SPOT named through the project's own link to its folder (alias → src): one file, translated once.
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const aliased = await withPath(compiled, () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "alias/InlineSpots.cs", "src/Counter.cs"));
+  assert.equal(aliased.code, 0, `${aliased.out}${aliased.err}`);
+  const aliasedReport = JSON.parse(await readFile(out, "utf8")) as { check: string };
+  assert.ok(aliasedReport.check.includes(" src/Counter.cs src/Step.cs src/InlineSpots.cs ") && !aliasedReport.check.includes("alias/InlineSpots.cs"), aliasedReport.check);
+  // dotnet never reads a project file that leads out of the project.
+  await mkdir(join(dir, "elsewhere"));
+  await writeFile(join(dir, "elsewhere", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+  await rm(join(project, "src", "App.csproj"));
+  await symlink(join(dir, "elsewhere", "App.csproj"), join(project, "src", "App.csproj"));
+  const linked = await run(good);
+  assert.equal(linked.code, 1, linked.out);
+  assert.match(linked.err, /src\/App\.csproj leads out of the project/);
 });
 
-// PAL translates a SPOT with the library's header, apart from its sources, and a test's main calls the code as no
-// specification can: neither is one of the unit's sources. A header holds the contracts, which only the SPOTs pin.
-test("pulse-c's own command sends PAL only the unit's C sources, and a spec run of a header needs --check", async t => {
+// pulse-c's check keeps each list of files one name a line, as git gives it with -z, so each file reaches PAL as one
+// argument: a name with a space, one git would quote, and one that starts with - (as ./-…, never an option).
+test("pulse-c's own check passes each source and SPOT to PAL as one argument, whatever its name", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  for (const folder of ["src", "tests"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "src", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "my ring.c"), "#include \"ring.h\"\nint twice(int x) _ensures(return == x + x) { return x + x; }\n");
+  await writeFile(join(project, "tests", "café spots.c"), "#include \"../src/ring.h\"\n// pdd_spot\nvoid spot(void) { assert(inc(1) == 2); }\n");
+  await writeFile(join(project, "-spots.c"), "#include \"src/ring.h\"\n// pdd_spot\nvoid spot2(void) { assert(inc(2) == 3); }\n");
+  // A quoted include's name ends at its quote, so a > in it is part of the name.
+  await writeFile(join(project, "src", "odd>ring.h"), "#include \"pal.h\"\nint dec(int x) _ensures(return == x - 1);\n");
+  await writeFile(join(project, "tests", "gt_spots.c"), "#include \"../src/odd>ring.h\"\n// pdd_spot\nvoid spot3(void) { assert(dec(2) == 1); }\n");
+  const log = join(dir, "pal.log");
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), `#!/bin/sh\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -z "$o" ] || { mkdir -p "$o"; echo '{}' > "$o/diagnostics.json"; }\nfor a; do printf '[%s]' "$a"; done >> '${log}'\necho >> '${log}'\n`, { mode: 0o755 });
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "--", "src", "tests", "-spots.c");
+  git(project, "commit", "-q", "-m", "init");
+  const ran = await tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/my ring.c");
+  assert.equal(ran.code, 0, ran.err);
+  const runs = (await readFile(log, "utf8")).split("\n");
+  assert.ok(runs.some(run => run.endsWith("[src/my ring.c]")), "the source, one argument");
+  assert.ok(runs.some(run => run.endsWith("[tests/café spots.c]")), "the SPOT git would quote, as it is named");
+  assert.ok(runs.some(run => run.endsWith("[./-spots.c]")), "the SPOT whose name starts with -, never an option");
+  assert.ok(runs.some(run => run.endsWith("[tests/gt_spots.c]")), "the SPOT that includes a header with > in its name");
+  assert.ok(!runs.some(run => run.includes("[src/my]") || run.includes("\\")), "no name in parts, nor git's quoting");
+  // A code run's prove leaves out the --input SPOTs, and still verifies the SPOTs it finds itself, as the CI step does.
+  await writeFile(log, "");
+  await tool("pulse-c", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/my ring.c");
+  assert.ok((await readFile(log, "utf8")).split("\n").some(run => run.endsWith("[tests/café spots.c]")), "the tracked SPOT, in a code run too");
+});
+
+// PAL translates a SPOT alone with the library's header, as the CI step does, and never a test's main: a weakened
+// _ensures verifies against the code, and only the SPOT kills it. A header names no C, so its check finds the C that
+// includes it.
+/**
+ * A stand-in for the clang PAL is built with, where pdd-setup vendors PAL under `project`: with -H it prints on stderr
+ * each quoted header the file includes, looked for beside it, then in each -I folder, as `. <path>`.
+ */
+async function standInPalClang(project: string): Promise<void> {
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "clang"), [
+    "#!/bin/sh",
+    'f=""; dirs=""',
+    'while [ $# -gt 0 ]; do case "$1" in (-I) dirs="$dirs $2"; shift;; (--include) shift;; (-*) ;; (*) f="$1";; esac; shift; done',
+    'for n in $(sed -n \'s/^#include "\\(.*\\)"/\\1/p\' "$f"); do for dir in "${f%/*}" $dirs; do [ -e "$dir/$n" ] && { echo ". $dir/$n" >&2; break; }; done; done',
+    "",
+  ].join("\n"), { mode: 0o755 });
+}
+
+test("pulse-c's own check verifies the SPOTs alone, never a test's main, so a SPOT kills a weakened contract, a header's too", async t => {
   const dir = await folder(t);
   const project = join(dir, "project");
   for (const folder of ["src", "tests", "include"]) await mkdir(join(project, folder), { recursive: true });
-  await writeFile(join(project, "src", "ring.c"), "#include \"pal.h\"\nint inc(int x) _requires(x < 100) _ensures(return == x + 1) { return x - 1 + 2; }\n");
-  await writeFile(join(project, "tests", "ring_test.c"), "#include <assert.h>\nint inc(int x);\nint main(void) { assert(inc(1) == 2); return 0; }\n");
-  await writeFile(join(project, "src", "ring_spots.c"), "#include \"pal.h\"\nint inc(int x);\nvoid pdd_spot_inc(void) { assert(inc(1) == 2); }\nint main(void) { pdd_spot_inc(); return 0; }\n");
-  await writeFile(join(project, "include", "ring.h"), "int inc(int x) _requires(x < 100) _ensures(return == x + 1);\n");
-  // PAL where pdd-setup vendors it: a pal that refuses a test's main, and accepts ring.c as it was written.
+  await writeFile(join(project, "include", "ring.h"), "#include \"pal.h\"\nint inc(int x) _requires(x < 100) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x - 1 + 2; }\n");
+  await writeFile(join(project, "tests", "ring_test.c"), "#include <assert.h>\n#include \"ring.h\"\nint main(void) { assert(inc(1) == 2); return 0; }\n");
+  await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot: one comes back as two\nvoid spot_inc_one(void) { assert(inc(1) == 2); }\n");
+  // PAL where pdd-setup vendors it: a pal that refuses a test's main and a SPOT beside the sources, holds ring.c to its
+  // code, and the SPOT to the header's _ensures.
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
   await mkdir(pal, { recursive: true });
   await writeFile(join(pal, "pal"), [
     "#!/bin/sh",
     'o=""; for a; do [ "${p:-}" = --outdir ] && o="$a"; p="$a"; done',
-    '[ -z "$o" ] || mkdir -p "$o"',
-    'case " $* " in *ring_test.c*|*ring_spots.c*) [ -z "$o" ] || echo \'{"main": "a call to inc, which a specification cannot make"}\' > "$o/diagnostics.json"; exit 0;; esac',
-    '[ -z "$o" ] || echo \'{}\' > "$o/diagnostics.json"',
-    "grep -qF 'int inc(int x) _requires(x < 100) _ensures(return == x + 1) { return x - 1 + 2; }' src/ring.c",
+    '[ -n "$o" ] || exit 0',
+    'mkdir -p "$o"; echo \'{}\' > "$o/diagnostics.json"',
+    'case " $* " in *ring_test.c*) echo \'{"main": "a call to inc, which a specification cannot make"}\' > "$o/diagnostics.json"; exit 0;; esac',
+    'case " $* " in *alias/*) echo \'{"inc": "defined twice"}\' > "$o/diagnostics.json"; exit 0;; esac',
+    'case " $* " in *ring_spots.c*" src/ring.c"*|*" src/ring.c"*ring_spots.c*) echo \'{"spot": "translated beside the sources"}\' > "$o/diagnostics.json"; exit 0;; esac',
+    'case " $* " in *" src/ring.c "*) grep -qF \'return x - 1 + 2;\' src/ring.c || exit 1;; esac',
+    'case " $* " in *ring_spots.c*) grep -qF \'int inc(int x) _requires(x < 100) _ensures(return == x + 1);\' include/ring.h || exit 1;; esac',
     "",
   ].join("\n"), { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "include", "src", "tests");
+  git(project, "commit", "-q", "-m", "init");
   const out = join(dir, "out.json");
-  const run = (...args: string[]) => withPath(standInBin, () => tool("pulse-c", "mutate", "--root", project, "--work", join(dir, "work"), "--out", out, ...args));
-  const standInBin = await standInPddKit(dir);
-  const code = await run("--kind", "code", "--input", "tests/ring_test.c", "--input", "src/ring_spots.c", "src/ring.c");
-  assert.equal(code.code, 0, code.err);
-  const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { outcome: string }[] };
-  assert.ok(mutants.length > 0);
-  assert.deepEqual(mutants.filter(({ outcome }) => outcome !== "killed"), []);
-  const header = await run("--kind", "spec", "--input", "src/ring.c", "include/ring.h");
-  assert.equal(header.code, 2, header.out);
-  assert.ok(header.err.includes("--kind spec needs --check here: this backend's own check doesn't verify the unit's SPOTs yet"), header.err);
+  const run = (...args: string[]) => tool("pulse-c", "mutate", "--root", project, "--work", join(dir, "work"), "--out", out, ...args);
+  // A mutated file named again as an --input under another name, through a link of the project's own, is one file.
+  await symlink("src", join(project, "alias"));
+  for (const args of [["--input", "tests/ring_spots.c", "--input", "tests/ring_test.c", "src/ring.c"], ["--input", "src/ring.c", "include/ring.h"], ["--input", "alias/ring.c", "src/ring.c"]]) {
+    const ran = await run("--kind", "spec", ...args);
+    assert.equal(ran.code, 0, `${args.join(" ")}: ${ran.err}`);
+    const report = JSON.parse(await readFile(out, "utf8")) as { mutants: { after: string; outcome: string }[] };
+    assert.ok(report.mutants.length > 0, args.join(" "));
+    assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed"), [], `${args.join(" ")}: the SPOT kills each`);
+  }
+});
+
+// A C file that includes a header the unit names, by another name that is the same file (include/ring.h → ring_impl.h),
+// is one of its sources: the SPOT alone reads the header, and a mutant that strengthens its contract then survives.
+test("pulse-c's own check takes as a source a C file that includes the unit's header through a link to it", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  for (const folder of ["src", "tests", "include"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "include", "ring_impl.h"), "#include \"pal.h\"\nint inc(int x) _requires(x < 100) _ensures(return > x && return <= x + 1);\n");
+  await symlink("ring_impl.h", join(project, "include", "ring.h"));
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot: incrementing 3 gives 4.\nvoid spot_inc_three(void) { assert(inc(3) == 4); }\n");
+  const log = join(dir, "pal.log");
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), `#!/bin/sh\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -z "$o" ] || { mkdir -p "$o"; echo '{}' > "$o/diagnostics.json"; }\nfor a; do printf '[%s]' "$a"; done >> '${log}'\necho >> '${log}'\n`, { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src", "tests", "include");
+  git(project, "commit", "-q", "-m", "init");
+  const ran = await tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "--input", "tests/ring_spots.c", "include/ring_impl.h");
+  assert.equal(ran.code, 0, ran.err);
+  const runs = (await readFile(log, "utf8")).split("\n");
+  assert.ok(runs.some(run => run.endsWith("[src/ring.c]") && !run.includes("ring_spots")), "src/ring.c is translated as the header's source");
+});
+
+// A header no file the check translates reads would pass the check unread, as a SPOT of other code verified: a spec
+// header no C file sits beside, which nothing includes, is the case.
+test("pulse-c's own check stops for a header of the unit that no file it translates reads, whatever SPOT it verifies", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  for (const folder of ["src", "tests", "include", "other"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "include", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot\nvoid spot(void) { assert(inc(1) == 2); }\n");
+  for (const folder of ["src", "other"]) await writeFile(join(project, folder, "pal_specs.h"), "int ext(int x) _ensures(return > x);\n");
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src", "tests", "include", "other");
+  git(project, "commit", "-q", "-m", "init");
+  const run = (...args: string[]) => tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), ...args);
+  // A header PAL reads only under a linked name (public.h → api.h) is the header itself.
+  await writeFile(join(project, "include", "api.h"), "#include \"pal.h\"\nint twice(int x) _ensures(return == x + x);\n");
+  await symlink("api.h", join(project, "include", "public.h"));
+  await writeFile(join(project, "src", "linked.c"), "#include \"public.h\"\nint twice(int x) { return x + x; }\n");
+  git(project, "add", "src/linked.c", "include/api.h", "include/public.h");
+  git(project, "commit", "-q", "-m", "a linked header");
+  const linkedHeader = await run("--input", "src/linked.c", "include/api.h");
+  assert.equal(linkedHeader.code, 0, linkedHeader.err);
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const unread = await run("other/pal_specs.h");
+  assert.equal(unread.code, 1, unread.out);
+  assert.match(unread.err, /other\/pal_specs\.h is read by no C file pulse-c's check translates/);
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const beside = await run("--input", "src/ring.c", "src/pal_specs.h");
+  assert.equal(beside.code, 0, beside.err);
 });
 
 // mutate links each dependency folder into its copy, and the folder it makes the link in must be the copy's own: a link
@@ -768,6 +951,55 @@ test("mutate takes a file or an --input named through a --root that is a link, o
 });
 
 // A --work is used again by later runs, whose checks can differ: a check's Rust build folder is its own by what the check
+// A backend's prove command calls pdd-kit by name, for its trust account: in mutate's copies that is the pdd-kit running
+// mutate, whatever the person's PATH holds, and mutate's own PATH stays as it was.
+test("mutate's own command runs the pdd-kit that runs mutate, with none on PATH or another one first on it", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  const decoy = join(dir, "decoy");
+  await mkdir(decoy);
+  await writeFile(join(decoy, "pdd-kit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const out = join(dir, "out.json");
+  const run = (work: string) => mutateWith({ line: "pdd-kit --version >/dev/null && grep -qF 'x + 1' src/lib.rs" }, "--kind", "code", "--root", project, "--work", work, "--out", out, "src/lib.rs");
+  const saved = process.env.PATH;
+  for (const path of ["/usr/bin:/bin", `${decoy}:/usr/bin:/bin`]) {
+    process.env.PATH = path;
+    try {
+      await run(join(dir, "work"));
+      assert.equal(process.env.PATH, path, "mutate's own PATH is as it was");
+    } finally {
+      process.env.PATH = saved;
+    }
+    const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { outcome: string }[] };
+    assert.ok(mutants.length > 0);
+    assert.deepEqual(mutants.filter(({ outcome }) => outcome !== "killed"), [], path);
+  }
+  if (process.platform !== "win32") {
+    // sh reads PATH alone, so a Path of another case, listed before it, is no PATH: the folder goes first on PATH itself.
+    delete process.env.PATH;
+    process.env.Path = "/usr/bin:/bin";
+    process.env.PATH = `${decoy}:/usr/bin:/bin`;
+    try {
+      await run(join(dir, "work"));
+    } finally {
+      delete process.env.Path;
+      process.env.PATH = saved;
+    }
+    const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { outcome: string }[] };
+    assert.deepEqual(mutants.filter(({ outcome }) => outcome !== "killed"), [], "with a Path before PATH");
+    // A folder whose path holds PATH's separator would be read as two folders.
+    await assert.rejects(run(join(dir, "work:two")), /holds :, PATH's separator, so it can't go on PATH/);
+  }
+  // The folder that holds it is made again each run, and refused when it is a link.
+  const linked = join(dir, "work-linked");
+  await mkdir(linked);
+  await symlink(decoy, join(linked, "bin"));
+  await assert.rejects(run(linked), /bin, which mutate made in --work, isn't a folder of its own/);
+  assert.deepEqual(await readdir(decoy), ["pdd-kit"], "nothing is written through the link");
+});
+
 // is, never by where it stands among a run's checks.
 test("a check never gets the Rust build folder another check used in an earlier run in the same --work", async t => {
   const dir = await folder(t);

@@ -237,24 +237,22 @@ test("spec-quality --help example shapes actually PASS for both in-place and mod
 });
 
 // A plain build or test run never reads the contracts, so a contract's mutant passes it and survives: each example runs
-// the backend's own command, and shows --check with a command of the project's own beside it. pulse-c's and
-// pulse-csharp's own check doesn't verify the SPOTs, so their own command runs on code, and a spec run passes --check.
-test("each backend's mutate --help example runs the backend's own command, and one beside it passes --check", async () => {
-  for (const [backend, own, input, file, codeInput] of [
+// the backend's own check, and shows --check with a command of the project's own beside it.
+test("each backend's mutate --help example runs the backend's own check, and one beside it passes --check", async () => {
+  for (const [backend, own, input, file] of [
     ["verus", "'cargo verus verify --test spots'", "tests/spots.rs", "src/lib.rs"],
     ["lemmascript", "'<command>'", "src/limit-range.test.ts", "src/limit-range.ts"],
-    ["pulse-c", "'<command>'", "tests/ring_test.c", "src/ring.c", "src/pal_specs.h"],
-    ["pulse-csharp", "'<command>'", "tests/LedgerTests.cs", "src/Ledger.cs", "src/PalSpecs.cs"],
+    ["pulse-c", "'<command>'", "tests/ring_test.c", "src/ring.c"],
+    ["pulse-csharp", "'<command>'", "tests/LedgerTests.cs", "src/Ledger.cs"],
     ["tla", `'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"'`, "models/tla/Handshake/HandshakeSpots.tla", "models/tla/Handshake/HandshakeSpec.tla"],
   ]) {
     const help = await helpFor(backend, "mutate", ["--help"]);
-    const kind = codeInput === undefined ? "spec" : "code";
     assert.equal(help.out.slice(help.out.indexOf("\nExample:\n"), help.out.indexOf("\nExpected output:\n")), [
       "",
       "Example:",
-      `  pdd-kit tool ${backend} mutate --kind ${kind} \\`,
-      `    --work /tmp/mut-work --out /tmp/mut-${kind}.json \\`,
-      `    --input ${codeInput ?? input} ${file}`,
+      `  pdd-kit tool ${backend} mutate --kind spec \\`,
+      "    --work /tmp/mut-work --out /tmp/mut-spec.json \\",
+      `    --input ${input} ${file}`,
       `  pdd-kit tool ${backend} mutate --kind spec \\`,
       `    --check ${own} \\`,
       "    --work /tmp/mut-work --out /tmp/mut-spec.json \\",

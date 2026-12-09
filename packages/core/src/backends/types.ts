@@ -15,7 +15,8 @@ import type { Subject } from "./route-rules.ts";
 export type UnitSubject = Subject;
 
 /** One scoped unit: what a backend is told about it. */
-export interface Unit { name: string; language: LanguageKey; source: string; files: readonly string[]; subject?: UnitSubject }
+/** A unit; `spots` are the files of its SPOTs, which a backend that translates them apart from the unit's files (pulse-c, pulse-csharp) verifies the SPOT way. */
+export interface Unit { name: string; language: LanguageKey; source: string; files: readonly string[]; subject?: UnitSubject; spots?: readonly string[] }
 
 /** How the formal artifact relates to the shipped source, per unit. */
 export type ArtifactRelation =
@@ -81,10 +82,11 @@ export interface BackendCommands {
    */
   checksTogether?: true;
   /**
-   * Set when `check` verifies the unit's code and contracts but not its SPOTs, which a backend's CI step alone translates
-   * (pulse-c, pulse-csharp): a spec mutant that weakens a contract passes it, so mutate's spec run needs `--check`.
+   * The files the backend's translator compiles as one unit with `unit`'s (pulse-csharp: its project's Compile items),
+   * project-relative, when they can't be read from the unit alone, and `how` they were read, a phrase for mutate to
+   * print; it throws when it can't tell them. Absent: the unit's own files.
    */
-  checkSkipsSpots?: true;
+  sources?(unit: Unit, project: string, signal: AbortSignal): Promise<{ files: string[]; how: string }>;
 }
 
 export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
@@ -118,11 +120,11 @@ export interface ToolContext {
    * The backend's own check or prove command for a unit of `files` in the project at `project`: the sh line, run from
    * the project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
    */
-  command(name: "check" | "prove", files: readonly string[], project: string): { line: string; cwd?: string };
+  command(name: "check" | "prove", files: readonly string[], project: string, spots?: readonly string[]): { line: string; cwd?: string };
   /** Whether the command covers every file of a unit at once (`BackendCommands.checksTogether`). */
   together?: boolean;
-  /** Whether the check leaves the unit's SPOTs unverified (`BackendCommands.checkSkipsSpots`). */
-  skipsSpots?: boolean;
+  /** The files the backend compiles as one unit with `files` (`BackendCommands.sources`), when it tells them. */
+  sources?(files: readonly string[], project: string, signal: AbortSignal): Promise<{ files: string[]; how: string }>;
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */
