@@ -146,16 +146,82 @@ function lineIndex(text: string) {
 }
 
 /**
- * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside the
- * target directory Cargo uses. Cargo knows a path package by its place in its workspace, not by its folder, so two
- * checkouts of one project that share a target directory, as a shared build cache is, share the crate's build:
- * a build of one checkout leaves the other's crate fresh, even between its `cargo clean -p` and its verification, and
- * Verus doesn't run on it. The crates of one checkout share it, so the first run in a checkout builds vstd there once.
+ * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
+ * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
+ * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
+ * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
+ * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
+ * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
+ * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
+ * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
+ * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
+ * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
+ * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
+ * the checkout; trustAccount says why first (see accountTargetProblem).
  */
-export const accountTarget = (crate: string) => {
-  const project = projectRootOf(crate);
-  return join(process.env.CARGO_TARGET_DIR || join(project, "target"), "pdd-kit-account", createHash("sha256").update(project).digest("hex").slice(0, 16));
+export const accountTarget = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
+  const placed = accountTargetPlace(crate, metadata);
+  if ("problem" in placed) throw new Error(placed.problem);
+  return placed.target;
 };
+
+/** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
+export const accountTargetProblem = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
+  const placed = accountTargetPlace(crate, metadata);
+  return "problem" in placed ? placed.problem : undefined;
+};
+
+/** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
+export const accountFolders = (checkout: string) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
+
+function accountTargetPlace(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const project = projectRootOf(crate);
+  const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+  // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
+  // crate and of its copies, which run in other folders, share one folder.
+  if (process.env.CARGO_TARGET_DIR) return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
+  const root = realPath(project);
+  const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
+  // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
+  // `target`, which the source scans, the build copies and resolveFile read as build output.
+  const usable = (folder: string) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
+  const inside = candidates.find(usable);
+  if (inside !== undefined) return { target: join(inside, "pdd-kit-account", checkout) };
+  const first = join(candidates[0]!, "pdd-kit-account");
+  return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+}
+
+/**
+ * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
+ * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
+ */
+function buildOutputOf(path: string, root: string): boolean {
+  const physical = physicalPath(path);
+  return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
+}
+
+/**
+ * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
+ * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
+ * followed.
+ */
+function physicalPath(path: string): string | undefined {
+  const rest: string[] = [];
+  let at = resolve(path);
+  for (; dirname(at) !== at; at = dirname(at)) {
+    try {
+      lstatSync(at);
+      break;
+    } catch {
+      rest.unshift(basename(at));
+    }
+  }
+  try {
+    return join(realPathAsStored(at), ...rest);
+  } catch {
+    return undefined;
+  }
+}
 
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
 const crateNameOf = (target: string) => target.replace(/-/g, "_");
@@ -165,7 +231,7 @@ const crateNameOf = (target: string) => target.replace(/-/g, "_");
  * counting only that crate's own items, with where rustc places each trait impl (`--log impl-names`). `project` is the
  * project the crate belongs to (see projectRootOf).
  */
-async function targetAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target = accountTarget(crate), verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<TargetAccount> {
+async function targetAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target: string, verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<TargetAccount> {
   // Verus empties its log directory at the start of every invocation, so each crate target gets a run and a directory of its own.
   // Every `cargo clean -p` here runs with no time limit: it waits for cargo's lock on a target directory another build
   // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
@@ -576,7 +642,7 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
   try {
     for (const [index, path] of sources.entries()) await writeFile(copy.at(path), toStandIns(texts[index]!, standIns));
     // One target directory for every renamed copy of this crate, so what the tool prints names no temporary folder.
-    const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate)}-ascii`, [], copy.at(projectRootOf(crate)));
+    const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
     const back = <Text extends string>(text: Text): Text => fromStandIns(copy.original(text), standIns) as Text;
     return {
       exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
@@ -645,8 +711,8 @@ const expansionRecord = ["-Zunpretty=expanded,hygiene", "-Zverbose-internals"] a
  * Rust Verus runs on, whatever the crate's own build uses (see toolchainNote). `print` are the flags that say what
  * rustc prints: the expansion, or with {@link expansionRecord} the expansion and rustc's record of it.
  */
-async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, crate = where, print: readonly string[] = ["-Zunpretty=expanded"]): Promise<CommandResult> {
-  const target = `${accountTarget(crate)}-plain`;
+async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate = where, print: readonly string[] = ["-Zunpretty=expanded"]): Promise<CommandResult> {
+  const target = `${accountTarget(crate, metadata)}-plain`;
   const verus = await verusToolchain(run, where);
   const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
   await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where, env });
@@ -691,7 +757,7 @@ async function toolchainNote(crate: string, run: RunCommand): Promise<string | u
  * (`besideLibrary`), only the binary is compiled again (see forgetBinary).
  */
 async function compareExpansions(crate: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, buildOnly: ReturnType<typeof listedBuildOnlyAttributes> = [], scope?: GhostScope & { root?: string; traits?: ReadonlySet<RustName> }, besideLibrary = false, buildOnlyModules = new Map<string, number>()): Promise<{ lines: string[]; problems: string[] }> {
-  const expand = (where: string) => plainExpansion(where, packageName, flags, run, crate);
+  const expand = (where: string) => plainExpansion(where, packageName, flags, run, metadata, crate);
   const failed = (why: string) => ({ lines: [`$ cargo rustc -p ${packageName} ${flags.join(" ")} -- -Zunpretty=expanded   (failed)`], problems: [`UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; ${why}`] });
   const shipped = await expand(crate);
   if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) return failed("the plain build printed no expansion, so there is nothing to compare: cargo may have found the crate fresh");
@@ -710,13 +776,13 @@ async function compareExpansions(crate: string, packageName: string, flags: read
       if (plain.exit_code === 0 && !expansionPrinted(plain.stdout)) return failed("the plain build of a copy without the build-only attributes printed no expansion, so there is nothing to compare");
       if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
     }
-    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate)], { cwd: crate });
+    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
     else {
       // The library is built as it is verified, and only the binary is compiled again.
-      await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-      await forgetBinary(accountTarget(crate), packageName, flags[1]!);
+      await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
+      await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]!);
     }
-    const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
+    const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
     const removed = buildOnly.map(found => `#[${found.attribute}] on ${found.item}`).join(", ");
     const command = `cargo rustc -p ${packageName} ${flags.join(" ")} -- -Zunpretty=expanded${copy === undefined ? "" : `, as it ships and on a copy without the build-only attributes the TRUSTED comments name (${removed})`}, and cargo verus verify -p ${packageName} ${flags.join(" ")} -- -Zunpretty=expanded`;
     const erased = erasedPass(verifier.stdout);
@@ -806,7 +872,7 @@ async function resolvingInBuild(crate: string, packageName: string, flags: reado
     const missing: Record<Kind, string[]> = { any: ["E0432", "E0433"], value: ["E0423", "E0425", "E0433"], macro: ["E0433"] };
     const firstLine = before.split("\n").length + 2;
     await writeFile(rootCopy, `${before}\nmod __pdd_kit_ghost_imports {\n${probes.map((probe, index) => `    mod p${index} { ${probe.line} }`).join("\n")}\n}\n`);
-    const command = ["cargo", "check", "-p", packageName, ...flags, "--message-format=json", "--target-dir", `${accountTarget(crate)}-plain`];
+    const command = ["cargo", "check", "-p", packageName, ...flags, "--message-format=json", "--target-dir", `${accountTarget(crate, metadata)}-plain`];
     const result = await run(command, { cwd: where, env: { RUSTC_BOOTSTRAP: "1" } });
     // Compared without links, which cargo resolves: a temporary folder on macOS is under one.
     const bases = metadata.workspace_root === undefined ? [where, copy.at(build.base)] : [copy.at(metadata.workspace_root)];
@@ -1201,7 +1267,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       await writeFile(copy.at(source.path), text);
       copied.set(copy.at(source.path), { source, text, marks: marks.reverse() });
     }
-    const expanded = await plainExpansion(copy.at(crate), packageName, flags, run, crate);
+    const expanded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate);
     if (expanded.exit_code !== 0) return { error: lastChars(expanded.stderr.trim(), 600) };
     if (!expansionPrinted(expanded.stdout)) return { error: "the plain build printed no expansion, so no impl it compiles can be read" };
     const seen = new Map<number, number>();
@@ -1288,7 +1354,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
     // one, none is credited and the account fails.
     const candidates = types.flatMap((type, index) => type.impls.filter(({ impl }) => impl.reference !== undefined).map(entry => ({ type, index, ...entry })));
     if (candidates.length) {
-      const recorded = await plainExpansion(copy.at(crate), packageName, flags, run, crate, expansionRecord);
+      const recorded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate, expansionRecord);
       const record = recorded.exit_code === 0 ? readHygiene(recorded.stdout) : undefined;
       const derivedHeads = (output: string, mask?: ReturnType<typeof maskRust>) => implsIn(output, mask).filter(head => /#\[automatically_derived\b/.test(head.attributes));
       const compared = derivedHeads(text, mask);
@@ -1597,7 +1663,7 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
   const items: TrustItem[] = [];
   let complete = true;
   for (const { name, flags } of testTargets) {
-    const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate), [], projectRootOf(crate), metadata);
+    const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
     lines.push(...account.lines);
     problems.push(...account.problems ?? []);
     if (account.items === undefined) complete = false;
@@ -1608,8 +1674,8 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
     let rejected = false;
     const reported: string[] = [];
     for (const { flags } of testTargets) {
-      await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate)], { cwd: crate });
-      const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
+      await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
+      const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
       const errors = verificationErrors(`${result.stdout}${result.stderr}`);
       if (errors !== undefined && errors > 0) {
         rejected = true;
@@ -2280,6 +2346,9 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
   const found = await cargoMetadata(crate, run, true);
   if (found.error !== undefined) return { lines: [found.error], matches: false };
+  // The folder the account builds and cleans in must be one it may use, before anything builds there.
+  const placement = accountTargetProblem(crate, found.metadata);
+  if (placement !== undefined) return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
   const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
   const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
   const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
@@ -2324,7 +2393,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         if (problem !== undefined) problems.push(problem);
       }
       if (flags === undefined) continue;
-      let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate), [], projectRootOf(crate), found.metadata);
+      let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
       if (account.unreadable !== undefined) account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
       lines.push(...account.lines);
       problems.push(...account.problems ?? []);
@@ -2340,7 +2409,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // what it builds still needs its TRUSTED comment, since it can change what verified code does at link or run time.
       if (flags[0] === "--bin" && account.items !== undefined && account.verified !== undefined && [...account.verified].every(item => libraryItems.has(item))) {
         glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
-        const shipped = await plainExpansion(crate, entry.name, flags, run);
+        const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
         if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
         else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
         else {
