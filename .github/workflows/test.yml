@@ -4,8 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Every night, and when run by hand, the suite runs on macOS and Windows too. A pull request runs it on Linux only
-  # until it passes on those.
+  # A pull request runs the suite on Linux and macOS; every night, and when run by hand, it runs on Windows too, which a
+  # pull request doesn't until the suite passes there.
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         node: ["24"]
         # package.json's engines lets people run any later Node, so the suite runs on the newest release too.
         include:
