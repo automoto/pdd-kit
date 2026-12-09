@@ -221,9 +221,29 @@ function Get-Sha256([string] $Path) {
   }
 }
 
+# The SHA-256 that the SHA256SUMS in $Into lists for the file $Name, or $null when it lists none.
+function Get-ListedSum([string] $Name, [string] $Into) {
+  $expected = $null
+  foreach ($line in (Get-Content -LiteralPath (Join-Path $Into 'SHA256SUMS'))) {
+    $parts = $line.Trim() -split '\s+', 2
+    if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $Name) { $expected = $parts[0].ToLower() }
+  }
+  return $expected
+}
+
+# Stops unless the file $Name in $Into has the SHA-256 that release $Tag's SHA256SUMS, in $Into, lists for it.
+function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
+  $expected = Get-ListedSum $Name $Into
+  if (-not $expected) { Fail "Release $Tag's SHA256SUMS lists no $Name." }
+  $actual = Get-Sha256 (Join-Path $Into $Name)
+  if ($expected -ne $actual) { Fail "$Name does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
+}
+
 # Downloads release $Tag's file $File and SHA256SUMS into $Into, checks the file against its sum, and checks its build
-# provenance with gh when gh holds a sign-in for github.com and can check it. When it can't, it says so, why, and how to
-# check by hand.
+# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
+# signed files never pass for this one: through GitHub's API when gh holds a
+# sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
+# it can't check, it says so, why, and how to check by hand.
 function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   $ErrorActionPreference = 'Continue'
   $signedIn = Test-GhSignedIn
@@ -239,35 +259,46 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
       Fail "Could not download $File from release $Tag of $Repo. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
     }
   }
-  $expected = $null
-  foreach ($line in (Get-Content -LiteralPath (Join-Path $Into 'SHA256SUMS'))) {
-    $parts = $line.Trim() -split '\s+', 2
-    if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $File) { $expected = $parts[0].ToLower() }
-  }
-  if (-not $expected) { Fail "Release $Tag's SHA256SUMS lists no $File." }
-  $actual = Get-Sha256 (Join-Path $Into $File)
-  if ($expected -ne $actual) { Fail "$File does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
+  Assert-Sum $Tag $File $Into
+  $bundle = "pdd-kit-$($Tag.TrimStart('v'))-provenance.sigstore.json"
+  $identity = "https://github.com/$Repo/.github/workflows/release.yml@refs/tags/$Tag"
+  $verify = @('attestation', 'verify', (Join-Path $Into $File), '-R', $Repo, '--cert-identity', $identity)
   $why = $null
   if (-not $Programs.Gh) {
     $why = "gh, the GitHub CLI, isn't on PATH"
   } else {
-    $null | & $Programs.Gh attestation verify --help *> $null
-    if ($LASTEXITCODE -ne 0) {
-      $why = "this gh can't check it (gh attestation needs gh 2.49 or later)"
+    $help = (($null | & $Programs.Gh attestation verify --help 2>$null) | Out-String)
+    if ($help -notmatch '--cert-identity') {
+      $why = "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
     } else {
-      # gh attestation verify asks GitHub's API for the attestations, which it does only with a sign-in. gh auth token
-      # looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't confirm now,
-      # as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
+      # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status
+      # can't confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check
+      # refuses the file.
       $null | & $Programs.Gh auth token --hostname github.com *> $null
-      if ($LASTEXITCODE -ne 0) { $why = "gh isn't signed in" }
+      if ($LASTEXITCODE -eq 0) {
+        $null | & $Programs.Gh @verify *> $null
+        if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+        return
+      }
+      # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
+      # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
+      # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS
+      # lists a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
+      if (Get-ListedSum $bundle $Into) {
+        try {
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$bundle" -OutFile (Join-Path $Into $bundle) -ErrorAction Stop
+        } catch {
+          Fail "Could not download $bundle, the attestation bundle that release $Tag's SHA256SUMS lists. Nothing was installed."
+        }
+        Assert-Sum $Tag $bundle $Into
+        $null | & $Programs.Gh @verify --bundle (Join-Path $Into $bundle) *> $null
+        if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed." }
+        return
+      }
+      $why = "gh isn't signed in, and release $Tag has no attestation bundle"
     }
   }
-  if (-not $why) {
-    $null | & $Programs.Gh attestation verify (Join-Path $Into $File) -R $Repo *> $null
-    if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
-    return
-  }
-  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo"
+  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --cert-identity $identity"
   Warn $Programs.ProvenanceUnchecked
 }
 

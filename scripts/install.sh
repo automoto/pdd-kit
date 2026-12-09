@@ -217,9 +217,25 @@ release_tag() {
   if is_release_tag "$latest"; then printf '%s\n' "$latest"; fi
 }
 
+# The SHA-256 that the SHA256SUMS in folder $2 lists for file $1, or nothing when it lists none.
+listed_sum() {
+  awk -v name="$1" '{ sub(/^\*/, "", $2) } $2 == name { print $1 }' "$2/SHA256SUMS"
+}
+
+# Stops unless file $2 in folder $3 has the SHA-256 that release $1's SHA256SUMS, in $3, lists for it.
+check_sum() {
+  local tag="$1" file="$2" into="$3" expected actual
+  expected="$(listed_sum "$file" "$into")"
+  actual="$(sha256_of "$into/$file")"
+  [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
+  [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
+}
+
 # Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
-# provenance with gh when gh holds a sign-in for github.com and can check it. When it can't, it says so, why, and how to
-# check by hand.
+# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
+# signed files never pass for this one: through GitHub's API when gh holds a
+# sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
+# it can't check, it says so, why, and how to check by hand.
 download_release() {
   local tag="$1" file="$2" into="$3"
   if gh_signed_in; then
@@ -231,27 +247,37 @@ download_release() {
       die "Could not download $file from release $tag of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
     fi
   fi
-  local expected actual
-  expected="$(awk -v name="$file" '{ sub(/^\*/, "", $2) } $2 == name { print $1 }' "$into/SHA256SUMS")"
-  actual="$(sha256_of "$into/$file")"
-  [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
-  [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
-  local why
+  check_sum "$tag" "$file" "$into"
+  local why help bundle="pdd-kit-${tag#v}-provenance.sigstore.json"
+  local identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag"
+  local -a verify=(attestation verify "$into/$file" -R "$REPO" --cert-identity "$identity")
+  # Read whole, never piped to grep, which could stop gh early and fail the pipeline.
+  [ -z "$GH" ] || help="$("$GH" attestation verify --help 2>/dev/null </dev/null)" || help=""
   if [ -z "$GH" ]; then
     why="gh, the GitHub CLI, isn't on PATH"
-  elif ! "$GH" attestation verify --help >/dev/null 2>&1 </dev/null; then
-    why="this gh can't check it (gh attestation needs gh 2.49 or later)"
-  elif ! "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
-    # gh attestation verify asks GitHub's API for the attestations, which it does only with a sign-in. gh auth token looks
-    # the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't confirm now, as when
-    # GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
-    why="gh isn't signed in"
-  else
-    "$GH" attestation verify "$into/$file" -R "$REPO" >/dev/null </dev/null ||
+  elif case "$help" in *--cert-identity*) false ;; *) true ;; esac; then
+    why="this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
+  elif "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
+    # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't
+    # confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
+    "$GH" "${verify[@]}" >/dev/null </dev/null ||
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
     return
+  elif [ -n "$(listed_sum "$bundle" "$into")" ]; then
+    # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
+    # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
+    # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS lists
+    # a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
+    download "https://github.com/$REPO/releases/download/$tag/$bundle" "$into/$bundle" ||
+      die "Could not download $bundle, the attestation bundle that release $tag's SHA256SUMS lists. Nothing was installed."
+    check_sum "$tag" "$bundle" "$into"
+    "$GH" "${verify[@]}" --bundle "$into/$bundle" >/dev/null </dev/null ||
+      die "$file has no build provenance from $REPO that gh can verify with release $tag's attestation bundle. Nothing was installed."
+    return
+  else
+    why="gh isn't signed in, and release $tag has no attestation bundle"
   fi
-  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO"
+  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --cert-identity $identity"
   warn "$provenance_unchecked"
 }
 

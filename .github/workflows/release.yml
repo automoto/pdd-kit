@@ -374,7 +374,7 @@ jobs:
   # Only a pushed version tag attests, before the installers are checked, so they check the attestation it publishes.
   attest:
     name: attest
-    needs: checksums
+    needs: [version, checksums]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -389,9 +389,30 @@ jobs:
           path: dist
 
       - name: Attest the archives' build provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
+
+      # The attestation's Sigstore bundle ships with the release, listed in SHA256SUMS after the archives it attests, so
+      # an installer whose gh isn't signed in can still check an archive's provenance: gh attestation verify --bundle
+      # asks GitHub's API nothing.
+      - name: Add the attestation bundle to the release, listed in SHA256SUMS
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          name="pdd-kit-$VERSION-provenance.sigstore.json"
+          cp "$BUNDLE" "dist/$name"
+          (cd dist && sha256sum "$name" >> SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   # This commit's own installers install the archives just built, before anything is published: install.sh on Linux
   # and macOS, and on Alpine Linux in its x64 and arm64 containers; install.ps1 on Windows x64 and arm64, run as a file

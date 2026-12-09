@@ -23,7 +23,7 @@ You need the following:
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
 - On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
-- Optional: the [GitHub CLI](https://cli.github.com) 2.49 or later, signed in with `gh auth login`. The installer then downloads with your sign-in and verifies the build provenance: a signed record that this repository built the release. Without it, the installer checks only the SHA-256. It says so when it downloads and again at the end, with the commands that check the provenance yourself.
+- Optional: the [GitHub CLI](https://cli.github.com) 2.52 or later. The installer verifies the build provenance with it: a signed record that this repository's release workflow built the release, at the release's own tag. Signed in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it verifies with the attestation bundle that the release ships. Without the GitHub CLI, or with an older one, the installer checks only the SHA-256. It says so when it downloads and again at the end, with the commands that check the provenance yourself.
 
 ## Run the installer
 
@@ -118,7 +118,7 @@ The installer does these steps:
 
 1. It finds the latest stable release, or the release that you name. It never picks a prerelease that you did not name.
 1. It downloads the build for your machine and `SHA256SUMS`, and checks the SHA-256 of the build.
-1. If the GitHub CLI is signed in, it also verifies the build provenance with `gh attestation verify`. Otherwise, it warns, and repeats the warning at the end.
+1. If the GitHub CLI is installed, it verifies build provenance with `gh attestation verify`, through GitHub or the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
 1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. `ast_grep` needs this compiled part of PDD Kit.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.

@@ -99,6 +99,12 @@ The installer checks each release archive before it installs it. Do this check i
 
    In a terminal, the output says `✓ Verification succeeded!`. It names the workflow that built the archive, `.github/workflows/release.yml`, at the release's tag. If the archive does not match an attestation from this repository, the command exits with an error.
 
+   Without a sign-in, `gh` cannot ask GitHub for the attestation. Instead, use the attestation bundle that the release ships, `pdd-kit-VERSION-provenance.sigstore.json`, which needs GitHub CLI 2.52 or later. Download it from the release, then run:
+
+   ```bash
+   gh attestation verify pdd-kit-VERSION-PLATFORM.tar.gz --bundle pdd-kit-VERSION-provenance.sigstore.json --repo githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/vVERSION
+   ```
+
 If a check fails, do not use the archive. On macOS or Linux, a failed SHA-256 check prints `FAILED` after the archive name. In PowerShell, the output is `False`. Download the archive again from the [releases page](https://github.com/githubnext/pdd-kit/releases), and repeat the checks.
 
 ## Check your agent's integration

@@ -14,7 +14,8 @@ This guide is for maintainers who publish a release: one archive per platform, S
 | `pdd-kit-VERSION-darwin-x64.tar.gz` | The same for macOS on Intel |
 | `pdd-kit-VERSION-win32-x64.zip` | The same for Windows x64 |
 | `pdd-kit-VERSION-win32-arm64.zip` | The same for Windows arm64 |
-| `SHA256SUMS` | One `HASH  FILE` line for each archive |
+| `pdd-kit-VERSION-provenance.sigstore.json` | The Sigstore bundle of the archives' build provenance attestation. With it, `gh attestation verify --bundle` checks an archive without a sign-in. |
+| `SHA256SUMS` | One `HASH  FILE` line for each archive, then one for the bundle |
 
 <details>
 <summary>What each archive holds, and what the workflow checks</summary>
@@ -50,7 +51,7 @@ A musl or Windows arm64 archive holds the same files, byte for byte, as its glib
 
    Replace `MERGE_SHA` with the merge commit that the pull request shows, or that `gh pr view NUMBER -R githubnext/pdd-kit --json mergeCommit -q .mergeCommit.oid` prints. Tag that commit, not the tip of `main`: another pull request can merge first, and a pushed tag cannot move.
 
-1. Follow the run under **Actions** > **release**. When it passes, the release page, `https://github.com/githubnext/pdd-kit/releases/tag/vVERSION`, lists the eight archives and `SHA256SUMS`. `gh release view vVERSION -R githubnext/pdd-kit` shows the same.
+1. Follow the run under **Actions** > **release**. When it passes, the release page, `https://github.com/githubnext/pdd-kit/releases/tag/vVERSION`, lists the eight archives, the provenance bundle and `SHA256SUMS`. `gh release view vVERSION -R githubnext/pdd-kit` shows the same.
 
 ## What the release workflow does
 
@@ -64,7 +65,7 @@ The `release` workflow runs six jobs: `version`, `build`, `checksums`, `attest`,
 | `version` | Checks that every file the script sets carries the root `package.json` version, and that the tag is `v` and that version. Writes the notes' **Install** section (`scripts/release-notes.mjs`) as the `release-notes` artifact. |
 | `build` | Builds the native module per platform: glibc Linux with napi-rs's cross toolchain, musl Linux with zig (pinned by version and SHA-256), and Windows arm64 on its own runner. Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container, and musl Linux in Alpine containers. |
 | `checksums` | Writes `SHA256SUMS`, and checks that each musl and Windows arm64 archive holds what its glibc or x64 sibling holds, but its own native module. |
-| `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. |
+| `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. Adds the attestation's bundle, `pdd-kit-VERSION-provenance.sigstore.json`, to the release and lists it in `SHA256SUMS`. |
 | `install-check` | Before publishing, installs the archives with the tagged commit's installers in a temporary home: `install.sh` on Linux and macOS, and in Alpine containers on x64 and arm64; and `install.ps1` on Windows x64 and arm64, as a file and a script block in Windows PowerShell and PowerShell 7. Every install must run, pass and print the version, and the installed `pdd-kit mcp` must answer an `ast_grep` call; a skip fails. A `gh` stand-in first on `PATH` answers `gh release download` with the built archives, and sends other commands to the real `gh`. On a tag, each install needs `gh` to verify the run's attestation. |
 | `release` | For a pushed tag, after every install passed, creates the GitHub Release. Only this job has `contents: write`. The notes are the **Install** section, then the generated notes. A `-` suffix makes a prerelease, never the latest release. |
 

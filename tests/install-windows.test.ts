@@ -31,8 +31,10 @@ if (name === "gh" && args[0] === "api") {
 }
 // gh runs only for github.com, whatever GH_HOST the installer was started with.
 if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\\n"); process.exit(3); }
-// With GH_OLD set, gh has no attestation command, as a gh before 2.49.
+// With GH_OLD set, gh has no attestation command, as a gh before 2.49; otherwise its gh attestation verify has --bundle
+// and --cert-identity, as gh 2.52 and later.
 if (name === "gh" && args[0] === "attestation" && process.env.GH_OLD) process.exit(1);
+if (name === "gh" && args[0] === "attestation" && args.includes("--help")) console.log("      --bundle string\\n      --cert-identity string");
 if (name === "gh" && args[0] === "release" && args[1] === "download") {
   const into = args[args.indexOf("-D") + 1];
   args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
@@ -252,7 +254,7 @@ test("with a gh too old to check build provenance it installs the release, and s
   assert.equal(status, 0, out);
   // PowerShell may wrap a warning at the console's width, so whitespace doesn't count.
   const squeezed = (text: string) => text.replace(/\s+/g, "");
-  const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation needs gh 2.49 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: $env:GH_HOST = 'github.com'; gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip; gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit");
+  const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: $env:GH_HOST = 'github.com'; gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip; gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0");
   assert.equal(squeezed(out).split(warning).length - 1, 2, out);
   assert.ok(!w.calls().some(call => /^gh attestation verify .*\.zip /.test(call)), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
@@ -266,7 +268,7 @@ test("run as a script block, the installer runs gh for github.com, and puts the 
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
   assert.match(ran.stdout, /GH_HOST after: elsewhere\.example/);
   assert.ok(!w.calls().some(call => call.startsWith("gh ran for GH_HOST=")), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => /^gh attestation verify .*pdd-kit-0\.3\.0-win32-x64\.zip -R githubnext\/pdd-kit$/.test(call)), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*pdd-kit-0\.3\.0-win32-x64\.zip -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), w.calls().join("\n"));
 });
 
 test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps the installed PDD Kit", { skip }, () => {
