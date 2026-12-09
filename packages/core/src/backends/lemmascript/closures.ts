@@ -10,8 +10,11 @@
  * Deciding which captured values change is undecidable from the syntax: a call, an alias or a module-level binding
  * hides the change. So the rule is structural and fails closed: a closure may capture only what can't change.
  *
- * A closure is an arrow function, or a `function` expression or declaration inside another function. The unit is
- * refused when a closure captures (and so mentions, and doesn't declare itself)
+ * A closure is an arrow function, or a `function` expression or declaration inside another function. In a SPOT file
+ * (`<name>.test.ts`), a function handed to node:test's `test`, `it`, `describe` or `suite` by a module-scope statement
+ * that is that call alone, and every function inside it, is no closure and no function here, unless the statement has
+ * a `//@` annotation: lsc reads such a statement's arrow only when it carries `//@ verify`. The unit is refused when a closure
+ * captures (and so mentions, and doesn't declare itself)
  *
  * - (a) a `let` or `var` binding, or a `for` loop variable declared with one,
  * - (b) a `const` binding whose initializer isn't a literal of a primitive type (a number, a string, `true` or
@@ -507,6 +510,52 @@ async function importVerdict(binding: Binding, file: string, scope: Scope): Prom
   return verdict.why === undefined ? undefined : `${where}, ${verdict.why}`;
 }
 
+/** A SPOT file, `<name>.test.ts` beside the code, as the trust gate names one. */
+const isSpotFile = (file: string) => /\.test\.[cm]?[jt]sx?$/.test(file);
+const runnerNames = new Set(["test", "it", "describe", "suite"]);
+const runnerModifiers = new Set(["skip", "only", "todo"]);
+/** Any `//@` annotation. lsc 0.6.6 reads a call's arrow when its full text, leading comments included, starts a line with `//@ verify` (tools/src/extract.ts, `hasLineDirective`), so a statement with any `//@` keeps its callbacks checked. */
+const annotation = /\/\/@/;
+
+/**
+ * The functions a SPOT file hands to node:test's `test`, `it`, `describe` or `suite` (or their `skip`, `only` and `todo`)
+ * in a statement at module scope that is that call alone. `lsc` 0.6.6 reads a function, a module-scope `const`'s
+ * initializer and, of a module-scope call statement, only an arrow argument whose full text, leading comments
+ * included, has a `//@ verify` line (tools/src/extract.ts, "Top-level inline closures"). So a statement with any `//@`
+ * in it hands over nothing here, and its functions stay checked: the SPOT layout's
+ * `test("spot", () => assert.equal(spot(), 1))` runs the real code and claims nothing in Lean.
+ */
+async function runnerCallbacks(tree: Tree, bindings: readonly Binding[], found: ReadonlyMap<string, FunctionLike>, search: (patterns: readonly string[]) => Promise<StructuralMatch[]>): Promise<FunctionLike[]> {
+  const imported = bindings.filter(binding => binding.owner === undefined && binding.kind === "import" && binding.from?.specifier === "node:test" && !binding.from.typeOnly && identifierOnly.test(binding.name));
+  const calls: StructuralMatch[] = [];
+  for (const binding of imported) {
+    const { name } = binding.from!;
+    if (name === "*") {
+      for (const match of await search([`${binding.name}.$R($$$A)`])) if (runnerNames.has(match.metaVariables?.R ?? "")) calls.push(match);
+      for (const match of await search([`${binding.name}.$R.$M($$$A)`])) if (runnerNames.has(match.metaVariables?.R ?? "") && runnerModifiers.has(match.metaVariables?.M ?? "")) calls.push(match);
+      continue;
+    }
+    if (name !== "default" && !runnerNames.has(name)) continue;
+    calls.push(...await search([`${binding.name}($$$A)`]));
+    for (const match of await search([`${binding.name}.$M($$$A)`])) if (runnerModifiers.has(match.metaVariables?.M ?? "")) calls.push(match);
+  }
+  const statements = (tree.kids[0] ?? []).map(index => tree.nodes[index]!);
+  const callbacks: FunctionLike[] = [];
+  for (const call of calls) {
+    const statement = statements.find(node => node.start === call.byteStart);
+    if (statement === undefined || !statement.text.startsWith(call.text) || !/^\s*;?$/.test(statement.text.slice(call.text.length)) || annotation.test(statement.text)) continue;
+    const index = tree.nodeAt(located(call));
+    const args = index === undefined ? undefined : tree.kids[index]!.at(-1);
+    if (args === undefined || !tree.nodes[args]!.text.startsWith("(")) continue;
+    for (const arg of tree.kids[args]!) {
+      const node = tree.nodes[unwrapped(tree, arg)]!;
+      const fn = found.get(`${node.start}:${node.end}`);
+      if (fn !== undefined) callbacks.push(fn);
+    }
+  }
+  return callbacks;
+}
+
 async function findings(file: string, search: (patterns: readonly string[]) => Promise<StructuralMatch[]>, scope: Scope): Promise<Analysis> {
   const found = new Map<string, FunctionLike>();
   for (const match of await search(arrowPatterns)) found.set(`${match.byteStart}:${match.byteEnd}`, { ...located(match), arrow: true });
@@ -534,6 +583,9 @@ async function findings(file: string, search: (patterns: readonly string[]) => P
   }
   const named = new Map<string, Binding[]>();
   for (const binding of bindings.sort((a, b) => compareBytes(a.start, b.start))) named.set(binding.name, [...named.get(binding.name) ?? [], binding]);
+  const callbacks = isSpotFile(file) ? await runnerCallbacks(tree, bindings, found, search) : [];
+  /** Whether lsc never reads `fn`: a function a test file hands to node:test, or one inside it. */
+  const unread = (fn: Located) => callbacks.some(callback => within(callback, fn));
   const declares = (fn: Located, name: string) => named.get(name)?.some(binding => binding.owner !== undefined && same(binding.owner, fn)) ?? false;
   /** A type, which TypeScript erases, and a string's text are no mention: a leaf inside either. */
   const inert = [...await typeSpans(tree, search), ...tree.nodes.filter(node => /^["']/.test(node.text))];
@@ -541,7 +593,7 @@ async function findings(file: string, search: (patterns: readonly string[]) => P
 
   const problems: Finding[] = [];
   const reported = new Set<string>();
-  for (const closure of closures.sort((a, b) => compareBytes(a.start, b.start))) {
+  for (const closure of closures.filter(closure => !unread(closure)).sort((a, b) => compareBytes(a.start, b.start))) {
     const inside = all.filter(fn => within(closure, fn));
     for (const leaf of mentions(closure)) {
       if (inside.some(fn => within(fn, leaf) && declares(fn, leaf.text))) continue;
@@ -577,7 +629,7 @@ async function findings(file: string, search: (patterns: readonly string[]) => P
     const member = /^\s*\.\s*([A-Za-z_$][\w$]*)/.exec(textOfBytes(source, leaf.end, bytesLater(leaf.end, 200)))?.[1];
     return member !== undefined && externs.has(`${leaf.text}.${member}`);
   };
-  for (const fn of all.filter(fn => !closures.includes(fn)).sort((a, b) => compareBytes(a.start, b.start))) {
+  for (const fn of all.filter(fn => !closures.includes(fn) && !unread(fn)).sort((a, b) => compareBytes(a.start, b.start))) {
     const inside = all.filter(inner => within(fn, inner));
     for (const leaf of mentions(fn)) {
       if (inside.some(inner => within(inner, leaf) && shadows(inner, leaf.text))) continue;

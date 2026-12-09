@@ -139,6 +139,52 @@ test("a closure may capture only primitive const literals and primitive paramete
     assert.equal(broken!.detail, "can't be read whole by the TypeScript grammar (syntax tree contains error or missing nodes, from line 4), so what its closures capture and its functions use can't be checked");
 });
 
+const spotFile = lines(
+    "import { describe, it, test } from \"node:test\";",
+    "import * as runner from \"node:test\";",
+    "import assert from \"node:assert/strict\";",
+    "import { double } from \"./double.ts\";",
+    "",
+    "// pdd_spot: 2 doubles to 4.",
+    "//@ ensures \\result === 4",
+    "export function spotDouble(): number {",
+    "  return double(2);",
+    "}",
+    "test(\"spotDouble\", () => assert.equal(spotDouble(), 4));",
+    "test.skip(\"later\", async () => { assert.equal(spotDouble(), 4); });",
+    "describe(\"group\", () => { it(\"inner\", function () { assert.equal(spotDouble(), 4); }); });",
+    "runner.test.skip(\"through the namespace\", () => assert.equal(spotDouble(), 4));",
+);
+/** A callback lsc 0.6.6 reads too: the `//@ verify` opens the arrow's full text, its leading comments, though in the statement it follows the comma. */
+const leadingVerify = lines("test(\"z\",//@ verify", "() => {", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
+/** A callback lsc 0.6.6 does read: an arrow argument of a module-scope call that carries a `//@ verify` line. */
+const verifiedCallback = lines("test(\"x\", () => {", "  //@ verify", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
+
+test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", { skip: needsNativeAddon }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-test-callbacks-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
+    const problems = async (name: string, source: string) => {
+        await writeFile(join(dir, name), source);
+        return closureProblems(join(dir, name), signal(), { root: dir, unit: [join(dir, "double.ts")] });
+    };
+    assert.deepEqual(await problems("spots.test.ts", spotFile), [], "test, test.skip, describe with an it inside, and a namespace's test.skip: lsc reads none of these callbacks");
+    const flagged: Record<string, [string, string]> = {
+        "a closure inside an exported function of a test file": ["capture.test.ts", spotFile + lines("export function spotCount(): number {", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  return g(0);", "}")],
+        "a module-scope arrow no node:test call is handed": ["helper.test.ts", spotFile + lines("const check = (): void => assert.equal(spotDouble(), 4);", "check();")],
+        "a node:test call inside an exported function": ["inner.test.ts", spotFile + lines("export function spotRun(): number {", "  test(\"x\", () => assert.equal(spotDouble(), 4));", "  return 1;", "}")],
+        "a test function of the file's own, not node:test's": ["own.test.ts", lines("import assert from \"node:assert/strict\";", "function test(name: string, run: () => void): void { run(); }", "test(\"x\", () => assert.equal(1, 1));")],
+        "node:test callbacks in a file that isn't a test file": ["code.ts", spotFile],
+        "a callback with a //@ verify line, which lsc extracts as a function": ["verified.test.ts", spotFile + verifiedCallback],
+        "a node:test call that isn't a statement of its own": ["bound.test.ts", spotFile + lines("const run = test(\"y\", () => assert.equal(spotDouble(), 4));")],
+        "a //@ verify in the leading comments of the callback, after the comma on the call's line": ["trivia.test.ts", spotFile + leadingVerify],
+    };
+    for (const [name, [file, source]] of Object.entries(flagged)) {
+        const found = await problems(file, source);
+        assert.ok(found.some(problem => problem.kind === "closure"), `${name}: ${JSON.stringify(found)}`);
+    }
+});
+
 /** A function that uses module-scope state, which lsc translates as a binding that never changes. */
 const recordProbe = lines("const log: number[] = [];", "//@ ensures \\result === 0", "export function record(n: number): number { log.push(n); return log.length - 1; }");
 const routesProbe = lines(
@@ -545,6 +591,40 @@ test("pdd-kit tool lemmascript report never runs a lake the unit's package holds
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("pdd-kit tool lemmascript report reads a SPOT file as the prove command does: node:test callbacks and the code file's contracts are no problem, while the same calls in code are", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const spots = lines(
+        "import { test } from \"node:test\";",
+        "import assert from \"node:assert/strict\";",
+        "import { clamp } from \"./clamp.ts\";",
+        "",
+        "// pdd_spot: 5 clamps to 3 in [0, 3].",
+        "//@ ensures \\result >= 0",
+        "export function spotClamp(): number {",
+        "  return clamp(5, 0, 3);",
+        "}",
+        "test(\"spotClamp\", () => assert.equal(spotClamp(), 3));",
+    );
+    const spotReport = { functions: [{ name: "spotClamp", line: 7, params: [], returnType: "number", requires: [], ensures: ["\\result >= 0"], contract: [] }], externs: [] };
+    const cwd = await lemmascriptProject({
+        files: { "src/clamp.test.ts": spots, "src/clamp-spots.ts": spots },
+        units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } }, "src/clamp.test.ts": { report: spotReport }, "src/clamp-spots.ts": { report: spotReport } },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const print = async (file: string) => {
+                const out: string[] = [];
+                assert.equal(await runTool("lemmascript", "report", [file], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+                return out.join("");
+            };
+            const spotFile = await print("src/clamp.test.ts");
+            assert.doesNotMatch(spotFile, /^(?:CLOSURE|MODULE STATE) /m, spotFile);
+            const code = await print("src/clamp-spots.ts");
+            assert.match(code, /^CLOSURE src\/clamp-spots\.ts:10: a closure captures `assert`/m, code);
+            assert.match(code, /^MODULE STATE src\/clamp-spots\.ts:7: `spotClamp` mentions `clamp`, imported on line 3 from `\.\/clamp\.ts`, whose `clamp` in src\/clamp\.ts carries a `\/\/@` contract/m, code);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
     const root = await mkdtemp(join(tmpdir(), "pdd-kit-lake-package-"));
     try {
@@ -615,6 +695,25 @@ async function fixture(modules: readonly string[], files: Record<string, string>
 
 const clamp = ["//@ requires lo <= hi", "//@ ensures \\result >= lo", "//@ ensures \\result <= hi", "export function clamp(x: number, lo: number, hi: number): number {", "  let result = x;", "  if (result < lo) result = lo;", "  if (result > hi) result = hi;", "  return result;", "}", ""].join("\n");
 const proof = (base: string, tactic: string) => `import «${base}.def»\n\nset_option velvet.semantics.termination "total"\n\nprove_correct clamp by\n  ${tactic}\n`;
+
+test("real LemmaScript: lsc reads a module-scope node:test callback only when it carries a //@ verify line, so the closure check leaves out only the others", { skip: real, timeout: 600_000 }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-real-callbacks-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
+    const extracted = async (name: string, source: string) => {
+        await writeFile(join(dir, name), source);
+        const read = JSON.parse(execFileSync("lsc", ["extract", name], { cwd: dir, encoding: "utf8", timeout: 300_000 })) as { functions: { name: string }[] };
+        return read.functions.map(fn => fn.name).sort();
+    };
+    assert.deepEqual(await extracted("plain.test.ts", spotFile), ["spotDouble"], "lsc reads the SPOT function and none of the node:test callbacks");
+    assert.deepEqual(await extracted("spots.test.ts", spotFile + verifiedCallback), ["test_x"], "lsc extracts the //@ verify callback as test_x; one //@ verify puts the file in selective mode, which leaves out the unmarked spotDouble");
+    assert.deepEqual(await extracted("trivia.test.ts", spotFile + leadingVerify), ["test_z"], "a //@ verify that opens the arrow's leading comments counts too");
+    assert.ok((await closureProblems(join(dir, "trivia.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] })).length > 0, "and the closure check flags that callback");
+    assert.deepEqual(await closureProblems(join(dir, "plain.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] }), []);
+    const found = await closureProblems(join(dir, "spots.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] });
+    const verifiedLine = spotFile.split("\n").length;
+    assert.ok(found.length > 0 && found.every(problem => problem.line >= verifiedLine), JSON.stringify(found));
+});
 
 test("real LemmaScript: a clamp unit resolves in place, check and prove pass with a real proof, a sorry passes check and fails prove, and report prints the missing proof", { skip: real, timeout: 1_800_000 }, async () => {
     const cwd = await fixture(["pddclamp.def", "pddclamp.proof"], { "pddclamp.ts": clamp });

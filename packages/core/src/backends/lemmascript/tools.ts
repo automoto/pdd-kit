@@ -110,7 +110,9 @@ const report: BackendTool = {
     const source = await read(file);
     if (source === undefined) lines.push(`PROBLEM ${shown} can't be read`);
     else for (const marker of tsMarkers(source)) lines.push(`TS ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
-    for (const problem of await closureProblems(file, signal, { root: cwd })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
+    const codeBesideSpots = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
+    const unit = codeBesideSpots !== file && await read(codeBesideSpots) !== undefined ? [file, codeBesideSpots] : [file];
+    for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
 
     const base = join(dirname(file), basename(file, extname(file)));
     const proof = await read(`${base}.proof.lean`);
