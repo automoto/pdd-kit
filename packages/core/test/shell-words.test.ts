@@ -37,7 +37,21 @@ function texts(n: number, step: number): string[] {
   return all.filter((_, index) => index % step === 0);
 }
 
-const corpus = texts(3, 7);
+/** The characters the PowerShell quoting doubles, ' among them, the sh quote; each is one UTF-16 unit. */
+const quotes = ["'", "\u2018", "\u2019", "\u201A", "\u201B"];
+
+/**
+ * The named edge cases where JavaScript's UTF-16 strings and the proofs' Unicode characters part: an astral character
+ * on each side of every quote, a lone high or low surrogate on each side of every quote, surrogates reversed or alone at
+ * either end, a combining mark before a quote, and the empty text.
+ */
+const edgeTexts = [
+  "",
+  ...quotes.flatMap(quote => [`${quote}\u{1F600}`, `\u{1F600}${quote}`, `\uD83D${quote}`, `${quote}\uDE00`, `\uDE00${quote}\uD83D`]),
+  "\uD83D", "\uDE00", "\uDE00\uD83D", "a\uD83D", "\uDE00a", "\u{1F600}\u{1F600}", "e\u0301'", "\u{10FFFF}'", "'\u{10000}",
+];
+
+const corpus = [...edgeTexts, ...texts(3, 7)];
 
 test("the proved quoting writes exactly what the previous quoting wrote, astral characters and lone surrogates included", () => {
   for (const text of corpus) {
