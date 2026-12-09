@@ -72,6 +72,40 @@ test("a new file is never written into a linked folder, and nothing is made wher
   assert.deepEqual(await readdir(outside), []);
 });
 
+test("outside a repository, files go into a folder whose parent isn't made yet: the missing folders are made through the handles", native, async t => {
+  const root = await folder(t);
+  const crate = join(root, "missing-parent", "shop");
+  const files = await bind(t, crate);
+  assert.equal(await files.writeNew(join(crate, "Cargo.toml"), "[package]\nname = \"shop\"\n"), true);
+  assert.equal(await readFile(join(crate, "Cargo.toml"), "utf8"), "[package]\nname = \"shop\"\n");
+});
+
+test("outside a repository, a folder that can't be read stops the search for a folder to start from: nothing above it is bound", { skip: needsNativeAddon || (windows ? "Windows has no mode bits that lock a folder this way" : false) || (process.getuid?.() === 0 ? "root reads any folder" : false) }, async t => {
+  const root = await folder(t);
+  const locked = join(root, "locked");
+  await mkdir(locked);
+  await chmod(locked, 0o000);
+  try {
+    await assert.rejects(containedWrites(join(locked, "missing", "shop")), (error: NodeJS.ErrnoException) => error.code === "EACCES");
+  } finally {
+    await chmod(locked, 0o700);
+  }
+});
+
+test("a missing folder planted as a link between the bind and the write is refused at its level, and nothing is made where it points", native, async t => {
+  for (const level of [["missing-parent"], ["missing-parent", "shop"]]) {
+    const root = await folder(t);
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    const crate = join(root, "missing-parent", "shop");
+    const files = await bind(t, crate);
+    await mkdir(join(root, ...level.slice(0, -1)), { recursive: true });
+    await folderLink(outside, join(root, ...level));
+    await assert.rejects(files.writeNew(join(crate, "Cargo.toml"), "text\n"), new RegExp(`is reached through the symbolic link .*${level.at(-1)}, so nothing was written to it`));
+    assert.deepEqual(await readdir(outside), [], `nothing was made where the link at ${level.join("/")} points`);
+  }
+});
+
 test("an edit changes the file in place, and leaves it as it is when the edit returns nothing", native, async t => {
   const root = await folder(t);
   const files = await bind(t, root);

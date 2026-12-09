@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 
 import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, type ContainedWrites } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { ToolInstallStop } from "../install.ts";
 import { UsageError } from "../tool-help.ts";
 import { specModuleName } from "./account.ts";
@@ -147,7 +147,8 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   try {
     files = await containedWrites(crate);
   } catch (error) {
-    throw new Error(`scaffold needs PDD Kit's native module, which writes a crate's files through folder handles, so nothing was written.\n${(error as Error).message}`);
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    throw new Error(`scaffold needs PDD Kit's native module, which writes a crate's files through folder handles, so nothing was written.\n${error.message}`);
   }
 
   const env = process.env;
