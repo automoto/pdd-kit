@@ -157,6 +157,19 @@ const punctuation = ["<==>", "==>", "===", "!==", "->", "=>", "::", "==", "!=", 
 /** A character of a Rust or C name, as their lexers read names: Unicode's identifier characters, digits and `_`. */
 const isNameChar = (char: string | undefined) => char !== undefined && /\p{XID_Continue}/u.test(char);
 
+/** Whether the code point at `at`, or the one that ends just before it with `before`, is a name's character. */
+const nameCharAt = (text: string, at: number, before = false) => {
+    const start = before ? at - (/[\udc00-\udfff]/.test(text[at - 1] ?? "") && /[\ud800-\udbff]/.test(text[at - 2] ?? "") ? 2 : 1) : at;
+    return start >= 0 && start < text.length && isNameChar(String.fromCodePoint(text.codePointAt(start)!));
+};
+
+/** The offset just past the name that starts at `at`, read by code points; `at` itself when no name starts there. */
+const nameEnd = (text: string, at: number) => {
+    let end = at;
+    while (end < text.length && nameCharAt(text, end)) end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+    return end;
+};
+
 /**
  * The tokens of `text` past `at`, as {@link Token}s: each name and number is one word, a raw name such as `r#type` too;
  * the longest of {@link punctuation} or one character is punctuation. `literal` reads a string or a char at `at`, and
@@ -178,11 +191,9 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
         let end = literal(at);
         let kind: Token["kind"] = "literal";
         if (end === undefined && (end = lifetime(at)) !== undefined) kind = "lifetime";
-        else if (end === undefined && isNameChar(String.fromCodePoint(text.codePointAt(at)!))) {
+        else if (end === undefined && nameCharAt(text, at)) {
             kind = "word";
-            end = at;
-            if (text.startsWith("r#", at) && isNameChar(text[at + 2])) end += 2;
-            while (end < text.length && isNameChar(String.fromCodePoint(text.codePointAt(end)!))) end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+            end = nameEnd(text, text.startsWith("r#", at) && nameCharAt(text, at + 2) ? at + 2 : at);
         } else if (end === undefined) {
             kind = "punct";
             end = at + (punctuation.find(token => text.startsWith(token, at))?.length ?? 1);
@@ -198,7 +209,7 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
  * doc comment runs to its line's end; block comments nest, and one left open runs to the end. A string, byte string or
  * C string runs on over escapes and lines; a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`) ends only at its own `"` and
  * hashes. A `'` opens a char or byte literal only before an escape, or before one character and a `'`; otherwise it
- * begins a lifetime or a label, as in `&'a T` or `'outer: loop`.
+ * begins a lifetime or a label, as in `&'a T`, `&'r#a T` or `'outer: loop`.
  */
 function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
     const comment = (at: number) => {
@@ -216,7 +227,7 @@ function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
         return text.length;
     };
     const literal = (at: number) => {
-        if (isNameChar(text[at - 1])) return undefined;
+        if (nameCharAt(text, at, true)) return undefined;
         const raw = /^[bc]?r(#*)"/.exec(text.slice(at, at + 260));
         if (raw) {
             const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
@@ -231,10 +242,9 @@ function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
         return text[open + 1 + width] === "'" && text[open + 1] !== "\n" ? open + 2 + width : undefined;
     };
     const lifetime = (at: number) => {
-        if (text[at] !== "'" || !isNameChar(text[at + 1])) return undefined;
-        let end = at + 1;
-        while (end < text.length && isNameChar(text[end])) end++;
-        return end;
+        const name = text.startsWith("r#", at + 1) && nameCharAt(text, at + 3) ? at + 3 : at + 1;
+        const end = text[at] === "'" ? nameEnd(text, name) : name;
+        return end > name ? end : undefined;
     };
     const tokens = tokenize(text, comment, literal, lifetime);
     const code = new Array<boolean>(text.length).fill(false);
@@ -341,6 +351,12 @@ const punct = (token: Token | undefined, ...texts: string[]) => token !== undefi
 const word = (token: Token | undefined, ...texts: string[]) => token !== undefined && token.kind === "word" && (texts.length === 0 || texts.includes(token.text));
 
 /**
+ * The Rust name a word spells: a raw name such as `r#verus` names `verus`. A macro or an attribute is found by its name;
+ * Verus's keywords, which the scan matches by their spelling, never are raw, so `r#requires` stays a name.
+ */
+const rustName = (token: Token) => (token.text.startsWith("r#") ? token.text.slice(2) : token.text);
+
+/**
  * Marks Verus's spec among Rust's `tokens`: anywhere, a `#[verus_spec …]` attribute and a call of one of
  * {@link verusSpecMacros}; and inside a `verus!` call, what {@link markVerusItems} names. What's left is the code a Rust
  * build keeps.
@@ -349,10 +365,10 @@ function markVerus(tokens: readonly Token[], mark: MarkTokens) {
     tokens.forEach((token, at) => {
         if (punct(token, "#")) {
             const open = punct(tokens[at + 1], "!") ? at + 2 : at + 1;
-            if (punct(tokens[open], "[") && word(tokens[open + 1], "verus_spec")) mark(at, closeOf(tokens, open));
+            if (punct(tokens[open], "[") && word(tokens[open + 1]) && rustName(tokens[open + 1]!) === "verus_spec") mark(at, closeOf(tokens, open));
         } else if (word(token) && punct(tokens[at + 1], "!") && opens(tokens[at + 2])) {
-            if (token.text === "verus") markVerusItems(tokens, mark, at + 3, closeOf(tokens, at + 2) - 1);
-            else if (verusSpecMacros.has(token.text)) mark(at, closeOf(tokens, at + 2));
+            if (rustName(token) === "verus") markVerusItems(tokens, mark, at + 3, closeOf(tokens, at + 2) - 1);
+            else if (verusSpecMacros.has(rustName(token))) mark(at, closeOf(tokens, at + 2));
         }
     });
 }

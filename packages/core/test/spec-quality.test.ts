@@ -227,6 +227,27 @@ const boundaryCases: Array<{ name: string; path: string; text: string; spec: str
         code: ["2:>->>=", "3:5->6", "3:5->4", "3:>->>="],
     },
     {
+        name: "a lifetime named by an astral character keeps a type spelled like a clause in the type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'𐐀>(v: &'𐐀 ensures<7>, x: u32) -> &'𐐀 ensures<7> requires x < 9, { v }\n}\n",
+        spec: ["3:<-><=", "3:9->10", "3:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
+    },
+    {
+        name: "a raw lifetime named by an astral character keeps a type spelled like a clause in the type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'r#𐐀>(v: &'r#𐐀 ensures<7>, x: u32) -> &'r#𐐀 ensures<7> requires x < 9, { v }\n}\n",
+        spec: ["3:<-><=", "3:9->10", "3:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
+    },
+    {
+        name: "r#verus! is verus!",
+        path: "lib.rs",
+        text: "r#verus! {\nfn f(x: u32) -> bool requires x < 7, { x > 2 }\n}\n",
+        spec: ["2:<-><=", "2:7->8", "2:7->6"],
+        code: ["2:>->>=", "2:2->3", "2:2->1"],
+    },
+    {
         name: "a } in a nested comment ends no verus!",
         path: "lib.rs",
         text: "verus! {\n/* outer /* inner */ } outer */\nfn f(x: u32) -> bool requires x < 7, { x < 9 }\n}\n",
