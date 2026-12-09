@@ -21,6 +21,7 @@ import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type Gate
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
+import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
@@ -1335,7 +1336,7 @@ test("a gate that would serve no backend is never written", async () => {
   await assert.rejects(trustGateScript(new Set()), /a trust gate serves at least one backend/);
 });
 
-test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-gate-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   const cases: [string, (dir: string) => Promise<string>, string][] = [
@@ -1388,7 +1389,7 @@ test("the trust gate is written through a file of its own beside it, renamed int
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 0);
 });
 
-test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "Cargo.toml"), "[package]\nname = \"victim\"\n");
@@ -1414,7 +1415,7 @@ test("verus scaffold never writes a crate's files through a symbolic link a repo
   }
 });
 
-test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-linked-checkout-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   // Another checkout, with a .git of its own, a crate, and a gate folder.

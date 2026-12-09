@@ -186,7 +186,7 @@ test("the launcher runs a checkout's bin/pdd-kit.mjs with its own Node instead o
   assert.deepEqual([kind, realpathSync(cwd!), args, node], ["entry", project, "mcp", process.execPath]);
 });
 
-test("the launcher follows a pdd-kit symlink to the entry script it names", { skip: posix ? false : "symlinks need privileges on Windows" }, () => {
+test("the launcher follows a pdd-kit symlink to the entry script it names", { skip: posix ? false : "a bare pdd-kit link on PATH is npm's macOS and Linux layout; on Windows npm writes pdd-kit.cmd, which the test of a .cmd shim covers" }, () => {
   const checkout = scratch("checkout");
   const record = join(checkout, "record.txt");
   writeEntry(join(checkout, "bin"), "entry", record);

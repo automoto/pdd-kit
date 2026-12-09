@@ -73,6 +73,26 @@ test("on Windows, once the pdd-kit command has set its environment, a program it
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+const windowsOnly = process.platform === "win32" ? false : "Windows finds a program by its name with .exe, and looks in the folder a command runs in first";
+
+test("on Windows, a program comes only from PATH's drive or share folders: never the folder the command runs in, a relative or drive-relative entry, a file without .exe, or a folder of its name", { skip: windowsOnly }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  try {
+    for (const folder of ["rel", "plain", join("folder", "tool.exe"), "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
+    for (const path of ["tool.exe", join("rel", "tool.exe"), join("runs", "tool.exe"), join("later", "tool.exe")]) await writeFile(join(root, path), "");
+    await writeFile(join(root, "plain", "tool"), "");
+    const driveRelative = root.slice(2);
+    const Path = ["", ".", "rel", join(driveRelative, "rel"), join(root, "plain"), join(root, "folder"), join(root, "runs"), join(root, "later")].join(";");
+    const before = process.cwd();
+    process.chdir(root);
+    try {
+      assert.equal(programOnPath("tool", { Path }), join(root, "runs", "tool.exe"));
+      assert.equal(programOnPath("tool", { PATH: `.;rel;${join(driveRelative, "rel")};` }), undefined, "the folder the command runs in, and folders named from it, are never searched");
+      assert.equal(programOnPath("tool", {}), undefined);
+    } finally { process.chdir(before); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("on Windows, a PATH folder counts only when it names its drive or share, whatever case PATH's name has and with ; inside quotes", () => {
   const Path = "C:\\Git\\cmd;\"D:\\with;semicolon\";\\drive-relative;relative;.;C:relative;\\\\server\\share\\bin;;";
   assert.deepEqual(absolutePathFolders({ Path }, "win32"), ["C:\\Git\\cmd", "D:\\with;semicolon", "\\\\server\\share\\bin"]);

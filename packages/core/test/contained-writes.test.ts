@@ -11,11 +11,12 @@ import { fileURLToPath } from "node:url";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
+import { needsLinks } from "./support/links.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const windows = process.platform === "win32";
 /** A link to a file needs a privilege on Windows that a person may not have; a link to a folder is a junction there, which needs none. */
-const fileLinks = { skip: needsNativeAddon || (windows ? "making a link to a file needs a privilege on Windows" : false) };
+const fileLinks = { skip: needsNativeAddon || needsLinks };
 const native = { skip: needsNativeAddon };
 
 /** Links `path` to the folder `target`: a symbolic link, or on Windows a junction. */

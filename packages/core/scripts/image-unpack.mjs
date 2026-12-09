@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { chmodSync, createReadStream, createWriteStream, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, createReadStream, createWriteStream, linkSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, join, posix, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -97,6 +98,12 @@ function linkProblem(folder, relative) {
 	return real === root || real.startsWith(`${root}${sep}`) ? undefined : "links outside the folder";
 }
 
+/**
+ * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
+ * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT).
+ */
+const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+
 /** The size, in bytes, up to which an entry is read and unpacked whole; a bigger one streams to its file. */
 const wholeEntry = 16 * 1024 * 1024;
 
@@ -130,9 +137,16 @@ function zip64Values(name, extra, wanted) {
  * deflated or zstd's, and the archive may be written the ZIP64 way, as one with more than 65,535 entries or over 4 GiB
  * is. Nothing is unpacked through a link the archive made, and each link must lead, once every entry is unpacked, to a
  * file or folder inside `folder` without leaving it on the way: an archive that breaks either rule stops it.
+ *
+ * Each file is written first under a random name in a folder of the unpacker's own inside `folder`, then given its name
+ * with a hard link, which makes a new name or fails, never following or replacing what has that name: a file made
+ * exclusively in its place, as Linux and macOS make one, would on Windows be made where a dangling link of its name
+ * leads. So `folder`'s volume must support hard links, as NTFS, ext4, APFS, tmpfs and overlayfs do; on one that doesn't,
+ * the unpacker stops. Its own folder is removed at the end, on an error too.
  */
 export async function unzip(archive, folder) {
 	const file = await open(archive, "r");
+	let staging;
 	// The folders inside `folder` known to be folders and not links, and each link the archive made, by its entry.
 	const folders = new Set([""]);
 	const links = [];
@@ -198,6 +212,11 @@ export async function unzip(archive, folder) {
 		if (!Number.isSafeInteger(directorySize) || directorySize > directoryCap) throw new Error(`the central directory of ${archive} is ${directorySize} bytes, over the ${directoryCap} bytes pdd-kit reads`);
 		const directory = await read(directoryOffset, directorySize);
 		mkdirSync(folder, { recursive: true });
+		// The folder is the unpacker's own only once its exclusive mkdir has made it: a name already taken is never removed.
+		const candidate = join(folder, `.unzip-${randomBytes(16).toString("hex")}`);
+		mkdirSync(candidate, { mode: 0o700 });
+		staging = candidate;
+		let staged = 0;
 		let entry = 0;
 		for (let index = 0; index < count; index++) {
 			if (entry + 46 > directory.length || directory.readUInt32LE(entry) !== 0x02014b50) throw new Error(`the directory of ${archive} is damaged`);
@@ -243,8 +262,20 @@ export async function unzip(archive, folder) {
 			const link = (mode & 0o170000) === 0o120000;
 			// A link's target is short: it is always read whole, and checked, never streamed to a file.
 			if (link && (fileSize > 0xffff || compressedSize > wholeEntry)) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
-			// A file is only ever made, never written over: a link of its name, made by an earlier entry, would be followed.
+			// A file or link is only ever made, never written over: a link of its name, made by an earlier entry, would be followed.
 			const made = error => error?.code === "EEXIST" ? new Error(`the zip entry ${name} would be written over what the archive already unpacked there`) : error;
+			// The file as written under its own name in `staging`, which is then linked into its place and removed.
+			const temporary = join(staging, String(staged++));
+			const place = () => {
+				try {
+					linkSync(temporary, path);
+				} catch (error) {
+					if (noHardLink.has(error?.code)) throw new Error(`the zip entry ${name} can't be unpacked into ${folder}: its volume must support hard links, which the unpacker makes each file with (${error.code})`);
+					throw made(error);
+				} finally {
+					rmSync(temporary, { force: true });
+				}
+			};
 			if (link || Math.max(fileSize, compressedSize) <= wholeEntry) {
 				// Most entries are small: each is read and unpacked whole, which is quicker than a stream of its own. What it
 				// unpacks to is never let past the size its archive records, whatever the compressed bytes say.
@@ -255,15 +286,15 @@ export async function unzip(archive, folder) {
 				if (link) {
 					const target = content.toString("utf8");
 					if (!posixRelative(target) || posix.normalize(posix.join(posix.dirname(relative), target)).startsWith("..")) throw new Error(`the zip entry ${name} links outside the folder`);
-					symlinkSync(target, path);
+					try {
+						symlinkSync(target, path);
+					} catch (error) {
+						throw made(error);
+					}
 					links.push({ name, relative });
 					continue;
 				}
-				try {
-					writeFileSync(path, content, { flag: "wx" });
-				} catch (error) {
-					throw made(error);
-				}
+				writeFileSync(temporary, content, { flag: "wx" });
 			} else {
 				// A big entry streams from the archive to its file, counted and checked as it goes by.
 				let unpacked = 0;
@@ -275,14 +306,11 @@ export async function unzip(archive, folder) {
 						done(unpacked > fileSize ? new Error(`the zip entry ${name} doesn't unpack to what the archive says`) : null, chunk);
 					},
 				});
-				try {
-					await pipeline([Readable.from(chunks(start, compressedSize)), ...method === 0 ? [] : [method === 8 ? createInflateRaw() : createZstdDecompress()], check, createWriteStream(path, { flags: "wx" })]);
-				} catch (error) {
-					throw made(error);
-				}
+				await pipeline([Readable.from(chunks(start, compressedSize)), ...method === 0 ? [] : [method === 8 ? createInflateRaw() : createZstdDecompress()], check, createWriteStream(temporary, { flags: "wx" })]);
 				if (unpacked !== fileSize || sum !== crc) throw new Error(`the zip entry ${name} doesn't unpack to what the archive says`);
 			}
-			chmodSync(path, mode & 0o777 || 0o644);
+			chmodSync(temporary, mode & 0o777 || 0o644);
+			place();
 		}
 		// A link's target is read inside the folder on its own, but it can lead out of it through another link, even to come
 		// back in by the folder's own name, which leads elsewhere once the folder moves into place: each is followed here, a
@@ -292,7 +320,11 @@ export async function unzip(archive, folder) {
 			if (problem !== undefined) throw new Error(`the zip entry ${name} ${problem}`);
 		}
 	} finally {
-		await file.close();
+		try {
+			if (staging !== undefined) rmSync(staging, { recursive: true, force: true });
+		} finally {
+			await file.close();
+		}
 	}
 }
 

@@ -1,14 +1,23 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import crypto from "node:crypto";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { unzip } from "../scripts/image-unpack.mjs";
+import { needsLinks } from "./support/links.ts";
 import { zip, type ZipEntry } from "./support/zip.ts";
 
-const links = { skip: process.platform === "win32" ? "making a link needs a privilege on Windows" : false };
+const links = { skip: needsLinks };
+/**
+ * On Windows Node writes a link's `/` as `\`, so a link whose target has more than one part reads back as another path
+ * and is refused there (no tool archive for Windows holds links): what these tests keep or tell apart is Linux and macOS's.
+ */
+const posixLinks = { skip: needsLinks || (process.platform === "win32" ? "on Windows a link's target of more than one part reads back with a backslash and is refused, as the test of Windows' links shows" : false) };
 
 /** Unpacks an archive of `entries` into `box/folder`, a fresh folder; returns both. */
 function unpack(t: TestContext, entries: ZipEntry[], options: { zip64?: boolean } = {}) {
@@ -22,7 +31,7 @@ function unpack(t: TestContext, entries: ZipEntry[], options: { zip64?: boolean 
 
 const link = (name: string, target: string): ZipEntry => ({ name, content: target, mode: 0o120777 });
 
-test("a link the archive holds is kept when it leads to a file or folder the archive holds", links, async t => {
+test("a link the archive holds is kept when it leads to a file or folder the archive holds", posixLinks, async t => {
   const { folder, run } = unpack(t, [
     { name: "lib/libz.so.1", content: "elf\n", mode: 0o100755 },
     link("lib/libz.so", "libz.so.1"),
@@ -36,7 +45,7 @@ test("a link the archive holds is kept when it leads to a file or folder the arc
 
 // Each link's target read inside the folder on its own, but one led through another: `d/l` to the folder itself, then
 // `d/l/l2` to its parent, so the file after it landed beside the folder.
-test("nothing is unpacked through a link the archive made, and a link that leads outside the folder through another, or to nothing, is refused", links, async t => {
+test("nothing is unpacked through a link the archive made, and a link that leads outside the folder through another, or to nothing, is refused", posixLinks, async t => {
   const through = unpack(t, [link("d/l", ".."), link("d/l/l2", ".."), { name: "d/l/l2/pwned", content: "x" }]);
   await assert.rejects(through.run, /the zip entry d\/l\/l2 would be unpacked through the link d\/l/);
   assert.equal(existsSync(join(through.box, "pwned")), false, "nothing landed beside the folder");
@@ -121,6 +130,111 @@ test("an archive that names bytes past its own end is refused before they are re
 });
 
 // A link's target is short, so a link entry is always read whole and its target checked: never streamed to a file.
+test("on Windows, an archive's link to a target of more than one part is refused, and nothing is unpacked through a link, beside the folder or over a link", { skip: needsLinks || (process.platform === "win32" ? false : "Windows' own reading of a link") }, async t => {
+  const kept = unpack(t, [{ name: "lib/libz.so.1", content: "elf\n" }, { name: "bin/", mode: 0o40755 }, link("bin/lib", "../lib")]);
+  await assert.rejects(kept.run, /the zip entry bin\/lib links outside the folder/);
+  const through = unpack(t, [link("d/l", ".."), link("d/l/l2", ".."), { name: "d/l/l2/pwned", content: "x" }]);
+  await assert.rejects(through.run, /the zip entry d\/l\/l2 /);
+  const twice = unpack(t, [link("d/l", ".."), link("y", "d/l/../secret"), { name: "y", content: "x" }]);
+  await assert.rejects(twice.run, /the zip entry y would be written over what the archive already unpacked there/, "Windows follows a link even when a file is made exclusively, so the unpacker looks first");
+  for (const box of [kept.box, through.box, twice.box]) {
+    assert.deepEqual(readdirSync(box).sort(), ["archive.zip", "folder"], `nothing landed beside the folder in ${box}`);
+    assert.equal(existsSync(join(dirname(box), "secret")), false, "nothing landed above the box");
+  }
+  assert.equal(existsSync(join(twice.folder, "secret")), false, "nothing was written through the link y");
+  assert.equal(existsSync(join(twice.folder, "d", "secret")), false, "nor where Windows would read y's target");
+});
+
+// Windows makes a dangling link's target when a file of the link's name is made exclusively, where Linux and macOS refuse.
+test("a file entry over a link an earlier entry made, or a link over a file, is refused on every system, and nothing is written where the link leads", links, async t => {
+  const over = unpack(t, [link("y", "secret"), { name: "y", content: "x" }]);
+  await assert.rejects(over.run, /the zip entry y would be written over what the archive already unpacked there/);
+  assert.equal(existsSync(join(over.folder, "secret")), false, "nothing was written where y leads");
+  assert.deepEqual(readdirSync(over.folder), ["y"], "only the link, and nothing of the unpacker's own");
+  const under = unpack(t, [{ name: "z", content: "x" }, link("z", "x")]);
+  await assert.rejects(under.run, /the zip entry z would be written over what the archive already unpacked there/);
+  assert.equal(readFileSync(join(under.folder, "z"), "utf8"), "x");
+});
+
+test("an archive unpacks byte for byte, its modes kept, with nothing in the folder but its own entries", async t => {
+  const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, at) => (at * 7919) % 251));
+  const { folder, run } = unpack(t, [
+    { name: "bin/", mode: 0o40755 },
+    { name: "bin/tool", content: "#!/bin/sh\necho tool\n", mode: 0o100755 },
+    { name: "lib/data.bin", content: bytes, deflate: true },
+    { name: "empty", content: "" },
+  ]);
+  await run();
+  const listing = (at: string): string[] => readdirSync(join(folder, at), { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? [`${at}${entry.name}/`, ...listing(`${at}${entry.name}/`)] : [`${at}${entry.name}`]);
+  assert.deepEqual(listing("").sort(), ["bin/", "bin/tool", "empty", "lib/", "lib/data.bin"]);
+  assert.equal(readFileSync(join(folder, "bin", "tool"), "utf8"), "#!/bin/sh\necho tool\n");
+  assert.deepEqual(readFileSync(join(folder, "lib", "data.bin")), bytes);
+  assert.equal(statSync(join(folder, "empty")).size, 0);
+  if (process.platform !== "win32") assert.equal(statSync(join(folder, "bin", "tool")).mode & 0o777, 0o755);
+});
+
+// Each file is made by a hard link from the unpacker's own folder, which never follows or replaces what is in its place.
+test("on a volume that can't make a hard link, the unpacker stops and says the folder's volume must support them, and leaves nothing in the folder", async t => {
+  const { folder, run } = unpack(t, [{ name: "a.txt", content: "a\n" }]);
+  const linkSync = fs.linkSync;
+  fs.linkSync = () => { throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" }); };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run, (error: Error) => error.message.includes(folder) && /its volume must support hard links/.test(error.message));
+  } finally {
+    fs.linkSync = linkSync;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(folder), [], "nothing was written in place, and the unpacker's own folder is gone");
+});
+
+test("the unpacker's own folder is only one it made: when its name is taken, the unpacker stops and removes nothing there", async t => {
+  const { folder, run } = unpack(t, [{ name: "a.txt", content: "a\n" }]);
+  const fixed = Buffer.alloc(16, 0xab);
+  const taken = join(folder, `.unzip-${fixed.toString("hex")}`);
+  mkdirSync(taken, { recursive: true });
+  writeFileSync(join(taken, "kept"), "x");
+  const randomBytes = crypto.randomBytes;
+  crypto.randomBytes = (() => Buffer.from(fixed)) as unknown as typeof crypto.randomBytes;
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run, (error: NodeJS.ErrnoException) => error.code === "EEXIST");
+  } finally {
+    crypto.randomBytes = randomBytes;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(join(taken, "kept"), "utf8"), "x");
+});
+
+test("the archive is closed even when removing the unpacker's own folder fails", async t => {
+  const { run } = unpack(t, [{ name: "a.txt", content: "a\n" }]);
+  let closed = false;
+  const open = fsPromises.open;
+  const rm = fs.rmSync;
+  fsPromises.open = (async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    const close = handle.close.bind(handle);
+    handle.close = async () => {
+      closed = true;
+      return close();
+    };
+    return handle;
+  }) as typeof open;
+  fs.rmSync = ((path: fs.PathLike, options?: fs.RmOptions) => {
+    if (String(path).includes(".unzip-")) throw Object.assign(new Error("EBUSY: resource busy or locked, rm"), { code: "EBUSY" });
+    return rm(path, options);
+  }) as typeof rm;
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run, /EBUSY/);
+  } finally {
+    fsPromises.open = open;
+    fs.rmSync = rm;
+    syncBuiltinESMExports();
+  }
+  assert.equal(closed, true);
+});
+
 test("a link whose entry is bigger than a link's target can be is refused, and nothing is written for it", links, async t => {
   const { folder, run } = unpack(t, [{ name: "l", content: "a", mode: 0o120777, compressedSize: 17 * 1024 * 1024 }]);
   await assert.rejects(run, /the zip entry l is a link to a target longer than any path/);

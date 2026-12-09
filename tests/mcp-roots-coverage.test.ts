@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 
 import { makeRunFolder, readReports, removeRunFolder } from "../models/tla/McpRoots/crosscheck/coverage.mjs";
+import { needsLinks } from "../packages/core/test/support/links.ts";
 
 const outside = mkdtempSync(join(tmpdir(), "mcp-roots-coverage-outside-"));
 after(() => rmSync(outside, { recursive: true, force: true }));
@@ -16,7 +17,7 @@ writeFileSync(outsideFile, JSON.stringify({ result: [{ url: "file:///secret", fu
 mkdirSync(outsideFolder);
 writeFileSync(join(outsideFolder, "keep.txt"), "keep");
 
-const links = process.platform === "win32" ? "creating symbolic links needs a privilege on Windows" : false;
+const links = needsLinks;
 
 describe("the McpRoots replay's coverage run folder", () => {
   test("reads only its own regular report files and removes only its folder, leaving what planted links point to", { skip: links }, () => {
