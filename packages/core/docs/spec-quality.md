@@ -27,7 +27,7 @@ The following diagram shows how the checks feed one gate:
 
 ```mermaid
 flowchart LR
-    src["Real Code, Spec,<br/>SPOTs & Tests (T)"]:::actor --> mut["pdd-kit tool {backend}<br/>mutate<br/>Copy to --work, run --check"]:::pdd
+    src["Real Code, Spec,<br/>SPOTs & Tests (T)"]:::actor --> mut["pdd-kit tool {backend}<br/>mutate<br/>Copy to --work, run the backend's check"]:::pdd
     src --> diff["pdd-kit tool {backend}<br/>differential<br/>Edge cases + seeded inputs"]:::pdd
     mut -- "mutate.json<br/>(scores, survivors, SHA-256s)" --> gate["pdd-kit tool {backend}<br/>spec-quality<br/>Hash check + quality bars"]:::pin
     diff -- "differential.json<br/>(cases, coverage, SHA-256s)" --> gate
@@ -95,9 +95,9 @@ Each backend has the same three commands: `mutate`, `differential`, and `spec-qu
 Each backend has the same three commands. For every option, run `pdd-kit tool BACKEND TOOL --help`:
 
 ```bash
-pdd-kit tool BACKEND mutate --kind {spec|model|code} --check 'COMMAND' \
-  --work WORK_DIR --out REPORT_FILE [--input FILE]... [--timeout SECONDS] \
-  [--jobs COUNT] [--sample COUNT | --budget SECONDS] FILE...
+pdd-kit tool BACKEND mutate --kind {spec|model|code} \
+  --work WORK_DIR --out REPORT_FILE [--check 'COMMAND'] [--input FILE]... \
+  [--timeout SECONDS] [--jobs COUNT] [--sample COUNT | --budget SECONDS] FILE...
 
 pdd-kit tool BACKEND differential CROSSCHECK_DIR --out REPORT_FILE \
   [--seed SEED] [--cases COUNT] [--timeout SECONDS]
@@ -113,10 +113,10 @@ Replace the following:
 
 - `BACKEND`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `tla`.
 - `TOOL`: `mutate`, `differential`, or `spec-quality`.
-- `COMMAND`: The command that checks each mutant. It must exit `0` on a pass and `1` to `127` on a failure.
+- `COMMAND`: A command of your own that checks each mutant, in place of the backend's own check. It must exit `0` on a pass and `1` to `127` on a failure.
 - `WORK_DIR`: A scratch folder outside your project. `mutate` copies the project there, so your checkout stays as it is.
 - `REPORT_FILE`: The JSON report to write or read.
-- `FILE`: A file to change, or with `--input`, a file that `COMMAND` reads, so the report records its hash.
+- `FILE`: A file to change, or with `--input`, a file that the check reads, so the report records its hash.
 - `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
 - The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
@@ -124,14 +124,17 @@ Replace the following:
 - `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
 - `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
 
-For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant when Verus verifies the SPOTs in `tests/spots.rs`, and `--input` records the hash of that file. Plain `cargo test` is not enough, because it builds the code without its contracts:
+Without `--check`, `mutate` checks each mutant with the backend's own check command, the one that `pdd-kit tool BACKEND knowledge FILE` names. That check reads the contracts. A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives.
+
+For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
 
 ```bash
 pdd-kit tool verus mutate --kind spec \
-  --check 'cargo verus verify --test spots' \
   --work /tmp/mut-work --out /tmp/mut-spec.json \
   --input tests/spots.rs src/lib.rs
 ```
+
+To check each mutant with a command of your own, pass it with `--check`, such as `--check 'cargo verus verify --test spots'`, which verifies only the SPOT target. With `--check`, `--cwd DIR` runs it in a folder of the project.
 
 The output starts with the summary:
 
@@ -141,7 +144,7 @@ MUTATION spec: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...
 
 Each report is a JSON file. In `mutate`'s report, each mutant has its `file`, `line`, `before` and `after` text, and an `outcome`, such as `survived`. To kill it, add a SPOT or a contract that the changed code breaks.
 
-`--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when `--check` fails on the unchanged files.
+`--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when the check fails on the unchanged files.
 
 The claims file lists each claimed survivor, as `[{"id": "...", "reason": "..."}]`. The review file holds one decision for each claim: `equivalent`, `distinguishable` with the input that tells them apart, or `unsure`. It cites each command that the reviewer ran.
 

@@ -249,7 +249,7 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
     process.chdir(dir);
     try {
         const unit = rustUnit({ source: "backend/src/handlers/cart.rs::add_to_cart", files: ["backend/src/handlers/cart.rs"] });
-        assert.deepEqual(verus.commands.check(unit), { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots"], cwd: "backend" }, "the member crate, not the workspace, and the file need not exist yet");
+        assert.deepEqual(verus.commands.check(unit), { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"], cwd: "backend" }, "the member crate, not the workspace, and the file need not exist yet");
         const prove = verus.commands.prove(unit);
         assert.equal(prove.cwd, "backend");
         assert.match(prove.argv[2]!, /pdd-kit tool verus trust --crate \. --files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/, "the unit's own files, relative to its crate, and the crate's spec module, where a build may add a spec");

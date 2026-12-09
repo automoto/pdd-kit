@@ -147,7 +147,7 @@ test("the skills' fresh-shell line runs the pinned bundle's cargo-verus, from an
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const pddKit = fileURLToPath(new URL("../packages/core/bin/pdd-kit.mjs", import.meta.url));
   const line = freshShellLine(await skill("pdd-setup"));
-  assert.equal(freshShellLine(await skill("verus")).replace(" --fwd-verus-args-to roots", ""), line, "verus gives the same line");
+  assert.equal(freshShellLine(await skill("verus")).replace(" --fwd-verus-args-to roots --tests", ""), line, "verus gives the same line, with the check's own arguments");
   const bundle = `verus-${verusBundleName()}`;
   const olderRelease = "0.2026.01.01.0000000";
 

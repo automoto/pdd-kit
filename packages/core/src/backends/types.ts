@@ -66,10 +66,13 @@ export interface Translator {
  * says and exit as it does; nothing here judges a result.
  */
 export interface BackendCommands {
-  /** Build or verify the project with the backend's own checker, the way a plan's stubs allow. */
-  check(unit: Unit): Command;
+  /**
+   * Build or verify the project with the backend's own checker, the way a plan's stubs allow. `project` is the project's
+   * root, which a backend that finds the unit's package on disk reads: the working directory when omitted.
+   */
+  check(unit: Unit, project?: string): Command;
   /** The same checker at its strictest: whatever stub, admit or assumption it can refuse, it refuses. */
-  prove(unit: Unit): Command;
+  prove(unit: Unit, project?: string): Command;
   /** Write the shipped source from the formal one, when the backend has to (Pulse through KaRaMeL). */
   extract?(unit: Unit): Command;
 }
@@ -96,7 +99,16 @@ export interface BackendTool {
   writesProject?: true;
   /** It hands the options its help doesn't list to the program it runs (TLC, apalache-mc), so `pdd-kit tool` doesn't refuse them. */
   forwardsOptions?: true;
-  run(args: readonly string[], signal: AbortSignal): Promise<string>;
+  run(args: readonly string[], signal: AbortSignal, context?: ToolContext): Promise<string>;
+}
+
+/** What `pdd-kit tool` tells a backend's tool about the backend it runs for. */
+export interface ToolContext {
+  /**
+   * The backend's own check command for a unit of `files` in the project at `project`: the sh line, run from the
+   * project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
+   */
+  check(files: readonly string[], project: string): { line: string; cwd?: string };
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */
@@ -104,7 +116,7 @@ export interface BackendGate {
   describe: string;
   help?: ToolHelp | ((backendId: string) => ToolHelp);
   writesProject?: true;
-  run(args: readonly string[], signal: AbortSignal): Promise<{ text: string; exitCode: number }>;
+  run(args: readonly string[], signal: AbortSignal, context?: ToolContext): Promise<{ text: string; exitCode: number }>;
 }
 
 /** One line of source a reader should look at, with the reason and the line itself. A hit is for an agent to read, never a verdict. */

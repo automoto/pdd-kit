@@ -1,4 +1,4 @@
-import type { LanguageKey, ProjectLayout, ProofBackend, ToolPin } from "../types.ts";
+import type { LanguageKey, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { apalachePin, ensureTlaTools, tlaToolsPin } from "./pins.ts";
 import { tlaSupports } from "./support.ts";
 import { tlaTerms } from "./terms.ts";
@@ -8,6 +8,7 @@ import { tlaLegacyRoot, tlaModuleName, tlaRoot, tlaUnitFolder } from "./unit.ts"
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { tlaSources } from "./sources.ts";
+import { shellQuote } from "../../workflows/lib/processes.ts";
 
 export const tlaLayout = {
   root: tlaRoot,
@@ -29,7 +30,20 @@ const defaultForNoLanguage: readonly LanguageKey[] = [];
 
 /** Every unit's configurations, wherever its folder is under models/tla, or under verified/tla of the earlier layout. */
 const everyConfig = `${tlaRoot}/*/*.cfg ${tlaLegacyRoot}/*/*.cfg`;
-const unitConfigs = (unit: Parameters<typeof tlaUnitFolder>[0]) => `${tlaUnitFolder(unit)}/*.cfg ${tlaLegacyRoot}/${tlaModuleName(unit.name)}/*.cfg`;
+/**
+ * A unit's configurations, as shell words whose `*.cfg` the shell expands: those in the unit folder of each of its files
+ * that lies in models/tla or verified/tla, such as a spec module a mutation run changes (a path written with
+ * backslashes, as Windows writes one, too), the folder quoted so the shell reads its name as it is; otherwise those of
+ * the folder its name gives, in either place.
+ */
+const unitConfigs = (unit: Pick<Unit, "name" | "files">) => {
+  const folders = [...new Set(unit.files.flatMap(file => [tlaRoot, tlaLegacyRoot].flatMap(root => {
+    const path = file.replaceAll("\\", "/");
+    const folder = path.startsWith(`${root}/`) ? path.slice(root.length + 1).split("/") : [];
+    return folder.length > 1 ? [`${root}/${folder[0]}`] : [];
+  })))];
+  return (folders.length ? folders : [tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`]).map(folder => `${shellQuote(folder)}/*.cfg`).join(" ");
+};
 
 /**
  * TLA+: a model of a protocol between several actors, or of one program's state machine its language's own backend can't

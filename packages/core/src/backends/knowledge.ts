@@ -5,8 +5,26 @@ import type { Ci, Command, ProofBackend } from "./types.ts";
 
 const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
+/**
+ * A folder as `cd` reads it literally: a relative one starts with `./` (unless its first part is already `.` or `..`), so
+ * neither CDPATH nor `-` can take `cd` somewhere else.
+ */
+const literalFolder = (folder: string) => folder.startsWith("/") || /^\.\.?(?:\/|$)/.test(folder) ? folder : `./${folder}`;
+
 /** A command as one line to paste into a shell: its working directory, then its argv. */
-export const shellLine = (command: Command) => `${command.cwd === undefined ? "" : `cd ${quote(command.cwd)} && `}${command.argv.map(quote).join(" ")}`;
+export const shellLine = (command: Command) => `${command.cwd === undefined ? "" : `cd ${quote(literalFolder(command.cwd))} && `}${command.argv.map(quote).join(" ")}`;
+
+/**
+ * A unit of `files` in the backend's language, named by the placeholder `<Unit>`, as the runner commands are shown for.
+ * A path written Windows' way, with backslashes, reads as the same path with slashes, as the commands' shell lines write it.
+ */
+const unitOf = (backend: ProofBackend, files: readonly string[]) => {
+    const paths = files.map(file => file.replaceAll("\\", "/"));
+    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths });
+};
+
+/** The backend's own check command for a unit of `files` in the project at `project` (the working directory when omitted). */
+export const checkCommand = (backend: ProofBackend, files: readonly string[], project?: string) => backend.commands.check(unitOf(backend, files), project);
 
 const list = (commands: readonly Command[]) => commands.map(command => `\`${shellLine(command)}\``).join("; then ");
 
@@ -16,8 +34,7 @@ const list = (commands: readonly Command[]) => commands.map(command => `\`${shel
  * commands for a unit in `file`, the project layout, the CI steps and the optional tools. It decides nothing.
  */
 export function backendSetupKnowledge(backend: ProofBackend, file = "<source file>"): string {
-    const language = backend.languages.find(entry => entry !== "*") ?? "python";
-    const unit = asUnit({ name: "<Unit>", language, source: file, files: [file] });
+    const unit = unitOf(backend, [file]);
     const extract = backend.commands.extract?.(unit);
     const layout = backend.setup.layout;
     const steps = (entries: Ci["install"]) => entries.map(step => `- ${step.name}: \`${shellLine(step.run)}\``);
@@ -28,7 +45,7 @@ export function backendSetupKnowledge(backend: ProofBackend, file = "<source fil
         `Pinned tools: ${backend.setup.pins.map(pin => `${pin.tool} ${pin.version} (${pin.source})`).join("; ") || "(none)"}.`,
         `Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\``,
         `When it fails, install, in order: ${list(backend.setup.install) || "(nothing to install)"}; then run the ready check again. Never use sudo: name a command that needs it as a blocker.`,
-        `Runner commands for ${file}: check \`${shellLine(backend.commands.check(unit))}\`; prove \`${shellLine(backend.commands.prove(unit))}\`${extract === undefined ? "" : `; extract \`${shellLine(extract)}\``}.`,
+        `Runner commands for ${file}: check \`${shellLine(checkCommand(backend, [file]))}\`; prove \`${shellLine(backend.commands.prove(unit))}\`${extract === undefined ? "" : `; extract \`${shellLine(extract)}\``}.`,
         `Project layout (<Pkg>, <Unit>, <crate>, <package> and the like are placeholders): root ${layout.root}${layout.model === undefined ? "" : `; model ${layout.model}`}${layout.env === undefined ? "" : `; environment ${layout.env}`}; spec ${layout.spec}${layout.specModule === undefined ? "" : `; spec module, one per crate or package, for outside specs and shared lemmas, ${layout.specModule}`}${layout.trust === undefined ? "" : `; each assumption's reason ${layout.trust}`}; SPOTs ${layout.spots}; clients ${layout.clients}; crosscheck ${layout.crosscheck}.`,
         "CI, so the project's CI fails when the proof breaks, before anything is published or deployed. It runs the backend's pinned tools and checks committed in the project, so it works in any repository. Install:",
         ...steps(backend.ci.install),

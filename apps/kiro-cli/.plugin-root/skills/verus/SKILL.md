@@ -58,7 +58,7 @@ Verus only when `verus` comes from that folder, and run that folder's `cargo-ver
 fresh shell, put the checks before the command:
 
 ```bash
-env_lines="$("$HOME/.local/bin/pdd-kit" tool env)" && [ -n "$env_lines" ] && eval "$env_lines" && pinned="${PATH%%:*}" && if [ "$(command -v verus)" = "$pinned/verus" ]; then "$pinned/cargo-verus" verus verify --fwd-verus-args-to roots; else echo "verus is not the pinned Verus pdd-kit found: run the ready check" >&2; false; fi
+env_lines="$("$HOME/.local/bin/pdd-kit" tool env)" && [ -n "$env_lines" ] && eval "$env_lines" && pinned="${PATH%%:*}" && if [ "$(command -v verus)" = "$pinned/verus" ]; then "$pinned/cargo-verus" verus verify --fwd-verus-args-to roots --tests; else echo "verus is not the pinned Verus pdd-kit found: run the ready check" >&2; false; fi
 ```
 
 The PowerShell form, which runs `& "$env:LOCALAPPDATA\pdd-kit\bin\pdd-kit.cmd" tool env --shell powershell`, refuses
@@ -70,7 +70,7 @@ Run these in the crate's folder:
 | Job | Command |
 |---|---|
 | Set up a crate in place by adding missing configuration | `pdd-kit tool verus scaffold --crate <dir>` |
-| Check a crate, including a plan's stubs | `cargo verus verify --fwd-verus-args-to roots` |
+| Check a crate and its SPOTs, including a plan's stubs | `cargo verus verify --fwd-verus-args-to roots --tests` |
 | Verify a crate and require a passing trust account | The prove command from `pdd-kit tool verus knowledge <file>` |
 | Run the crate's trust gate and print its account | `pdd-kit tool verus trust` |
 | Write or refresh CI's `.github/pdd-kit/trust-gate.mjs` | `pdd-kit tool verus trust-gate` |

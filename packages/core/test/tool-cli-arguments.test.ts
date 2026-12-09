@@ -1,10 +1,15 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { registry } from "../src/backends/registry.ts";
+import { shArgv } from "../src/backends/sh.ts";
+import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 
 async function folder(t: TestContext): Promise<string> {
@@ -197,7 +202,7 @@ test("mutate names the one required piece a call leaves out, each on its own, be
   };
   for (const [args, says] of [
     [without("--kind"), "--kind spec, model or code is required."],
-    [without("--check"), "--check is required."],
+    [[...without("--check").slice(0, -1), "--cwd", "sub", "a.rs"], "--cwd needs --check: without --check, mutate runs the backend's own check from the project root."],
     [without("--work"), "--work is required."],
     [without("--out"), "--out is required."],
     [all.slice(0, -1), "name the files to mutate."],
@@ -207,6 +212,145 @@ test("mutate names the one required piece a call leaves out, each on its own, be
     assert.ok(result.err.startsWith(`${says}\nUsage: pdd-kit tool <backend> mutate `), `${says}: ${result.err}`);
   }
   assert.deepEqual(await readdir(dir), [], "nothing written");
+});
+
+/** Each backend's unit to mutate: a file in the backend's language that its pinned tool refuses, so the check fails at once. */
+const units: Record<string, string> = {
+  verus: "src/lib.rs",
+  lemmascript: "src/limit-range.ts",
+  "pulse-c": "src/ring.c",
+  "pulse-csharp": "src/Ledger.cs",
+  tla: "models/tla/Handshake/HandshakeSpec.tla",
+};
+
+/** The check command `pdd-kit tool <backend> knowledge <file>` names for a unit in `file`. */
+async function knowledgeCheck(backend: string, file: string): Promise<string> {
+  const { code, out } = await tool(backend, "knowledge", file);
+  assert.equal(code, 0, out);
+  const start = out.indexOf(`Runner commands for ${file}: check \``) + `Runner commands for ${file}: check \``.length;
+  return out.slice(start, out.indexOf("`; prove `", start));
+}
+
+// A plain build or test run never reads the contracts, so a mutant of a contract passes it and survives: without --check,
+// mutate checks each mutant with the backend's own check command, the one its knowledge names for the file.
+test("mutate without --check runs the backend's own check for the files, as knowledge names it, and --check replaces it", async t => {
+  for (const [backend, file] of Object.entries(units)) {
+    const dir = await folder(t);
+    const project = join(dir, "project");
+    await mkdir(join(project, file, ".."), { recursive: true });
+    await writeFile(join(project, file), "x = = 1 {\n");
+    const run = (...check: string[]) => tool(backend, "mutate", "--kind", "spec", ...check, "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), file);
+    const own = await run();
+    assert.equal(own.code, 1, `${backend}: ${own.out}${own.err}`);
+    assert.ok(own.err.includes(`fails on the unmutated files`), `${backend}: ${own.err}`);
+    assert.ok(own.err.includes(`\n$ ${await knowledgeCheck(backend, file)}\n`), `${backend} runs its knowledge's check: ${own.err}`);
+    const given = await run("--check", "exit 7");
+    assert.equal(given.code, 1, `${backend}: ${given.err}`);
+    assert.ok(given.err.includes("(exit 7)") && given.err.includes("\n$ exit 7\n"), `${backend} runs the --check it was given: ${given.err}`);
+  }
+});
+
+// The check's paths come from the project, so a folder's name is read as it is: a space, a semicolon or a `$(…)` in it
+// splits nothing and runs nothing.
+test("the TLA+ check of a mutated spec module runs its own folder's configurations, whatever its folder is named", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  const unitFolder = join(project, "models", "tla", "a;id b");
+  await mkdir(unitFolder, { recursive: true });
+  for (const [name, text] of [["Spec.tla", "---- MODULE Spec ----\n====\n"], ["MC.tla", "---- MODULE MC ----\n====\n"], ["MC.cfg", "\n"]]) await writeFile(join(unitFolder, name!), text!);
+  // A tla2tools.jar where pdd-kit installs it, and a java that says what TLC would and records that it ran.
+  const tools = join(dir, "tools");
+  await mkdir(join(tools, "tla2tools", "1.7.4"), { recursive: true });
+  await writeFile(join(tools, "tla2tools", "1.7.4", "tla2tools.jar"), "");
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "java"), "#!/bin/sh\necho 'Model checking completed. No error has been found.'\n", { mode: 0o755 });
+  await writeFile(join(bin, "id"), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, "id-ran"))}\n`, { mode: 0o755 });
+  const { code, out } = await tool("tla", "knowledge", "models/tla/a;id b/Spec.tla");
+  assert.equal(code, 0, out);
+  const start = out.indexOf("check `") + "check `".length;
+  const line = out.slice(start, out.indexOf("`; prove `", start));
+  const ran = spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_TOOLS_HOME: tools } });
+  assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+  assert.match(ran.stdout, /^== TLC on models\/tla\/a;id b\/MC\.tla with models\/tla\/a;id b\/MC\.cfg$/m);
+  assert.equal(existsSync(join(dir, "id-ran")), false, "nothing in the folder's name ran");
+  // The same spec module named Windows' way, with backslashes, has the same check.
+  const windows = await tool("tla", "knowledge", "models\\tla\\a;id b\\Spec.tla");
+  assert.equal(windows.code, 0, windows.out);
+  assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
+});
+
+// A crate nested in the project is found from --root, wherever mutate runs from.
+test("mutate's own Verus check runs in the unit's crate under --root, run from another folder", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "backend", "src"), { recursive: true });
+  await writeFile(join(project, "backend", "Cargo.toml"), "[package]\nname = \"backend\"\n");
+  await writeFile(join(project, "backend", "src", "lib.rs"), "x = = 1 {\n");
+  assert.notEqual(process.cwd(), project);
+  const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
+  assert.equal(own.code, 1, own.err);
+  assert.ok(own.err.includes("\n$ cd ./backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
+});
+
+/** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own check that `check` gives. */
+const mutateWith = (check: { line: string; cwd?: string }, ...args: string[]) =>
+  (registry.find(backend => backend.id === "verus")!.tools.mutate as BackendTool).run(args, new AbortController().signal, { check: () => check });
+
+// The backend's check enters its folder in the copy mutate changed; a folder outside the copy would check the project as
+// it is, and every mutant would pass.
+test("mutate refuses the backend's own check when its folder leaves the project's copy, by .., an absolute path or a link, or isn't there", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  await mkdir(join(dir, "elsewhere"));
+  await symlink(join(dir, "elsewhere"), join(project, "linked"));
+  for (const cwd of ["../elsewhere", join(dir, "elsewhere"), "linked", "missing"]) {
+    await assert.rejects(mutateWith({ line: `cd ./${cwd} && true`, cwd }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
+      /isn't a folder inside the project's copy, so it would check files mutate never changed/, cwd);
+  }
+});
+
+// A relative link is copied as it is, so it can stay inside the snapshot and still lead out of a tree copied from it:
+// here `crate` leads to the snapshot's src from a tree, never to the tree's own.
+test("mutate refuses the backend's own check when its folder leads out of the tree it runs in, though not out of the snapshot", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  await symlink(join("..", "snapshot", "src"), join(project, "crate"));
+  await assert.rejects(mutateWith({ line: "cd ./crate && grep -qF 'x + 1' lib.rs", cwd: "crate" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
+    /crate, which isn't a folder inside the project's copy/);
+});
+
+test("mutate runs the backend's own check in its folder of the copy, so each mutant is what the check reads", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  const out = join(dir, "out.json");
+  await mutateWith({ line: "cd ./src && grep -qF 'x + 1' lib.rs", cwd: "src" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs");
+  const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { outcome: string }[] };
+  assert.ok(mutants.length > 0);
+  assert.deepEqual(mutants.filter(({ outcome }) => outcome !== "killed"), [], "a check of the unchanged project would pass every mutant");
+});
+
+// The backend's own check is an sh script on every system, so Windows runs it in Git for Windows' sh, never in cmd.
+test("on Windows the backend's own check runs in Git for Windows' sh.exe, found from the git on PATH or Git's folders, and nowhere else", () => {
+  const line = "cd ./backend && cargo verus verify";
+  const git = "C:\\Program Files\\Git";
+  const has = (...paths: string[]) => (path: string) => paths.includes(path);
+  assert.deepEqual(shArgv(line, "win32", { Path: `C:\\Windows\\System32;${git}\\cmd` }, has(`${git}\\cmd\\git.exe`, `${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
+  assert.deepEqual(shArgv(line, "win32", { Path: `D:\\tools\\Git\\mingw64\\bin` }, has("D:\\tools\\Git\\mingw64\\bin\\git.exe", "D:\\tools\\Git\\usr\\bin\\sh.exe")), ["D:\\tools\\Git\\usr\\bin\\sh.exe", "-c", line]);
+  assert.deepEqual(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ProgramFiles: "C:\\Program Files" }, has(`${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
+  assert.equal(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ComSpec: "C:\\Windows\\System32\\cmd.exe" }, has("C:\\Windows\\System32\\cmd.exe")), undefined, "no sh: never cmd");
+  // A quoted PATH entry, as Windows writes one, a `;` inside it included.
+  assert.deepEqual(shArgv(line, "win32", { Path: `"D:\\a;b\\Git\\cmd";C:\\Windows` }, has("D:\\a;b\\Git\\cmd\\git.exe", "D:\\a;b\\Git\\bin\\sh.exe")), ["D:\\a;b\\Git\\bin\\sh.exe", "-c", line]);
+  // Only a path that names its drive or share: a relative Git folder on PATH, or a relative Program Files, finds nothing.
+  assert.equal(shArgv(line, "win32", { Path: "Git\\cmd", ProgramFiles: "Programs" }, has("Git\\cmd\\git.exe", "Git\\bin\\sh.exe", "Programs\\Git\\bin\\sh.exe")), undefined);
+  assert.deepEqual(shArgv(line, "win32", { Path: "\\\\server\\tools\\Git\\cmd" }, has("\\\\server\\tools\\Git\\cmd\\git.exe", "\\\\server\\tools\\Git\\bin\\sh.exe")), ["\\\\server\\tools\\Git\\bin\\sh.exe", "-c", line]);
+  assert.deepEqual(shArgv(line, "linux", {}), ["sh", "-c", line]);
 });
 
 test("differential and spec-quality refuse what they can't run: no harness, no --out, a stray argument; a harness without its manifest exits 1 naming the file", async t => {

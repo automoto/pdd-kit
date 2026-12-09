@@ -13,8 +13,9 @@ import {
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
+import { shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
-import type { ArtifactRelation, BackendGate, BackendTool, ToolPin } from "./types.ts";
+import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -81,6 +82,9 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
     await rm(tree, { recursive: true, force: true });
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
 }
+
+/** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+|cache)$/;
@@ -257,16 +261,20 @@ const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
         : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
             : result.exit_code === 0 ? "survived" : "killed";
 
-const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --check '<command>' --work <dir> --out <report.json> [--input <file>]… [--root <dir>] [--cwd <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
+const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
 const mutateSummary = "Runs mutation testing on spec, model, or code files in isolated copies and writes JSON.";
 
-const mutateExample: Record<string, { unit: string; command: string; source: string; file: string; input: string }> = {
-    verus: { unit: "Refund", command: "cargo test", source: "src/lib.rs", file: "src/lib.rs", input: "tests/spots.rs" },
-    lemmascript: { unit: "Clamp", command: "npm test", source: "src/clamp.ts", file: "src/clamp.ts", input: "tests/clamp.test.ts" },
-    "pulse-c": { unit: "Ring", command: "make test", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
-    "pulse-csharp": { unit: "Ledger", command: "dotnet test", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
-    tla: { unit: "Handshake", command: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },
+/**
+ * Each backend's example: a unit, the file to mutate with the SPOTs its check reads, and a command of the project's own
+ * that `--check` runs instead of the backend's check, when the backend has a short one.
+ */
+const mutateExample: Record<string, { unit: string; override?: string; source: string; file: string; input: string }> = {
+    verus: { unit: "Refund", override: "cargo verus verify --test spots", source: "src/lib.rs", file: "src/lib.rs", input: "tests/spots.rs" },
+    lemmascript: { unit: "LimitRange", source: "src/limit-range.ts", file: "src/limit-range.ts", input: "src/limit-range.test.ts" },
+    "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
+    "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
+    tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },
 };
 
 const mutateHelp = (backend: string): ToolHelp => {
@@ -274,39 +282,43 @@ const mutateHelp = (backend: string): ToolHelp => {
     return {
         summary: mutateSummary,
         usage: [
-            `pdd-kit tool ${backend} mutate --kind {spec|model|code} --check '<command>' \\`,
+            `pdd-kit tool ${backend} mutate --kind {spec|model|code} \\`,
             "  --work <dir> --out <report.json> [options] <file>…",
         ],
         details: [
-            "Copies the project into --work (outside --root), confirms that --check passes unmutated, then runs --check in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone; make --check exit 1 to 127 when a mutant fails.",
+            `Copies the project into --work (outside --root), confirms that the check passes unmutated, then runs it in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone.`,
+            `The check is ${backend}'s own check command for the files, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: it verifies the contracts, which a plain build or test run never reads, so a contract's mutant can't pass it unseen. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails.`,
             "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
         ],
         arguments: [
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
         ],
         options: [
-            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (checked by SPOTs and tests), model (checked by the differential harness), or code (checked by the prove command). In a file that holds its own spec (LemmaScript's //@ lines, pal-csharp's spec attributes), spec mutates only that spec and code only the rest." },
-            { term: "--check <command>", description: "Required. The shell command run against each mutant. Must exit 0 on pass and 1 to 127 on failure." },
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec (LemmaScript's //@ lines, pal-csharp's spec attributes), spec mutates only that spec and code only the rest." },
+            { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own check. Must exit 0 on pass and 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
-            { term: "--input <file>", description: "Repeatable. Additional file read by --check (for example, SPOTs, tests, harness manifest, or spec) so its hash is recorded." },
+            { term: "--input <file>", description: "Repeatable. Additional file the check reads (for example, SPOTs, tests, harness manifest, or spec) so its hash is recorded." },
             { term: "--root <dir>", description: "The project root copied into --work. Default: the current directory." },
-            { term: "--cwd <dir>", description: "The working directory inside --root where --check runs. Default: ." },
+            { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
             { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0). Default: max(60, 10x the baseline duration)." },
-            { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when --check writes a fixed external path." },
+            { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
             { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0): reuse --work cache and stop at the first survivor." },
         ],
         exitCodes: [
             { term: "0", description: "Ran and printed the mutation summary." },
-            { term: "1", description: "--check fails on the unmutated files, a file or --input couldn't be read, or the run couldn't complete." },
+            { term: "1", description: "The check fails on the unmutated files, a file or --input couldn't be read, or the run couldn't complete." },
             { term: "2", description: "An argument or option was missing, or wasn't recognized." },
         ],
         example: [
             `pdd-kit tool ${backend} mutate --kind spec \\`,
-            `  --check '${sample.command}' \\`,
+            "  --work /tmp/mut-work --out /tmp/mut-spec.json \\",
+            `  --input ${sample.input} ${sample.file}`,
+            `pdd-kit tool ${backend} mutate --kind spec \\`,
+            `  --check '${sample.override ?? "<command>"}' \\`,
             "  --work /tmp/mut-work --out /tmp/mut-spec.json \\",
             `  --input ${sample.input} ${sample.file}`,
         ].join("\n"),
@@ -323,17 +335,19 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
     help: mutateHelp,
     // It runs whatever --check says, which a read-only check must never do.
     writesProject: true,
-    async run(args, signal) {
+    async run(args, signal, context?: ToolContext) {
         const begun = Date.now();
         const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--timeout", "--input", "--jobs", "--sample", "--budget"];
         const valueless = args.find((argument, index) => options.includes(argument) && (args[index + 1] === undefined || options.includes(args[index + 1]!)));
         if (valueless !== undefined) throw new UsageError(`${valueless} needs a value.\n${usage}`);
         const kind = kindArgument(optionValue(args, "--kind"));
-        const check = optionValue(args, "--check");
+        const given = optionValue(args, "--check");
         const work = optionValue(args, "--work");
         const out = optionValue(args, "--out");
         const files = positionals(args, options);
-        if (kind === undefined || !check || !work || !out || !files.length) throw new UsageError(`${kind === undefined ? "--kind spec, model or code is required" : !check ? "--check is required" : !work ? "--work is required" : !out ? "--out is required" : "name the files to mutate"}.\n${usage}`);
+        if (kind === undefined || !work || !out || !files.length) throw new UsageError(`${kind === undefined ? "--kind spec, model or code is required" : !work ? "--work is required" : !out ? "--out is required" : "name the files to mutate"}.\n${usage}`);
+        if (given !== undefined && !given.trim()) throw new UsageError(`--check needs a command.\n${usage}`);
+        if (given === undefined && optionValue(args, "--cwd") !== undefined) throw new UsageError(`--cwd needs --check: without --check, mutate runs the backend's own check from the project root.\n${usage}`);
         const maxArgument = optionValue(args, "--max");
         const jobsArgument = optionValue(args, "--jobs");
         const sampleArgument = optionValue(args, "--sample");
@@ -364,6 +378,26 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             inputs.push({ path: inProject.startsWith("..") || isAbsolute(inProject) ? input : inProject, sha256: sha256(text) });
         }
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
+        // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run
+        // does: the sh line knowledge shows for them, its paths with forward slashes, run in sh from the tree's root on
+        // every system (Git for Windows' sh on Windows, never cmd).
+        const own = given === undefined ? context?.check(relativeFiles.map(file => file.split(sep).join("/")), root) : undefined;
+        if (given === undefined && own === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
+        const ownArgv = own === undefined ? undefined : shArgv(own.line);
+        if (own !== undefined && ownArgv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
+        /** The check as the report and its cache key read it: the command given, or the backend's own line. */
+        const check = given ?? own!.line;
+        /** How the check runs in a tree: the backend's own line in sh from the tree's root, or the given command in --cwd. */
+        const runCheck = async (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            if (ownArgv === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
+            // The folder its cd enters is checked in this very tree, just before it runs: a link that stays inside the
+            // snapshot can lead out of a tree copied from it.
+            if (own!.cwd !== undefined) {
+                const real = await realpath(resolve(tree, own!.cwd)).catch(() => undefined);
+                if (real === undefined || !inside(await realpath(tree), real)) throw new Error(outsideCopy(own!.cwd));
+            }
+            return await runProcess(ownArgv, { ...options, cwd: tree });
+        };
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];
         for (const file of relativeFiles) {
@@ -383,6 +417,15 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const deadline = budget === undefined ? undefined : begun + budget;
         const snapshot = join(scratch, "snapshot");
         await copyProject(root, snapshot, out);
+        // The backend's check enters its folder in the copy, which must be a folder of the copy itself, with its links and
+        // `..` followed: a folder outside it would check files mutate never changed.
+        if (own?.cwd !== undefined) {
+            const folder = resolve(snapshot, own.cwd);
+            const real = await realpath(folder).catch(() => undefined);
+            if (isAbsolute(own.cwd) || !inside(snapshot, folder) || real === undefined || !inside(await realpath(snapshot), real)) {
+                throw new Error(outsideCopy(own.cwd));
+            }
+        }
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
         const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
@@ -394,8 +437,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: join(scratch, `cargo-${worker}`), PDD_KIT_MUTANT: mutant };
         };
         await freshTree(snapshot, treeOf(1));
-        const cwd = join(treeOf(1), within);
-        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runProcess(shell(check), { cwd, signal, env: await workerEnv(1, ""), onSpawn }));
+        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runCheck(treeOf(1), { signal, env: await workerEnv(1, ""), onSpawn }));
         if (baseline.exit_code !== 0) {
             throw new Error([`the check fails on the unmutated files (exit ${baseline.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${check}`, tail(`${baseline.stdout}${baseline.stderr}`, 4_000)].join("\n"));
         }
@@ -442,7 +484,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                const result = await runProcess(shell(check), { cwd: join(tree, within), timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
+                const result = await runCheck(tree, { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
                 return { outcome: outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
@@ -542,7 +584,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...timedOut.length ? [`Timed out, even run alone (each counts as killed; the gate refuses a run where more than ${specQualityThresholds.timeoutShare * 100}% did, so raise --timeout if many did):`, ...timedOut.map(listed)] : [],
             ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails:", ...errors.map(listed)] : [],
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
-            `Check: ${check} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
+            `Check: ${given ?? "the backend's own check for the files, the one knowledge names"} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
             `Report: ${resolve(out)}`,
         ].join("\n");

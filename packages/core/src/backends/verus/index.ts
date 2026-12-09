@@ -38,10 +38,14 @@ export const verusLayout = {
 const verusChannel = verusRustPin.toolchain.split("-")[0]!;
 
 /** A command run in the crate a unit's Rust is in. */
-const inCrate = (command: Command, unit: Pick<Unit, "files">): Command => ({ ...command, cwd: crateFolder(unit) });
+const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: crateFolder(unit, project) });
 
-/** The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits Verus's arguments to the project's own packages. */
-export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots"] };
+/**
+ * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
+ * Verus's arguments to the project's own packages, and `--tests` takes in the crate's test targets, where its SPOTs are,
+ * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check.
+ */
+export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"] };
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
@@ -192,9 +196,9 @@ const pins: readonly ToolPin[] = [
  * spec there with its comment, so a sibling's never fails this gate; without the spec module here, a spec a build added
  * with no comment would pass every plan's gate (the fan-out model's planted L3 bug).
  */
-const unitFiles = (unit: Pick<Unit, "files">) => {
-  const crate = resolve(crateFolder(unit));
-  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(file)).split(sep).join("/"));
+const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
+  const crate = resolve(project, crateFolder(unit, project));
+  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(project, file)).split(sep).join("/"));
   return [...new Set([...own, ...specModulePaths])];
 };
 
@@ -207,7 +211,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: unit => inCrate(verusCheck, unit), prove: unit => inCrate(verusProveFor(unitFiles(unit)), unit) },
+  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
