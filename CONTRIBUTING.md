@@ -131,6 +131,8 @@ The install of the newest release downloads the latest published release, and in
 
 Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request doesn't run it there until the suite passes on Windows.
 
+The `install matrix` workflow runs every night and when you run it by hand, but not on pull requests. Its jobs are `pdd-kit (PLATFORM)`, which installs the newest release and then installs with no options, each with this checkout's installer, and `BACKEND (PLATFORM)`, which installs the backend's pinned tools with its own install commands and checks that it proves one small unit and refutes another. A job stays red until the gap that it found is fixed, so a pull request that changes `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts` runs the workflow on its branch, with `gh workflow run install-matrix.yml --ref BRANCH`, and links the run. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix). To run one `BACKEND (PLATFORM)` job on your machine, use a fresh `HOME`, so that the tools install outside your own `~/.pdd-kit`: run `HOME="$(mktemp -d)"`, then `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for each `PHASE` in `install`, `prove`, `refute` and `real-tests`. It takes minutes to an hour.
+
 The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
 
 ```bash

@@ -1,0 +1,341 @@
+name: install matrix
+
+# On each platform PDD Kit supports, on fresh runners, this installs PDD Kit the way a person does. Then, for each proof
+# backend, it installs the pinned tools with the backend's own install commands, as `pdd-kit tool <backend> knowledge`
+# prints them, and checks that the backend proves one unit and refutes another. On a platform that a backend's pins have
+# no build for, the install must refuse with pdd-kit's message and install nothing; any other failure fails the job.
+# scripts/install-matrix.ts does each backend's part. It runs every night and on request, not on pull requests: a cell
+# stays red until the gap it found is fixed, which would hold up unrelated pull requests. A pull request that changes the
+# matrix runs it on its branch with `gh workflow run install-matrix.yml --ref BRANCH`, and links that run.
+
+on:
+  schedule:
+    - cron: "11 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: install-matrix-${{ github.run_id }}
+
+permissions:
+  contents: read
+  # The installers check the release archives' build provenance with gh.
+  attestations: read
+
+jobs:
+  # The backends, read from the registry in packages/core, so a new backend joins the matrix without a change here.
+  backends:
+    name: backends
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      ids: ${{ steps.registry.outputs.ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: List the backends
+        id: registry
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          echo "ids=$(node scripts/install-matrix.ts backends)" >> "$GITHUB_OUTPUT"
+
+  # Installs PDD Kit twice, each time into a fresh home, piping this checkout's installer as a person pipes it:
+  # - With the newest release's tag. Where that release has a build for this platform, the install must succeed, and the
+  #   installer checks that the native module loads. Where it has none, the installer must stop with its message and
+  #   install nothing.
+  # - With no options, as the README says: the newest stable release, or a build from source when there is none.
+  pdd-kit:
+    name: pdd-kit (${{ matrix.leg.platform }})
+    runs-on: ${{ matrix.leg.host }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The platforms PDD Kit supports: glibc and musl Linux, macOS and Windows, each on x64 and arm64. A musl leg runs
+        # in an Alpine container of `image` on a runner of the same architecture.
+        leg: &legs
+          - platform: linux-x64-gnu
+            host: ubuntu-latest
+          - platform: linux-arm64-gnu
+            host: ubuntu-24.04-arm
+          - platform: linux-x64-musl
+            host: ubuntu-latest
+            image: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+          - platform: linux-arm64-musl
+            host: ubuntu-24.04-arm
+            image: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+          - platform: darwin-arm64
+            host: macos-26
+          - platform: darwin-x64
+            host: macos-26-intel
+          - platform: win32-x64
+            host: windows-latest
+          - platform: win32-arm64
+            host: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: ${{ matrix.leg.image }}
+      INSTALL_MATRIX_PLATFORM: ${{ matrix.leg.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: ${{ !matrix.leg.image }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
+      # the Node it got is still below package.json's engines floor.
+      - name: Check Node.js against engines
+        if: ${{ !matrix.leg.image }}
+        shell: bash
+        run: |
+          node -e '
+            const floor = require("./package.json").engines.node;
+            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
+            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
+            const have = process.versions.node.split(".").map(Number);
+            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
+            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
+            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+
+      - name: Find the newest release, and whether it has a build for this platform
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          [ -n "$tag" ] || { echo "::error::$GITHUB_REPOSITORY has no release to install"; exit 1; }
+          # A release names glibc Linux's builds linux-x64 and linux-arm64, and every other build by its platform.
+          build="${INSTALL_MATRIX_PLATFORM%-gnu}"
+          names="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if grep -Eq -- "-${build}\.(tar\.gz|zip)$" <<< "$names"; then built=yes; else built=no; fi
+          echo "$tag has a build for $build: $built"
+          { echo "tag=$tag"; echo "built=$built"; } >> "$GITHUB_OUTPUT"
+
+      - &prepare
+        name: Prepare the leg
+        run: |
+          base="$RUNNER_TEMP/install-matrix"
+          [ "$RUNNER_OS" != Windows ] || base="$(cygpath -m "$RUNNER_TEMP")/install-matrix"
+          mkdir -p "$base/bin"
+          # in-leg runs a command on this leg: in its Alpine container when it has one. With NO_RUNNER_RUST set, it takes
+          # the runner's own Rust off PATH, and its CARGO_HOME and RUSTUP_HOME out of the environment, so the pinned Rust
+          # installs in the fresh home, as on a machine without Rust.
+          cat > "$base/bin/in-leg" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [ -n "${IMAGE:-}" ]; then
+            exec docker exec -i -e HOME -e PDD_KIT_TOOLS_HOME -e INSTALL_MATRIX_PLATFORM -e GITHUB_STEP_SUMMARY -e GH_TOKEN \
+              -e PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" -w "$PWD" leg "$@"
+          fi
+          if [ -n "${NO_RUNNER_RUST:-}" ]; then
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/\.cargo/bin$' | paste -s -d : -)"
+            unset CARGO_HOME RUSTUP_HOME
+          fi
+          exec "$@"
+          EOF
+          chmod +x "$base/bin/in-leg"
+          if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$base/bin" >> "$GITHUB_PATH"; else echo "$base/bin" >> "$GITHUB_PATH"; fi
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          if [ -n "$IMAGE" ]; then
+            # What a person installs first on Alpine: bash and curl for the installer, git, the GitHub CLI for a
+            # repository that needs their sign-in, and Java for TLA+.
+            packages=(bash curl git github-cli)
+            [ "${BACKEND:-}" != tla ] || packages+=(openjdk21-jre)
+            docker run -d --name leg -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" "$IMAGE" tail -f /dev/null
+            docker exec leg apk add --no-cache "${packages[@]}"
+          fi
+
+      - name: Install the newest release
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          BUILT: ${{ steps.release.outputs.built }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          home="$BASE/release-home"
+          mkdir -p "$home"
+          set +e
+          if [ "$RUNNER_OS" = Windows ]; then
+            HOME="$home" USERPROFILE="$home" LOCALAPPDATA="$home/AppData/Local" powershell -NoProfile -ExecutionPolicy Bypass -Command \
+              '& ([scriptblock]::Create((Get-Content -Raw scripts/install.ps1))) -Version $env:TAG; exit $LASTEXITCODE' > "$BASE/release.log" 2>&1
+          else
+            HOME="$home" in-leg bash -s -- --version "$TAG" < scripts/install.sh > "$BASE/release.log" 2>&1
+          fi
+          code=$?
+          set -e
+          cat "$BASE/release.log"
+          if [ "$BUILT" = yes ]; then
+            [ "$code" = 0 ] || { echo "::error::$TAG has a build for this platform, but its install exited $code"; exit 1; }
+            if [ "$RUNNER_OS" = Windows ]; then
+              powershell -NoProfile -Command "& '$(cygpath -w "$home/AppData/Local/pdd-kit/bin/pdd-kit.cmd")' tool --help; exit \$LASTEXITCODE" > /dev/null
+            else
+              HOME="$home" in-leg "$home/.local/bin/pdd-kit" tool --help > /dev/null
+            fi
+            echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** $TAG: INSTALLED, and its native module loads" >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ "$code" = 0 ] || ! grep -q "has no build for this machine" "$BASE/release.log"; then
+              echo "::error::$TAG has no build for this platform, but its install exited $code without the installer's message that it has none"
+              exit 1
+            fi
+            [ ! -e "$home/.pdd-kit/app" ] || { echo "::error::the installer refused $TAG here but left $home/.pdd-kit/app"; exit 1; }
+            echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** $TAG: REFUSED, with the installer's message that it has no build for this machine" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The installer clones the repository with the GitHub CLI's sign-in, as the installation guide's "Install with
+      # your GitHub sign-in" says, when GitHub needs it.
+      - name: Install with no options
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          home="$BASE/default-home"
+          mkdir -p "$home"
+          if [ "$RUNNER_OS" = Windows ]; then
+            HOME="$home" USERPROFILE="$home" LOCALAPPDATA="$home/AppData/Local" powershell -NoProfile -ExecutionPolicy Bypass -Command \
+              '& ([scriptblock]::Create((Get-Content -Raw scripts/install.ps1))); exit $LASTEXITCODE' 2>&1 | tee "$BASE/default.log"
+            powershell -NoProfile -Command "& '$(cygpath -w "$home/AppData/Local/pdd-kit/bin/pdd-kit.cmd")' tool --help; exit \$LASTEXITCODE" > /dev/null
+          else
+            HOME="$home" in-leg bash -s < scripts/install.sh 2>&1 | tee "$BASE/default.log"
+            HOME="$home" in-leg "$home/.local/bin/pdd-kit" tool --help > /dev/null
+          fi
+          # Without Rust and a C compiler, a build from source installs PDD Kit without ast_grep, as the installation
+          # guide says. The summary says which it was.
+          if grep -q "ast_grep is unavailable" "$BASE/default.log"; then native="without ast_grep: its native module doesn't load"; else native="with ast_grep"; fi
+          echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** with no options: INSTALLED, $native" >> "$GITHUB_STEP_SUMMARY"
+
+  # One job for each backend on each platform. It installs PDD Kit from this checkout, as the installation guide's
+  # "Install from a checkout" does, so the driver, the registry and the real-tool tests are this commit's; then the
+  # driver installs the backend's tools and checks its two units.
+  backend:
+    name: ${{ matrix.backend }} (${{ matrix.leg.platform }})
+    needs: backends
+    runs-on: ${{ matrix.leg.host }}
+    # pal-csharp builds F* from source, and LemmaScript fetches Mathlib's prebuilt files.
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: ${{ fromJSON(needs.backends.outputs.ids) }}
+        leg: *legs
+    defaults:
+      run:
+        shell: bash
+    env:
+      BACKEND: ${{ matrix.backend }}
+      IMAGE: ${{ matrix.leg.image }}
+      INSTALL_MATRIX_PLATFORM: ${{ matrix.leg.platform }}
+      NO_RUNNER_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: ${{ !matrix.leg.image }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
+      # the Node it got is still below package.json's engines floor.
+      - name: Check Node.js against engines
+        if: ${{ !matrix.leg.image }}
+        shell: bash
+        run: |
+          node -e '
+            const floor = require("./package.json").engines.node;
+            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
+            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
+            const have = process.versions.node.split(".").map(Number);
+            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
+            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
+            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+
+      # TLC needs Java, which a person installs: pdd-kit installs the TLA+ tools but not Java.
+      - name: Setup Java
+        if: ${{ matrix.backend == 'tla' && !matrix.leg.image }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          java-package: jre
+
+      # LemmaScript's Lean toolchain and Mathlib files take about 13 GB, more than a Linux runner has free. The runner's
+      # Android SDK and Haskell toolchains, which no step uses, make the room.
+      - name: Make room on the runner's disk
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      - *prepare
+
+      # The home's ~/.local/bin is on PATH, as the installer tells a person to put it, since the pdd-kit command is there.
+      # Some install commands put tools there too.
+      - name: Give the job a fresh home, tools folder and project
+        run: |
+          # The driver makes the project folder on the leg itself: in an Alpine container, git refuses a repository
+          # that another user owns.
+          mkdir -p "$BASE/home/.local/bin" "$BASE/home/AppData/Local"
+          # The runner's own Rust, which builds PDD Kit's native module as a person's Rust does; the backends' steps
+          # don't see it.
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          if [ "$RUNNER_OS" = Windows ]; then cargo_home="$(cygpath -w "$cargo_home")"; rustup_home="$(cygpath -w "$rustup_home")"; fi
+          {
+            echo "RUNNER_CARGO_HOME=$cargo_home"
+            echo "RUNNER_RUSTUP_HOME=$rustup_home"
+            echo "HOME=$BASE/home"
+            echo "PDD_KIT_TOOLS_HOME=$BASE/home/.pdd-kit/tools"
+            echo "PROJECT=$BASE/project"
+            if [ "$RUNNER_OS" = Windows ]; then echo "USERPROFILE=$BASE/home"; echo "LOCALAPPDATA=$BASE/home/AppData/Local"; fi
+          } >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$BASE/home/.local/bin" >> "$GITHUB_PATH"; else echo "$BASE/home/.local/bin" >> "$GITHUB_PATH"; fi
+
+      # The native module's build output is gone after the install, which keeps the module itself, for the disk's sake.
+      - name: Install PDD Kit from the checkout
+        if: runner.os != 'Windows'
+        env:
+          NO_RUNNER_RUST: ""
+          CARGO_HOME: ${{ env.RUNNER_CARGO_HOME }}
+          RUSTUP_HOME: ${{ env.RUNNER_RUSTUP_HOME }}
+        run: |
+          in-leg bash scripts/install.sh --minimal
+          in-leg rm -rf packages/natives/target
+
+      - name: Install PDD Kit from the checkout
+        if: runner.os == 'Windows'
+        env:
+          CARGO_HOME: ${{ env.RUNNER_CARGO_HOME }}
+          RUSTUP_HOME: ${{ env.RUNNER_RUSTUP_HOME }}
+        shell: cmd
+        run: |
+          call scripts\install.cmd -Minimal || exit /b 1
+          if exist packages\natives\target rmdir /s /q packages\natives\target
+
+      - name: install (${{ matrix.backend }})
+        run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
+
+      - name: prove (${{ matrix.backend }})
+        run: in-leg node scripts/install-matrix.ts prove "$BACKEND" --project "$PROJECT"
+
+      - name: refute (${{ matrix.backend }})
+        run: in-leg node scripts/install-matrix.ts refute "$BACKEND" --project "$PROJECT"
+
+      - name: real-tool tests (${{ matrix.backend }})
+        run: in-leg node scripts/install-matrix.ts real-tests "$BACKEND" --project "$PROJECT"
