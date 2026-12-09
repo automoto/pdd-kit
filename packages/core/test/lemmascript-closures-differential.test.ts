@@ -315,7 +315,8 @@ test("closures.ts, on the TypeScript compiler lsc carries, says what the ast_gre
             }
             const where = unit === undefined ? {} : { root: dir, unit: unit.map(path => join(dir, path)) };
             const before = said(await astGrepProblems(join(dir, check), AbortSignal.timeout(120_000), where));
-            const after = said(await closureProblems(join(dir, check), AbortSignal.timeout(120_000), where));
+            // The scope check is new: the old implementation had none, so only the kinds both have are compared.
+            const after = said((await closureProblems(join(dir, check), AbortSignal.timeout(120_000), where)).filter(problem => problem.kind !== "scope"));
             const kinds = (said: string[]) => JSON.stringify(said.map(line => line.split(" ")[0]));
             const now = JSON.stringify(before) === JSON.stringify(after) ? undefined
                 : !before.length ? "refuses" : !after.length ? "accepts" : kinds(before) === kinds(after) ? "rewords" : "differs";

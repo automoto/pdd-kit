@@ -100,7 +100,7 @@ const report: BackendTool = {
     else for (const marker of tsMarkers(source)) lines.push(`TS ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
     const codeBesideSpots = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
     const unit = codeBesideSpots !== file && await read(codeBesideSpots) !== undefined ? [file, codeBesideSpots] : [file];
-    for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
+    for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
     // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
     const beside = unit.length > 1 ? await lscExtract(codeBesideSpots, cwd, signal) : undefined;
     const translated = new Map([[file, "problem" in extracted ? [] : extracted.report.functions]]);

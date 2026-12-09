@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -668,6 +668,24 @@ test("an import is allowed when a file of the repository exports it as a statele
         assert.match(found[0]!.detail, detail, name);
     }
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
+});
+
+test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", async t => {
+    t.after(await fakeTools());
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-scopes-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    let index = 0;
+    const scopes = async (source: string) => {
+        const file = join(dir, `case${index++}.ts`);
+        await writeFile(file, source);
+        return (await closureProblems(file, signal())).filter(problem => problem.kind === "scope");
+    };
+    for (const [name, [source, line, detail]] of Object.entries(scopeRefused)) {
+        const [first] = await scopes(source);
+        assert.equal(first?.line, line, `${name}: ${JSON.stringify(first)}`);
+        assert.match(first!.detail, detail, name);
+    }
+    for (const [name, source] of Object.entries(scopeAccepted)) assert.deepEqual(await scopes(source), [], name);
 });
 
 test("the closure check refuses the file, and throws nothing, when the pinned lsc's TypeScript compiler doesn't load or fails on the file", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async t => {

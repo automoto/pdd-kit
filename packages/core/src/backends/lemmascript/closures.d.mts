@@ -47,6 +47,8 @@ export type Exported = { binding: Binding } | { fn: FunctionLike } | { reexport:
 /** What reading a file finds, and what a file that imports from it asks. */
 export interface Findings {
   readonly problems: readonly Finding[];
+  /** Names lsc may tie to another binding: a block on its own that declares one, or a declaration that hides one of a scope around it, short of the module's. */
+  readonly scoped: readonly { readonly kind: "scope"; readonly line: number; readonly detail: string }[];
   /** How the module exports `name`, and the modules its `export *` statements hand on, which may export it when none of its own does. */
   exportOf(name: string): { found?: Exported; stars: string[] };
   /** The function a module-scope binding names. */

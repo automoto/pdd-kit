@@ -126,7 +126,7 @@ The commands build modules by name in the file's own package, the nearest folder
 it to `roots`. Don't use `lsc check` in their place: how it finds a lakefile is its own (read its source in the checkout
 `pdd-kit tool lemmascript source` makes), and the one it finds may not be the package's. `report` prints `lsc extract`'s
 functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a default that isn't a literal, closures over
-what can change, functions that use module-level state, changes to arrays and objects the Lean doesn't follow and calls it
+what can change, functions that use module-level state, names declared again or in a block on its own, changes to arrays and objects the Lean doesn't follow and calls it
 can't read, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
 
@@ -154,6 +154,12 @@ shows the gap:
 - A closure: probe one that captures a `let` that changes afterwards. If the Lean copies the value when the closure is
   made, write no closure that captures anything but a `const` bound to a primitive literal or a parameter annotated
   `number`, `string`, `boolean` or `bigint`.
+- Scopes: probe `const v = 1; { const v = 2; } return v;`, and a `for (let i …)` loop after which an outer `i` is read.
+  Where the Lean drops the block's braces, or declares the counter outside the loop, the name after the block or loop is
+  the inner one in the Lean and the outer one in node. The backend refuses a block on its own that declares a name, a
+  `for` counter named like any binding around it, and any declaration that reuses a name of a scope around it inside a
+  function: a parameter, a closure's parameter, a catch variable, a `let` or `const` in an `if` or loop body. `report`
+  prints it as `SCOPE`. Give each binding a name of its own.
 - Module state: a function may use, from the module's scope, only its functions, its types, `const`s bound to a
   primitive literal, and such functions and constants imported from the repository's own files. Take any other state as
   a parameter and return the new state: the backend refuses a unit whose functions use a module-level `let`, array,
@@ -223,7 +229,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `MODULE STATE`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.

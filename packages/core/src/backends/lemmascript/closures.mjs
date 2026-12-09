@@ -361,5 +361,87 @@ export async function fileFindings(ts, file, text, importReason) {
   const functionOf = binding => binding.kind === "function" ? binding.fn : binding.kind === "const" && binding.callable ? binding.value : undefined;
   /** The first problem in `fn` or a function inside it. */
   const problemIn = fn => problems.find(problem => within(fn.node, problem.at.node));
-  return { problems, exportOf, functionOf, annotated, problemIn };
+
+  // Names lsc may tie to another binding than TypeScript does: lsc 0.6.6 drops the braces of a block that stands on its
+  // own, so in its Lean that block's declarations stay in scope after it. A bare block that declares a name is refused,
+  // and so is any declaration that hides a name of a scope around it, short of the module's.
+  const scoped = [];
+  const declaredBy = statement => {
+    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(declaration => namesOf(declaration.name).map(name => ({ name, node: declaration })));
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) && statement.name !== undefined) return [{ name: statement.name.text, node: statement }];
+    return [];
+  };
+  const standsAlone = block => ts.isBlock(block.parent) || ts.isSourceFile(block.parent) || ts.isCaseClause(block.parent) || ts.isDefaultClause(block.parent) || ts.isLabeledStatement(block.parent) || ts.isModuleBlock(block.parent);
+  /** The `var`s of a function, which belong to its whole body, outside the functions inside it. */
+  const varsOf = body => {
+    const found = [];
+    const walk = node => {
+      if (node !== body && (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))) return;
+      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.BlockScoped) === 0) for (const declaration of node.declarations) for (const name of namesOf(declaration.name)) found.push({ name, node: declaration });
+      ts.forEachChild(node, walk);
+    };
+    walk(body);
+    return found;
+  };
+  const scopes = [];
+  const moduleNames = new Map(bindings.filter(binding => binding.owner === undefined).map(binding => [binding.name, binding.line]));
+  /**
+   * Opens a scope with `names`, each refused when a scope around it inside a function declares it too. A `for` loop's
+   * counter is refused when any scope around it, the module's included, declares its name: lsc 0.6.6 declares the
+   * counter in the scope around the loop, so after the loop its Lean reads the counter where TypeScript reads the other.
+   */
+  const open = (names, inFunction, counter = false) => {
+    for (const { name, node } of names) {
+      const line = lineOf(node.getStart(source));
+      const outer = scopes.findLast(scope => (counter || scope.inFunction) && scope.names.has(name));
+      const outerLine = outer?.names.get(name) ?? (counter ? moduleNames.get(name) : undefined);
+      if (counter && outerLine !== undefined) {
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, the counter of the \`for\` on line ${line}, has the name of the \`${name}\` declared on line ${outerLine}. lsc 0.6.6 declares a \`for\` loop's counter in the scope around the loop, so after the loop its Lean reads the counter where TypeScript reads the other \`${name}\`: rename the counter` });
+      } else if (inFunction && outer !== undefined) {
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, declared on line ${line}, hides the \`${name}\` declared on line ${outerLine}. lsc's Lean can tie a reused name to another binding than TypeScript does, as it does for a block on its own, so a name in scope may not be declared again: rename it` });
+      }
+    }
+    scopes.push({ inFunction, names: new Map(names.map(({ name, node }) => [name, lineOf(node.getStart(source))])) });
+  };
+  const visitScopes = (node, inFunction) => {
+    if (ts.isFunctionLike(node) && node.body !== undefined) {
+      const names = node.parameters.flatMap(parameter => namesOf(parameter.name).map(name => ({ name, node: parameter })));
+      if (ts.isBlock(node.body)) names.push(...node.body.statements.flatMap(declaredBy).filter(declared => !ts.isVariableDeclaration(declared.node) || (declared.node.parent.flags & ts.NodeFlags.BlockScoped) !== 0), ...varsOf(node.body));
+      for (const child of [...node.modifiers ?? [], ...node.parameters]) visitScopes(child, inFunction);
+      open(names, true);
+      if (ts.isBlock(node.body)) for (const statement of node.body.statements) visitScopes(statement, true);
+      else visitScopes(node.body, true);
+      scopes.pop();
+      return;
+    }
+    if (ts.isBlock(node) || ts.isCaseBlock(node)) {
+      const statements = ts.isBlock(node) ? node.statements : node.clauses.flatMap(clause => clause.statements);
+      const names = statements.flatMap(declaredBy).filter(declared => !ts.isVariableDeclaration(declared.node) || (declared.node.parent.flags & ts.NodeFlags.BlockScoped) !== 0);
+      if (ts.isBlock(node) && standsAlone(node) && statements.flatMap(declaredBy).length) {
+        const line = lineOf(node.getStart(source));
+        scoped.push({ kind: "scope", line, detail: `a block on its own, \`{ }\`, declares \`${[...new Set(statements.flatMap(declaredBy).map(declared => declared.name))].join("`, `")}\`. lsc 0.6.6 drops the braces of such a block, so in its Lean what the block declares stays in scope after it: \`const v = 1; { const v = 2; } return v;\` proves \`\\result === 2\` while node returns 1. Declare the names outside the block, or move the block into a function of its own` });
+      }
+      open(names, inFunction);
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    if ((ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) && node.initializer !== undefined && ts.isVariableDeclarationList(node.initializer) && (node.initializer.flags & ts.NodeFlags.BlockScoped) !== 0) {
+      open(node.initializer.declarations.flatMap(declaration => namesOf(declaration.name).map(name => ({ name, node: declaration }))), inFunction, ts.isForStatement(node));
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    if (ts.isCatchClause(node) && node.variableDeclaration !== undefined) {
+      open(namesOf(node.variableDeclaration.name).map(name => ({ name, node: node.variableDeclaration })), inFunction);
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    ts.forEachChild(node, child => visitScopes(child, inFunction));
+  };
+  for (const statement of source.statements) visitScopes(statement, false);
+  scoped.sort((a, b) => a.line - b.line);
+
+  return { problems, scoped, exportOf, functionOf, annotated, problemIn };
 }

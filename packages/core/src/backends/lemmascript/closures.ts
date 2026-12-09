@@ -44,6 +44,15 @@
  *
  * What the rule doesn't try is to read the value a binding holds.
  *
+ * A name can also mean another binding in lsc's Lean than in TypeScript. `lsc` 0.6.6 drops the braces of a block that
+ * stands on its own, so its declarations stay in scope after it: `const v = 1; { const v = 2; } return v;` mirrors as
+ * `let v := 1; let v := 2; v`, and `//@ ensures \result === 2` proves while node returns 1. It declares a `for (let i …)`
+ * loop's counter in the scope around the loop too, so after the loop the Lean's `i` is the counter where TypeScript's is
+ * an outer `i`, the module's included. So the check also refuses (`scope`) a block on its own that declares a name, a
+ * `for` counter named like any binding around it, and any declaration that reuses a name of a scope around it inside a
+ * function, which is stricter than what was shown wrong: `if`, `while`, `for…of` and closure bodies keep their scope at
+ * 0.6.6, but a rule that no name in scope is declared again doesn't rest on that.
+ *
  * Module-scope state is the same mistake one level up. `lsc` 0.6.6 translates a module-scope binding it can read as a
  * Lean `def` that never changes (an array, a `Map`, a `Set`, a function held in a `let`) and leaves the rest out (a
  * number held in a `let` or `var`, an object, an imported value, whose Lean then doesn't build), and `lsc gen` accepts
@@ -83,8 +92,8 @@ import { lscMorph } from "./mutations.ts";
 
 export { externContracts };
 
-/** What is wrong with a file's closures and functions: a closure over state it can't be trusted with, or a function that uses module-scope state, on its line, or a file the check can't read whole, which can't be vouched for. `detail` has no file name and no final full stop. */
-export type ClosureProblem = { kind: "closure" | "module-state" | "unreadable"; line: number; detail: string };
+/** What is wrong with a file's closures and functions: a closure over state it can't be trusted with, a function that uses module-scope state, or a name lsc may tie to another binding (`scope`: a block on its own that declares one, or a declaration that hides one), on its line, or a file the check can't read whole, which can't be vouched for. `detail` has no file name and no final full stop. */
+export type ClosureProblem = { kind: "closure" | "module-state" | "scope" | "unreadable"; line: number; detail: string };
 
 /** A file the check can't read whole: the TypeScript compiler reports a syntax error (`parse`), or the file holds what the rule doesn't classify. */
 class Unreadable {
@@ -127,7 +136,7 @@ export async function closureProblems(file: string, signal: AbortSignal, where: 
     const what = analysis.parse ? `can't be read whole by the TypeScript grammar (${analysis.reason}, from line ${analysis.line})` : `holds ${analysis.reason}, on line ${analysis.line}`;
     return [{ kind: "unreadable", line: analysis.line, detail: `${what}, so what its closures capture and its functions use can't be checked` }];
   }
-  return analysis.problems.map(({ kind, line, detail }) => ({ kind, line, detail }));
+  return [...analysis.problems, ...analysis.scoped].map(({ kind, line, detail }) => ({ kind, line, detail }));
 }
 
 /** `file` read once per check, or why it can't be read whole. */
