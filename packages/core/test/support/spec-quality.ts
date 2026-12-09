@@ -44,7 +44,7 @@ const checkInputs: Record<MutationKind, readonly string[]> = { spec: [qualityFil
 export async function mutationReport(cwd: string, kind: MutationKind, files: readonly string[], options: { generated?: number; survived?: number; inputs?: readonly string[] } = {}): Promise<MutationReport> {
     const texts = await Promise.all(files.map(async path => ({ path, text: await readFile(join(cwd, path), "utf8") })));
     const inputs = await Promise.all((options.inputs ?? checkInputs[kind]).map(async path => ({ path, sha256: sha256(await readFile(join(cwd, path))) })));
-    const all = texts.flatMap(({ path, text }) => mutantsOf(text, mutantLanguage(path)!).map(mutant => ({ ...mutant, file: path })));
+    const all = texts.flatMap(({ path, text }) => mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => ({ ...mutant, file: path })));
     const chosen = all.slice(0, options.generated ?? all.length);
     const survived = options.survived ?? 0;
     return {

@@ -357,11 +357,11 @@ const unpinned: Record<MutationKind, string> = {
     code: "the spec doesn't pin that behavior",
 };
 
-/** The mutation sites of a file as it is now, by the same generator mutate uses; undefined when it can't be read or has no operators. */
-async function sitesOf(cwd: string, path: string): Promise<Set<string> | undefined> {
+/** A file's mutation sites for a run of `kind` as the file is now, by the same generator mutate uses; undefined when it can't be read or has no operators. */
+async function sitesOf(cwd: string, path: string, kind: MutationKind): Promise<Set<string> | undefined> {
     const language = mutantLanguage(path);
     const text = language === undefined ? undefined : await readFile(resolve(cwd, path), "utf8").catch(() => undefined);
-    return text === undefined || language === undefined ? undefined : new Set(mutantsOf(text, language).map(mutant => `${path}:${mutant.id}`));
+    return text === undefined || language === undefined ? undefined : new Set(mutantsOf(text, language, kind).map(mutant => `${path}:${mutant.id}`));
 }
 
 /**
@@ -464,7 +464,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             // The sites come from the files as they are now, never from what a report says; a mutant no site gives is a problem.
             let available = 0;
             for (const [path, hash] of files) {
-                const sites = await sitesOf(input.cwd, path);
+                const sites = await sitesOf(input.cwd, path, kind);
                 if (sites === undefined) {
                     problems.push(`${unit.name}: ${path} can't be read for its mutation sites, or pdd-kit has no mutation operators for its language.`);
                     continue;

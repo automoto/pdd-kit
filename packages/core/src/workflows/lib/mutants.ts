@@ -5,6 +5,8 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import type { MutationKind } from "./verdicts.ts";
+
 /** The comment and string syntax a file's mutants are found under, by its extension. */
 export type MutantLanguage = "c-like" | "lean" | "tla" | "python" | "fstar";
 
@@ -43,9 +45,17 @@ const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|De
  * Marks each UTF-16 offset of `text` that is code (true) or inside a comment or a string literal (false). A spec written
  * where a comment or a string would be is code: LemmaScript's `//@` lines and pal-csharp's spec attributes' strings.
  */
-export function codeMask(text: string, language: MutantLanguage): boolean[] {
+export const codeMask = (text: string, language: MutantLanguage): boolean[] => masks(text, language).code;
+
+/**
+ * The offsets of `text` that are code, as {@link codeMask} gives them, and those that are a spec written into the code's
+ * own file: a LemmaScript `//@` line, from its `//@` to its end, and a pal-csharp spec attribute's string, quotes included.
+ */
+function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
     const mask = new Array<boolean>(text.length).fill(true);
+    const spec = new Array<boolean>(text.length).fill(false);
     const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
+    const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
     const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
     const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : language === "c-like" ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
@@ -59,6 +69,8 @@ export function codeMask(text: string, language: MutantLanguage): boolean[] {
             continue;
         }
         if (language === "c-like" && text.startsWith("//@", at)) {
+            const end = text.indexOf("\n", at);
+            mark(at, end === -1 ? text.length : end);
             hide(at, at + 3);
             at += 3;
             continue;
@@ -96,6 +108,7 @@ export function codeMask(text: string, language: MutantLanguage): boolean[] {
             let scan = at + 1;
             while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
             if (char === "\"" && language === "c-like" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
+                mark(at, scan + 1);
                 hide(at, at + 1);
                 specStringEnd = scan;
                 at++;
@@ -107,7 +120,7 @@ export function codeMask(text: string, language: MutantLanguage): boolean[] {
         }
         at++;
     }
-    return mask;
+    return { code: mask, spec };
 }
 
 /** A `'` that opens a character literal (`'a'`, `'\n'`, `'\u{1F600}'`), not a Rust lifetime or a Lean prime. */
@@ -215,9 +228,16 @@ function* droppedConjuncts(text: string, mask: readonly boolean[]): Iterable<{ i
     }
 }
 
-/** Every mutant of `text`, in file order. `language` defaults to the one `path` names. */
-export function mutantsOf(text: string, language: MutantLanguage): Mutant[] {
-    const mask = codeMask(text, language);
+/**
+ * Every mutant of `text`, in file order, for a run of `kind`. In a file that holds its own spec (LemmaScript's `//@`
+ * lines, pal-csharp's spec attributes) a spec run takes only the spec's sites and a code run only the others, so the two
+ * divide the file's mutants between them. A file with no such spec is all one thing, and every kind takes all of it, as
+ * does a model run or no kind.
+ */
+export function mutantsOf(text: string, language: MutantLanguage, kind?: MutationKind): Mutant[] {
+    const { code: mask, spec } = masks(text, language);
+    const split = (kind === "spec" || kind === "code") && spec.includes(true);
+    const inKind = (index: number) => !split || spec[index] === (kind === "spec");
     const lineStarts = [0];
     for (let at = 0; at < text.length; at++) if (text[at] === "\n") lineStarts.push(at + 1);
     const lineOf = (offset: number) => {
@@ -238,7 +258,7 @@ export function mutantsOf(text: string, language: MutantLanguage): Mutant[] {
     ];
     const seen = new Set<string>();
     for (const site of sites) {
-        if (!mask[site.index] || (site.original.length > 0 && !mask[site.index + site.original.length - 1])) continue;
+        if (!mask[site.index] || (site.original.length > 0 && !mask[site.index + site.original.length - 1]) || !inKind(site.index)) continue;
         const line = lineOf(site.index);
         const column = site.index - lineStarts[line]! + 1;
         site.replacements.forEach((replacement, which) => {

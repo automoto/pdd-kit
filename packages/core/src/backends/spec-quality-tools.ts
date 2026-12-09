@@ -285,7 +285,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
         ],
         options: [
-            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (checked by SPOTs and tests), model (checked by the differential harness), or code (checked by the prove command)." },
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (checked by SPOTs and tests), model (checked by the differential harness), or code (checked by the prove command). In a file that holds its own spec (LemmaScript's //@ lines, pal-csharp's spec attributes), spec mutates only that spec and code only the rest." },
             { term: "--check <command>", description: "Required. The shell command run against each mutant. Must exit 0 on pass and 1 to 127 on failure." },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
@@ -374,7 +374,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const text = await readFile(join(root, file), "utf8").catch(() => undefined);
             if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
             texts.set(file, text);
-            for (const mutant of mutantsOf(text, language)) all.push({ ...mutant, file });
+            for (const mutant of mutantsOf(text, language, kind)) all.push({ ...mutant, file });
         }
         // The run's mutants, as indices into `all`, in the order it tries them: the seed's order, whose first --max are the ones a run of that size checks.
         const order = mutantOrder(all, seed).slice(0, max);

@@ -39,6 +39,29 @@ test("a spec written where a comment or a string would be is mutated too: LemmaS
     ], "the attributes' strings are the spec; the log message stays a string");
 });
 
+test("a spec run mutates only the spec written into a file, a code run only the code, and the two divide the file's mutants", () => {
+    const typescript = "export function abs(x: number): number {\n  //@ ensures \\result >= 0 && (x < 0 ==> \\result === -x)\n  //@ ensures x >= 0 ==> \\result === x\n  return x < 0 ? -x : x;\n}\n";
+    const csharp = "[Requires(\"x >= 0\"), Ensures(\"Result == x + 1\")]\npublic static int Inc(int x) { Log(\"x + 1\"); return x > 0 ? x + 1 : 1; }\n";
+    const specSpans = (text: string) => [...text.matchAll(/\/\/@[^\n]*|(?<=(?:Requires|Ensures)\()"[^"]*"/g)].map(match => [match.index, match.index + match[0].length] as const);
+    for (const text of [typescript, csharp]) {
+        const inSpec = (offset: number) => specSpans(text).some(([from, to]) => offset >= from && offset < to);
+        const all = mutantsOf(text, "c-like");
+        const spec = mutantsOf(text, "c-like", "spec");
+        const code = mutantsOf(text, "c-like", "code");
+        assert.ok(spec.length > 0 && code.length > 0, "the file has both");
+        assert.ok(spec.every(mutant => inSpec(mutant.start)), "a spec run touches no code site");
+        assert.ok(code.every(mutant => !inSpec(mutant.start)), "a code run touches no spec site");
+        assert.deepEqual([...spec, ...code].map(mutant => mutant.id).sort(), all.map(mutant => mutant.id).sort(), "together they are every mutant, each once");
+        assert.equal(spec.length + code.length, all.length);
+        assert.deepEqual(mutantsOf(text, "c-like", "model"), all, "a model run takes the whole file");
+    }
+    const plain = "function f(x) { return x > 1 ? x + 2 : -x; }\n";
+    for (const kind of ["spec", "code"] as const) {
+        assert.deepEqual(mutantsOf(plain, "c-like", kind), mutantsOf(plain, "c-like"), `a file with no spec of its own is all ${kind} to a ${kind} run`);
+        assert.deepEqual(mutantsOf("Inv == x <= 3\n", "tla", kind), mutantsOf("Inv == x <= 3\n", "tla"));
+    }
+});
+
 test("TLA+ mutants swap /\\ and \\/, = and #, and drop a conjunct that isn't the head of its definition", () => {
     const spec = "Next == /\\ x < 3\n        /\\ x' = x + 1\nInv == x # 4\n";
     const all = mutantsOf(spec, "tla");

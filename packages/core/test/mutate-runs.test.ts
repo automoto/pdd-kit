@@ -110,6 +110,28 @@ test("the same files and seed give the same mutants in the same order, and a sam
     }
 });
 
+test("mutate --kind spec mutates only a file's //@ lines and --kind code only the rest, and the gate counts each kind's own sites", posix, async () => {
+    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
+    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const abs = "export function abs(x: number): number {\n  //@ ensures \\result >= 0\n  //@ ensures x < 0 ==> \\result === 0 - x\n  return x < 0 ? 0 - x : x;\n}\n";
+    await writeFile(join(root, "abs.ts"), abs);
+    await writeFile(join(root, "spots.ts"), "// the SPOTs a spec run's check reads\n");
+    const reports = new Map<string, MutationReport>();
+    for (const kind of ["spec", "code"]) {
+        const out = join(scratch, `${kind}.json`);
+        await mutate.run(["--kind", kind, "--check", "true", "--work", join(scratch, kind), "--out", out, "--root", root, "--max", "100", "--input", "spots.ts", "abs.ts"], signal);
+        reports.set(kind, JSON.parse(await readFile(out, "utf8")) as MutationReport);
+    }
+    const lines = (kind: string) => reports.get(kind)!.mutants.map(mutant => mutant.before.trim());
+    assert.ok(lines("spec").length > 0 && lines("spec").every(line => line.startsWith("//@")), "a spec run mutates only the //@ lines");
+    assert.ok(lines("code").length > 0 && lines("code").every(line => !line.startsWith("//@")), "a code run mutates none of them");
+    assert.equal(reports.get("spec")!.available + reports.get("code")!.available, mutantsOf(abs, mutantLanguage("abs.ts")!).length, "the two kinds divide the file's sites");
+    let printed = "";
+    await runTool("lemmascript", "spec-quality", ["--unit", "Abs", "--spec", "abs.ts", "--spot", "spots.ts", "--report", join(scratch, "spec.json"), "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    assert.doesNotMatch(printed, /which pdd-kit's mutate doesn't make/, "the gate reads the spec run's sites as the spec's own");
+    assert.match(printed, new RegExp(`spec mutants: 0 of ${reports.get("spec")!.generated} killed`));
+});
+
 test("a budget binds the reruns too: a mutant it leaves no time to rerun alone has no outcome, so the run is partial", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "inc.js"), "export function f(x) { return x + 1; }\n");
