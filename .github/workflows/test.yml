@@ -2,6 +2,9 @@ name: test
 
 on:
   pull_request:
+  # The merge queue tests each group of pull requests merged onto main, which is what main will hold, before it merges
+  # them. This runs the same jobs a pull request runs.
+  merge_group:
   push:
     branches: [main]
   # A pull request runs the suite on Linux and macOS; every night, and when run by hand, it runs on Windows too, which a

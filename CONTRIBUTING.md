@@ -149,4 +149,4 @@ node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-
 1. Complete the pull request template: what changed, why, and how you tested it.
 1. Make sure that every required check passes, and resolve each review thread.
 
-A maintainer reviews the pull request and squash-merges it.
+A maintainer reviews the pull request and adds it to the merge queue, for example with `gh pr merge --auto --squash --match-head-commit SHA`. The queue merges each pull request onto the newest `main`, together with the others ahead of it, and runs the required checks on that result. It squash-merges the pull request only when they pass, so two changes that pass on their own but break together never reach `main`.
