@@ -16,7 +16,7 @@ method negotiateVersion (versions : Array String) (requested : String) returns (
     return Pure.negotiateVersion versions requested
 
 method insideFolder (relativePath : String) (isAbsolute : Bool) returns (res : Bool)
-  ensures ensures_1: (res → relativePath = "" ∨ ¬(isAbsolute) ∧ JSString.indexOf relativePath ".." ≠ 0 : Prop)
-  ensures ensures_2: (relativePath = "" ∨ ¬(isAbsolute) ∧ JSString.indexOf relativePath ".." ≠ 0 → res : Prop)
+  ensures ensures_1: (res → relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0 : Prop)
+  ensures ensures_2: (relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0 → res : Prop)
   do
     return Pure.insideFolder relativePath isAbsolute

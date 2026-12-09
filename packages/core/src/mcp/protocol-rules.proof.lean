@@ -35,5 +35,6 @@ prove_correct negotiateVersion by
 prove_correct insideFolder by
   velvet_vcgen [insideFolder] with (expose_names; try finish)
   all_goals
-    simp only [Pure.insideFolder, ProtocolRules.indexOf_dotdot_eq_zero_iff_slice, decide_eq_true_eq]
+    simp only [Pure.insideFolder, ProtocolRules.indexOf_dotdot_slash_eq_zero_iff,
+      ProtocolRules.indexOf_dotdot_backslash_eq_zero_iff, decide_eq_true_eq]
     cases isAbsolute <;> simp

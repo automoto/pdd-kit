@@ -8,7 +8,7 @@ opaque negotiateVersion (versions : Array String) (requested : String) : String
 @[grind] axiom negotiateVersion_spec (versions : Array String) (requested : String) : (versions.size > 0) → ((∃ i : Nat, i < versions.size ∧ versions[i]! = requested) → negotiateVersion versions requested = requested) ∧ (¬(∃ i : Nat, i < versions.size ∧ versions[i]! = requested) → negotiateVersion versions requested = versions[0]!) ∧ (∃ i : Nat, i < versions.size ∧ versions[i]! = negotiateVersion versions requested)
 
 opaque insideFolder (relativePath : String) (isAbsolute : Bool) : Bool
-@[grind] axiom insideFolder_spec (relativePath : String) (isAbsolute : Bool) : (insideFolder relativePath isAbsolute → relativePath = "" ∨ ¬(isAbsolute) ∧ JSString.indexOf relativePath ".." ≠ 0) ∧ (relativePath = "" ∨ ¬(isAbsolute) ∧ JSString.indexOf relativePath ".." ≠ 0 → insideFolder relativePath isAbsolute)
+@[grind] axiom insideFolder_spec (relativePath : String) (isAbsolute : Bool) : (insideFolder relativePath isAbsolute → relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0) ∧ (relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0 → insideFolder relativePath isAbsolute)
 
 namespace Pure
 
@@ -38,6 +38,18 @@ def spotParent  : Bool :=
 
 def spotDotDotName  : Bool :=
   insideFolder "..cache" false
+
+def spotDotDotNameChild  : Bool :=
+  insideFolder "..cache/x" false
+
+def spotDotDotNameWindowsChild  : Bool :=
+  insideFolder "..cache\\x" false
+
+def spotParentChild  : Bool :=
+  insideFolder "../x" false
+
+def spotParentWindowsChild  : Bool :=
+  insideFolder "..\\x" false
 
 def spotOtherDrive  : Bool :=
   insideFolder "D:\\work\\src" true

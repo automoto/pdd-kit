@@ -140,6 +140,28 @@ describe("pdd-kit mcp", () => {
     }
   });
 
+  test("searches a folder inside a root whose name starts with `..`, such as `..cache`, and still refuses the root's parent", { skip: needsNativeAddon }, async () => {
+    const dotted = join(project, "..cache");
+    mkdirSync(dotted);
+    writeFileSync(join(dotted, "kept.rs"), "pub fn kept(a: u32) -> u32 { a }\n");
+    const client = await connect(elsewhere, { roots: [project] });
+    try {
+      for (const path of ["..cache", "..cache/kept.rs", join(dotted, "kept.rs")]) {
+        const searched = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
+        assert.notEqual(searched.isError, true, `${path}: ${text(searched)}`);
+        assert.match(text(searched), /\bkept\b/, path);
+      }
+      for (const path of ["..", "../elsewhere/secret.rs"]) {
+        const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
+        assert.equal(refused.isError, true, path);
+        assert.match(text(refused), /is outside them\.$/, path);
+      }
+    } finally {
+      await client.close();
+      rmSync(dotted, { recursive: true, force: true });
+    }
+  });
+
   test("searches a missing path inside a root reached through a link the same way as through the root itself", { skip: needsNativeAddon }, async () => {
     const linkedRoot = join(scratch, "project-link");
     symlinkSync(project, linkedRoot, folderLink);

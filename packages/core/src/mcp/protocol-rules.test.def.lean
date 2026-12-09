@@ -47,9 +47,29 @@ method spotParent  returns (res : Bool)
     return Pure.spotParent 
 
 method spotDotDotName  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
+  ensures ensures_1: (res = true : Prop)
   do
     return Pure.spotDotDotName 
+
+method spotDotDotNameChild  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotDotDotNameChild 
+
+method spotDotDotNameWindowsChild  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotDotDotNameWindowsChild 
+
+method spotParentChild  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotParentChild 
+
+method spotParentWindowsChild  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotParentWindowsChild 
 
 method spotOtherDrive  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)

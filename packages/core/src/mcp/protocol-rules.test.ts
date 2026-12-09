@@ -73,12 +73,40 @@ export function spotParent(): boolean {
 }
 test("spotParent", () => assert.equal(spotParent(), false));
 
-// pdd_spot: a folder named ..cache inside the root counts as outside, which is stricter than it needs to be.
-//@ ensures \result === false
+// pdd_spot: a folder named ..cache inside the root counts as inside: its first segment is ..cache, not ..
+//@ ensures \result === true
 export function spotDotDotName(): boolean {
   return insideFolder("..cache", false);
 }
-test("spotDotDotName", () => assert.equal(spotDotDotName(), false));
+test("spotDotDotName", () => assert.equal(spotDotDotName(), true));
+
+// pdd_spot: a file in a folder named ..cache inside the root counts as inside.
+//@ ensures \result === true
+export function spotDotDotNameChild(): boolean {
+  return insideFolder("..cache/x", false);
+}
+test("spotDotDotNameChild", () => assert.equal(spotDotDotNameChild(), true));
+
+// pdd_spot: the same file, as path.win32.relative writes it, counts as inside.
+//@ ensures \result === true
+export function spotDotDotNameWindowsChild(): boolean {
+  return insideFolder("..cache\\x", false);
+}
+test("spotDotDotNameWindowsChild", () => assert.equal(spotDotDotNameWindowsChild(), true));
+
+// pdd_spot: a file in the root's parent counts as outside.
+//@ ensures \result === false
+export function spotParentChild(): boolean {
+  return insideFolder("../x", false);
+}
+test("spotParentChild", () => assert.equal(spotParentChild(), false));
+
+// pdd_spot: the same file, as path.win32.relative writes it, counts as outside.
+//@ ensures \result === false
+export function spotParentWindowsChild(): boolean {
+  return insideFolder("..\\x", false);
+}
+test("spotParentWindowsChild", () => assert.equal(spotParentWindowsChild(), false));
 
 // pdd_spot: a folder on another Windows drive, whose relative path is absolute, counts as outside.
 //@ ensures \result === false
@@ -106,4 +134,39 @@ export function refuteOtherDriveInside(): boolean {
 //@ ensures \result === false
 export function refuteRootItselfOutside(): boolean {
   return insideFolder("", false);
+}
+
+// pdd_refute: dotdot_name_outside
+//@ skip
+//@ ensures \result === false
+export function refuteDotDotNameOutside(): boolean {
+  return insideFolder("..cache", false);
+}
+
+// pdd_refute: dotdot_name_child_outside
+//@ skip
+//@ ensures \result === false
+export function refuteDotDotNameChildOutside(): boolean {
+  return insideFolder("..cache/x", false);
+}
+
+// pdd_refute: parent_inside
+//@ skip
+//@ ensures \result === true
+export function refuteParentInside(): boolean {
+  return insideFolder("..", false);
+}
+
+// pdd_refute: parent_child_inside
+//@ skip
+//@ ensures \result === true
+export function refuteParentChildInside(): boolean {
+  return insideFolder("../x", false);
+}
+
+// pdd_refute: parent_windows_child_inside
+//@ skip
+//@ ensures \result === true
+export function refuteParentWindowsChildInside(): boolean {
+  return insideFolder("..\\x", false);
 }

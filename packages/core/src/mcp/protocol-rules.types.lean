@@ -13,6 +13,7 @@ def negotiateVersion (versions : Array String) (requested : String) : String :=
     versions[0]!
 
 def insideFolder (relativePath : String) (isAbsolute : Bool) : Bool :=
-  relativePath = "" ∨ JSString.slice relativePath 0 2 ≠ ".." ∧ ¬(isAbsolute)
+  let start := JSString.slice relativePath 0 3
+  relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ start ≠ "../" ∧ start ≠ "..\\"
 
 end Pure
