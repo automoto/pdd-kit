@@ -109,7 +109,8 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 
   Next to `foo.ts`, `lsc gen --backend=lean foo.ts` writes `foo.types.lean` and `foo.def.lean`: generated, never edited,
   the same bytes on every run. You write `foo.spec.lean` (ghost definitions, lemmas) and `foo.proof.lean`. Module names are
-  global across the Lake packages; `//@ lean-module <name>` settles a clash. A project that still keeps one Lake package in
+  global across the Lake packages. Setup leaves LemmaScript's checkout with only its core library, so its own examples
+  (`clamp`, `swap` and others) take no name from you; `//@ lean-module <name>` settles a clash between two of your files. A project that still keeps one Lake package in
   `verified/lemmascript/` builds there while its package has no lakefile of its own; to move it, put the lakefile and
   `lean-toolchain` beside the `package.json`, with `srcDir` and the `require` path made relative to it.
 

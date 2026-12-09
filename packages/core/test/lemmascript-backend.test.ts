@@ -1,9 +1,9 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
@@ -16,8 +16,9 @@ import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
-import { lakePackageFunction, lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { lakePackage } from "../src/backends/lemmascript/trust.ts";
@@ -931,9 +932,10 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
     assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
     assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.6"]);
     assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript"));
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
     assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "PATH keeps only its absolute folders (test/path-program.test.ts runs these lines), lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
     for (const command of [ls.setup.ready, ...ls.setup.install.slice(1), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.install.slice(1).map(step => step.run), ...ls.ci.steps.map(step => step.run)]) {
         assert.equal(command.argv[0], "/bin/sh", "every LemmaScript shell command names its sh by path, so no PATH lookup in the folder it runs in picks it");
@@ -1176,6 +1178,274 @@ test("pdd-kit tool lemmascript report reads a SPOT file as the prove command doe
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("the LemmaScript checkout keeps only its core library, so a unit named like one of its examples, such as clamp, is the only module of that name", { skip: skipWithoutShell }, async () => {
+    const core = ["import Lake", "open Lake DSL System", "", "require velvet from \"..\" / \"velvet\"", "", "package LemmaScript where", "  leanOptions := #[⟨`pp.unicode.fun, true⟩]", "", "lean_lib LemmaScript", ""];
+    const examples = ["@[default_target]", "  lean_lib Examples where", "  srcDir := \"examples\"", "  roots := #[", "    `«clamp.def», `«clamp.proof»,", "", "    `«swap.def»", "  ]", ""];
+    const trimmed = `${core.join("\n")}\n`;
+    /** A project whose .pdd-kit/vendor/LemmaScript is a git checkout of one commit holding `lakefile` and a README, and that commit. */
+    const project = async (lakefile: string) => {
+        const root = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-core-"));
+        const checkout = join(root, ".pdd-kit", "vendor", "LemmaScript");
+        await mkdir(checkout, { recursive: true });
+        await writeFile(join(checkout, "lakefile.lean"), lakefile);
+        await writeFile(join(checkout, "README.md"), "upstream\n");
+        const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+        git("init", "-q");
+        git("add", "-A");
+        git("commit", "-q", "-m", "pin");
+        return { root, checkout, lakefile: join(checkout, "lakefile.lean"), git, commit: git("rev-parse", "HEAD") };
+    };
+    const run = (root: string, commit: string, env: NodeJS.ProcessEnv = process.env, repository = "https://example.org/never-cloned") => spawnSync("/bin/sh", ["-c", ["set -eu", ...lemmascriptCheckoutLines(".pdd-kit/vendor", { repository, commit })].join("\n")], { cwd: root, encoding: "utf8", env });
+    const leftovers = async (checkout: string) => (await readdir(checkout)).filter(name => name.startsWith(".pdd-kit-lakefile"));
+    const roots: string[] = [];
+    try {
+        for (const [upstream, eol] of [[[...core, ...examples], "\n"], [[...core.slice(0, 8), "lean_lib Other where", "  roots := #[`Other]", "", ...core.slice(8), ...examples], "\n"], [[...core, ...examples], "\r\n"]] as const) {
+            const it = await project(upstream.join(eol));
+            roots.push(it.root);
+            for (const time of ["first", "again"]) {
+                const done = run(it.root, it.commit);
+                assert.equal(done.status, 0, `${time}: ${done.stderr}`);
+                assert.equal((await readFile(it.lakefile, "utf8")).replaceAll("\r\n", "\n"), trimmed, `${time}: only the core library is left, every line before it as upstream wrote it`);
+                assert.deepEqual(await leftovers(it.checkout), []);
+            }
+            if (eol === "\r\n") assert.ok((await readFile(it.lakefile, "utf8")).includes("lean_lib LemmaScript\r\n"), "a checkout with Windows line ends keeps them");
+        }
+
+        // A checkout that git writes out with \r\n (core.autocrlf) keeps them, and a lone \r is a change of a person's.
+        const crlf = await project([...core, ...examples].join("\n"));
+        roots.push(crlf.root);
+        crlf.git("config", "core.autocrlf", "true");
+        await rm(crlf.lakefile);
+        crlf.git("checkout", "-q", "--", "lakefile.lean");
+        assert.ok((await readFile(crlf.lakefile, "utf8")).includes("\r\n"));
+        for (const time of ["first", "again"]) {
+            const done = run(crlf.root, crlf.commit);
+            assert.equal(done.status, 0, `${time}: ${done.stderr}`);
+            assert.equal(await readFile(crlf.lakefile, "utf8"), trimmed.replaceAll("\n", "\r\n"), time);
+        }
+        // A filter that a checkout's own configuration defines stops the step before git reads or writes its work tree,
+        // so no attribute can run it; one defined in the system's or the user's configuration doesn't count, since no git
+        // command of the step reads those.
+        const filterConfiguration = (marker: string) => [`[filter "mark"]`, `\tclean = touch ${marker}-clean; cat`, `\tsmudge = touch ${marker}-smudge; cat`, ""].join("\n");
+        for (const part of ["clean", "smudge"] as const) {
+            const local = await project([...core, ...examples].join("\n"));
+            roots.push(local.root);
+            const marker = join(local.root, "ran");
+            local.git("config", `filter.mark.${part}`, `touch ${marker}-${part}; cat`);
+            await writeFile(join(local.checkout, ".git", "info", "attributes"), "* filter=mark\n");
+            await writeFile(local.lakefile, `${trimmed}-- a person's line\n`);
+            const refused = run(local.root, local.commit);
+            assert.equal(refused.status, 1, `${part}: ${refused.stderr}`);
+            assert.match(refused.stderr, /\.pdd-kit\/vendor\/LemmaScript defines git filters, which PDD Kit never runs/);
+            assert.equal(existsSync(`${marker}-${part}`), false, `the ${part} filter never ran`);
+            assert.equal(await readFile(local.lakefile, "utf8"), `${trimmed}-- a person's line\n`);
+        }
+        const elsewhereConfigured = await project([...core, ...examples].join("\n"));
+        roots.push(elsewhereConfigured.root);
+        const marker = join(elsewhereConfigured.root, "ran");
+        await writeFile(join(elsewhereConfigured.root, "user.gitconfig"), filterConfiguration(marker));
+        await writeFile(join(elsewhereConfigured.checkout, ".git", "info", "attributes"), "* filter=mark\n");
+        for (const time of ["first", "again"]) {
+            const ignored = run(elsewhereConfigured.root, elsewhereConfigured.commit, { ...process.env, GIT_CONFIG_GLOBAL: join(elsewhereConfigured.root, "user.gitconfig"), GIT_CONFIG_SYSTEM: join(elsewhereConfigured.root, "user.gitconfig") });
+            assert.equal(ignored.status, 0, `${time}: ${ignored.stderr}`);
+            assert.equal(await readFile(elsewhereConfigured.lakefile, "utf8"), trimmed);
+        }
+        assert.deepEqual([existsSync(`${marker}-clean`), existsSync(`${marker}-smudge`)], [false, false], "a filter the system's or the user's configuration defines never runs");
+
+        // A fresh clone has no work tree until the configuration it came with has no filter: a template's stops it.
+        const upstream = await project([...core, ...examples].join("\n"));
+        roots.push(upstream.root);
+        const template = join(upstream.root, "template");
+        await mkdir(template, { recursive: true });
+        const cloneMarker = join(upstream.root, "cloned-ran");
+        await writeFile(join(template, "config"), filterConfiguration(cloneMarker));
+        await mkdir(join(template, "info"), { recursive: true });
+        await writeFile(join(template, "info", "attributes"), "* filter=mark\n");
+        const fresh = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-fresh-"));
+        roots.push(fresh);
+        const templated = run(fresh, upstream.commit, { ...process.env, GIT_TEMPLATE_DIR: template }, upstream.checkout);
+        assert.equal(templated.status, 1, templated.stderr);
+        assert.match(templated.stderr, /defines git filters, which PDD Kit never runs/);
+        assert.deepEqual((await readdir(join(fresh, ".pdd-kit", "vendor", "LemmaScript"))).filter(name => name !== ".git"), [], "no file of the clone was checked out");
+        assert.deepEqual([existsSync(`${cloneMarker}-clean`), existsSync(`${cloneMarker}-smudge`)], [false, false]);
+        const plain = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-fresh-"));
+        roots.push(plain);
+        const cloned = run(plain, upstream.commit, process.env, upstream.checkout);
+        assert.equal(cloned.status, 0, cloned.stderr);
+        assert.equal(await readFile(join(plain, ".pdd-kit", "vendor", "LemmaScript", "lakefile.lean"), "utf8"), trimmed, "a clean clone is checked out and trimmed");
+
+        // A submodule stops the step before git reads a work tree: git would read the submodule's own configuration,
+        // and run the filter it defines, which the step's check never saw.
+        const parent = await project([...core, ...examples].join("\n"));
+        roots.push(parent.root);
+        const sub = join(parent.checkout, "sub");
+        const subMarker = join(parent.root, "submodule-ran");
+        await mkdir(sub);
+        const subGit = (...args: string[]) => execFileSync("git", ["-C", sub, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+        subGit("init", "-q");
+        await writeFile(join(sub, "file.txt"), "inside\n");
+        subGit("add", "-A");
+        subGit("commit", "-q", "-m", "sub");
+        subGit("config", "filter.mark.clean", `touch ${subMarker}; cat`);
+        await writeFile(join(sub, ".git", "info", "attributes"), "* filter=mark\n");
+        await writeFile(join(sub, "file.txt"), "inside, changed\n");
+        parent.git("add", "sub");
+        parent.git("commit", "-q", "-m", "with a submodule");
+        const withSubmodule = parent.git("rev-parse", "HEAD");
+        const submodule = run(parent.root, withSubmodule);
+        assert.equal(submodule.status, 1, submodule.stderr);
+        assert.match(submodule.stderr, /holds a submodule, which no pinned checkout does/);
+        assert.equal(existsSync(subMarker), false, "the submodule's filter never ran");
+        assert.equal(await readFile(parent.lakefile, "utf8"), [...core, ...examples].join("\n"));
+
+        // A blob git can't read stops the step before it writes anything.
+        const unread = await project([...core, ...examples].join("\n"));
+        roots.push(unread.root);
+        assert.equal(run(unread.root, unread.commit).status, 0);
+        const blob = unread.git("rev-parse", "HEAD:lakefile.lean");
+        await rm(join(unread.checkout, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+        const missing = run(unread.root, unread.commit);
+        assert.equal(missing.status, 1, missing.stderr);
+        assert.match(missing.stderr, /git couldn't read the state of \.pdd-kit\/vendor\/LemmaScript/);
+        assert.equal(await readFile(unread.lakefile, "utf8"), trimmed, "the lakefile stays as it was");
+
+        for (const lone of [
+            trimmed.replaceAll("\n", "\r\n").replace("package LemmaScript where", "package LemmaScript\r where"),
+            trimmed.replaceAll("\n", "\r\n").replace("lean_lib LemmaScript\r\n", "lean_lib LemmaScript\r\r\n"),
+            `${trimmed.replaceAll("\n", "\r\n")}\r`,
+        ]) {
+            await writeFile(crlf.lakefile, lone);
+            const loneRun = run(crlf.root, crlf.commit);
+            assert.equal(loneRun.status, 1, `a lone \\r is a change: ${JSON.stringify(lone.slice(-40))}`);
+            assert.match(loneRun.stderr, /holds changes PDD Kit didn't make/);
+            assert.equal(await readFile(crlf.lakefile, "utf8"), lone);
+        }
+
+        // A change of a person's to any tracked file stops the step before anything is checked out, and stays.
+        const edited = await project([...core, ...examples].join("\n"));
+        roots.push(edited.root);
+        assert.equal(run(edited.root, edited.commit).status, 0);
+        await writeFile(join(edited.checkout, "README.md"), "a person's note\n");
+        const other = run(edited.root, edited.commit);
+        assert.equal(other.status, 1);
+        assert.match(other.stderr, /These tracked files of \.pdd-kit\/vendor\/LemmaScript differ from the commit it has checked out, so nothing was checked out:\nREADME\.md\n/);
+        assert.equal(await readFile(join(edited.checkout, "README.md"), "utf8"), "a person's note\n", "a checkout is never reset");
+        assert.equal(await readFile(edited.lakefile, "utf8"), trimmed);
+        edited.git("checkout", "-q", "--", "README.md");
+        // A staged change to the lakefile stops the step too, even with the trim back in the work tree, and stays staged.
+        await writeFile(edited.lakefile, `${[...core, ...examples].join("\n")}-- a person's staged line\n`);
+        edited.git("add", "lakefile.lean");
+        await writeFile(edited.lakefile, trimmed);
+        const staged = run(edited.root, edited.commit);
+        assert.equal(staged.status, 1);
+        assert.match(staged.stderr, /has staged changes, which PDD Kit never makes/);
+        assert.match(edited.git("show", ":lakefile.lean"), /a person's staged line/);
+        assert.equal(await readFile(edited.lakefile, "utf8"), trimmed);
+        edited.git("reset", "-q", "--", "lakefile.lean");
+
+        // A change that git's assume-unchanged or skip-worktree flag hides from git diff stops the step too, and stays.
+        for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+            await writeFile(edited.lakefile, `${trimmed}-- a person's hidden line\n`);
+            edited.git("update-index", flag, "--", "lakefile.lean");
+            const hidden = run(edited.root, edited.commit);
+            assert.equal(hidden.status, 1, flag);
+            assert.match(hidden.stderr, /carry git's assume-unchanged or skip-worktree flag[\s\S]*lakefile\.lean/, flag);
+            assert.equal(await readFile(edited.lakefile, "utf8"), `${trimmed}-- a person's hidden line\n`, `${flag}: the change stays`);
+            edited.git("update-index", flag.replace("--", "--no-"), "--", "lakefile.lean");
+        }
+        await writeFile(edited.lakefile, `${trimmed}-- a person's line\n`);
+        const refused = run(edited.root, edited.commit);
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr, /holds changes PDD Kit didn't make/);
+        assert.equal(await readFile(edited.lakefile, "utf8"), `${trimmed}-- a person's line\n`);
+        assert.deepEqual(await leftovers(edited.checkout), []);
+
+        // A lakefile without its core library alone stops the step and is left as it was.
+        for (const unexpected of [[...core.slice(0, 8), ...examples], [...core.slice(0, 8), "lean_lib LemmaScript", "lean_lib LemmaScript where", "  srcDir := \"other\"", ""]]) {
+            const it = await project(unexpected.join("\n"));
+            roots.push(it.root);
+            const stopped = run(it.root, it.commit);
+            assert.equal(stopped.status, 1, "a lakefile without its core library alone stops");
+            assert.match(stopped.stderr, /doesn't declare its core library alone/);
+            assert.equal(await readFile(it.lakefile, "utf8"), unexpected.join("\n"), "and is left as it was");
+            assert.deepEqual(await leftovers(it.checkout), []);
+        }
+
+        // Git's repository variables from the caller never point git at another repository.
+        const decoy = await project(`${[...core, ...examples].join("\n")}-- another repository\n`);
+        roots.push(decoy.root);
+        const steered = await project([...core, ...examples].join("\n"));
+        roots.push(steered.root);
+        const away = run(steered.root, steered.commit, { ...process.env, GIT_DIR: join(decoy.checkout, ".git"), GIT_WORK_TREE: decoy.checkout, GIT_INDEX_FILE: join(decoy.checkout, ".git", "index") });
+        assert.equal(away.status, 0, away.stderr);
+        assert.equal(await readFile(steered.lakefile, "utf8"), trimmed);
+        assert.equal(await readFile(decoy.lakefile, "utf8"), `${[...core, ...examples].join("\n")}-- another repository\n`, "the other repository is untouched");
+        assert.equal(decoy.git("rev-parse", "HEAD"), decoy.commit);
+
+        // Nor does a core.worktree in the checkout's own git configuration.
+        const worktree = await project(`${[...core, ...examples].join("\n")}-- the configured work tree\n`);
+        roots.push(worktree.root);
+        const configured = await project([...core, ...examples].join("\n"));
+        roots.push(configured.root);
+        configured.git("config", "core.worktree", worktree.checkout);
+        const bound = run(configured.root, configured.commit);
+        assert.equal(bound.status, 0, bound.stderr);
+        assert.equal(await readFile(configured.lakefile, "utf8"), trimmed);
+        assert.equal(await readFile(worktree.lakefile, "utf8"), `${[...core, ...examples].join("\n")}-- the configured work tree\n`, "the configured work tree is untouched");
+
+        // A checkout whose git metadata is a link, or lives elsewhere, or that git can't read stops the step.
+        for (const [why, change, expected] of [
+            ["a linked .git", async (it: Awaited<ReturnType<typeof project>>) => { await rename(join(it.checkout, ".git"), join(it.root, "moved.git")); await symlink(join(it.root, "moved.git"), join(it.checkout, ".git")); }, /A link stands where PDD Kit keeps/],
+            ["a .git file", async (it: Awaited<ReturnType<typeof project>>) => { await rename(join(it.checkout, ".git"), join(it.root, "moved.git")); await writeFile(join(it.checkout, ".git"), `gitdir: ${join(it.root, "moved.git")}\n`); }, /keeps its git metadata somewhere else/],
+            ["an unreadable HEAD", async (it: Awaited<ReturnType<typeof project>>) => { await writeFile(join(it.checkout, ".git", "HEAD"), "not a ref\n"); }, /git couldn't read the state of \.pdd-kit\/vendor\/LemmaScript/],
+            ["shared metadata (commondir)", async (it: Awaited<ReturnType<typeof project>>) => { await writeFile(join(it.checkout, ".git", "commondir"), "../../elsewhere/.git\n"); }, /keeps its git metadata somewhere else, or shares it/],
+            ["borrowed objects (alternates)", async (it: Awaited<ReturnType<typeof project>>) => { await writeFile(join(it.checkout, ".git", "objects", "info", "alternates"), "/elsewhere/objects\n"); }, /keeps its git metadata somewhere else, or shares it/],
+        ] as const) {
+            const it = await project([...core, ...examples].join("\n"));
+            roots.push(it.root);
+            await change(it);
+            const stopped = run(it.root, it.commit);
+            assert.equal(stopped.status, 1, `${why}: ${stopped.stderr}`);
+            assert.match(stopped.stderr, expected, why);
+            assert.equal(await readFile(it.lakefile, "utf8"), [...core, ...examples].join("\n"), `${why}: the lakefile stays as it was`);
+        }
+
+        // A checkout whose .git git can't read stops the step: git never takes the project's own repository around it.
+        const enclosed = await project([...core, ...examples].join("\n"));
+        roots.push(enclosed.root);
+        const outer = (...args: string[]) => execFileSync("git", ["-C", enclosed.root, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+        await rename(join(enclosed.checkout, ".git"), join(enclosed.root, "set-aside.git"));
+        outer("init", "-q");
+        outer("add", "-A", ".pdd-kit");
+        outer("commit", "-q", "-m", "the project, with the vendor files in it");
+        const outerHead = outer("rev-parse", "HEAD");
+        await mkdir(join(enclosed.checkout, ".git"));
+        const around = run(enclosed.root, enclosed.commit);
+        assert.equal(around.status, 1, around.stderr);
+        assert.match(around.stderr, /git couldn't read the state of \.pdd-kit\/vendor\/LemmaScript/);
+        assert.equal(outer("rev-parse", "HEAD"), outerHead);
+        assert.equal(outer("status", "--porcelain", "--", ".pdd-kit/vendor/LemmaScript/lakefile.lean"), "", "the project's repository is untouched");
+        assert.equal(await readFile(enclosed.lakefile, "utf8"), [...core, ...examples].join("\n"));
+
+        // A link where the checkouts go stops the step before it writes anything.
+        const linked = await project([...core, ...examples].join("\n"));
+        roots.push(linked.root);
+        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-elsewhere-"));
+        roots.push(elsewhere);
+        await rename(join(linked.root, ".pdd-kit", "vendor"), join(elsewhere, "vendor"));
+        await symlink(join(elsewhere, "vendor"), join(linked.root, ".pdd-kit", "vendor"));
+        const link = run(linked.root, linked.commit);
+        assert.equal(link.status, 1);
+        assert.match(link.stderr, /A link stands where PDD Kit keeps LemmaScript's and Velvet's checkouts/);
+        assert.equal(await readFile(join(elsewhere, "vendor", "LemmaScript", "lakefile.lean"), "utf8"), [...core, ...examples].join("\n"));
+    } finally {
+        for (const root of roots) await rm(root, { recursive: true, force: true });
+    }
+    const step = ls.setup.install[3]!.argv[2]!;
+    assert.ok(step.includes(`\n${lemmascriptCheckoutLines(".pdd-kit/vendor", { repository: "https://github.com/midspiral/LemmaScript", commit: lscPin.commit }, { repository: "https://github.com/namin/velvet", branch: "lemma2", commit: lscPin.velvetCommit }).join("\n")}`), "setup and CI check out LemmaScript and Velvet with these lines");
+    assert.equal(ls.ci.install[3]!.run, ls.setup.install[3]);
+});
+
 test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
     const root = await mkdtemp(join(tmpdir(), "pdd-kit-lake-package-"));
     try {
@@ -1227,7 +1497,7 @@ const real = (() => {
 if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
-async function fixture(modules: readonly string[], files: Record<string, string>): Promise<string> {
+async function fixture(modules: readonly string[], files: Record<string, string>, lemmascriptCheckout: string = checkout!): Promise<string> {
     const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-real-lemmascript-"));
     const pkg = cwd;
     await mkdir(join(cwd, "src"));
@@ -1236,8 +1506,8 @@ async function fixture(modules: readonly string[], files: Record<string, string>
     await writeFile(join(pkg, "lean-toolchain"), await readFile(join(checkout!, "lean-toolchain"), "utf8").catch(() => `${lscPin.lean}\n`));
     await writeFile(join(pkg, "lakefile.lean"), [
         "import Lake", "open Lake DSL", "",
-        `require LemmaScript from ${JSON.stringify(checkout)}`, "",
-        "package fixture where", `  packagesDir := ${JSON.stringify(join(checkout!, ".lake", "packages"))}`, "",
+        `require LemmaScript from ${JSON.stringify(lemmascriptCheckout)}`, "",
+        "package fixture where", `  packagesDir := ${JSON.stringify(join(lemmascriptCheckout, ".lake", "packages"))}`, "",
         "@[default_target]", "lean_lib Fixture where", "  srcDir := \"src\"", `  roots := #[${modules.map(module => `\`«${module}»`).join(", ")}]`, "",
     ].join("\n"));
     for (const [name, content] of Object.entries(files)) await writeFile(join(cwd, "src", name), content);
@@ -1306,6 +1576,42 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+/**
+ * The LemmaScript checkout as setup leaves it in .pdd-kit/vendor: a copy of its tree, beside a copy of its Velvet and
+ * sharing its built packages, put at its commit by the checkout step's own lines.
+ */
+async function coreOnlyCheckout(): Promise<string> {
+    const vendor = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-vendor-"));
+    const copy = join(vendor, "LemmaScript");
+    await mkdir(join(copy, ".lake"), { recursive: true });
+    execFileSync("tar", ["-x", "-C", copy], { input: execFileSync("git", ["-C", checkout!, "archive", "HEAD"], { maxBuffer: 1 << 30 }) });
+    await symlink(join(checkout!, ".lake", "packages"), join(copy, ".lake", "packages"));
+    execFileSync("cp", ["-a", join(dirname(checkout!), "velvet"), join(vendor, "velvet")]);
+    for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "pin"]]) execFileSync("git", ["-C", copy, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args]);
+    const commit = execFileSync("git", ["-C", copy, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    // The copy is a checkout already, so the lines clone nothing: the repository they name is LemmaScript's own.
+    execFileSync("/bin/sh", ["-c", ["set -eu", ...lemmascriptCheckoutLines(".", { repository: lemmascriptToolSource.repository, commit })].join("\n")], { cwd: vendor });
+    return copy;
+}
+
+test("real LemmaScript: a unit named clamp.ts, like one of LemmaScript's examples, checks and proves against the checkout setup leaves", { skip: real, timeout: 1_800_000 }, async () => {
+    const lemmascriptCheckout = await coreOnlyCheckout();
+    const cwd = await fixture(["clamp.def", "clamp.proof"], { "clamp.ts": clamp }, lemmascriptCheckout);
+    const clampUnit = unit({ source: "src/clamp.ts::clamp", files: ["src/clamp.ts"] });
+    try {
+        await writeFile(join(cwd, "src", "clamp.proof.lean"), proof("clamp", "velvet_vcgen [clamp] with finish"));
+        for (const mode of ["check", "prove"] as const) {
+            const command = ls.commands[mode](clampUnit);
+            const run = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(run.code, 0, `${mode}: ${run.out}`);
+            assert.doesNotMatch(run.out, /could not disambiguate/);
+        }
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+        await rm(dirname(lemmascriptCheckout), { recursive: true, force: true });
     }
 });
 
