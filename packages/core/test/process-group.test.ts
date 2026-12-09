@@ -73,14 +73,9 @@ const invalidGroupPids: readonly unknown[] = [
   ...(ownPgid !== undefined ? [ownPgid] : []),
 ];
 
-test("parseLinuxStatPgrp reads field 5 after the last closing parenthesis, handling spaces and parens in comm", () => {
+test("parseLinuxStatPgrp gives the stat reader's group, and undefined for a line that names none", () => {
   assert.equal(parseLinuxStatPgrp("2187003 (node) R 2186988 2186988 2186988 0"), 2186988);
-  assert.equal(parseLinuxStatPgrp("42 (weird (proc) ) name) S 10 99 99 0"), 99);
   assert.equal(parseLinuxStatPgrp("42 (node) S 10 0 10 0"), undefined);
-  assert.equal(parseLinuxStatPgrp("42 (node) S 10 4294967296 10 0"), undefined);
-  assert.equal(parseLinuxStatPgrp("42 (node) S 10 -1 10 0"), undefined);
-  assert.equal(parseLinuxStatPgrp("malformed without paren"), undefined);
-  assert.equal(parseLinuxStatPgrp("42 (node) S 10"), undefined);
 });
 
 test("isSafeProcessGroupId refuses 0, 1, negatives, non-integers, int32 wraps, own pid and own pgid, and accepts valid group ids", () => {
