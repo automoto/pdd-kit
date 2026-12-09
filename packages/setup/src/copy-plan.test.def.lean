@@ -39,14 +39,15 @@ method spotPlan  returns (res : RemovalPlan)
     return planRemoval recorded #[{ name := "a.txt", kind := "file", digestOrTarget := "d1" }, { name := "l", kind := "link", digestOrTarget := "a.txt" }, { name := "b", kind := "file", digestOrTarget := "new" }, { name := "c", kind := "file", digestOrTarget := "d3" }, { name := ".git", kind := "git", digestOrTarget := "" }, { name := "p", kind := "other", digestOrTarget := "" }, { name := "u", kind := "unread", digestOrTarget := "" }]
 
 method spotRemovable  returns (res : Array Bool)
-  ensures ensures_1: (res[0]! = true : Prop)
-  ensures ensures_2: (res[1]! = false : Prop)
-  ensures ensures_3: (res[2]! = true : Prop)
-  ensures ensures_4: (res[3]! = false : Prop)
-  ensures ensures_5: (res[4]! = false : Prop)
-  ensures ensures_6: (res[5]! = false : Prop)
-  ensures ensures_7: (res[6]! = false : Prop)
-  ensures ensures_8: (res[7]! = false : Prop)
+  ensures ensures_1: (res.size = 8 : Prop)
+  ensures ensures_2: (res[0]! = true : Prop)
+  ensures ensures_3: (res[1]! = false : Prop)
+  ensures ensures_4: (res[2]! = true : Prop)
+  ensures ensures_5: (res[3]! = false : Prop)
+  ensures ensures_6: (res[4]! = false : Prop)
+  ensures ensures_7: (res[5]! = false : Prop)
+  ensures ensures_8: (res[6]! = false : Prop)
+  ensures ensures_9: (res[7]! = false : Prop)
   do
     let mut recorded : Std.HashMap String String := ∅
     recorded := recorded.insert "f" "sha256:d"

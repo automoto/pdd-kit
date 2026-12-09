@@ -137,6 +137,8 @@ prove_correct spotPlan by
 
 prove_correct spotRemovable by
   velvet_vcgen [spotRemovable] with (try finish)
+  -- The rule is asked eight times.
+  · rfl
   -- fl, a file the record lists as a link, and .git, which is no file read nor link: not taken.
   · show removable ruleRecorded { name := "fl", kind := "file", digestOrTarget := "d" } = false
     rw [Bool.eq_false_iff]

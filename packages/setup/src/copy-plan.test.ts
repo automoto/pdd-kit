@@ -66,7 +66,7 @@ export function spotPlan(): RemovalPlan {
 test("spotPlan", () => assert.deepEqual(spotPlan(), { remove: ["a.txt", "l"], keep: ["b", "c", ".git", "p", "u"] }));
 
 // pdd_spot: the rule takes a file or a link only when the record lists it with its own SHA-256 or target, in its own form.
-//@ ensures \result[0] === true && \result[1] === false && \result[2] === true && \result[3] === false
+//@ ensures \result.length === 8 && \result[0] === true && \result[1] === false && \result[2] === true && \result[3] === false
 //@ ensures \result[4] === false && \result[5] === false && \result[6] === false && \result[7] === false
 export function spotRemovable(): boolean[] {
   const recorded = new Map<string, string>();
