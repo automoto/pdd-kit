@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
@@ -13,9 +14,11 @@ import { closureProblems, externContracts } from "../src/backends/lemmascript/cl
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
-import { lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
+import { lakePackage } from "../src/backends/lemmascript/trust.ts";
+import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -478,12 +481,102 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             await writeFile(join(cwd, "fake-audit.jsonl"), `${JSON.stringify({ name: "clamp_correct", user_name: "clamp_correct", module: "«clamp.proof»", kind: "theorem", declared: true, levels: [], type: "True", value: null, type_uses: [], value_uses: [], extern: false, implemented_by: null, axioms: ["propext"] })}\n`);
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            assert.match(out.join(""), /\$ lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
+            assert.match(out.join(""), /\$ \S*lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
             assert.match(out.join(""), /Name one TypeScript file/);
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("pdd-kit tool lemmascript report names the lake of the unit's own Lake package, whose lean-toolchain picks it, not the lake of the folder it runs in", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({
+        files: {
+            "lean-toolchain": "leanprover/lean4:v4.36.0\n",
+            "pkg/package.json": "{ \"name\": \"pkg\", \"type\": \"module\" }\n",
+            "pkg/lakefile.lean": "import Lake\nopen Lake DSL\npackage pkg\nlean_lib Src where\n  srcDir := \"src\"\n",
+            "pkg/lean-toolchain": "leanprover/lean4:v4.34.0\n",
+            "pkg/src/clamp.ts": clampSource,
+        },
+        units: { "pkg/src/clamp.ts": { report: clampReport, gen: { "pkg/src/clamp.def.lean": clampDefinition } } },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["pkg/src/clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            assert.match(out.join(""), /lsc 0\.6\.6\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("pdd-kit tool lemmascript report run from a folder inside the unit's package names the package's lake, not the folder's own lean-toolchain", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "src/lean-toolchain": "leanprover/lean4:v4.36.0\n" }, units: { "clamp.ts": { report: clampReport, gen: { "clamp.def.lean": clampDefinition } } } });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        const src = join(cwd, "src");
+        await writeFile(join(src, "lsc-fake.json"), await readFile(join(cwd, "lsc-fake.json")));
+        await withTools(() => inProject(src, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            assert.match(out.join(""), /\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("pdd-kit tool lemmascript report never runs a lake the unit's package holds, nor a git its working folder holds, even when PATH names those folders first", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "lake": "#!/bin/sh\necho 'Lake version from the package folder'\n", "src/git": "#!/bin/sh\ntouch \"$(dirname \"$0\")/git-ran\"\nexit 1\n" }, units: { "clamp.ts": { report: clampReport, gen: { "clamp.def.lean": clampDefinition } } } });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        await chmod(join(cwd, "lake"), 0o755);
+        await chmod(join(cwd, "src", "git"), 0o755);
+        await withTools(() => inProject(join(cwd, "src"), async () => {
+            await writeFile("lsc-fake.json", await readFile(join(cwd, "lsc-fake.json")));
+            const fakes = process.env.PATH;
+            process.env.PATH = ["", ".", "..", fakes].join(delimiter);
+            try {
+                const out: string[] = [];
+                assert.equal(await runTool("lemmascript", "report", ["clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+                assert.doesNotMatch(out.join(""), /from the package folder/);
+                assert.match(out.join(""), /\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
+                assert.match(out.join(""), /\n\$ \/\S*\/lake env lean --run /, "the audit runs the lake PATH's absolute folders name too");
+                assert.equal(existsSync(join(cwd, "src", "git-ran")), false, "the project's root comes from the git PATH's absolute folders name");
+            } finally { process.env.PATH = fakes; }
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-lake-package-"));
+    try {
+        execFileSync("git", ["init", "-q", root]);
+        const layout: Record<string, string> = {
+            "package.json": "{}\n", "lakefile.lean": "\n", "src/a.ts": "\n",
+            "pkg/package.json": "{}\n", "pkg/lakefile.lean": "\n", "pkg/src/deep/b.ts": "\n",
+            "bare/package.json": "{}\n", "bare/c.ts": "\n",
+            "loose/d.ts": "\n",
+        };
+        for (const [path, text] of Object.entries(layout)) {
+            await mkdir(dirname(join(root, path)), { recursive: true });
+            await writeFile(join(root, path), text);
+        }
+        const shell = (file: string, from: string) => execFileSync("sh", ["-c", [...lakePackageFunction, 'lake_package "$1"'].join("\n"), "sh", file], { cwd: from, encoding: "utf8" }).trim();
+        // The build's folder, or none where the build's folder has no lakefile and its build can only fail.
+        const builds = (folder: string) => existsSync(join(folder, "lakefile.lean")) || existsSync(join(folder, "lakefile.toml")) ? realpathSync(folder) : undefined;
+        for (const file of ["src/a.ts", "pkg/src/deep/b.ts", "bare/c.ts", "loose/d.ts"]) {
+            for (const from of [".", "src", "pkg/src", "bare", "loose"]) {
+                const folder = join(root, from);
+                const ours = await lakePackage(join(root, file), (await repositoryRoot(folder)) ?? folder);
+                assert.equal(ours && realpathSync(ours), builds(shell(join(root, file), folder)), `${file} from ${from}`);
+            }
+        }
+        await rm(join(root, "lakefile.lean"));
+        await mkdir(join(root, "verified", "lemmascript"), { recursive: true });
+        await writeFile(join(root, "verified", "lemmascript", "lakefile.lean"), "\n");
+        for (const file of ["src/a.ts", "bare/c.ts"]) {
+            const ours = await lakePackage(join(root, file), (await repositoryRoot(join(root, "src"))) ?? root);
+            assert.equal(ours && realpathSync(ours), builds(shell(join(root, file), join(root, "src"))), `${file}, the earlier layout`);
+        }
+    } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;

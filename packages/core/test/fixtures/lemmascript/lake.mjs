@@ -1,11 +1,12 @@
-// A fake `lake`: `--version`, `build` (which fails with the text of fake-lake-fail.txt in its working directory when that exists), and the audit program, which answers with fake-audit.jsonl and counts its records, not its `states` lines.
+// A fake `lake`: `--version`, which names the lean-toolchain of its working directory as elan would pick it, `build` (which fails with the text of fake-lake-fail.txt in its working directory when that exists), and the audit program, which answers with fake-audit.jsonl and counts its records, not its `states` lines.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const cwd = process.cwd();
 const [command, ...rest] = process.argv.slice(2);
 if (command === "--version") {
-  console.log("Lake version 5.0.0 (the fake)");
+  const toolchain = existsSync(join(cwd, "lean-toolchain")) ? readFileSync(join(cwd, "lean-toolchain"), "utf8").trim() : "elan's default";
+  console.log(`Lake version 5.0.0 (the fake, for ${toolchain})`);
 } else if (command === "build") {
   if (existsSync(join(cwd, "fake-lake-fail.txt"))) {
     process.stderr.write(readFileSync(join(cwd, "fake-lake-fail.txt"), "utf8"));

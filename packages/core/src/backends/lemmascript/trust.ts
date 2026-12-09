@@ -195,7 +195,7 @@ function resolveWith(ts: Ts, cache: Map<string, Record<string, unknown>>, specif
 const isTestFile = (file: string) => /\.test\.[cm]?[jt]sx?$/.test(file);
 
 /** The Lake package a TypeScript file builds in, as the backend's commands find it (see `lake_package` in index.ts). */
-async function lakePackage(file: string, root: string): Promise<string | undefined> {
+export async function lakePackage(file: string, root: string): Promise<string | undefined> {
   const exists = (path: string) => readFile(path).then(() => true, () => false);
   const hasLakefile = async (dir: string) => await exists(join(dir, "lakefile.lean")) || await exists(join(dir, "lakefile.toml"));
   let dir = dirname(file);

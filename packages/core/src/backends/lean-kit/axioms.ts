@@ -8,8 +8,8 @@ import { nativeAxioms, runLeanAudit, standardAxioms } from "./audit.ts";
  * or a `native_decide` is a thing to read about, and the reader says what it means for the claim. With `list`, every
  * other declared constant is listed too, which shows a declaration a macro wrote that no source line spells.
  */
-export async function describeAxioms(dir: string, modules: readonly string[], signal: AbortSignal, options: { allPackages?: boolean; list?: boolean } = {}): Promise<string[]> {
-  const audit = await runLeanAudit(dir, { signal, modules, allPackages: options.allPackages });
+export async function describeAxioms(dir: string, modules: readonly string[], signal: AbortSignal, options: { allPackages?: boolean; list?: boolean; lake?: string } = {}): Promise<string[]> {
+  const audit = await runLeanAudit(dir, { signal, modules, allPackages: options.allPackages, lake: options.lake });
   const lines = [`$ ${audit.command}`, `exit ${audit.exit_code ?? "none"}${audit.timed_out ? ", timed out" : ""}`];
   for (const problem of audit.problems) lines.push(`PROBLEM ${problem}`);
   if (audit.problems.length) lines.push("The audit's output can't be read whole, so what follows may be partial.");

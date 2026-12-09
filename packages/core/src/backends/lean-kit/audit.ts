@@ -175,9 +175,9 @@ export type LeanAudit = LeanRun & {
  * from outside Lean's own toolchain, every Lake dependency at any depth included; otherwise those under `dir`'s own
  * `.lake/build`.
  */
-export async function runLeanAudit(dir: string, options: LeanRunOptions & { modules: readonly string[]; buildRoots?: readonly string[]; allPackages?: boolean }): Promise<LeanAudit> {
+export async function runLeanAudit(dir: string, options: LeanRunOptions & { modules: readonly string[]; buildRoots?: readonly string[]; allPackages?: boolean; lake?: string }): Promise<LeanAudit> {
   const scope = options.allPackages ? ["--all-packages"] : (options.buildRoots ?? []).flatMap(root => ["--build-root", root]);
-  const command = ["lake", "env", "lean", "--run", leanAuditProgram, ...scope, ...options.modules];
+  const command = [options.lake ?? "lake", "env", "lean", "--run", leanAuditProgram, ...scope, ...options.modules];
   const result = await runProcess(command, { cwd: dir, timeoutMs: options.timeoutMs, signal: options.signal, env: options.env });
   const problem = processFailure(result, options.timeoutMs);
   const parsed = parseLeanAudit(result.stdout, options.modules);

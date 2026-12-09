@@ -782,7 +782,7 @@ function escapes(constant, allowed, generated) {
         why.push(`@[implemented_by ${constant.implemented_by}]`);
     return why;
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lemmascriptTrust };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust };
 })();
 
 // backends/contained.ts

@@ -1,10 +1,10 @@
+import { accessSync, constants, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
-import { legacyRoot } from "../layout.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
@@ -12,24 +12,35 @@ import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { driftOf, generateLean, lscExtract, lscPin, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
+import { lakePackage } from "./trust.ts";
 
 const read = (path: string) => readFile(path, "utf8").catch(() => undefined);
 
-const hasLakefile = async (dir: string) => await read(join(dir, "lakefile.lean")) !== undefined || await read(join(dir, "lakefile.toml")) !== undefined;
-
 /**
- * The Lake package `file`'s modules build in, as the backend's commands find it: the root of its TypeScript package, the
- * nearest folder at or above it with a package.json (`root` when there is none), when its lakefile sits there; else the
- * earlier layout's verified/lemmascript under `root` when that one has a lakefile.
+ * Where the program `name` is on the PATH of `env`, reading only its absolute folders, as a command run anywhere finds
+ * it, so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
+ * `name.exe` on Windows. Undefined when there is none.
  */
-async function lakePackage(file: string, root: string): Promise<string | undefined> {
-  const top = resolve(root);
-  let dir = dirname(resolve(file));
-  while (await read(join(dir, "package.json")) === undefined && dir !== top && dirname(dir) !== dir) dir = dirname(dir);
-  if (await read(join(dir, "package.json")) === undefined) dir = top;
-  if (await hasLakefile(dir)) return dir;
-  const legacy = join(top, legacyRoot("lemmascript"));
-  return await hasLakefile(legacy) ? legacy : undefined;
+function programOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  const file = platform === "win32" ? `${name}.exe` : name;
+  for (const folder of (env.PATH ?? "").split(delimiter).filter(entry => isAbsolute(entry))) {
+    const path = join(folder, file);
+    try {
+      if (!statSync(path).isFile()) continue;
+      if (platform !== "win32") accessSync(path, constants.X_OK);
+      return path;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+/** The project's root as the build's lake_package finds it: git's top level, asked of the git PATH's absolute folders name, else `cwd`. */
+async function projectRoot(cwd: string, signal: AbortSignal): Promise<string> {
+  const git = programOnPath("git");
+  const top = git === undefined ? undefined : await runProcess([git, "-C", cwd, "rev-parse", "--show-toplevel"], { cwd, timeoutMs: 60_000, signal });
+  return top?.exit_code === 0 && top.stdout.trim() ? top.stdout.trim() : cwd;
 }
 
 const reportHelp: ToolHelp = {
@@ -66,8 +77,12 @@ const report: BackendTool = {
     const version = await runLsc(["version"], cwd, signal, 60_000);
     if (!version.ok && version.why.includes("could not start")) throw new Error(`lsc isn't installed or isn't on PATH (${version.why}). Run pdd-setup, which installs LemmaScript's lsc at its pin.`);
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
-    const lake = await runProcess(["lake", "--version"], { cwd, timeoutMs: 60_000, signal });
-    lines.push(lake.exit_code === 0 ? lake.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
+    // The lake on PATH, run in the unit's own Lake package as its build is: the package the build finds from the project's
+    // root, whose lean-toolchain picks the Lean.
+    const pkg = await lakePackage(file, await projectRoot(cwd, signal));
+    const lake = programOnPath("lake");
+    const lakeVersion = lake === undefined ? undefined : await runProcess([lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal });
+    lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
 
     const extracted = await lscExtract(file, cwd, signal);
     if ("problem" in extracted) lines.push(`PROBLEM ${extracted.problem}`);
@@ -108,12 +123,12 @@ const report: BackendTool = {
       for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${basename(base)}.proof.lean has no prove_correct ${entry.name}`);
     }
     if (args.includes("--axioms")) {
-      const lake_ = await lakePackage(file, cwd);
       const stem = basename(base);
       const present = (await Promise.all(["types", "def", "spec", "proof"].map(async part => await read(`${base}.${part}.lean`) === undefined ? undefined : `«${stem}.${part}»`))).filter((module): module is string => module !== undefined);
-      lines.push(...lake_ === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
+      lines.push(...pkg === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
         : !present.length ? [`No Lean modules beside ${shown}, so no axiom audit.`]
-        : await describeAxioms(lake_, present, signal));
+        : lake === undefined ? ["PROBLEM lake isn't on PATH, so no axiom audit."]
+        : await describeAxioms(pkg, present, signal, { lake }));
     }
     return lines.join("\n");
   },

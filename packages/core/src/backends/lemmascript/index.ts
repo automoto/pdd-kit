@@ -71,7 +71,7 @@ const addModules = [
  * and that one has. Never a lakefile found elsewhere above the file, so a module the package's lakefile doesn't list
  * fails the build as an unknown module, and a unit the package doesn't cover can't pass unchecked.
  */
-const lakePackageFunction = [
+export const lakePackageFunction = [
   "lake_package() {",
   '  top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
   '  dir="$(cd "$(dirname "$1")" && pwd)"',
