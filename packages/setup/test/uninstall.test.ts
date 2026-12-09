@@ -148,6 +148,34 @@ test("--purge keeps a toolchain folder whose mark is a link, even to a mark PDD 
   assert.match(out, new RegExp(`^  ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 });
 
+test("--purge removes a toolchain whose name the mark rule does not cover when its mark is the line an install wrote, and keeps one whose mark is laid out otherwise", { skip }, async () => {
+  const w = await installed();
+  const named = join(w.tools, "vérus", "1.0");
+  mkdirSync(named, { recursive: true });
+  writeFileSync(join(named, ".pdd-kit-tool.json"), `${JSON.stringify({ tool: "vérus", version: "1.0", id: "0a1b2c3f" })}\n`);
+  const spaced = join(w.tools, "a\\b", "1.0");
+  mkdirSync(spaced, { recursive: true });
+  writeFileSync(join(spaced, ".pdd-kit-tool.json"), `${JSON.stringify({ tool: "a\\b", version: "1.0", id: "0a1b2c40" }, null, 1)}\n`);
+  const { status, out } = await w.uninstall(["--purge", "--yes"]);
+  assert.equal(status, 0, out);
+  assert.ok(!existsSync(w.verus));
+  assert.ok(!existsSync(named));
+  assert.ok(existsSync(join(spaced, ".pdd-kit-tool.json")));
+});
+
+test("--purge keeps a toolchain whose tool folder became a link while it asked, and names the link", { skip }, async () => {
+  const w = await installed();
+  const moved = join(w.root, "moved-verus");
+  const { status, out } = await w.uninstall(["--purge"], () => {
+    renameSync(join(w.tools, "verus"), moved);
+    symlinkSync(moved, join(w.tools, "verus"));
+    return "purge";
+  });
+  assert.equal(status, 0, out);
+  assert.ok(existsSync(join(moved, "1.0", "bin", "verus")));
+  assert.match(out, new RegExp(`^  ${join(w.tools, "verus").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+});
+
 test("keeps the command when an agent still holds PDD Kit, so uninstall can run again", { skip }, async () => {
   const w = await installed();
   writeFileSync(join(w.bin, "codex"), `#!/bin/sh\ncase "$*" in "plugin marketplace list") echo "MARKETPLACE  ROOT"; echo "pdd-kit      $HOME/elsewhere" ;; "mcp list --json") echo "not json" ;; esac\n`);

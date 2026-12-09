@@ -18,4 +18,5 @@ lean_lib CopyPlan where
 -- src/removal-rules.ts and its tests
 lean_lib RemovalRules where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«removal-rules.types», `«removal-rules.def», `«removal-rules.spec», `«removal-rules.proof»,
+    `«removal-rules.test.types», `«removal-rules.test.def», `«removal-rules.test.proof»]

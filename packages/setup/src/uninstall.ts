@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
-import { basename, dirname, join, parse } from "node:path";
+import { basename, join, parse, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 import { agents, type Outcome } from "./agents.ts";
 import { copyPlan, keptLines, recordFile, removeCopy, sizeOf } from "./installed-copy.ts";
 import { AgentProgram, machineFor, readState, writeState, type Machine } from "./machine.ts";
 import { findProgram, present, readRegularFile, realPathAsStored, runProgram } from "./programs.ts";
+import { foldersBetween, isMarkFor, isPlainName, safeFolder } from "./removal-rules.ts";
 
 /** Where a command prints, and how it asks the person a question: undefined when no one is there to answer. */
 export interface UninstallIo {
@@ -84,15 +85,19 @@ function safeToRemove(folder: string, machine: Machine): boolean {
   // Each as the file system names it, so the home in another case, or by its 8.3 short name, is still the home; a path
   // that can't be resolved throws, and nothing is removed.
   const target = realPathAsStored(folder);
-  const home = realPathAsStored(machine.home);
-  return target !== parse(target).root && target !== home && !home.startsWith(`${target}${machine.platform === "win32" ? "\\" : "/"}`);
+  return safeFolder(target, realPathAsStored(machine.home), parse(target).root, separator(machine));
 }
+
+/** The separator of the paths `machine`'s file system names. */
+const separator = (machine: Machine) => (machine.platform === "win32" ? "\\" : "/");
 
 /**
  * Whether `folder` is a proof toolchain's folder that PDD Kit marked as its own install of `tool` at `version`: its
  * `.pdd-kit-tool.json` is, byte for byte, the one line an install writes, `{"tool":…,"version":…,"id":…}` and a newline,
  * under an id of lowercase hex and dashes. The same record laid out otherwise, with more in it, or inside other text
- * isn't PDD Kit's, as the installs that repair a folder under its mark read it too.
+ * isn't PDD Kit's, as the installs that repair a folder under its mark read it too. For a tool and version of printable
+ * ASCII without `"` or `\`, the proved rule decides on the mark read as latin1, one character per byte, so the text is
+ * the line exactly when the bytes are; any other name keeps the check JSON.stringify's line is compared with.
  */
 function markedTool(folder: string, tool: string, version: string): boolean {
   const file = join(folder, ".pdd-kit-tool.json");
@@ -100,6 +105,7 @@ function markedTool(folder: string, tool: string, version: string): boolean {
     if (!lstatSync(folder).isDirectory()) return false;
     const bytes = readRegularFile(file);
     if (bytes === undefined) return false;
+    if (isPlainName(tool) && isPlainName(version)) return isMarkFor(bytes.toString("latin1"), tool, version);
     const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(bytes.toString("latin1"))?.[1];
     return id !== undefined && bytes.equals(Buffer.from(`${JSON.stringify({ tool, version, id })}\n`));
   } catch {
@@ -128,13 +134,6 @@ function identity(path: string, file: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** The folders between `data` and `path` in it, `data` and `path` left out. */
-function pathsBetween(data: string, path: string): string[] {
-  const folders: string[] = [];
-  for (let folder = dirname(path); folder.length > data.length; folder = dirname(folder)) folders.push(folder);
-  return folders;
 }
 
 /** The identity of a path --purge removes: setup's record, or a tool's folder by its mark. */
@@ -320,9 +319,10 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
       // Only what the list showed goes, and only while it still is what the list said: anything that became PDD Kit's
       // while uninstall asked stays.
       const plan = purgePlan(data, now.app !== undefined);
-      // Checked just before each one goes: the folders on its way are folders, not links, and it is the one listed.
+      // Checked just before each one goes: the folders on its way are folders, not links, and it is the one listed. Each
+      // path is the data folder and names joined by this host's path.join, so its folders are split at this host's separator.
       const listed = (path: string) =>
-        [data, ...pathsBetween(data, path)].every(realFolder) && shownPurge.get(path) !== undefined && shownPurge.get(path) === purgedIdentity(path);
+        [data, ...foldersBetween(data, path, sep)].every(realFolder) && shownPurge.get(path) !== undefined && shownPurge.get(path) === purgedIdentity(path);
       const left = [...plan.keep];
       for (const path of plan.remove) {
         if (listed(path)) rmSync(path, { recursive: true, force: true });
