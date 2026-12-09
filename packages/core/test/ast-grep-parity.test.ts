@@ -19,6 +19,10 @@ describe("ast_grep parity contract", () => {
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: Number.POSITIVE_INFINITY }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     // The native offset is a u32: 2^32 would wrap round to 0 and show page 1 as if it were later.
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967296 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
+    await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967295.5 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
+    await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: Number.NaN }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
+    const largest = await runAstGrep({ pat: "fn $NAME($$$) { $$$ }", paths: [path], skip: 4294967295 }, { cwd: packageRoot });
+    assert.equal(largest.content[0]?.text, "2 matches in 1 file; nothing at skip 4294967295");
     await assert.rejects(runAstGrep({ pat: "fn", paths: ["  "] }, { cwd: packageRoot }), /paths must not contain empty entries/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: ["https://example.com/a.rs"] }, { cwd: packageRoot }), /searches local files, not URLs: https:\/\/example\.com\/a\.rs/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: ["test/fixtures/ast-grep/src/[" ] }, { cwd: packageRoot }), /invalid glob/);
@@ -144,6 +148,9 @@ describe("ast_grep parity contract", () => {
       assert.equal(limitedText.split("\n")[0], "55 matches in 1 file", "the total comes first, so how many needs no paging");
       assert.equal(limitedText.endsWith("Result limit reached: matches 1-50 of 55 shown. Page with skip: 50, or narrow paths."), true, limitedText.slice(-200));
       assert.deepEqual(limited.details.meta, { limits: { resultLimit: { reached: 50 } } });
+      const middle = await runAstGrep({ pat: "1", paths: [many], skip: 3 }, { cwd });
+      const middleText = middle.content[0]?.text ?? "";
+      assert.equal(middleText.endsWith("Result limit reached: matches 4-53 of 55 shown. Page with skip: 53, or narrow paths."), true, middleText.slice(-200));
       const last = await runAstGrep({ pat: "1", paths: [many], skip: 50 }, { cwd });
       assert.equal(last.details.matchCount, 5);
       assert.equal(last.details.limitReached, false);

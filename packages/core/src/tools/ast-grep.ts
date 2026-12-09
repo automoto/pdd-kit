@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-natives/binding";
 import { resolveProjectRoot } from "../project-root.ts";
+import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
 export const DEFAULT_AST_LIMIT = 50;
 const PARSE_ERROR_DISPLAY_LIMIT = 20;
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\//i;
@@ -325,13 +326,10 @@ function validatePattern(value: string): string {
   return pat;
 }
 
-/** The largest skip the native search takes: its offset is a u32, which a larger number would wrap round to page 1. */
-const MAX_SKIP = 0xffff_ffff;
-
 function validateSkip(value: number | undefined): number {
   if (value === undefined) return 0;
-  if (!Number.isFinite(value) || value < 0 || value > MAX_SKIP) {
-    throw new ToolError(`ast_grep skip must be a number from 0 to ${MAX_SKIP}`);
+  if (!Number.isFinite(value) || !validSkip(value)) {
+    throw new ToolError(`ast_grep skip must be a number from 0 to ${maxSkip}`);
   }
   return Math.floor(value);
 }
@@ -494,10 +492,7 @@ async function formatResult(
     }
   }
 
-  if (nativeResult.limitReached) {
-    const shown = skip + nativeResult.matches.length;
-    sections.push(`Result limit reached: matches ${skip + 1}-${shown} of ${nativeResult.totalMatches} shown. Page with skip: ${shown}, or narrow paths.`);
-  }
+  if (nativeResult.limitReached) sections.push(limitLine(skip, nativeResult.matches.length, nativeResult.totalMatches));
   if (parseErrors.length > 0) {
     sections.push("Parse errors (non-fatal):");
     for (const error of parseErrors) sections.push(`- ${error.path}: ${error.message}`);
