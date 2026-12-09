@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
+import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
 /**
  * The folder of the `pdd-kit` command: `pdd-kit` for sh and Git Bash, `pdd-kit.ps1` for PowerShell, `pdd-kit.cmd` for
@@ -49,10 +50,6 @@ export async function sessionEnvironment({ env = process.env, home = homedir() }
 export const environmentShells = ["sh", "powershell"] as const;
 export type EnvironmentShell = (typeof environmentShells)[number];
 
-const shQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
-/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too, so each of them doubles inside a quoted value, as `'` does. */
-const powershellQuote = (text: string) => `'${text.replace(/['\u2018\u2019\u201A\u201B]/g, quote => quote + quote)}'`;
-
 /**
  * `environment` as lines `shell` runs to set it: for sh, `export` lines a POSIX shell, bash or zsh sources (and an
  * agent's session-start environment file takes); for PowerShell, `$env:` assignments. Every value is quoted, so a path
@@ -61,10 +58,10 @@ const powershellQuote = (text: string) => `'${text.replace(/['\u2018\u2019\u201A
 export function formatSessionEnvironment({ pathPrepend, env }: SessionEnvironment, shell: EnvironmentShell): string {
   const lines: string[] = [];
   if (shell === "sh") {
-    if (pathPrepend.length) lines.push(`export PATH=${pathPrepend.map(shQuote).join(":")}:"$PATH"`);
+    if (pathPrepend.length) lines.push(shPathLine(pathPrepend));
     for (const [name, value] of Object.entries(env)) lines.push(`export ${name}=${shQuote(value)}`);
   } else {
-    if (pathPrepend.length) lines.push(`$env:PATH = ${[...pathPrepend.map(powershellQuote), "$env:PATH"].join(" + [IO.Path]::PathSeparator + ")}`);
+    if (pathPrepend.length) lines.push(powershellPathLine(pathPrepend));
     for (const [name, value] of Object.entries(env)) lines.push(`$env:${name} = ${powershellQuote(value)}`);
   }
   return lines.map(line => `${line}\n`).join("");

@@ -13,7 +13,7 @@ package «pdd-kit-core» where
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
 
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
