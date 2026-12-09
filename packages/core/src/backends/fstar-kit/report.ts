@@ -1,3 +1,4 @@
+import { readFStarOutput } from "../../readers/fstar.ts";
 import type { SourceMarker } from "../types.ts";
 
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
@@ -8,27 +9,16 @@ export const tacticAdmit = 296;
 /** One message F* printed with `--message_format json`: its level, its warning or error number, its text and the file and line it is about. */
 export interface FStarMessage { level: string; number: number; text: string; file: string | undefined; line: number }
 
-/** Each JSON message in `output`, and each line that starts like one but isn't, which a reader can't use. */
-export function readFStarMessages(output: string): { messages: FStarMessage[]; unreadable: string[] } {
-  const messages: FStarMessage[] = [];
-  const unreadable: string[] = [];
-  for (const line of output.split("\n")) {
-    if (!line.startsWith("{")) continue;
-    try {
-      const value = JSON.parse(line) as { msg?: unknown; level?: unknown; number?: unknown; range?: { use?: { file_name?: unknown; start_pos?: { line?: unknown } }; def?: { file_name?: unknown; start_pos?: { line?: unknown } } } | null };
-      const at = value.range?.use ?? value.range?.def;
-      messages.push({
-        level: typeof value.level === "string" ? value.level : "",
-        number: typeof value.number === "number" ? value.number : -1,
-        text: Array.isArray(value.msg) ? value.msg.map(String).join(" ") : String(value.msg ?? ""),
-        file: typeof at?.file_name === "string" ? at.file_name : undefined,
-        line: typeof at?.start_pos?.line === "number" ? at.start_pos.line : 0,
-      });
-    } catch {
-      unreadable.push(line);
-    }
-  }
-  return { messages, unreadable };
+/**
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
+ * reported, which a reader can't use.
+ */
+export function readFStarMessages(output: string): { messages: FStarMessage[]; errorsReported: number; unreadable: string[] } {
+  const read = readFStarOutput(output);
+  const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
+  const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+  return { messages, errorsReported, unreadable: read.unread };
 }
 
 /**
@@ -37,15 +27,17 @@ export function readFStarMessages(output: string): { messages: FStarMessage[]; u
  * `[@@admitted]` or Pulse's own `admit()`, `assume_` and `assume p`, so an empty list of escapes says only that F* saw none.
  */
 export function describeFStarOutput(output: string): string[] {
-  const { messages, unreadable } = readFStarMessages(output);
-  const lines = output.split("\n").map(line => line.trim()).filter(line => /^Verified (module|i'face)/.test(line)).map(line => `F* says: ${line}`);
-  for (const message of messages) {
+  const read = readFStarOutput(output);
+  const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+  for (const record of read.records) {
+    if (record.kind !== "issue") continue;
+    const message = record.issue;
     const where = `${message.file ?? "?"}:${message.line}`;
-    if (message.level === "Error") lines.push(`ERROR ${message.number} ${where}: ${message.text}`);
+    if (message.level === "Error") lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
     else if (message.number === escapeReport) lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
     else if (message.number === tacticAdmit) lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
   }
-  if (unreadable.length) lines.push(`${unreadable.length} line(s) F* printed that start like a JSON message and aren't one; read the raw output`);
+  if (read.unread.length) lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
   return lines;
 }
 

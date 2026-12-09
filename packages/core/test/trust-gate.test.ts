@@ -653,6 +653,20 @@ test("pulse-c: a repository file that can't be read is refused, never taken to h
   assert.equal(result.ok, false);
 });
 
+test("pulse-c: F*'s count of the errors it reported refuses the account even when none of them is in its messages, and so does a line F* printed that pdd-kit can't read", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  const run = async (messages: string) => {
+    await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages, decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+    return palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  };
+  const counted = await run(`${targetMessages("Func_pay")}\n1 error was reported (see above)\n`);
+  assert.match(counted.text, /^F\* {9}Func_pay\.fst: F\* says it reported 1 error\(s\), and none of them is in its messages$/m, counted.text);
+  assert.equal(counted.ok, false);
+  const garbled = await run(`${targetMessages("Func_pay")}\nFatal error: exception Stack_overflow\n`);
+  assert.match(garbled.text, /^F\* {9}Func_pay\.fst: a line F\* printed that pdd-kit can't read: Fatal error: exception Stack_overflow$/m, garbled.text);
+  assert.equal(garbled.ok, false);
+});
+
 test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each attribute the compiler binds to a trusted PalLang type, and each InlinePulse palcs's IR shows, needs its own TRUSTED comment at the line they give", async t => {
   const root = await project(t, {
     "Inc.cs": [

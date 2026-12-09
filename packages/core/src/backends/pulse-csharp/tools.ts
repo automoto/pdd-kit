@@ -56,7 +56,8 @@ const report: BackendTool = {
       const paths = palcsPaths(home);
       for (const name of palcs.modules) {
         const argv = [paths.fstar, "--cache_checked_modules", "--cache_dir", join(out, "cache"), "--already_cached", ["Prims", "FStar", "Pulse", "Pulse.Main", ...pulseLibraries.slice(2)].join(","), "--include", paths.library, "--include", paths.libraryCache, "--include", out, "--report_assumes", "warn", "--message_format", "json", name];
-        const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal });
+        // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
         if (run.exit_code !== 0) lines.push("--- last output ---", tail(run.stdout, 1_500));
         lines.push(...scanFStarSource(await readFile(join(out, name), "utf8")).map(marker => `generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}`));

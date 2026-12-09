@@ -1,0 +1,28 @@
+{
+  "fstar": {
+    "version": "2026.10.25",
+    "commit": "362e792b3aa882f1766b95c7450e3fe63081163d"
+  },
+  "outputs": [
+    {
+      "file": "Bad.fst.messages",
+      "source": "Bad.fst"
+    },
+    {
+      "file": "Escape.fst.messages",
+      "source": "Escape.fst"
+    },
+    {
+      "file": "Good.fst.messages",
+      "source": "Good.fst"
+    },
+    {
+      "file": "Iface.fst.messages",
+      "source": "Iface.fst"
+    },
+    {
+      "file": "Iface.fsti.messages",
+      "source": "Iface.fsti"
+    }
+  ]
+}

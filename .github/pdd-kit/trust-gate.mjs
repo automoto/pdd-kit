@@ -1830,35 +1830,97 @@ async function refuteCheck(options) {
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
 })();
 
+// readers/fstar.ts
+const module_readers_fstar = (() => {
+/**
+ * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
+ * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
+ * unread, so a caller refuses rather than take a line it can't read as nothing said.
+ *
+ * The shapes are F*'s own (FStarC.Errors' `json_of_issue`, FStarC.Range.Type's `json_of_range`, and FStarC.Main's
+ * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
+ * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
+ */
+const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "col"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.col);
+const isPlace = (value) => isObject(value) && hasExactly(value, ["file_name", "start_pos", "end_pos"]) && typeof value.file_name === "string" && isPosition(value.start_pos) && isPosition(value.end_pos);
+const isStrings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** The issue a JSON line holds, or undefined when the line isn't one in F*'s shape. */
+function issueOf(line) {
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isObject(value) || !hasExactly(value, ["msg", "level", "range", "number", "ctx"]))
+        return undefined;
+    const { msg, level, range, number, ctx } = value;
+    if (!isStrings(msg) || typeof level !== "string" || !levels.has(level) || !isStrings(ctx))
+        return undefined;
+    if (number !== null && !Number.isSafeInteger(number))
+        return undefined;
+    let at;
+    if (range !== null) {
+        if (!isObject(range) || !hasExactly(range, ["def", "use"]) || !isPlace(range.def))
+            return undefined;
+        const use = range.use;
+        if (!isPlace(use))
+            return undefined;
+        at = use;
+    }
+    return { level: level, number: number === null ? undefined : number, text: msg.join(" "), file: at?.file_name, line: at?.start_pos.line ?? 0 };
+}
+/**
+ * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
+ * each other line that isn't blank, unread.
+ */
+function readFStarOutput(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/)) {
+        if (line === "")
+            continue;
+        const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
+        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
+        const issue = line.startsWith("{") ? issueOf(line) : undefined;
+        if (issue !== undefined)
+            records.push({ kind: "issue", issue });
+        else if (verified !== null)
+            records.push({ kind: "verified", module: verified[2], iface: verified[1] !== "module" });
+        else if (errors !== null)
+            records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
+        else if (line === "All verification conditions discharged successfully")
+            records.push({ kind: "errors", count: 0 });
+        else
+            unread.push(line);
+    }
+    return { records, unread };
+}
+return { readFStarOutput };
+})();
+
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
+const { readFStarOutput } = module_readers_fstar;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
 const tacticAdmit = 296;
-/** Each JSON message in `output`, and each line that starts like one but isn't, which a reader can't use. */
+/**
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
+ * reported, which a reader can't use.
+ */
 function readFStarMessages(output) {
-    const messages = [];
-    const unreadable = [];
-    for (const line of output.split("\n")) {
-        if (!line.startsWith("{"))
-            continue;
-        try {
-            const value = JSON.parse(line);
-            const at = value.range?.use ?? value.range?.def;
-            messages.push({
-                level: typeof value.level === "string" ? value.level : "",
-                number: typeof value.number === "number" ? value.number : -1,
-                text: Array.isArray(value.msg) ? value.msg.map(String).join(" ") : String(value.msg ?? ""),
-                file: typeof at?.file_name === "string" ? at.file_name : undefined,
-                line: typeof at?.start_pos?.line === "number" ? at.start_pos.line : 0,
-            });
-        }
-        catch {
-            unreadable.push(line);
-        }
-    }
-    return { messages, unreadable };
+    const read = readFStarOutput(output);
+    const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
+    const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+    return { messages, errorsReported, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -1866,19 +1928,22 @@ function readFStarMessages(output) {
  * `[@@admitted]` or Pulse's own `admit()`, `assume_` and `assume p`, so an empty list of escapes says only that F* saw none.
  */
 function describeFStarOutput(output) {
-    const { messages, unreadable } = readFStarMessages(output);
-    const lines = output.split("\n").map(line => line.trim()).filter(line => /^Verified (module|i'face)/.test(line)).map(line => `F* says: ${line}`);
-    for (const message of messages) {
+    const read = readFStarOutput(output);
+    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+    for (const record of read.records) {
+        if (record.kind !== "issue")
+            continue;
+        const message = record.issue;
         const where = `${message.file ?? "?"}:${message.line}`;
         if (message.level === "Error")
-            lines.push(`ERROR ${message.number} ${where}: ${message.text}`);
+            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
         else if (message.number === escapeReport)
             lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
         else if (message.number === tacticAdmit)
             lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
     }
-    if (unreadable.length)
-        lines.push(`${unreadable.length} line(s) F* printed that start like a JSON message and aren't one; read the raw output`);
+    if (read.unread.length)
+        lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
     return lines;
 }
 /**
@@ -3471,9 +3536,14 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                errored.add(module);
+            }
             for (const message of read_) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error") {
@@ -4454,7 +4524,10 @@ async function palcsTrust(options) {
         else {
             const read = readFStarMessages(messages);
             for (const line of read.unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error"))
+                fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
             for (const message of read.messages) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error")

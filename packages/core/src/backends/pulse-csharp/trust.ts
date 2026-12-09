@@ -423,7 +423,9 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     if (messages === undefined) fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
     else {
       const read = readFStarMessages(messages);
-      for (const line of read.unreadable) fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+      for (const line of read.unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+      if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error")) fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
       for (const message of read.messages) {
         const at = `${basename(message.file ?? name)}:${message.line}`;
         if (message.level === "Error") fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);

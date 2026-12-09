@@ -1,0 +1,4 @@
+Verified module: Escape
+All verification conditions discharged successfully
+{"msg":["Every use of Prims.admit triggers a warning","Uses an axiom"],"level":"Warning","range":{"def":{"file_name":"<fstar>/lib/fstar/ulib/Prims.fst","start_pos":{"line":430,"col":0},"end_pos":{"line":430,"col":48}},"use":{"file_name":"Escape.fst","start_pos":{"line":3,"col":25},"end_pos":{"line":3,"col":30}}},"number":335,"ctx":["While typechecking the top-level declaration ‘let h’"]}
+{"msg":["Every use of Prims.admit triggers a warning","Uses an axiom"],"level":"Warning","range":{"def":{"file_name":"<fstar>/lib/fstar/ulib/Prims.fst","start_pos":{"line":430,"col":0},"end_pos":{"line":430,"col":48}},"use":{"file_name":"Escape.fst","start_pos":{"line":3,"col":25},"end_pos":{"line":3,"col":30}}},"number":335,"ctx":["While typechecking the top-level declaration ‘let h’"]}

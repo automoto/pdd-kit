@@ -446,14 +446,15 @@ test("the pinned F* release checksums are the ones the release's files have", ()
 });
 
 test("F*'s JSON output reads as lines: verified modules, errors, the escape hatches it reports, and what it can't see", () => {
-    const message = (level: string, number: number, text: string, line: number) => JSON.stringify({ msg: [text], level, number, range: { use: { file_name: "out/M.fst", start_pos: { line, col: 0 } } } });
+    const place = (line: number) => ({ file_name: "out/M.fst", start_pos: { line, col: 0 }, end_pos: { line, col: 0 } });
+    const message = (level: string, number: number, text: string, line: number) => JSON.stringify({ msg: [text], level, range: { def: place(line), use: place(line) }, number, ctx: [] });
     const output = ["Verified module: M", message("Warning", 335, "Admitting a top-level assumption M.Fact", 57), message("Warning", 296, "Tactics admitted goal", 70), message("Error", 19, "Assertion failed", 66), "{not json"].join("\n");
     assert.deepEqual(describeFStarOutput(output), [
         "F* says: Verified module: M",
         "ASSUMPTION reported (335) out/M.fst:57: Admitting a top-level assumption M.Fact",
         "ADMITTED GOAL reported (296) out/M.fst:70: Tactics admitted goal",
         "ERROR 19 out/M.fst:66: Assertion failed",
-        "1 line(s) F* printed that start like a JSON message and aren't one; read the raw output",
+        "1 line(s) F* printed that pdd-kit can't read; read the raw output",
     ]);
     assert.equal(readFStarMessages(output).messages.length, 3);
     assert.deepEqual(fstarEnvironmentNotes({ OTHERFLAGS: "--admit_smt_queries true", PATH: "/bin", Z3_TPTP_DUMP_SMT2: "x", LD_PRELOAD: "evil.so", HOME: "/h" }), ["OTHERFLAGS=--admit_smt_queries true", "Z3_TPTP_DUMP_SMT2=x", "LD_PRELOAD=evil.so"]);
