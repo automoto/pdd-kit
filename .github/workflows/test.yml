@@ -301,11 +301,76 @@ jobs:
           PATH="$path_kept"
           export PATH
           unset path_left path_kept path_folder
+          repository_variables="$(git rev-parse --local-env-vars)" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t list its repository variables, so nothing was written.'\'' >&2; exit 1; }
+          for name in $repository_variables; do unset "$name"; done
+          for path in .pdd-kit .pdd-kit/vendor .pdd-kit/vendor/LemmaScript .pdd-kit/vendor/LemmaScript/.git .pdd-kit/vendor/LemmaScript/lakefile.lean .pdd-kit/vendor/velvet .pdd-kit/vendor/velvet/.git; do [ ! -L "$path" ] || { printf '\''%s\n'\'' '\''A link stands where PDD Kit keeps LemmaScript'\''\'\'''\''s and Velvet'\''\'\'''\''s checkouts, so nothing was written: make .pdd-kit/vendor and the checkouts in it folders of the project.'\'' >&2; exit 1; }; done
+          for metadata in .pdd-kit/vendor/LemmaScript/.git .pdd-kit/vendor/velvet/.git; do [ ! -e "$metadata" ] || { [ -d "$metadata" ] && [ ! -e "$metadata/commondir" ] && [ ! -e "$metadata/objects/info/alternates" ]; } || { printf '\''%s\n'\'' '\''A checkout under .pdd-kit/vendor keeps its git metadata somewhere else, or shares it, so nothing was written: remove it so setup clones it again.'\'' >&2; exit 1; }; done
           mkdir -p .pdd-kit/vendor
-          [ -d .pdd-kit/vendor/LemmaScript/.git ] || git clone --quiet https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript
-          git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
-          [ -d .pdd-kit/vendor/velvet/.git ] || git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet
-          git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949'
+          lakefile_work=
+          git_configuration="$(mktemp -d)" || { printf '\''%s\n'\'' '\''No temporary folder could be made, so nothing was checked out.'\'' >&2; exit 1; }
+          trap '\''rm -rf "$git_configuration"; [ -z "$lakefile_work" ] || rm -rf "$lakefile_work"'\'' EXIT
+          : > "$git_configuration/config"
+          GIT_CONFIG_NOSYSTEM=1
+          GIT_CONFIG_GLOBAL="$git_configuration/config"
+          export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+          no_filters() {
+            if defined="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. config --includes --get-regexp '\''^filter\.'\'')"; then printf '\''%s\n'\'' "$1 defines git filters, which PDD Kit never runs, so nothing was checked out:" "$defined" "Remove them, or remove $1 so setup clones it again." >&2; exit 1
+            elif [ "$?" != 1 ]; then printf '\''%s\n'\'' "git couldn'\''t read the configuration of $1, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; fi
+          }
+          no_gitlinks() {
+            entries="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-files -s)" && tree="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-tree -r "$2")" || { printf '\''%s\n'\'' "git couldn'\''t read the state of $1, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; }
+            if printf '\''%s\n%s\n'\'' "$entries" "$tree" | grep -q '\''^160000 '\''; then printf '\''%s\n'\'' "$1 holds a submodule, which no pinned checkout does, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; fi
+          }
+          lemmascript_cloned=
+          [ -d .pdd-kit/vendor/LemmaScript/.git ] || { git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript; lemmascript_cloned=1; }
+          no_filters .pdd-kit/vendor/LemmaScript
+          no_gitlinks .pdd-kit/vendor/LemmaScript 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+          lakefile_work="$(mktemp -d .pdd-kit/vendor/LemmaScript/.pdd-kit-lakefile.XXXXXX)"
+          if [ -n "$lemmascript_cloned" ]; then
+            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+          else
+            listing="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. ls-files -v)" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            flagged="$(printf '\''%s\n'\'' "$listing" | grep -v '\''^H '\'' | grep -v '\''^$'\'' || :)"
+            [ -z "$flagged" ] || { printf '\''%s\n'\'' '\''These files of .pdd-kit/vendor/LemmaScript carry git'\''\'\'''\''s assume-unchanged or skip-worktree flag, which hides a change from git, so nothing was checked out:'\'' "$flagged" '\''Clear the flag with git -C .pdd-kit/vendor/LemmaScript update-index --no-assume-unchanged --no-skip-worktree -- <file>, or remove .pdd-kit/vendor/LemmaScript so setup clones it again.'\'' >&2; exit 1; }
+            tracked="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. diff --ignore-submodules=all --name-only HEAD -- '\'':(exclude)lakefile.lean'\'')" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            [ -z "$tracked" ] || { printf '\''%s\n'\'' '\''These tracked files of .pdd-kit/vendor/LemmaScript differ from the commit it has checked out, so nothing was checked out:'\'' "$tracked" '\''Undo those changes with git -C .pdd-kit/vendor/LemmaScript checkout -- <file>, or remove .pdd-kit/vendor/LemmaScript so setup clones it again.'\'' >&2; exit 1; }
+            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. diff --ignore-submodules=all --cached --quiet -- lakefile.lean || { printf '\''%s\n'\'' '\''.pdd-kit/vendor/LemmaScript/lakefile.lean has staged changes, which PDD Kit never makes, so nothing was checked out: undo them, or remove the checkout so setup clones it again.'\'' >&2; exit 1; }
+            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. cat-file blob HEAD:lakefile.lean > "$lakefile_work/upstream" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            awk '\''{ name = $2; sub(/\r$/, "", name) }
+          $1 ~ /^@\[/ { held = held $0 "\n"; next }
+          $1 == "lean_lib" { if (name == "LemmaScript") { printf "%s", held; held = ""; dropping = 0; print } else { held = ""; dropping = 1 }; next }
+          dropping && /^[^ \t\r]/ { dropping = 0 }
+          dropping { next }
+          { printf "%s", held; held = ""; print }'\'' "$lakefile_work/upstream" > "$lakefile_work/trimmed" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            { cat .pdd-kit/vendor/LemmaScript/lakefile.lean && printf x; } > "$lakefile_work/current" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            for text in upstream trimmed; do { cat "$lakefile_work/$text" && printf x; } > "$lakefile_work/$text.x" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }; done
+            for text in current upstream.x trimmed.x; do awk '\''NR > 1 { sub(/\r$/, "", previous); printf "%s\n", previous } { previous = $0 } END { printf "%s", previous }'\'' "$lakefile_work/$text" > "$lakefile_work/$text.lf" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }; done
+            if cmp -s "$lakefile_work/current.lf" "$lakefile_work/upstream.x.lf"; then :
+            elif cmp -s "$lakefile_work/current.lf" "$lakefile_work/trimmed.x.lf"; then
+              if cmp -s "$lakefile_work/current" "$lakefile_work/current.lf"; then cp "$lakefile_work/upstream" "$lakefile_work/restored"; else awk '\''NR > 1 { printf "%s\r\n", previous } { previous = $0 } END { sub(/x$/, "", previous); printf "%s", previous }'\'' "$lakefile_work/upstream.x.lf" > "$lakefile_work/restored"; fi
+              mv "$lakefile_work/restored" .pdd-kit/vendor/LemmaScript/lakefile.lean
+            else { printf '\''%s\n'\'' '\''.pdd-kit/vendor/LemmaScript/lakefile.lean holds changes PDD Kit didn'\''\'\'''\''t make, so nothing was checked out: undo them, or remove the checkout so setup clones it again.'\'' >&2; exit 1; }
+            fi
+            head="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. rev-parse --verify '\''HEAD^{commit}'\'')" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
+            [ "$head" = 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 ] || git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+          fi
+          awk '\''{ name = $2; sub(/\r$/, "", name) }
+          $1 ~ /^@\[/ { held = held $0 "\n"; next }
+          $1 == "lean_lib" { if (name == "LemmaScript") { printf "%s", held; held = ""; dropping = 0; print } else { held = ""; dropping = 1 }; next }
+          dropping && /^[^ \t\r]/ { dropping = 0 }
+          dropping { next }
+          { printf "%s", held; held = ""; print }'\'' .pdd-kit/vendor/LemmaScript/lakefile.lean > "$lakefile_work/lakefile.lean"
+          awk '\''$1 == "lean_lib" { n++; name = $2; sub(/\r$/, "", name); if (name != "LemmaScript") other = 1 } END { exit !(n == 1 && !other) }'\'' "$lakefile_work/lakefile.lean" || { printf '\''%s\n'\'' '\''LemmaScript'\''\'\'''\''s lakefile at 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 doesn'\''\'\'''\''t declare its core library alone once its other libraries are left out, so a unit could share a module name with them: the lakefile was left as it was. Check .pdd-kit/vendor/LemmaScript/lakefile.lean against that commit.'\'' >&2; exit 1; }
+          mv "$lakefile_work/lakefile.lean" .pdd-kit/vendor/LemmaScript/lakefile.lean
+          rm -rf "$lakefile_work"
+          lakefile_work=
+          [ -d .pdd-kit/vendor/velvet/.git ] || git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet
+          no_filters .pdd-kit/vendor/velvet
+          no_gitlinks .pdd-kit/vendor/velvet 22ed7829f4a90e786eed9b193d29fe46e61fe949
+          git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949
+          rm -rf "$git_configuration"
+          unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+          trap - EXIT'
 
       # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, so the build below compiles only
       # LemmaScript, Velvet and PDD Kit's proofs.

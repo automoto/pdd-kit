@@ -105,6 +105,8 @@ node bin/pdd-kit.mjs tool verus trust-gate
 
 The test job's "Check the committed trust gate" step fails when the copy differs from what the checkout writes.
 
+The proof jobs in `.github/workflows/test.yml` run the CI steps that `node bin/pdd-kit.mjs tool BACKEND knowledge` prints for LemmaScript, Verus and TLA+. A change to those steps updates the jobs in the same pull request: copy each changed step's command into that step's `run`. `tests/ci-proof-jobs.test.ts` fails when a job differs from its backend's steps, apart from the differences that it lists with their reasons.
+
 ### Verus trust account
 
 [`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
