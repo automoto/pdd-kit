@@ -142,6 +142,7 @@ export async function runMcpServer({
   log = line => void process.stderr.write(`pdd-kit mcp: ${line}\n`),
 }: McpServerOptions): Promise<void> {
   const send = (message: unknown) => void output.write(`${JSON.stringify(message)}\n`);
+  let initialized = false;
   let clientCapabilities: { roots?: unknown } = {};
   // Both by their real paths: the working folder is real, and the agent may name its plugin folder through a link.
   const real = (path: string) => realpath(path).catch(() => path);
@@ -275,6 +276,8 @@ export async function runMcpServer({
     const id = message.id;
     switch (message.method) {
       case "initialize": {
+        if (initialized) return failure(id, errorCodes.invalidRequest, "Invalid Request: the session is already initialized; start a new session to initialize again");
+        initialized = true;
         clientCapabilities = message.params?.capabilities ?? {};
         fence = clientCapabilities.roots ? [] : undefined;
         const requested = message.params?.protocolVersion;

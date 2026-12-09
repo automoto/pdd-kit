@@ -358,14 +358,52 @@ describe("pdd-kit mcp", () => {
     assert.equal((await server.reply(0)).error.code, -32601, "a client that tries discovery first falls back to initialize on method-not-found");
     server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "raw", version: "1" } } });
     assert.equal((await server.reply(1)).result.protocolVersion, "2025-06-18");
-    server.send({ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01", capabilities: {} } });
-    assert.equal((await server.reply(2)).result.protocolVersion, "2025-11-25", "an unknown version gets the newest");
+    server.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     server.send({ jsonrpc: "2.0", id: "p", method: "ping" });
     assert.deepEqual((await server.reply("p")).result, {});
     server.send({ jsonrpc: "2.0", id: 3, method: "resources/list" });
     assert.equal((await server.reply(3)).error.code, -32601);
     assert.equal(await server.close(), 0);
     for (const line of server.lines) assert.equal(JSON.parse(line).jsonrpc, "2.0", line);
+    const unknown = rawServer(project);
+    unknown.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "1999-01-01", capabilities: {} } });
+    assert.equal((await unknown.reply(1)).result.protocolVersion, "2025-11-25", "an unknown version gets the newest");
+    assert.equal(await unknown.close(), 0);
+  });
+
+  test("refuses a second initialize and keeps the session's capabilities and roots", { skip: needsNativeAddon }, async () => {
+    const roots = { roots: { listChanged: true } };
+    const rootsRequest = async (server: ReturnType<typeof rawServer>, count: number) => {
+      while (server.lines.map(line => JSON.parse(line)).filter(message => message.method === "roots/list").length < count) await new Promise(resolve => setTimeout(resolve, 10));
+      return server.lines.map(line => JSON.parse(line)).filter(message => message.method === "roots/list")[count - 1];
+    };
+    const answer = (server: ReturnType<typeof rawServer>, request: { id: unknown }, folders: string[]) =>
+      server.send({ jsonrpc: "2.0", id: request.id, result: { roots: folders.map(folder => ({ uri: pathToFileURL(folder).href })) } });
+    const call = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "ast_grep", arguments: { ...addPattern, paths: [join(project, "lib.rs")] } } });
+
+    const withdrawn = rawServer(project);
+    withdrawn.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: roots } });
+    await withdrawn.reply(1);
+    withdrawn.send({ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {} } });
+    assert.equal((await withdrawn.reply(2)).error.code, -32600, "a second initialize, sent while roots/list waits, is refused");
+    answer(withdrawn, await rootsRequest(withdrawn, 1), []);
+    withdrawn.send(call(3));
+    assert.equal((await withdrawn.reply(3)).result.content[0].text, noFolderShared, "the client still has roots, and listed none");
+    assert.equal(await withdrawn.close(), 0);
+
+    const repeated = rawServer(project);
+    repeated.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: roots } });
+    await repeated.reply(1);
+    repeated.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    answer(repeated, await rootsRequest(repeated, 1), [project]);
+    repeated.send(call(2));
+    assert.match((await repeated.reply(2)).result.content[0].text, /^1 match in 1 file/);
+    repeated.send({ jsonrpc: "2.0", id: 3, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: roots } });
+    assert.equal((await repeated.reply(3)).error.code, -32600, "a second initialize after the roots answer is refused");
+    repeated.send(call(4));
+    assert.match((await repeated.reply(4)).result.content[0].text, /^1 match in 1 file/, "the roots the client listed still apply");
+    assert.equal(await repeated.close(), 0);
+    assert.equal(repeated.lines.filter(line => JSON.parse(line).method === "roots/list").length, 1, "no second roots/list request");
   });
 
   test("a call waiting for one roots answer searches with the answer to the request that replaced it", { skip: needsNativeAddon }, async () => {
