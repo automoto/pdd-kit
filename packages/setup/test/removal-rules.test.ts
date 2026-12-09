@@ -126,3 +126,102 @@ test("holds the mark functions core's installs check with, the same text but for
   };
   assert.equal(functions(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "removal-rules.ts")), functions(core));
 });
+
+// The proofs read strings as Unicode characters, and Node reads them as UTF-16 code units. The two readings agree on
+// well-formed UTF-16 with the separator / or \, which is the domain the proofs cover. A lone surrogate has no reading
+// as a Lean string, so the proofs say nothing about one. These tests sample lone surrogates on their own. They test the
+// rules on strings, not whether a system accepts such a file name end to end. No number crosses into the rules, and a
+// mark's text is read as latin1, one character per byte. Each test runs a contract as JavaScript, finding its witness
+// by trying every split of the input, on astral characters, lone surrogates on either side, surrogates out of order,
+// and two spellings of é.
+const odd = ["😀", "\uD83D", "\uDE00", "\uDE00\uD83D", "é", "e\u0301"];
+
+/** Every string `s` ends with, longest first: the only strings that can follow something to make `s`. */
+const suffixes = (s: string) => Array.from({ length: s.length + 1 }, (_, at) => s.slice(at));
+
+/** Every string `s` starts with. */
+const prefixes = (s: string) => Array.from({ length: s.length + 1 }, (_, at) => s.slice(0, at));
+
+/** Each code unit of `s`, as the contracts' `s.slice(k, k + 1)` reads it. */
+const units = (s: string) => Array.from({ length: s.length }, (_, k) => s.slice(k, k + 1));
+
+test("safeFolder holds exactly when its contract does, on astral characters and lone surrogates", () => {
+  const contract = (target: string, home: string, root: string, separator: string) =>
+    target !== root && target !== home && !suffixes(home).some(rest => home === target + separator + rest);
+  let cases = 0;
+  for (const [root, separator] of [["/", "/"], ["C:\\", "\\"]] as const) {
+    const names = ["h", ...odd];
+    const paths = [root, ...names.map(a => root + a), ...names.flatMap(a => names.map(b => root + a + separator + b))];
+    for (const target of paths) {
+      for (const home of paths) {
+        assert.equal(safeFolder(target, home, root, separator), contract(target, home, root, separator), JSON.stringify([target, home]));
+        cases++;
+      }
+    }
+  }
+  assert.equal(safeFolder("/\uD83D", "/\uD83D\uDE00", "/", "/"), true, "a lone high surrogate is no folder above the astral character it starts");
+  assert.equal(safeFolder("/\uD83D", "/\uD83D/h", "/", "/"), false);
+  assert.ok(cases > 6000, `${cases} cases`);
+});
+
+test("foldersBetween lists exactly the folders its contract names, on astral characters and lone surrogates", () => {
+  const holds = (data: string, path: string, separator: string, folder: string) =>
+    suffixes(path).some(rest => rest.length > 0 && path === folder + separator + rest) &&
+    suffixes(folder).some(inner => inner.length > 0 && folder === data + separator + inner);
+  let cases = 0;
+  for (const [data, separator] of [["", "/"], ["/h", "/"], ["/\uD83D", "/"], ["C:\\\uDE00😀", "\\"]] as const) {
+    const tokens = ["", "a", ...odd];
+    const rests = [...tokens, ...tokens.flatMap(a => tokens.map(b => a + separator + b)), ...odd.map(a => [a, "b", a].join(separator))];
+    for (const rest of rests) {
+      const path = data + separator + rest;
+      const found = foldersBetween(data, path, separator);
+      for (const folder of found) assert.ok(holds(data, path, separator, folder), JSON.stringify([path, folder]));
+      for (const folder of prefixes(path)) {
+        if (holds(data, path, separator, folder)) assert.ok(found.includes(folder), JSON.stringify([path, folder]));
+      }
+      cases++;
+    }
+  }
+  assert.deepEqual(foldersBetween("/\uD83D", "/\uD83D/\uDE00/\uD83D", "/"), ["/\uD83D/\uDE00"]);
+  assert.ok(cases > 300, `${cases} cases`);
+});
+
+test("isMarkFor holds exactly when its contract does, on astral characters and lone surrogates in the names and the text", () => {
+  const nameChar = (c: string) => c >= " " && c <= "~" && c !== "\"" && c !== "\\";
+  const idChar = (c: string) => c.length === 1 && ((c >= "0" && c <= "9") || (c >= "a" && c <= "f") || c === "-");
+  const line = (tool: string, version: string, id: string) => "{\"tool\":\"" + tool + "\",\"version\":\"" + version + "\",\"id\":\"" + id + "\"}\n";
+  // An id that makes the line `text` has the length `text` has beyond the line of the empty id, so only those slices of it can.
+  const contract = (text: string, tool: string, version: string) => {
+    const width = text.length - line(tool, version, "").length;
+    const ids = width > 0 ? Array.from({ length: text.length - width + 1 }, (_, at) => text.slice(at, at + width)) : [];
+    return units(tool).every(nameChar) && units(version).every(nameChar) && ids.some(id => units(id).every(idChar) && text === line(tool, version, id));
+  };
+  const tools = ["tla", "😀", "\uD83D", "t\uDE00", "é", "e\u0301"];
+  const versions = ["1.8", "😀", "\uDC00"];
+  const ids = ["4e5f", "", "4e\uD83D5f", "😀", "-"];
+  const texts = new Set<string>();
+  for (const tool of tools) for (const version of versions) for (const id of ids) texts.add(line(tool, version, id));
+  const plain = line("tla", "1.8", "4e5f");
+  for (let at = 0; at <= plain.length; at++) {
+    for (const c of odd) {
+      texts.add(plain.slice(0, at) + c + plain.slice(at));
+      texts.add(plain.slice(0, at) + c + plain.slice(at + 1));
+    }
+  }
+  let cases = 0;
+  let accepted = 0;
+  for (const text of texts) {
+    for (const tool of tools) {
+      for (const version of versions) {
+        const decision = isMarkFor(text, tool, version);
+        assert.equal(decision, contract(text, tool, version), JSON.stringify([text, tool, version]));
+        if (decision) accepted++;
+        cases++;
+      }
+    }
+  }
+  assert.equal(isMarkFor(plain, "tla", "1.8"), true);
+  assert.equal(isMarkFor(line("tla", "1.8", "4e\uD83D5f"), "tla", "1.8"), false, "a lone surrogate is no id character");
+  assert.equal(isPlainName("\uD83D"), false);
+  assert.ok(accepted >= 2 && cases > 5000, `${accepted} accepted of ${cases}`);
+});

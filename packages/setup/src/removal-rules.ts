@@ -99,6 +99,7 @@ export function foldersBetween(data: string, path: string, separator: string): s
   //@ type end nat
   //@ requires separator.length === 1
   //@ requires exists(rest: string, path === data + separator + rest)
+  //@ requires path.length >= 1
   // The folders between the data folder and a path are each of the path's ancestors strictly inside the data folder
   //@ ensures forall(folder: string, folder in \result <==> (exists(rest: string, rest.length > 0 && path === folder + separator + rest) && exists(inner: string, inner.length > 0 && folder === data + separator + inner)))
   let folders: string[] = [];

@@ -81,6 +81,7 @@ method safeFolder (target : String) (home : String) (root : String) (separator :
 method foldersBetween (data : String) (path : String) (separator : String) returns (res : Array String)
   requires require_1: (separator.length = 1 : Prop)
   requires require_2: (∃ rest : String, path = data ++ separator ++ rest : Prop)
+  requires require_3: (path.length ≥ 1 : Prop)
   ensures ensures_1: (∀ folder : String, res.contains folder ↔ (∃ rest : String, rest.length > 0 ∧ path = folder ++ separator ++ rest) ∧ (∃ inner : String, inner.length > 0 ∧ folder = data ++ separator ++ inner) : Prop)
   do
     let mut folders : Array String := #[]

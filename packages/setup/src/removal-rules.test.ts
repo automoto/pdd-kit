@@ -386,6 +386,19 @@ export function refuteNoFoldersOfRecord(): string[] {
   return foldersBetween("/h/.pdd-kit", "/h/.pdd-kit/setup.json", "/");
 }
 
+// pdd_spot: the shortest path the rule takes, the separator under an empty data folder, has none between.
+//@ ensures \result.length === 0
+export function spotNoFoldersOfSeparator(): string[] {
+  return foldersBetween("", "/", "/");
+}
+
+// pdd_refute: folder_between_empty_data_and_separator
+//@ skip
+//@ ensures \result.length === 1
+export function refuteNoFoldersOfSeparator(): string[] {
+  return foldersBetween("", "/", "/");
+}
+
 // pdd_spot: on Windows, the folders between are found by its separator.
 //@ ensures "C:\\Users\\ann\\.pdd-kit\\tools" in \result
 export function spotFoldersOnWindows(): string[] {
@@ -428,4 +441,5 @@ test("spotPurgeRejectsQuotedTool", () => assert.equal(spotPurgeRejectsQuotedTool
 test("spotFoldersOfShortNames", () => assert.deepEqual(spotFoldersOfShortNames(), ["/h/.pdd-kit/t"]));
 test("spotFoldersOfToolchain", () => assert.deepEqual(spotFoldersOfToolchain(), ["/h/.pdd-kit/tools/verus", "/h/.pdd-kit/tools"]));
 test("spotNoFoldersOfRecord", () => assert.deepEqual(spotNoFoldersOfRecord(), []));
+test("spotNoFoldersOfSeparator", () => assert.deepEqual(spotNoFoldersOfSeparator(), []));
 test("spotFoldersOnWindows", () => assert.deepEqual(spotFoldersOnWindows(), ["C:\\Users\\ann\\.pdd-kit\\tools\\verus", "C:\\Users\\ann\\.pdd-kit\\tools"]));

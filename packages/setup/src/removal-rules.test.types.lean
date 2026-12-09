@@ -26,7 +26,7 @@ opaque isMarkFor (text : String) (tool : String) (version : String) : Bool
 @[grind] axiom isMarkFor_spec (text : String) (tool : String) (version : String) : (isMarkFor text tool version ↔ (∀ k : Nat, k < tool.length → isNameChar (JSString.slice tool k (k + 1))) ∧ (∀ k : Nat, k < version.length → isNameChar (JSString.slice version k (k + 1))) ∧ (∃ id : String, id.length > 0 ∧ (∀ k : Nat, k < id.length → isIdChar (JSString.slice id k (k + 1))) ∧ text = markLine tool version id))
 
 opaque foldersBetween (data : String) (path : String) (separator : String) : Array String
-@[grind] axiom foldersBetween_spec (data : String) (path : String) (separator : String) : (separator.length = 1) → (∃ rest : String, path = data ++ separator ++ rest) → (∀ folder : String, (foldersBetween data path separator).contains folder ↔ (∃ rest : String, rest.length > 0 ∧ path = folder ++ separator ++ rest) ∧ (∃ inner : String, inner.length > 0 ∧ folder = data ++ separator ++ inner))
+@[grind] axiom foldersBetween_spec (data : String) (path : String) (separator : String) : (separator.length = 1) → (∃ rest : String, path = data ++ separator ++ rest) → (path.length ≥ 1) → (∀ folder : String, (foldersBetween data path separator).contains folder ↔ (∃ rest : String, rest.length > 0 ∧ path = folder ++ separator ++ rest) ∧ (∃ inner : String, inner.length > 0 ∧ folder = data ++ separator ++ inner))
 
 namespace Pure
 
@@ -116,6 +116,9 @@ def spotFoldersOfToolchain  : Array String :=
 
 def spotNoFoldersOfRecord  : Array String :=
   foldersBetween "/h/.pdd-kit" "/h/.pdd-kit/setup.json" "/"
+
+def spotNoFoldersOfSeparator  : Array String :=
+  foldersBetween "" "/" "/"
 
 def spotFoldersOnWindows  : Array String :=
   foldersBetween "C:\\Users\\ann\\.pdd-kit" "C:\\Users\\ann\\.pdd-kit\\tools\\verus\\0.9" "\\"

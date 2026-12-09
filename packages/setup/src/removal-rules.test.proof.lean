@@ -133,7 +133,7 @@ prove_correct spotFoldersOfToolchain by
   all_goals
     unfold Pure.spotFoldersOfToolchain
     have hspec := foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/tools/verus/0.9" "/" (by decide)
-      ⟨"tools/verus/0.9", by decide⟩
+      ⟨"tools/verus/0.9", by decide⟩ (by decide)
   · exact (hspec _).mpr ⟨⟨"verus/0.9", by decide, by decide⟩, ⟨"tools", by decide, by decide⟩⟩
   · exact (hspec _).mpr ⟨⟨"0.9", by decide, by decide⟩, ⟨"tools/verus", by decide, by decide⟩⟩
 
@@ -141,7 +141,7 @@ prove_correct spotNoFoldersOfRecord by
   velvet_vcgen [spotNoFoldersOfRecord]
   unfold Pure.spotNoFoldersOfRecord
   have hspec := foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/setup.json" "/" (by decide)
-    ⟨"setup.json", by decide⟩
+    ⟨"setup.json", by decide⟩ (by decide)
   apply Nat.eq_zero_of_not_pos
   intro hpos
   have hmem : (foldersBetween "/h/.pdd-kit" "/h/.pdd-kit/setup.json" "/").contains
@@ -158,11 +158,26 @@ prove_correct spotNoFoldersOfRecord by
   rw [← hlist] at hslash
   exact absurd hslash (by decide)
 
+prove_correct spotNoFoldersOfSeparator by
+  velvet_vcgen [spotNoFoldersOfSeparator]
+  unfold Pure.spotNoFoldersOfSeparator
+  have hspec := foldersBetween_spec "" "/" "/" (by decide) ⟨"", by decide⟩ (by decide)
+  apply Nat.eq_zero_of_not_pos
+  intro hpos
+  have hmem : (foldersBetween "" "/" "/").contains (foldersBetween "" "/" "/")[0] := by
+    rw [Array.contains_iff_mem]
+    exact Array.getElem_mem hpos
+  obtain ⟨⟨rest, hrest, hpath⟩, _⟩ := (hspec _).mp hmem
+  have hl := congrArg String.length hpath
+  simp only [String.length_append] at hl
+  have hsep : ("/" : String).length = 1 := by decide
+  omega
+
 prove_correct spotFoldersOnWindows by
   velvet_vcgen [spotFoldersOnWindows]
   unfold Pure.spotFoldersOnWindows
   have hspec := foldersBetween_spec "C:\\Users\\ann\\.pdd-kit" "C:\\Users\\ann\\.pdd-kit\\tools\\verus\\0.9" "\\"
-    (by decide) ⟨"tools\\verus\\0.9", by decide⟩
+    (by decide) ⟨"tools\\verus\\0.9", by decide⟩ (by decide)
   exact (hspec _).mpr ⟨⟨"verus\\0.9", by decide, by decide⟩, ⟨"tools", by decide, by decide⟩⟩
 
 /-- The refuted SPOT `refuteDataFolderBetween` is false under the contract: the data folder is never between. -/
@@ -170,7 +185,7 @@ theorem refuted_data_folder_between :
     ¬ (foldersBetween "/h/.pdd-kit" "/h/.pdd-kit/tools/verus/0.9" "/").contains "/h/.pdd-kit" = true := by
   intro h
   obtain ⟨_, ⟨inner, hpos, heq⟩⟩ := (foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/tools/verus/0.9" "/" (by decide)
-    ⟨"tools/verus/0.9", by decide⟩ _).mp h
+    ⟨"tools/verus/0.9", by decide⟩ (by decide) _).mp h
   have hl := congrArg String.length heq
   simp only [String.length_append] at hl
   omega
@@ -180,7 +195,7 @@ theorem refuted_toolchain_folder_between :
     ¬ (foldersBetween "/h/.pdd-kit" "/h/.pdd-kit/tools/verus/0.9" "/").contains "/h/.pdd-kit/tools/verus/0.9" = true := by
   intro h
   obtain ⟨⟨rest, hpos, heq⟩, _⟩ := (foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/tools/verus/0.9" "/" (by decide)
-    ⟨"tools/verus/0.9", by decide⟩ _).mp h
+    ⟨"tools/verus/0.9", by decide⟩ (by decide) _).mp h
   have hl := congrArg String.length heq
   simp only [String.length_append] at hl
   omega
@@ -234,7 +249,7 @@ prove_correct spotPurgeRejectsQuotedVersion by
 prove_correct spotFoldersOfShortNames by
   velvet_vcgen [spotFoldersOfShortNames]
   unfold Pure.spotFoldersOfShortNames
-  have hspec := foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/t/a" "/" (by decide) ⟨"t/a", by decide⟩
+  have hspec := foldersBetween_spec "/h/.pdd-kit" "/h/.pdd-kit/t/a" "/" (by decide) ⟨"t/a", by decide⟩ (by decide)
   exact (hspec _).mpr ⟨⟨"a", by decide, by decide⟩, ⟨"t", by decide, by decide⟩⟩
 
 prove_correct spotIdCharNine by

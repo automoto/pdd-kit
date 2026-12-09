@@ -152,6 +152,11 @@ method spotNoFoldersOfRecord  returns (res : Array String)
   do
     return Pure.spotNoFoldersOfRecord 
 
+method spotNoFoldersOfSeparator  returns (res : Array String)
+  ensures ensures_1: (res.size = 0 : Prop)
+  do
+    return Pure.spotNoFoldersOfSeparator 
+
 method spotFoldersOnWindows  returns (res : Array String)
   ensures ensures_1: (res.contains "C:\\Users\\ann\\.pdd-kit\\tools" : Prop)
   do
