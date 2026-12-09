@@ -3,7 +3,8 @@
  * that reads one: the one line `{"tool":…,"version":…,"id":…}` and a newline, whose id tells this install's folder
  * apart from one a later install makes in its place. A tool and version are written as they are, so the check accepts a
  * mark only for names of printable ASCII without `"` or `\`: for those, the line is the JSON that `JSON.stringify`
- * writes. Every tool pdd-kit installs has such a name; a caller reads a mark for any other name its own way.
+ * writes. Every tool PDD Kit installs has such a name: an install refuses a tool of any other name before it writes
+ * anything, so no folder of such a name is PDD Kit's.
  */
 
 /** Whether the one character `c` may appear in a tool's name or version as it is written: printable ASCII, not `"` or `\`. */

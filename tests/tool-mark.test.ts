@@ -129,7 +129,7 @@ test("the install script, the core's install in place, and uninstall --purge tak
 // A name or version outside printable ASCII without `"` or `\` gets no mark: JSON.stringify would write a tab as `\t`,
 // which a reader of the raw record took, and a quote as `\"`, which none did. So the core's install refuses such a tool
 // before it writes anything, and no reader takes its folder as PDD Kit's, whatever record its mark holds.
-test("a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder", { skip }, async () => {
+test("a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder for removal", { skip }, async () => {
   for (const [name, at] of [["ve\trus", version], ["ve\"rus", version], ["verus", "0.1\t2"]] as const) {
     const mark = record({ tool: name, version: at, id: "0123abcd" });
     await assert.rejects(coreOwns(mark, name, at), (error: Error) => error.name === "ToolInstallStop" && /marks the folders it installs only for a tool name and version of printable ASCII without/.test(error.message), JSON.stringify(name + at));

@@ -95,14 +95,16 @@ test("reads a mark as uninstall did before the rule, for every name the rule cov
   }
 });
 
-test("covers names whose line is the JSON an install writes, and uninstall keeps its old check for every other name", () => {
+test("covers names whose line is the JSON an install writes, and takes no mark for any other name, not even JSON's line", () => {
   for (const name of ["verus", "0.9", " ~!#$%&'()*+,-./:;<=>?@[]^_`{|}"]) {
     assert.ok(isPlainName(name), name);
     assert.equal(markLine(name, name, "4e5f"), `${JSON.stringify({ tool: name, version: name, id: "4e5f" })}\n`);
   }
-  for (const name of ["a\"b", "a\\b", "ve\trus", "vérus", "😀", "\u007f", "\ud800"]) assert.ok(!isPlainName(name), JSON.stringify(name));
-  const line = Buffer.from(`${JSON.stringify({ tool: "vérus", version: "0.9", id: "4e5f" })}\n`);
-  assert.equal(regexMark(line, "vérus", "0.9"), true);
+  for (const name of ["a\"b", "a\\b", "ve\trus", "vérus", "😀", "\u007f", "\ud800"]) {
+    assert.ok(!isPlainName(name), JSON.stringify(name));
+    const line = Buffer.from(`${JSON.stringify({ tool: name, version: "0.9", id: "4e5f" })}\n`);
+    assert.equal(isMarkFor(line.toString("latin1"), name, "0.9"), false, JSON.stringify(name));
+  }
 });
 
 test("decodes each byte as latin1 to the one character of the same code", () => {

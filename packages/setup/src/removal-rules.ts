@@ -5,7 +5,8 @@
  *
  * The mark functions are the same text as packages/core/src/backends/tool-mark.ts, which installs check with: a tool and
  * version are written as they are, so the rule covers names of printable ASCII without `"` or `\`, for which the line is
- * the JSON that `JSON.stringify` writes. Uninstall reads the mark of a folder with any other name as it always did.
+ * the JSON that `JSON.stringify` writes. A tool folder of any other name is never PDD Kit's: its installs refuse such a
+ * tool, so none has a mark, and the rule accepts none.
  */
 
 /** Whether the one character `c` may appear in a tool's name or version as it is written: printable ASCII, not `"` or `\`. */
