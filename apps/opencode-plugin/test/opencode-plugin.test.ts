@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { astGrepTool, pddKitBinDirectory, pldbServer } from "@githubnext/pdd-kit-core";
 import { tool } from "@opencode-ai/plugin";
 
+import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import openCode1 from "../index.ts";
 import openCode2 from "../server.ts";
 import { readSkills, skillsDirectory } from "../shared.ts";
@@ -55,13 +56,17 @@ test("OpenCode 1: the config hook adds the skills folder and pldb, once, and kee
   assert.equal(own.mcp.pldb.url, "https://mirror.example.com/mcp");
 });
 
-test("OpenCode 1: ast_grep has the core's parameters and finds code in the session's folder", async () => {
+test("OpenCode 1: ast_grep has the core's description and parameters", async () => {
   const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
   const definition = hooks.tool![astGrepTool.name]!;
   assert.equal(definition.description, astGrepTool.description);
   const { $schema: _, ...parameters } = tool.schema.toJSONSchema(tool.schema.object(definition.args), { io: "input" }) as Record<string, unknown>;
   assert.deepEqual(parameters, JSON.parse(JSON.stringify(astGrepTool.parameters)), "the zod shape describes the same JSON Schema as the core");
+});
 
+test("OpenCode 1: ast_grep finds code in the session's folder", { skip: needsNativeAddon }, async () => {
+  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const definition = hooks.tool![astGrepTool.name]!;
   const result = await definition.execute({ pat: "export function $NAME($$$): $RET { $$$ }", paths: ["."] }, { directory: project, abort: new AbortController().signal } as never);
   assert.equal(typeof result, "object");
   const { title, output } = result as { title: string; output: string };
@@ -110,7 +115,11 @@ test("OpenCode 2: setup registers ast_grep with the core's parameters, every cor
   const shell = { cwd: project, env: { PATH: "/usr/bin" } as Record<string, string | undefined> };
   for (const hook of host.shellHooks) await hook(shell);
   assert.deepEqual(shell.env.PATH!.split(delimiter), [pddKitBinDirectory, "/usr/bin"]);
+});
 
+test("OpenCode 2: ast_grep finds code in the session's folder", { skip: needsNativeAddon }, async () => {
+  const host = fakeOpenCode2();
+  await openCode2.setup(host.context as never);
   const result = await host.tools[0].execute({ pat: "export function $NAME($$$): $RET { $$$ }", paths: ["lib.ts"] }, { signal: new AbortController().signal });
   assert.match(result.content, /first/);
   assert.equal(result.metadata.title, "2 matches in 1 files");

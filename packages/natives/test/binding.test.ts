@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
+import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import { bindingLoads, ensureNativeModule, loadNativeBinding, missingModuleMessage, platformName } from "../binding.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-natives-"));
@@ -28,7 +29,7 @@ function ensure(directory: string, env: NodeJS.ProcessEnv = {}) {
 }
 
 describe("the native module in this checkout", () => {
-  test("loads and searches code structurally", async () => {
+  test("loads and searches code structurally", { skip: needsNativeAddon }, async () => {
     const file = join(scratch, "add.rs");
     writeFileSync(file, "pub fn add(a: u32, b: u32) -> u32 { a + b }\nfn helper() {}\n");
     const native = await loadNativeBinding();

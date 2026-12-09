@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { astGrepTool } from "@githubnext/pdd-kit-core";
 
+import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { bundledSkills, description } from "../.plugin-root/index.ts";
 
 const pluginFolder = fileURLToPath(new URL("../.plugin-root", import.meta.url));
@@ -57,7 +58,7 @@ test("every core skill is registered from the plugin's own skills folder, and no
   assert.ok(!existsSync(join(workspace, "never-written")), "the plugin leaves Amp's cache folder alone");
 });
 
-test("ast_grep searches the workspace Amp has open", async () => {
+test("ast_grep searches the workspace Amp has open", { skip: needsNativeAddon }, async () => {
   writeFileSync(join(workspace, "lib.ts"), "export function first(a: number): number { return a; }\n");
   const host = fakeAmp(workspace);
   await pddKit(host.amp as never);
