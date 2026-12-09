@@ -1,0 +1,401 @@
+[
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/fstar-kit/report.ts",
+    "symbol": "describeFStarOutput",
+    "count": 1,
+    "reason": "reads F*'s messages; moves into an F* reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/fstar-kit/report.ts",
+    "symbol": "readFStarMessages",
+    "count": 1,
+    "reason": "reads F*'s messages; moves into an F* reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/install.ts",
+    "symbol": "hostGlibc",
+    "count": 1,
+    "reason": "reads ldd --version; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lean-kit/audit-records.ts",
+    "symbol": "parseLeanAudit",
+    "count": 1,
+    "reason": "reads the Lean audit program's records; moves into a Lean audit reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "generateLean",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "lscExtract",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/tools.ts",
+    "symbol": "run",
+    "count": 2,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lemmascriptTrust",
+    "count": 3,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "readExtract",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/union-fields.ts",
+    "symbol": "declaresUnion",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/union-fields.ts",
+    "symbol": "unionFieldProblems",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-c/build.ts",
+    "symbol": "errorTail",
+    "count": 1,
+    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-c/pal.ts",
+    "symbol": "includeFolders",
+    "count": 1,
+    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-c/preprocessed.ts",
+    "symbol": "preprocessedTokens",
+    "count": 1,
+    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-c/tools.ts",
+    "symbol": "run",
+    "count": 1,
+    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "repositoryCFiles",
+    "count": 1,
+    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-csharp/il.ts",
+    "symbol": "ilCallees",
+    "count": 1,
+    "reason": "reads palcs's, dotnet's and MSBuild's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-csharp/il.ts",
+    "symbol": "palDefinedIn",
+    "count": 1,
+    "reason": "reads palcs's, dotnet's and MSBuild's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "boundMarkers",
+    "count": 2,
+    "reason": "reads palcs's, dotnet's and MSBuild's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "csharpProjectFiles",
+    "count": 1,
+    "reason": "reads palcs's, dotnet's and MSBuild's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "releaseBuild",
+    "count": 1,
+    "reason": "reads palcs's, dotnet's and MSBuild's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/source.ts",
+    "symbol": "pinnedText",
+    "count": 1,
+    "reason": "reads git's listing; moves into a git reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "lines",
+    "count": 1,
+    "reason": "reads the mutation runs' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run",
+    "count": 1,
+    "reason": "reads the mutation runs' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "projectGit",
+    "count": 1,
+    "reason": "reads the mutation runs' and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/trust-kit/file.ts",
+    "symbol": "verusCrates",
+    "count": 1,
+    "reason": "reads git's listing; moves into a git reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "buildConfigProblems",
+    "count": 2,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "cargoMetadata",
+    "count": 2,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "compiledImpls",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "configEntries",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "expansionPrinted",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "installedVerus",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "referenceDerives",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "resolvingInBuild",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "toolchainNote.rustc",
+    "count": 2,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/derives.ts",
+    "symbol": "readHygiene",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/expand.ts",
+    "symbol": "erasedPass",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/expand.ts",
+    "symbol": "firstPass",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/expand.ts",
+    "symbol": "prepare",
+    "count": 1,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/backends/verus/rusttext.ts",
+    "symbol": "maskRust",
+    "count": 2,
+    "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/plans/plan-tests.ts",
+    "symbol": "repositoryFiles",
+    "count": 1,
+    "reason": "reads git's output; moves into a git reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "codexListing",
+    "count": 1,
+    "reason": "reads the agent CLIs' plugin and MCP listings; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "codexServerHolder",
+    "count": 1,
+    "reason": "reads the agent CLIs' plugin and MCP listings; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "droidListing",
+    "count": 1,
+    "reason": "reads the agent CLIs' plugin and MCP listings; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "install",
+    "count": 1,
+    "reason": "reads the agent CLIs' plugin and MCP listings; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "jsonListing",
+    "count": 1,
+    "reason": "reads the agent CLIs' plugin and MCP listings; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "scripts/release-version.mjs",
+    "symbol": "jsonManifests",
+    "count": 1,
+    "reason": "reads git's listing in the release script; moves into a reader under src/readers/"
+  },
+  {
+    "rule": "TR-3",
+    "file": "apps/opencode-plugin/shared.ts",
+    "symbol": "readSkills",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/scripts/trust-gate.ts",
+    "symbol": "bundleEmitted",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/lean-kit/axioms.ts",
+    "symbol": "describeAxioms",
+    "count": 2,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/trust-kit/sites.ts",
+    "symbol": "matchTrusted",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "justify",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/verus/tools.ts",
+    "symbol": "describeResults",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/verus/tools.ts",
+    "symbol": "run",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "formatMeta",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "formatResult",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/workflows/lib/mutants.ts",
+    "symbol": "mutantsOf",
+    "count": 1,
+    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  }
+]
