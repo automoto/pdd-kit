@@ -104,9 +104,17 @@ const compilerOptions: CompilerOptions = { allowJs: true, checkJs: false, noEmit
 /** Where each project's files are named from, so a hit names its file the same way in a real or an in-memory project. */
 const roots = new WeakMap<Project, string>();
 
+/**
+ * Reads the files `patterns` name. A pattern with no wildcard is one file, added on its own: as a glob, ts-morph would
+ * walk every folder under the file's own folder, which for a root file such as index.ts is the whole checkout, and a
+ * build removing a folder under target/ during that walk fails the read.
+ */
 function readProject(patterns: readonly string[], keep: (file: string) => boolean): Project {
   const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions });
-  for (const pattern of patterns) project.addSourceFilesAtPaths(join(repositoryRoot, pattern));
+  for (const pattern of patterns) {
+    if (/[*?{[]/.test(pattern)) project.addSourceFilesAtPaths(join(repositoryRoot, pattern));
+    else project.addSourceFileAtPathIfExists(join(repositoryRoot, pattern));
+  }
   roots.set(project, repositoryRoot);
   for (const file of project.getSourceFiles()) if (!keep(repositoryPath(project, file))) project.removeSourceFile(file);
   return project;
