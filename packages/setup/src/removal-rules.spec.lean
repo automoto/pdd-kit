@@ -2,9 +2,20 @@ import «removal-rules.types»
 
 namespace RemovalRules
 
-theorem slice_toList (s : String) (a b : Int) :
+/-- `JSString.slice` read as a list, for bounds that aren't negative, as the proofs take it. -/
+theorem slice_toList (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice]
+  have ha0 : ¬ (a < 0) := by omega
+  have hb0 : ¬ (b < 0) := by omega
+  simp only [JSString.slice, if_neg ha0, if_neg hb0, String.toList_ofList]
+  rcases Int.le_total a s.length with h | h
+  · have hlo : (min (s.length : Int) a).toNat = a.toNat := by omega
+    rw [hlo, List.take_eq_take_iff, List.length_drop, String.length_toList]
+    omega
+  · have hlo : (min (s.length : Int) a).toNat = s.length := by omega
+    rw [hlo, List.drop_eq_nil_of_le (Nat.le_of_eq String.length_toList),
+      List.drop_eq_nil_of_le (by rw [String.length_toList]; omega)]
+    simp
 
 theorem take_eq_iff_prefix (l m : List Char) :
     l.take m.length = m ↔ ∃ r, l = m ++ r := by
@@ -16,7 +27,7 @@ theorem take_eq_iff_prefix (l m : List Char) :
 
 theorem slice_zero_eq_iff (s t : String) :
     JSString.slice s 0 (t.length : Int) = t ↔ ∃ r, s = t ++ r := by
-  rw [String.ext_iff, slice_toList]
+  rw [String.ext_iff, slice_toList _ _ _ (by omega) (by omega)]
   simp only [Int.toNat_zero, List.drop_zero, Int.toNat_natCast, Nat.sub_zero]
   rw [← String.length_toList, take_eq_iff_prefix]
   constructor
@@ -65,15 +76,24 @@ theorem split_iff (text h t : String) (R : String → Prop) :
         JSString.slice text ((text.length : Int) - (t.length : Int)) (text.length : Int) = t ∧
         0 < (JSString.slice text (h.length : Int) ((text.length : Int) - (t.length : Int))).length ∧
         R (JSString.slice text (h.length : Int) ((text.length : Int) - (t.length : Int)))) := by
+  -- Shorter than a head and a close, neither side holds; otherwise every bound of the slices is at least 0.
+  by_cases hlt : h.length + t.length < text.length
+  swap
+  · constructor
+    · rintro ⟨id, hpos, _, rfl⟩
+      simp only [String.length_append] at hlt
+      omega
+    · rintro ⟨h1, _⟩
+      exact absurd h1 hlt
   have hh : JSString.slice text 0 (h.length : Int) = h ↔ text.toList.take h.toList.length = h.toList := by
-    rw [String.ext_iff, slice_toList]; simp [String.length_toList]
+    rw [String.ext_iff, slice_toList _ _ _ (by omega) (by omega)]; simp [String.length_toList]
   have ht : JSString.slice text ((text.length : Int) - (t.length : Int)) (text.length : Int) = t ↔
       (text.toList.drop (text.toList.length - t.toList.length)).take
         (text.toList.length - (text.toList.length - t.toList.length)) = t.toList := by
-    rw [String.ext_iff, slice_toList]; simp [String.length_toList]
+    rw [String.ext_iff, slice_toList _ _ _ (by omega) (by omega)]; simp [String.length_toList]
   have hm : JSString.slice text (h.length : Int) ((text.length : Int) - (t.length : Int)) =
       String.ofList ((text.toList.drop h.toList.length).take (text.toList.length - t.toList.length - h.toList.length)) := by
-    rw [String.ext_iff, slice_toList, String.toList_ofList]; simp [String.length_toList]
+    rw [String.ext_iff, slice_toList _ _ _ (by omega) (by omega), String.toList_ofList]; simp [String.length_toList]
   have hl : h.length + t.length < text.length ↔ h.toList.length + t.toList.length < text.toList.length := by
     simp [String.length_toList]
   rw [hl, hh, ht, hm, String.length_ofList]
@@ -88,18 +108,19 @@ theorem split_iff (text h t : String) (R : String → Prop) :
 
 theorem slice_length (s : String) (a b : Nat) (hb : b ≤ s.length) :
     (JSString.slice s (a : Int) (b : Int)).length = b - a := by
-  rw [← String.length_toList, slice_toList]
+  rw [← String.length_toList, slice_toList _ _ _ (by omega) (by omega)]
   simp [String.length_toList]
   omega
 
-theorem slice_length_min (s : String) (a : Nat) (b : Int) :
+theorem slice_length_min (s : String) (a : Nat) (b : Int) (hb : 0 ≤ b) :
     (JSString.slice s (a : Int) b).length = min (b.toNat - a) (s.length - a) := by
-  rw [← String.length_toList, slice_toList]
+  rw [← String.length_toList, slice_toList _ _ _ (by omega) hb]
   simp [String.length_toList]
 
 theorem slice_split (s : String) (a b : Nat) (hab : a ≤ b) :
     JSString.slice s 0 (b : Int) = JSString.slice s 0 (a : Int) ++ JSString.slice s (a : Int) (b : Int) := by
-  rw [String.ext_iff, String.toList_append, slice_toList, slice_toList, slice_toList]
+  rw [String.ext_iff, String.toList_append, slice_toList s 0 b (by omega) (by omega), slice_toList s 0 a (by omega) (by omega),
+    slice_toList s a b (by omega) (by omega)]
   simp only [Int.toNat_zero, List.drop_zero, Int.toNat_natCast, Nat.sub_zero]
   have : b = a + (b - a) := by omega
   conv_lhs => rw [this]
@@ -107,7 +128,8 @@ theorem slice_split (s : String) (a b : Nat) (hab : a ≤ b) :
 
 theorem slice_rest (s : String) (a : Nat) :
     s = JSString.slice s 0 (a : Int) ++ JSString.slice s (a : Int) (s.length : Int) := by
-  rw [String.ext_iff, String.toList_append, slice_toList, slice_toList]
+  rw [String.ext_iff, String.toList_append, slice_toList s 0 a (by omega) (by omega),
+    slice_toList s a s.length (by omega) (by omega)]
   simp only [Int.toNat_zero, List.drop_zero, Int.toNat_natCast, Nat.sub_zero]
   rw [List.take_of_length_le (l := List.drop a s.toList) (by simp [String.length_toList])]
   simp
@@ -150,7 +172,7 @@ theorem position_of (data path sep folder : String) (hsep : sep.length = 1)
   have hpl : path.length = folder.length + 1 + rest.length := by
     rw [hrest]; simp [String.length_append, hsep]
   refine ⟨by omega, by omega, ?_, ?_⟩
-  · rw [String.ext_iff, slice_toList, hrest]
+  · rw [String.ext_iff, slice_toList _ _ _ (by omega) (by omega), hrest]
     simp only [Int.toNat_natCast, Int.toNat_natCast_add_one, Nat.add_sub_cancel_left, String.toList_append,
       List.append_assoc]
     rw [List.drop_left' (by simp [String.length_toList])]

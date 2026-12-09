@@ -3,6 +3,8 @@
 -/
 import LemmaScript
 
+def maxSkip : Int := 4294967295
+
 namespace Pure
 
 def validSkip (value : Int) : Bool :=

@@ -9,185 +9,185 @@ set_option velvet.semantics.termination "total"
 method spotPlanWins  returns (res : String)
   ensures ensures_1: (res = "verus" : Prop)
   do
-    return Pure.spotPlanWins 
+    return Pure.spotPlanWins
 
 method spotUnitSettingNext  returns (res : String)
   ensures ensures_1: (res = "lemmascript" : Prop)
   do
-    return Pure.spotUnitSettingNext 
+    return Pure.spotUnitSettingNext
 
 method spotExplicitRefusalStops  returns (res : Action)
   ensures ensures_1: (res = Action.stop : Prop)
   do
-    return Pure.spotExplicitRefusalStops 
+    return Pure.spotExplicitRefusalStops
 
 method spotProtocolGoesToTla  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotProtocolGoesToTla 
+    return Pure.spotProtocolGoesToTla
 
 method spotStateMachineLanguageFirst  returns (res : String)
   ensures ensures_1: (res = "lemmascript" : Prop)
   do
-    return Pure.spotStateMachineLanguageFirst 
+    return Pure.spotStateMachineLanguageFirst
 
 method spotStateMachineKeepsModel  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotStateMachineKeepsModel 
+    return Pure.spotStateMachineKeepsModel
 
 method spotRefusedStateMachineGoesToTla  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotRefusedStateMachineGoesToTla 
+    return Pure.spotRefusedStateMachineGoesToTla
 
 method spotStateMachineWithoutLanguage  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotStateMachineWithoutLanguage 
+    return Pure.spotStateMachineWithoutLanguage
 
 method spotNoBackendStaysTrusted  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotNoBackendStaysTrusted 
+    return Pure.spotNoBackendStaysTrusted
 
 method spotRefusalWithoutFallbackStaysTrusted  returns (res : Action)
   ensures ensures_1: (res = Action.trusted : Prop)
   do
-    return Pure.spotRefusalWithoutFallbackStaysTrusted 
+    return Pure.spotRefusalWithoutFallbackStaysTrusted
 
 method spotTriedFallbackRepeats  returns (res : Action)
   ensures ensures_1: (res = Action.repeat : Prop)
   do
-    return Pure.spotTriedFallbackRepeats 
+    return Pure.spotTriedFallbackRepeats
 
 method spotRepeatNamesTheFallback  returns (res : String)
   ensures ensures_1: (res = "lemmascript" : Prop)
   do
-    return Pure.spotRepeatNamesTheFallback 
+    return Pure.spotRepeatNamesTheFallback
 
 method spotTakenIsKept  returns (res : Action)
   ensures ensures_1: (res = Action.accept : Prop)
   do
-    return Pure.spotTakenIsKept 
+    return Pure.spotTakenIsKept
 
 method spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript  returns (res : Next)
   ensures ensures_1: (res.action = Action.repeat : Prop)
   ensures ensures_2: (res.backend = "lemmascript" : Prop)
   do
-    return Pure.spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript 
+    return Pure.spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript
 
 method spotRouteStateMachine  returns (res : Route)
   ensures ensures_1: (res.via = Via.«no-language-model» : Prop)
   ensures ensures_2: (res.backend = "tla" : Prop)
   ensures ensures_3: (res.model = "" : Prop)
   do
-    return Pure.spotRouteStateMachine 
+    return Pure.spotRouteStateMachine
 
 method spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla  returns (res : Next)
   ensures ensures_1: (res.action = Action.fallback : Prop)
   ensures ensures_2: (res.backend = "lemmascript" : Prop)
   do
-    return Pure.spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla 
+    return Pure.spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla
 
 method spotRouteStateMachineLanguageDefault  returns (res : Route)
   ensures ensures_1: (res.via = Via.«language-default» : Prop)
   ensures ensures_2: (res.backend = "pulse-csharp" : Prop)
   ensures ensures_3: (res.model = "tla" : Prop)
   do
-    return Pure.spotRouteStateMachineLanguageDefault 
+    return Pure.spotRouteStateMachineLanguageDefault
 
 method spotRoutePureFunction  returns (res : Route)
   ensures ensures_1: (res.via = Via.none : Prop)
   ensures ensures_2: (res.backend = "" : Prop)
   ensures ensures_3: (res.model = "" : Prop)
   do
-    return Pure.spotRoutePureFunction 
+    return Pure.spotRoutePureFunction
 
 method spotNextSubjectModelWithModelRefusedFirstTriedVerusTla  returns (res : Next)
   ensures ensures_1: (res.action = Action.repeat : Prop)
   ensures ensures_2: (res.backend = "tla" : Prop)
   do
-    return Pure.spotNextSubjectModelWithModelRefusedFirstTriedVerusTla 
+    return Pure.spotNextSubjectModelWithModelRefusedFirstTriedVerusTla
 
 method spotNextPlanRefusedLaterTriedVerus  returns (res : Next)
   ensures ensures_1: (res.action = Action.stop : Prop)
   ensures ensures_2: (res.backend = "" : Prop)
   do
-    return Pure.spotNextPlanRefusedLaterTriedVerus 
+    return Pure.spotNextPlanRefusedLaterTriedVerus
 
 method spotModelPureFunction  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotModelPureFunction 
+    return Pure.spotModelPureFunction
 
 method spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus  returns (res : Next)
   ensures ensures_1: (res.action = Action.model : Prop)
   ensures ensures_2: (res.backend = "tla" : Prop)
   do
-    return Pure.spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus 
+    return Pure.spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus
 
 method spotRouteProtocolLanguageSetting  returns (res : Route)
   ensures ensures_1: (res.via = Via.«subject-model» : Prop)
   ensures ensures_2: (res.backend = "tla" : Prop)
   ensures ensures_3: (res.model = "" : Prop)
   do
-    return Pure.spotRouteProtocolLanguageSetting 
+    return Pure.spotRouteProtocolLanguageSetting
 
 method spotLanguageAppliesStateMachine  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotLanguageAppliesStateMachine 
+    return Pure.spotLanguageAppliesStateMachine
 
 method spotRouteStateMachineLanguageSetting  returns (res : Route)
   ensures ensures_1: (res.via = Via.«language-setting» : Prop)
   ensures ensures_2: (res.backend = "pulse-c" : Prop)
   ensures ensures_3: (res.model = "tla" : Prop)
   do
-    return Pure.spotRouteStateMachineLanguageSetting 
+    return Pure.spotRouteStateMachineLanguageSetting
 
 method spotNextSubjectModelRefusedFirstTriedVerus  returns (res : Next)
   ensures ensures_1: (res.action = Action.trusted : Prop)
   ensures ensures_2: (res.backend = "" : Prop)
   do
-    return Pure.spotNextSubjectModelRefusedFirstTriedVerus 
+    return Pure.spotNextSubjectModelRefusedFirstTriedVerus
 
 method spotModelProtocol  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotModelProtocol 
+    return Pure.spotModelProtocol
 
 method spotLanguageAppliesPlanStateMachine  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLanguageAppliesPlanStateMachine 
+    return Pure.spotLanguageAppliesPlanStateMachine
 
 method spotRouteUnitSettingProtocol  returns (res : Route)
   ensures ensures_1: (res.via = Via.«unit-setting» : Prop)
   ensures ensures_2: (res.backend = "lemmascript" : Prop)
   ensures ensures_3: (res.model = "" : Prop)
   do
-    return Pure.spotRouteUnitSettingProtocol 
+    return Pure.spotRouteUnitSettingProtocol
 
 method spotModelStateMachine  returns (res : String)
   ensures ensures_1: (res = "tla" : Prop)
   do
-    return Pure.spotModelStateMachine 
+    return Pure.spotModelStateMachine
 
 method spotInPlaceFirstProtocol  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotInPlaceFirstProtocol 
+    return Pure.spotInPlaceFirstProtocol
 
 method spotRoutePlanProtocol  returns (res : Route)
   ensures ensures_1: (res.via = Via.plan : Prop)
   ensures ensures_2: (res.backend = "verus" : Prop)
   ensures ensures_3: (res.model = "" : Prop)
   do
-    return Pure.spotRoutePlanProtocol 
+    return Pure.spotRoutePlanProtocol
 
 method spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript  returns (res : Next)
   ensures ensures_1: (res.action = Action.repeat : Prop)
   ensures ensures_2: (res.backend = "lemmascript" : Prop)
   do
-    return Pure.spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript 
+    return Pure.spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript

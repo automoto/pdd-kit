@@ -9,29 +9,29 @@ set_option velvet.semantics.termination "total"
 method spotTakesLargestSkip  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotTakesLargestSkip 
+    return Pure.spotTakesLargestSkip
 
 method spotTakesZeroSkip  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotTakesZeroSkip 
+    return Pure.spotTakesZeroSkip
 
 method spotRefusesWrappingSkip  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRefusesWrappingSkip 
+    return Pure.spotRefusesWrappingSkip
 
 method spotRefusesNegativeSkip  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRefusesNegativeSkip 
+    return Pure.spotRefusesNegativeSkip
 
 method spotFirstPageNamesSecond  returns (res : Int)
   ensures ensures_1: (res = 50 : Prop)
   do
-    return Pure.spotFirstPageNamesSecond 
+    return Pure.spotFirstPageNamesSecond
 
 method spotSecondPageNamesThird  returns (res : Int)
   ensures ensures_1: (res = 100 : Prop)
   do
-    return Pure.spotSecondPageNamesThird 
+    return Pure.spotSecondPageNamesThird

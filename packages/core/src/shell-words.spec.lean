@@ -8,10 +8,21 @@ prefix to a list of characters (`shBody`, `psBody`). The round trips are then in
 
 namespace ShellWords
 
-/-- `JSString.slice` from a natural index, as the generated code calls it. -/
-theorem slice_nat (w : String) (i : Nat) (j : Int) :
+/-- `JSString.slice` from a natural index to an end that isn't negative, as the generated code calls it. -/
+theorem slice_nat (w : String) (i : Nat) (j : Int) (hj : 0 ≤ j) :
     JSString.slice w i j = String.ofList ((w.toList.drop i).take (j.toNat - i)) := by
-  simp [JSString.slice]
+  have hi0 : ¬ ((i : Int) < 0) := by omega
+  have hj0 : ¬ (j < 0) := by omega
+  simp only [JSString.slice, if_neg hi0, if_neg hj0]
+  congr 1
+  rcases Nat.le_total i w.length with h | h
+  · have hlo : (min (w.length : Int) (i : Int)).toNat = i := by omega
+    rw [hlo, List.take_eq_take_iff, List.length_drop, String.length_toList]
+    omega
+  · have hlo : (min (w.length : Int) (i : Int)).toNat = w.length := by omega
+    rw [hlo, List.drop_eq_nil_of_le (Nat.le_of_eq String.length_toList),
+      List.drop_eq_nil_of_le (by rw [String.length_toList]; exact h)]
+    simp
 
 theorem ofList_single_eq (c d : Char) : (String.ofList [c] = String.ofList [d]) ↔ c = d := by
   rw [String.ofList_inj]; simp
@@ -42,11 +53,11 @@ theorem readShFrom_eq (w : String) (i : Nat) (state : Int) (acc path : String) :
   · have hlt : i < w.toList.length := by simp [String.length_toList]; omega
     have hd : w.toList.drop i = w.toList[i] :: w.toList.drop (i + 1) := List.drop_eq_getElem_cons hlt
     have h1 : JSString.slice w (↑i) (↑i + 1) = String.ofList [w.toList[i]] := by
-      rw [slice_nat]; congr 1
+      rw [slice_nat w i (↑i + 1) (by omega)]; congr 1
       have h : ((↑i + 1 : Int).toNat - i) = 1 := by omega
       rw [h, hd]; rfl
     have h7 : JSString.slice w (↑i) (↑i + 7) = String.ofList ((w.toList[i] :: w.toList.drop (i + 1)).take 7) := by
-      rw [slice_nat, hd]; congr 2; omega
+      rw [slice_nat w i (↑i + 7) (by omega), hd]; congr 2; omega
     have hd7 : w.toList.drop (i + 7) = (w.toList[i] :: w.toList.drop (i + 1)).drop 7 := by
       rw [← hd, List.drop_drop]
     simp only [hi, ↓reduceIte, h1, h7]
@@ -67,7 +78,7 @@ def shBody (l : List Char) : List Char := l.flatMap shPiece
 /-- The character at `n`, as the one-character slice the generated code takes. -/
 theorem slice_one (t : String) (n : Nat) :
     JSString.slice t (↑n) (↑(n + 1)) = String.ofList (t.toList[n]?.toList) := by
-  rw [slice_nat]
+  rw [slice_nat t n (↑(n + 1)) (by omega)]
   have h : ((↑(n + 1) : Int).toNat - n) = 1 := by omega
   rw [h, List.take_one, List.head?_drop]
 
@@ -181,14 +192,14 @@ theorem readPowershellFrom_eq (w : String) (i : Nat) (state : Int) (acc separato
   · have hlt : i < w.toList.length := by simp [String.length_toList]; omega
     have hd : w.toList.drop i = w.toList[i] :: w.toList.drop (i + 1) := List.drop_eq_getElem_cons hlt
     have h1 : JSString.slice w (↑i) (↑i + 1) = String.ofList [w.toList[i]] := by
-      rw [slice_nat]; congr 1
+      rw [slice_nat w i (↑i + 1) (by omega)]; congr 1
       have h : ((↑i + 1 : Int).toNat - i) = 1 := by omega
       rw [h, hd]; rfl
     have hn : JSString.slice w (↑i + 1) (↑i + 2) = String.ofList ((w.toList.drop (i + 1)).take 1) := by
       have h : ((↑i : Int) + 1) = ↑(i + 1) := by omega
-      rw [h, slice_nat]; congr 2; omega
+      rw [h, slice_nat w (i + 1) (↑i + 2) (by omega)]; congr 2; omega
     have hk : ∀ k : Nat, JSString.slice w (↑i) (↑i + ↑k) = String.ofList ((w.toList[i] :: w.toList.drop (i + 1)).take k) := by
-      intro k; rw [slice_nat, hd]; congr 2; omega
+      intro k; rw [slice_nat w i (↑i + ↑k) (by omega), hd]; congr 2; omega
     have hdk : ∀ k : Nat, w.toList.drop (i + k) = (w.toList[i] :: w.toList.drop (i + 1)).drop k := by
       intro k; rw [← hd, List.drop_drop]
     have h3 := hk 3
@@ -387,7 +398,9 @@ theorem readShPathLine_line (folders : Array String) (path : String) (h : 0 < fo
     rw [String.toList_append, shPathPrefix_eq folders folders.size (Nat.le_refl _), ← Array.length_toList,
       List.take_length, List.append_assoc]
   have hhead : JSString.slice (Pure.shPathPrefix folders folders.size ++ ":\"$PATH\"") 0 12 = "export PATH=" := by
-    rw [JSString.slice, e]
+    have hs := slice_nat (Pure.shPathPrefix folders folders.size ++ ":\"$PATH\"") 0 12 (by omega)
+    rw [Nat.cast_zero] at hs
+    rw [hs, e]
     simp
   rw [Pure.readShPathLine]
   simp only [hhead, ne_eq, not_true_eq_false, ↓reduceIte]
@@ -475,7 +488,9 @@ theorem readPowershellPathLine_line (folders : Array String) (separator path : S
     rw [String.toList_append, powershellPathPrefix_eq folders folders.size (Nat.le_refl _), ← Array.length_toList,
       List.take_length, List.append_assoc]
   have hhead : JSString.slice (Pure.powershellPathPrefix folders folders.size ++ "$env:PATH") 0 12 = "$env:PATH = " := by
-    rw [JSString.slice, e]
+    have hs := slice_nat (Pure.powershellPathPrefix folders folders.size ++ "$env:PATH") 0 12 (by omega)
+    rw [Nat.cast_zero] at hs
+    rw [hs, e]
     simp
   rw [Pure.readPowershellPathLine]
   simp only [hhead, ne_eq, not_true_eq_false, ↓reduceIte]

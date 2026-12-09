@@ -7,9 +7,20 @@ import LemmaScript.JSString
 
 namespace ToolMark
 
-theorem slice_toList (s : String) (a b : Int) :
+/-- `JSString.slice` read as a list, for bounds that aren't negative, as the proofs take it. -/
+theorem slice_toList (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice, String.toList_ofList]
+  have ha0 : ¬ (a < 0) := by omega
+  have hb0 : ¬ (b < 0) := by omega
+  simp only [JSString.slice, if_neg ha0, if_neg hb0, String.toList_ofList]
+  rcases Int.le_total a s.length with h | h
+  · have hlo : (min (s.length : Int) a).toNat = a.toNat := by omega
+    rw [hlo, List.take_eq_take_iff, List.length_drop, String.length_toList]
+    omega
+  · have hlo : (min (s.length : Int) a).toNat = s.length := by omega
+    rw [hlo, List.drop_eq_nil_of_le (Nat.le_of_eq String.length_toList),
+      List.drop_eq_nil_of_le (by rw [String.length_toList]; omega)]
+    simp
 
 theorem close_toList : "\"}\n".toList = ['"', '}', '\n'] := by decide
 
@@ -23,14 +34,14 @@ theorem markLine_eq (tool version id : String) :
 /-- The first `h.length` characters of `h ++ x` are `h`. -/
 theorem slice_prefix (h x : String) : JSString.slice (h ++ x) 0 ↑h.length = h := by
   apply String.ext
-  rw [slice_toList, String.toList_append]
+  rw [slice_toList (h ++ x) 0 ↑h.length (by omega) (by omega), String.toList_append]
   simp [← String.length_toList]
 
 /-- The last three characters of `p` and the closing `"}` and newline are the closing `"}` and newline. -/
 theorem slice_close (p : String) :
     JSString.slice (p ++ "\"}\n") (↑(p ++ "\"}\n").length - 3) ↑(p ++ "\"}\n").length = "\"}\n" := by
   apply String.ext
-  rw [slice_toList]
+  rw [slice_toList _ _ _ (by simp only [String.length_append, close_length]; omega) (by omega)]
   have h1 : ((↑(p ++ "\"}\n").length - 3 : Int).toNat) = p.length := by
     simp only [String.length_append, close_length]; omega
   have h2 : ((↑(p ++ "\"}\n").length : Int).toNat - p.length) = 3 := by
@@ -42,7 +53,7 @@ theorem slice_close (p : String) :
 theorem slice_between (h m : String) :
     JSString.slice (h ++ m ++ "\"}\n") ↑h.length (↑(h ++ m ++ "\"}\n").length - 3) = m := by
   apply String.ext
-  rw [slice_toList]
+  rw [slice_toList _ _ _ (by omega) (by simp only [String.length_append, close_length]; omega)]
   have h1 : ((↑(h ++ m ++ "\"}\n").length - 3 : Int).toNat - (↑h.length : Int).toNat) = m.length := by
     simp only [String.length_append, close_length]; omega
   have h2 : (↑h.length : Int).toNat = h.toList.length := by simp [String.length_toList]
@@ -57,8 +68,9 @@ theorem split_mark (text h : String) (hlen : h.length + 3 ≤ text.length)
   apply String.ext
   have hp' := congrArg String.toList hp
   have hs' := congrArg String.toList hs
-  rw [slice_toList] at hp' hs'
-  rw [String.toList_append, String.toList_append, slice_toList]
+  rw [slice_toList _ _ _ (by omega) (by omega)] at hp'
+  rw [slice_toList _ _ _ (by omega) (by omega)] at hs'
+  rw [String.toList_append, String.toList_append, slice_toList _ _ _ (by omega) (by omega)]
   have a1 : ((0 : Int).toNat) = 0 := rfl
   have a2 : ((↑h.length : Int).toNat) = h.length := by simp
   have a3 : ((↑text.length - 3 : Int).toNat) = text.length - 3 := by omega

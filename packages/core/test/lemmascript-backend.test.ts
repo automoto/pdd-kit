@@ -825,11 +825,11 @@ test("a default parameter that isn't a literal is a problem, and a literal one i
 
 test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
     assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean", "elan"]);
-    assert.equal(lscPin.version, "0.6.6");
+    assert.equal(lscPin.version, "0.6.19");
     assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
-    assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.6"]);
+    assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.19"]);
     assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
+    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0"), "LemmaScript at its pinned commit");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript"));
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
@@ -942,7 +942,7 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
             const report = out.join("");
-            assert.match(report, /lsc 0\.6\.6\nLake version/);
+            assert.match(report, /lsc 0\.6\.19\nLake version/);
             assert.match(report, /lsc extract reads 1 function\(s\) into its model:\n {2}src\/clamp\.ts:3 clamp\(x: number, lo: number, hi: number\): number/);
             assert.match(report, /WARNING from lsc gen: === on arrays compares structurally/);
             assert.match(report, /DIFFERS from the committed files: clamp\.def\.lean/);
@@ -977,7 +977,7 @@ test("pdd-kit tool lemmascript report names the lake of the unit's own Lake pack
         await withTools(() => inProject(cwd, async () => {
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["pkg/src/clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            assert.match(out.join(""), /lsc 0\.6\.6\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
+            assert.match(out.join(""), /lsc 0\.6\.19\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -1394,7 +1394,7 @@ test("the report's Lake package and the build's lake_package agree, from any fol
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 const real = (() => {
     if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
-    if (!checkout) return "set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript v0.6.6 checkout, with lsc 0.6.6 and lake for Lean 4.34 on PATH";
+    if (!checkout) return "set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript v0.6.19 checkout, with lsc 0.6.19 and lake for Lean 4.34 on PATH";
     try {
         const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
         execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000 });
@@ -1557,6 +1557,33 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
     }
 });
 
+// Two lsc 0.6.6 mistranslations the pinned lsc no longer makes, kept as regressions of the pin: an early return inside a
+// loop made the code after the loop run before it (upstream #411), so a false ensures proved; and `^` became Lean's power.
+test("real LemmaScript: an early return inside a loop no longer proves a false ensures, and lsc refuses ^ rather than reading it as a power", { skip: real, timeout: 1_800_000 }, async () => {
+    const files = {
+        "pddhoist.ts": ["export function counted(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  //@ type x nat", "  //@ ensures \\result === 0",
+            "  let x = 0;", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ done_with i === n", "    //@ decreases n - i", "    if (i > n) return 1;", "    x = x + 1;", "    i = i + 1;", "  }", "  return x;", "}", ""].join("\n"),
+        "pddpower.ts": ["//@ ensures \\result === 9", "export function power(): number {", "  return 3 ^ 2;", "}", ""].join("\n"),
+    };
+    const cwd = await fixture(["pddhoist.def", "pddhoist.proof"], files);
+    try {
+        await inProject(cwd, async () => {
+            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddhoist.ts"], { cwd, timeout: 120_000 });
+            assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts counted");
+            assert.doesNotMatch(await readFile(join(cwd, "src", "pddhoist.def.lean"), "utf8"), /let mut _loopRet := x/, "the code after the loop isn't read before it");
+            await writeFile(join(cwd, "src", "pddhoist.proof.lean"), "import «pddhoist.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct counted by\n  velvet_vcgen [counted] with (expose_names; try finish)\n");
+            await assert.rejects(execFileAsync("lake", ["build", "+«pddhoist.proof»"], { cwd, env: process.env, timeout: 1_500_000 }), "counted's false ensures no longer proves");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { counted } from \"./src/pddhoist.ts\"; console.log(counted(5));"], { cwd, encoding: "utf8" }).trim(), "5");
+            await assert.rejects(execFileAsync("lsc", ["gen", "--backend=lean", "src/pddpower.ts"], { cwd, timeout: 120_000 }), /Unsupported Lean binary operator: \^/, "lsc refuses ^, which 0.6.6 read as a power: node gives 1 for 3 ^ 2");
+            const power = await lemmascript.supports(unit({ name: "power", source: "src/pddpower.ts::power", files: ["src/pddpower.ts"] }), signal());
+            assert.ok(!power.ok);
+            assert.match(power.reasons.join("\n"), /Unsupported Lean binary operator: \^/);
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 // The default-parameter guard is pdd-kit's, not a list of what lsc lacks: lsc accepts this function, and the Lean it
 // generates proves a postcondition the TypeScript falsifies, since the default's push never happens there.
 test("real LemmaScript: a default parameter that isn't a literal keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
@@ -1616,7 +1643,7 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
 
 // A field two variants share, read through the union, is lsc's to get wrong: its Lean reads the field from the first
 // variant that carries it and gives the rest the default, so a postcondition node falsifies proves.
-test("real LemmaScript: a field two variants of a union carry, read without narrowing, keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies; narrowed reads stay", { skip: real, timeout: 1_800_000 }, async () => {
+test("real LemmaScript: a field two variants of a union carry, read without narrowing, keeps the unit off LemmaScript, as it did when lsc's Lean proved what the TypeScript falsifies; narrowed reads stay", { skip: real, timeout: 1_800_000 }, async () => {
     const shape = "export type Shape =\n  | { kind: \"circle\"; name: string; r: number }\n  | { kind: \"square\"; name: string; side: number };\n";
     const labelSource = `${shape}\n//@ requires s.kind === "square"\n//@ ensures \\result === ""\nexport function label(s: Shape): string {\n  return s.name;\n}\n`;
     const radiusSource = `${shape}\n//@ ensures \\result === s.r\nexport function radius(s: Shape): number {\n  if (s.kind === "circle") return s.r;\n  return 0;\n}\n`;
@@ -1677,7 +1704,6 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             assert.ok(!forms.ok);
             for (const [line, fn] of [[6, "ored"], [10, "notTernary"], [14, "ifElse"], [18, "loose"], [23, "reversed"]] as const) {
                 assert.match(forms.reasons.join("\n"), new RegExp(`^src/pddforms\\.ts line ${line}: \`${fn}\` reads name from s, a Shape, outside a test of its tag lsc narrows on`, "m"), `${fn}: a test lsc doesn't narrow on is no narrowing`);
-                assert.match(forms.reasons.join("\n"), new RegExp(`\`${fn}\`'s Lean, as lsc generated it, reads name, which circle and square carry, from circle`), `${fn}: and lsc's own Lean shows it`);
             }
             assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 34: `called` reads name from s, a Shape, after `area\(s\)` on line 33, which can run first/m, "a call between the union's test and the read can change its tag, which lsc's Lean doesn't follow");
             assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 46: `paired` reads name from a, a Shape, after `area\(b\)` on line 45, which can run first/m, "a call handed another parameter can change this one's tag, since both may name one object");
@@ -1693,12 +1719,12 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             assert.equal(await runTool("lemmascript", "report", ["src/pddlabel.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
             assert.match(out.join(""), /^UNION src\/pddlabel\.ts:8: `label` reads name from s, a Shape, outside a test of its tag lsc narrows on/m);
 
-            // lsc accepts label, and the false postcondition proves: node returns "x" for a square named "x".
+            // lsc accepts label. lsc 0.6.6's Lean read name from circle alone, and this false postcondition proved; the
+            // pinned lsc's Lean reads it from either variant, so it no longer proves. The check still refuses the read.
             const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddlabel.ts"], { cwd, timeout: 120_000 });
             assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts label without a word");
             await writeFile(join(cwd, "src", "pddlabel.proof.lean"), "import «pddlabel.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct label by\n  velvet_vcgen [label] with (expose_names; try finish)\n  all_goals (cases s <;> simp_all [Pure.label])\n");
-            const built = await execFileAsync("lake", ["build", "+«pddlabel.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
-            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
+            await assert.rejects(execFileAsync("lake", ["build", "+«pddlabel.proof»"], { cwd, env: process.env, timeout: 1_500_000 }), "the false postcondition no longer proves");
             assert.equal(execFileSync("node", ["-e", "function label(s) { return s.name; } console.log(label({ kind: \"square\", name: \"x\", side: 1 }))"], { encoding: "utf8" }).trim(), "x");
         });
     } finally {
@@ -1709,7 +1735,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
 // lsc gives every array and object value semantics: a binding copies, a callee changes its own copy, and no two names
 // share one. So a change through one name leaves every other name for the same object unchanged in the Lean, and a
 // proof holds what node falsifies; mutations.ts refuses the change.
-test("real LemmaScript: a change to an array or object through a parameter, an alias or a callee keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+test("real LemmaScript: a change to an array or object through a parameter, an alias or a callee keeps the unit off LemmaScript, because lsc accepts all but the write through a local alias and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
     const rebind = ["export type Shape = { kind: \"circle\"; r: number; name: string } | { kind: \"square\"; side: number; name: string };",
         "//@ requires shapes.length > 0", "//@ ensures \\result === true", "export function sameName(shapes: Shape[], other: Shape[], next: Shape): boolean {",
         "  const oldShape: Shape = shapes[shapes.length - 1]!;", "  const oldName = oldShape.kind === \"square\" ? oldShape.name : \"other\";", "  other.push(next);",
@@ -1735,13 +1761,16 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
             assert.match(await reasons("sameName", "pddrebind"), /^src\/pddrebind\.ts line 7: `sameName` changes other, a parameter, with `other\.push\(next\)`\. lsc's Lean changes a copy/m);
             assert.match(await reasons("grew", "pddpush"), /^src\/pddpush\.ts line 3: `add` changes xs, a parameter, with `xs\.push\(1\)`/m);
             assert.match(await reasons("aliased", "pddalias"), /^src\/pddalias\.ts line 4: `aliased` changes b, a parameter, with `b\.push\(1\)`/m);
-            assert.match(await reasons("moved", "pddfield"), /^src\/pddfield\.ts line 7: `moved` changes q, which another name may also hold, with `q\.x = q\.x \+ 1`/m);
+            // lsc refuses the write through q, an alias of p, itself now; the change check refuses it on its own too.
+            assert.match(await reasons("moved", "pddfield"), /^lsc gen --backend=lean refuses src\/pddfield\.ts: Live-alias mutation in `moved`/m);
+            const field = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddfield.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            assert.match(changeProblems(join(cwd, "src", "pddfield.ts"), new Map([[join(cwd, "src", "pddfield.ts"), field.functions]]), new Set()).map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^7 `moved` changes q, which another name may also hold, with `q\.x = q\.x \+ 1`/m);
             const out: string[] = [];
             await runTool("lemmascript", "report", ["src/pddrebind.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal());
             assert.match(out.join(""), /^MUTATION src\/pddrebind\.ts:7: `sameName` changes other, a parameter/m);
 
-            // lsc accepts each without a word, the false postconditions prove, and node falsifies them.
-            for (const file of ["pddrebind", "pddpush", "pddalias", "pddfield"]) {
+            // lsc accepts the others without a word, the false postconditions prove, and node falsifies them.
+            for (const file of ["pddrebind", "pddpush", "pddalias"]) {
                 const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}.ts`], { cwd, timeout: 120_000 });
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
@@ -1814,13 +1843,23 @@ test("real LemmaScript: a change used as a value, in an initializer, an argument
     const cwd = await fixture(["pddvpinit.types", "pddvpinit.def", "pddvpinit.proof"], files);
     try {
         await inProject(cwd, async () => {
+            // lsc refuses a push handed to Math.max, for its type rather than for the change, and an assignment inside an
+            // expression; the change check refuses each on its own too, reading vp as lsc extracts it.
+            const lscRefuses: Record<string, RegExp> = { arg: /Math\.max requires numeric operands/, sub: /Unsupported assignment expression/ };
             for (const [name, [, change]] of Object.entries(positions)) {
                 const file = `src/pddvp${name}.ts`;
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 });
-                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+                const said = new RegExp(`^4 \`vp\` uses \`${change.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\` as a value, and lsc's Lean carries a change to out only through a statement of its own`, "m");
+                assert.match(changeProblems(join(cwd, file), new Map([[join(cwd, file), [{ name: "vp", line: 2 }]]]), new Set()).map(problem => `${problem.line} ${problem.detail}`).join("\n"), said, file);
                 const support = await lemmascript.supports(unit({ name: "vp", source: `${file}::vp`, files: [file] }), signal());
                 assert.ok(!support.ok, file);
-                assert.match(support.reasons.join("\n"), new RegExp(`^src/pddvp${name}\\.ts line 4: \`vp\` uses \`${change.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\` as a value, and lsc's Lean carries a change to out only through a statement of its own`, "m"), file);
+                const refusal = lscRefuses[name];
+                if (refusal !== undefined) {
+                    await assert.rejects(execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 }), refusal, file);
+                    continue;
+                }
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+                assert.match(support.reasons.join("\n").replace(/^src\/pddvp\w+\.ts line (\d+): /gm, "$1 "), said, file);
             }
             // The initializer's push: lsc writes `let size := Array.push out 1` and out keeps one element, so 1 proves, and node returns 2.
             assert.match(await readFile(join(cwd, "src", "pddvpinit.types.lean"), "utf8"), /let size := Array\.push out 1\n {2}out\.size/);
@@ -1837,7 +1876,7 @@ test("real LemmaScript: a change used as a value, in an initializer, an argument
 // Each of these is a way around a narrower version of the change check that lsc accepts without a word: a for loop's own
 // array, one assignment that writes a fresh array and a parameter, a callback typed any or Function, and a function in a
 // namespace, which lsc doesn't extract and calls as an opaque one.
-test("real LemmaScript: a for loop's own array, a destructuring that writes a parameter too, a callback typed any or Function, and a namespace function lsc doesn't extract each keep the unit off LemmaScript, though lsc accepts them", { skip: real, timeout: 1_800_000 }, async () => {
+test("real LemmaScript: a for loop's own array, a destructuring that writes a parameter too, a callback typed any or Function, and a namespace function lsc doesn't extract each keep the unit off LemmaScript, though lsc accepts all but the first", { skip: real, timeout: 1_800_000 }, async () => {
     const files = {
         "pddforinit.ts": ["//@ ensures \\result === 0", "export function forInit(): number {", "  let saved: number[] = [];", "  let n0 = 0;", "  for (let out: number[] = [0], i = 0; i < 2; i++) {",
             "    //@ invariant 0 <= i && i <= 2", "    //@ invariant saved.length === n0", "    //@ decreases (2 - i).toNat", "    out.push(i);", "    if (i === 0) {", "      saved = out;", "      n0 = saved.length;", "    }", "  }", "  return saved.length - n0;", "}", ""].join("\n"),
@@ -1854,11 +1893,15 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
     };
     try {
         await inProject(cwd, async () => {
-            for (const file of Object.keys(files)) {
+            for (const file of Object.keys(files).filter(file => file !== "pddforinit.ts")) {
                 const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
-            assert.match(await reasons("forInit", ["src/pddforinit.ts"]), /^src\/pddforinit\.ts line 9: `forInit` changes out, which another name may also hold, with `out\.push\(i\)`/m);
+            // lsc 0.6.6 accepted the for loop's push through saved's alias, and its false postcondition proved while node
+            // returned 1; the pinned lsc refuses the alias itself, and the change check refuses the push on its own too.
+            assert.match(await reasons("forInit", ["src/pddforinit.ts"]), /^lsc gen --backend=lean refuses src\/pddforinit\.ts: Live-alias mutation in `forInit`/m);
+            const forInit = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddforinit.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            assert.match(changeProblems(join(cwd, "src", "pddforinit.ts"), new Map([[join(cwd, "src", "pddforinit.ts"), forInit.functions]]), new Set()).map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^9 `forInit` changes out, which another name may also hold, with `out\.push\(i\)`/m);
             assert.match(await reasons("mixed", ["src/pdddestruct.ts"]), /^src\/pdddestruct\.ts line 6: `mixed` changes b, a parameter, with `\[out\[0\], b\[0\]\] = \[1, before \+ 1\]`/m);
             const callbacks = await reasons("callAny", ["src/pddcallback.ts"]);
             assert.match(callbacks, /^src\/pddcallback\.ts line 2: `callAny` hands `fn` to `xs\.map\(fn\)`, a value that may be a function pdd-kit can't read/m);
@@ -1873,10 +1916,6 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             // lsc extracts nothing from the namespace and calls it as an opaque function, so main's Lean never sees the push.
             assert.deepEqual(helper.functions, []);
             assert.match(await readFile(join(cwd, "src", "pddnsmain.types.lean"), "utf8"), /opaque N_sneak \(xs : Array Int\) : Int/);
-            // The for loop's false postcondition proves, and node returns 1.
-            await writeFile(join(cwd, "src", "pddforinit.proof.lean"), "import «pddforinit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct forInit by\n  velvet_vcgen [forInit] with (expose_names; try finish)\n  all_goals (simp_all)\n");
-            const built = await execFileAsync("lake", ["build", "+«pddforinit.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
-            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
             assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { forInit } from \"./src/pddforinit.ts\"; console.log(forInit());"], { cwd, encoding: "utf8" }).trim(), "1");
         });
     } finally {

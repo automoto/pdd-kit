@@ -204,19 +204,19 @@ method spotPowershellPathLineOneFolder  returns (res : String)
 method spotShReaderRefusesSpace  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotShReaderRefusesSpace 
+    return Pure.spotShReaderRefusesSpace
 
 method spotShPathLineReaderRefusesOtherLine  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotShPathLineReaderRefusesOtherLine 
+    return Pure.spotShPathLineReaderRefusesOtherLine
 
 method spotPowershellPathLineReaderRefusesOtherLine  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPowershellPathLineReaderRefusesOtherLine 
+    return Pure.spotPowershellPathLineReaderRefusesOtherLine
 
 method spotShReaderPath  returns (res : String)
   ensures ensures_1: (res = "x:/p" : Prop)
   do
-    return Pure.spotShReaderPath 
+    return Pure.spotShReaderPath

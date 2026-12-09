@@ -9,155 +9,155 @@ set_option velvet.semantics.termination "total"
 method spotKeepsHome  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKeepsHome 
+    return Pure.spotKeepsHome
 
 method spotKeepsFolderAboveHome  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKeepsFolderAboveHome 
+    return Pure.spotKeepsFolderAboveHome
 
 method spotKeepsRoot  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKeepsRoot 
+    return Pure.spotKeepsRoot
 
 method spotKeepsDriveRoot  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKeepsDriveRoot 
+    return Pure.spotKeepsDriveRoot
 
 method spotKeepsUsers  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKeepsUsers 
+    return Pure.spotKeepsUsers
 
 method spotRemovesDataFolder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRemovesDataFolder 
+    return Pure.spotRemovesDataFolder
 
 method spotRemovesPrefixSibling  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRemovesPrefixSibling 
+    return Pure.spotRemovesPrefixSibling
 
 method spotNameCharTab  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotNameCharTab 
+    return Pure.spotNameCharTab
 
 method spotIdCharDash  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharDash 
+    return Pure.spotIdCharDash
 
 method spotIdCharZero  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharZero 
+    return Pure.spotIdCharZero
 
 method spotIdCharNine  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharNine 
+    return Pure.spotIdCharNine
 
 method spotIdCharUppercase  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotIdCharUppercase 
+    return Pure.spotIdCharUppercase
 
 method spotMarkIdHexAndDashes  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotMarkIdHexAndDashes 
+    return Pure.spotMarkIdHexAndDashes
 
 method spotNameCharSpace  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNameCharSpace 
+    return Pure.spotNameCharSpace
 
 method spotNameCharTilde  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNameCharTilde 
+    return Pure.spotNameCharTilde
 
 method spotPlainName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPlainName 
+    return Pure.spotPlainName
 
 method spotPlainNameQuoteFirst  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPlainNameQuoteFirst 
+    return Pure.spotPlainNameQuoteFirst
 
 method spotMarkIdEmpty  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotMarkIdEmpty 
+    return Pure.spotMarkIdEmpty
 
 method spotMarkIdOneChar  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotMarkIdOneChar 
+    return Pure.spotMarkIdOneChar
 
 method spotMarkLine  returns (res : String)
   ensures ensures_1: (res = "{\"tool\":\"verus\",\"version\":\"0.9\",\"id\":\"4e5f\"}\n" : Prop)
   do
-    return Pure.spotMarkLine 
+    return Pure.spotMarkLine
 
 method spotPurgeAcceptsInstalledMark  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPurgeAcceptsInstalledMark 
+    return Pure.spotPurgeAcceptsInstalledMark
 
 method spotPurgeRejectsOtherVersion  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPurgeRejectsOtherVersion 
+    return Pure.spotPurgeRejectsOtherVersion
 
 method spotPurgeRejectsOtherLayout  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPurgeRejectsOtherLayout 
+    return Pure.spotPurgeRejectsOtherLayout
 
 method spotPurgeRejectsTabName  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPurgeRejectsTabName 
+    return Pure.spotPurgeRejectsTabName
 
 method spotPurgeRejectsQuotedVersion  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPurgeRejectsQuotedVersion 
+    return Pure.spotPurgeRejectsQuotedVersion
 
 method spotPurgeRejectsQuotedTool  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPurgeRejectsQuotedTool 
+    return Pure.spotPurgeRejectsQuotedTool
 
 method spotFoldersOfShortNames  returns (res : Array String)
   ensures ensures_1: (res.contains "/h/.pdd-kit/t" : Prop)
   do
-    return Pure.spotFoldersOfShortNames 
+    return Pure.spotFoldersOfShortNames
 
 method spotFoldersOfToolchain  returns (res : Array String)
   ensures ensures_1: (res.contains "/h/.pdd-kit/tools" : Prop)
   ensures ensures_2: (res.contains "/h/.pdd-kit/tools/verus" : Prop)
   do
-    return Pure.spotFoldersOfToolchain 
+    return Pure.spotFoldersOfToolchain
 
 method spotNoFoldersOfRecord  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotNoFoldersOfRecord 
+    return Pure.spotNoFoldersOfRecord
 
 method spotNoFoldersOfSeparator  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotNoFoldersOfSeparator 
+    return Pure.spotNoFoldersOfSeparator
 
 method spotFoldersOnWindows  returns (res : Array String)
   ensures ensures_1: (res.contains "C:\\Users\\ann\\.pdd-kit\\tools" : Prop)
   do
-    return Pure.spotFoldersOnWindows 
+    return Pure.spotFoldersOnWindows

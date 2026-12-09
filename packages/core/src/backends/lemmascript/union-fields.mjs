@@ -711,23 +711,25 @@ async function pipeline(version, file) {
   const { entry, dist } = lscEntry(version);
   const load = name => import(pathToFileURL(join(dist, name)).href);
   const morph = createRequire(entry)("ts-morph");
-  const { findUp, loadConfigOptions, parseFileOptions, resolveOptions } = await load("config.js");
+  const { loadConfigOptions, parseFileOptions, resolveOptions } = await load("config.js");
+  const { SourceProjects } = await load("source-projects.js");
   const { extractModule } = await load("extract.js");
   const { resolveModule } = await load("resolve.js");
+  const { assertNoLiveAliasMutations } = await load("alias-check-pass.js");
   const { narrowModule } = await load("narrow.js");
   const { autoHavocModule } = await load("autohavoc.js");
   const { transformModuleLean } = await load("transform.js");
   const { peepholeModule } = await load("peephole.js");
   const { emitLeanFile, resetLeanModule } = await load("lean-emit.js");
   const { BUILTINS } = await load("builtins.js");
-  const tsConfigFilePath = findUp("tsconfig.json", file) ?? undefined;
-  const project = tsConfigFilePath ? new morph.Project({ tsConfigFilePath }) : new morph.Project({ compilerOptions: { strict: true, target: morph.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
-  const source = project.addSourceFileAtPath(file);
-  project.resolveSourceFileDependencies();
+  const source = new SourceProjects().load(file);
+  const project = source.getProject();
   const text = source.getFullText();
   const loaded = loadConfigOptions(file, undefined);
   const options = resolveOptions({ ...loaded.explicit, ...parseFileOptions(text, file) }, file);
-  const typed = autoHavocModule(narrowModule(resolveModule(extractModule(source, options))));
+  // gen has already checked that the file's dependencies share its string model, which is all the validator lsc
+  // passes extractModule does.
+  const typed = autoHavocModule(narrowModule(assertNoLiveAliasMutations(resolveModule(extractModule(source, options)))));
   const override = text.match(/\/\/@ lean-module ([A-Za-z0-9_.\-]+)/)?.[1];
   const leanBase = override ?? basename(file, extname(file));
   const specImport = existsSync(join(dirname(file), `${leanBase}.spec.lean`)) ? `«${leanBase}.spec»` : undefined;

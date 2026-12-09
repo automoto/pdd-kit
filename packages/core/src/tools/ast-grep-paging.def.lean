@@ -6,8 +6,6 @@ import «ast-grep-paging.types»
 
 set_option velvet.semantics.termination "total"
 
-def maxSkip : Int := 4294967295
-
 method validSkip (value : Int) returns (res : Bool)
   ensures ensures_1: (value > 4294967295 → ¬(res) : Prop)
   ensures ensures_2: (value < 0 → ¬(res) : Prop)

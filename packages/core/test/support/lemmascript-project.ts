@@ -113,7 +113,7 @@ export async function lemmascriptProject(options: { files?: Record<string, strin
     ...options.files,
   };
   const units: Record<string, FakeUnit> = options.units ?? { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } } };
-  files["lsc-fake.json"] = JSON.stringify({ version: options.version ?? "0.6.6", files: units });
+  files["lsc-fake.json"] = JSON.stringify({ version: options.version ?? "0.6.19", files: units });
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });
     await writeFile(join(cwd, path), content);

@@ -9,244 +9,244 @@ set_option velvet.semantics.termination "total"
 method spotCommandWords  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotCommandWords 
+    return Pure.spotCommandWords
 
 method spotToolKeepsOptions  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.tool #["verus", "--help", "-x", "--"] : Prop)
   do
-    return Pure.spotToolKeepsOptions 
+    return Pure.spotToolKeepsOptions
 
 method spotSetupKeepsWords  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.setup #["--dry-run", "--agents", "claude", "--no-such-option"] : Prop)
   do
-    return Pure.spotSetupKeepsWords 
+    return Pure.spotSetupKeepsWords
 
 method spotUninstallKeepsWords  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.uninstall #["--yes", "--purge"] : Prop)
   do
-    return Pure.spotUninstallKeepsWords 
+    return Pure.spotUninstallKeepsWords
 
 method spotHelpUninstall  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.uninstall #["--help"] : Prop)
   do
-    return Pure.spotHelpUninstall 
+    return Pure.spotHelpUninstall
 
 method spotOptionFirstParses  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotOptionFirstParses 
+    return Pure.spotOptionFirstParses
 
 method spotUnknownCommand  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit has no command \"provision\"." : Prop)
   do
-    return Pure.spotUnknownCommand 
+    return Pure.spotUnknownCommand
 
 method spotUnknownCommandBeatsOptions  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit has no command \"provision\"." : Prop)
   do
-    return Pure.spotUnknownCommandBeatsOptions 
+    return Pure.spotUnknownCommandBeatsOptions
 
 method spotUnknownHelpTopic  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"provision\"." : Prop)
   do
-    return Pure.spotUnknownHelpTopic 
+    return Pure.spotUnknownHelpTopic
 
 method spotHelpTool  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.tool #["--help"] : Prop)
   do
-    return Pure.spotHelpTool 
+    return Pure.spotHelpTool
 
 method spotHelpMcp  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help (some "mcp") : Prop)
   do
-    return Pure.spotHelpMcp 
+    return Pure.spotHelpMcp
 
 method spotMcpHelpWithWords  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help (some "mcp") : Prop)
   do
-    return Pure.spotMcpHelpWithWords 
+    return Pure.spotMcpHelpWithWords
 
 method spotMcpWords  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit mcp takes no arguments, not \"a b\"." : Prop)
   do
-    return Pure.spotMcpWords 
+    return Pure.spotMcpWords
 
 method spotToolAlone  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.tool #[] : Prop)
   do
-    return Pure.spotToolAlone 
+    return Pure.spotToolAlone
 
 method spotSetupAlone  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.setup #[] : Prop)
   do
-    return Pure.spotSetupAlone 
+    return Pure.spotSetupAlone
 
 method spotUninstallAlone  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.uninstall #[] : Prop)
   do
-    return Pure.spotUninstallAlone 
+    return Pure.spotUninstallAlone
 
 method spotHelpSetup  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.setup #["--help"] : Prop)
   do
-    return Pure.spotHelpSetup 
+    return Pure.spotHelpSetup
 
 method spotNoWordsParse  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotNoWordsParse 
+    return Pure.spotNoWordsParse
 
 method spotHelpSetupMoreParse  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotHelpSetupMoreParse 
+    return Pure.spotHelpSetupMoreParse
 
 method spotHelpToolParse  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotHelpToolParse 
+    return Pure.spotHelpToolParse
 
 method spotHelpAloneParse  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotHelpAloneParse 
+    return Pure.spotHelpAloneParse
 
 method spotSetupHelpWord  returns (res : LeadingRoute)
   ensures ensures_1: (res = LeadingRoute.parse : Prop)
   do
-    return Pure.spotSetupHelpWord 
+    return Pure.spotSetupHelpWord
 
 method spotVersion  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.version : Prop)
   do
-    return Pure.spotVersion 
+    return Pure.spotVersion
 
 method spotVersionWithCommand  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "--version takes no command." : Prop)
   do
-    return Pure.spotVersionWithCommand 
+    return Pure.spotVersionWithCommand
 
 method spotHelpNoCommand  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotHelpNoCommand 
+    return Pure.spotHelpNoCommand
 
 method spotNameACommand  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "Name a command." : Prop)
   do
-    return Pure.spotNameACommand 
+    return Pure.spotNameACommand
 
 method spotToolNotFirst  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit tool comes first, with nothing before it: pdd-kit tool <backend> <tool> [args…]." : Prop)
   do
-    return Pure.spotToolNotFirst 
+    return Pure.spotToolNotFirst
 
 method spotToolHelpWords  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit tool comes first, with nothing before it: pdd-kit tool <backend> <tool> [args…]." : Prop)
   do
-    return Pure.spotToolHelpWords 
+    return Pure.spotToolHelpWords
 
 method spotMcpHelpAlone  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help (some "mcp") : Prop)
   do
-    return Pure.spotMcpHelpAlone 
+    return Pure.spotMcpHelpAlone
 
 method spotMcpAlone  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.mcp : Prop)
   do
-    return Pure.spotMcpAlone 
+    return Pure.spotMcpAlone
 
 method spotMcpOneWord  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit mcp takes no arguments, not \"a\"." : Prop)
   do
-    return Pure.spotMcpOneWord 
+    return Pure.spotMcpOneWord
 
 method spotHelpAlone  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotHelpAlone 
+    return Pure.spotHelpAlone
 
 method spotSetupHelpOnly  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotSetupHelpOnly 
+    return Pure.spotSetupHelpOnly
 
 method spotUninstallHelpOnly  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotUninstallHelpOnly 
+    return Pure.spotUninstallHelpOnly
 
 method spotSetupTopicTool  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.tool #["--help"] : Prop)
   do
-    return Pure.spotSetupTopicTool 
+    return Pure.spotSetupTopicTool
 
 method spotUninstallTopicTool  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.tool #["--help"] : Prop)
   do
-    return Pure.spotUninstallTopicTool 
+    return Pure.spotUninstallTopicTool
 
 method spotHelpTopicTool  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.tool #["--help"] : Prop)
   do
-    return Pure.spotHelpTopicTool 
+    return Pure.spotHelpTopicTool
 
 method spotSetupTopicMcp  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help (some "mcp") : Prop)
   do
-    return Pure.spotSetupTopicMcp 
+    return Pure.spotSetupTopicMcp
 
 method spotUninstallTopicMcp  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help (some "mcp") : Prop)
   do
-    return Pure.spotUninstallTopicMcp 
+    return Pure.spotUninstallTopicMcp
 
 method spotHelpTopicHelp  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotHelpTopicHelp 
+    return Pure.spotHelpTopicHelp
 
 method spotHelpTopicSetup  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotHelpTopicSetup 
+    return Pure.spotHelpTopicSetup
 
 method spotSetupTopicUninstall  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotSetupTopicUninstall 
+    return Pure.spotSetupTopicUninstall
 
 method spotUninstallTopicHelp  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do
-    return Pure.spotUninstallTopicHelp 
+    return Pure.spotUninstallTopicHelp
 
 method spotSetupTopicUnknown  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"provision\"." : Prop)
   do
-    return Pure.spotSetupTopicUnknown 
+    return Pure.spotSetupTopicUnknown
 
 method spotUninstallTopicUnknown  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"provision\"." : Prop)
   do
-    return Pure.spotUninstallTopicUnknown 
+    return Pure.spotUninstallTopicUnknown
 
 method spotHelpTwoTopics  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"tool mcp\"." : Prop)
   do
-    return Pure.spotHelpTwoTopics 
+    return Pure.spotHelpTwoTopics
 
 method spotSetupTwoTopics  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"a b\"." : Prop)
   do
-    return Pure.spotSetupTwoTopics 
+    return Pure.spotSetupTwoTopics
 
 method spotUninstallTwoTopics  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit help takes one command, not \"a b\"." : Prop)
   do
-    return Pure.spotUninstallTwoTopics 
+    return Pure.spotUninstallTwoTopics
 
 method spotUnknownWithVersion  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit has no command \"provision\"." : Prop)
   do
-    return Pure.spotUnknownWithVersion 
+    return Pure.spotUnknownWithVersion

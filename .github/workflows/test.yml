@@ -330,7 +330,7 @@ jobs:
 
       - name: 'Install the pinned lemmascript npm package'
         run: |
-          npm install --global lemmascript@0.6.6
+          npm install --global lemmascript@0.6.19
 
       - name: 'Install the pinned elan'
         run: |
@@ -439,10 +439,10 @@ jobs:
           lemmascript_cloned=
           [ -d .pdd-kit/vendor/LemmaScript/.git ] || { git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript; lemmascript_cloned=1; }
           no_filters .pdd-kit/vendor/LemmaScript
-          no_gitlinks .pdd-kit/vendor/LemmaScript 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+          no_gitlinks .pdd-kit/vendor/LemmaScript b360450d23a5b82be14dd40a7e6d861cc537b5b0
           lakefile_work="$(mktemp -d .pdd-kit/vendor/LemmaScript/.pdd-kit-lakefile.XXXXXX)"
           if [ -n "$lemmascript_cloned" ]; then
-            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0
           else
             listing="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. ls-files -v)" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
             flagged="$(printf '\''%s\n'\'' "$listing" | grep -v '\''^H '\'' | grep -v '\''^$'\'' || :)"
@@ -467,7 +467,7 @@ jobs:
             else { printf '\''%s\n'\'' '\''.pdd-kit/vendor/LemmaScript/lakefile.lean holds changes PDD Kit didn'\''\'\'''\''t make, so nothing was checked out: undo them, or remove the checkout so setup clones it again.'\'' >&2; exit 1; }
             fi
             head="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. rev-parse --verify '\''HEAD^{commit}'\'')" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
-            [ "$head" = 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 ] || git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+            [ "$head" = b360450d23a5b82be14dd40a7e6d861cc537b5b0 ] || git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0
           fi
           awk '\''{ name = $2; sub(/\r$/, "", name) }
           $1 ~ /^@\[/ { held = held $0 "\n"; next }
@@ -475,7 +475,7 @@ jobs:
           dropping && /^[^ \t\r]/ { dropping = 0 }
           dropping { next }
           { printf "%s", held; held = ""; print }'\'' .pdd-kit/vendor/LemmaScript/lakefile.lean > "$lakefile_work/lakefile.lean"
-          awk '\''$1 == "lean_lib" { n++; name = $2; sub(/\r$/, "", name); if (name != "LemmaScript") other = 1 } END { exit !(n == 1 && !other) }'\'' "$lakefile_work/lakefile.lean" || { printf '\''%s\n'\'' '\''LemmaScript'\''\'\'''\''s lakefile at 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 doesn'\''\'\'''\''t declare its core library alone once its other libraries are left out, so a unit could share a module name with them: the lakefile was left as it was. Check .pdd-kit/vendor/LemmaScript/lakefile.lean against that commit.'\'' >&2; exit 1; }
+          awk '\''$1 == "lean_lib" { n++; name = $2; sub(/\r$/, "", name); if (name != "LemmaScript") other = 1 } END { exit !(n == 1 && !other) }'\'' "$lakefile_work/lakefile.lean" || { printf '\''%s\n'\'' '\''LemmaScript'\''\'\'''\''s lakefile at b360450d23a5b82be14dd40a7e6d861cc537b5b0 doesn'\''\'\'''\''t declare its core library alone once its other libraries are left out, so a unit could share a module name with them: the lakefile was left as it was. Check .pdd-kit/vendor/LemmaScript/lakefile.lean against that commit.'\'' >&2; exit 1; }
           mv "$lakefile_work/lakefile.lean" .pdd-kit/vendor/LemmaScript/lakefile.lean
           rm -rf "$lakefile_work"
           lakefile_work=

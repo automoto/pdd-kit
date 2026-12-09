@@ -1,5 +1,5 @@
 // A fake `lsc` for the LemmaScript backend's tests. It answers from lsc-fake.json in its working directory:
-// { "version": "0.6.6", "files": { "<path relative to cwd>": { "report": {...}, "refuse": "<message>", "gen": { "<path>": "<content>" }, "info": {...}, "claims": {...}, "warn": { "extract|gen|claimcheck": "<message>" } } } }
+// { "version": "0.6.19", "files": { "<path relative to cwd>": { "report": {...}, "refuse": "<message>", "gen": { "<path>": "<content>" }, "info": {...}, "claims": {...}, "warn": { "extract|gen|claimcheck": "<message>" } } } }
 // and logs each call's arguments to lsc-calls.log beside it.
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -14,7 +14,7 @@ const real = path => { try { return realpathSync(path); } catch { return path; }
 const entry = file === undefined ? undefined : config.files?.[relative(real(cwd), real(resolve(cwd, file))).split("\\").join("/")];
 
 if (command === "version") {
-  console.log(config.version ?? "0.6.6");
+  console.log(config.version ?? "0.6.19");
 } else if (command === "extract") {
   if (!entry?.report) {
     console.error(`ERROR: the fake lsc has no report for ${file}`);

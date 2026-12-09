@@ -19,13 +19,13 @@ inductive SubjectOrNone where
 deriving Repr, Inhabited, DecidableEq
 
 inductive Via where
-  | none : Via
   | plan : Via
   | «unit-setting» : Via
   | «subject-model» : Via
   | «language-setting» : Via
   | «language-default» : Via
   | «no-language-model» : Via
+  | none : Via
 deriving Repr, Inhabited, DecidableEq
 
 structure Route where

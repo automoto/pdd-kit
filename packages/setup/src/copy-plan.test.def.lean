@@ -11,7 +11,7 @@ method spotRecord  returns (res : Array Entry)
   ensures ensures_2: (∃ k : Nat, k < res.size ∧ (res[k]!).name = "l" ∧ (res[k]!).holds = "link:a.txt" : Prop)
   ensures ensures_3: (∀ k : Nat, k < res.size → (res[k]!).name = "a.txt" ∨ (res[k]!).name = "l" : Prop)
   do
-    return Pure.spotRecord 
+    return Pure.spotRecord
 
 method spotPlan  returns (res : RemovalPlan)
   ensures ensures_1: (res.remove.contains "a.txt" : Prop)

@@ -10,67 +10,67 @@ set_option velvet.semantics.termination "total"
 method spotNameCharTilde  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNameCharTilde 
+    return Pure.spotNameCharTilde
 
 method spotNameCharQuote  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotNameCharQuote 
+    return Pure.spotNameCharQuote
 
 method spotIdCharDash  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharDash 
+    return Pure.spotIdCharDash
 
 method spotIdCharUppercase  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotIdCharUppercase 
+    return Pure.spotIdCharUppercase
 
 method spotNameCharSpace  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNameCharSpace 
+    return Pure.spotNameCharSpace
 
 method spotIdCharZero  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharZero 
+    return Pure.spotIdCharZero
 
 method spotIdCharNine  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotIdCharNine 
+    return Pure.spotIdCharNine
 
 method spotMarkLine  returns (res : String)
   ensures ensures_1: (res = "{\"tool\":\"tla\",\"version\":\"1.8\",\"id\":\"4e5f\"}\n" : Prop)
   do
-    return Pure.spotMarkLine 
+    return Pure.spotMarkLine
 
 method spotPlainName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPlainName 
+    return Pure.spotPlainName
 
 method spotPlainNameQuoteFirst  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPlainNameQuoteFirst 
+    return Pure.spotPlainNameQuoteFirst
 
 method spotMarkIdEmpty  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotMarkIdEmpty 
+    return Pure.spotMarkIdEmpty
 
 method spotMarkIdOneChar  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotMarkIdOneChar 
+    return Pure.spotMarkIdOneChar
 
 method spotMarkIdHexAndDashes  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotMarkIdHexAndDashes 
+    return Pure.spotMarkIdHexAndDashes
 
 method writtenMarkPasses (tool : String) (version : String) (id : String) returns (res : Bool)
   requires require_1: (∀ k : Nat, k < tool.length → isNameChar (JSString.slice tool k (k + 1)) : Prop)
@@ -84,44 +84,44 @@ method writtenMarkPasses (tool : String) (version : String) (id : String) return
 method spotAcceptsInstalledLine  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAcceptsInstalledLine 
+    return Pure.spotAcceptsInstalledLine
 
 method spotAcceptsDashId  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAcceptsDashId 
+    return Pure.spotAcceptsDashId
 
 method spotRejectsEmptyId  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsEmptyId 
+    return Pure.spotRejectsEmptyId
 
 method spotRejectsUppercaseId  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsUppercaseId 
+    return Pure.spotRejectsUppercaseId
 
 method spotRejectsOtherLayout  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsOtherLayout 
+    return Pure.spotRejectsOtherLayout
 
 method spotRejectsMissingNewline  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsMissingNewline 
+    return Pure.spotRejectsMissingNewline
 
 method spotRejectsSecondNewline  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsSecondNewline 
+    return Pure.spotRejectsSecondNewline
 
 method spotRejectsOtherVersion  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsOtherVersion 
+    return Pure.spotRejectsOtherVersion
 
 method spotRejectsBackslashName  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRejectsBackslashName 
+    return Pure.spotRejectsBackslashName

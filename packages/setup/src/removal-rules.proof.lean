@@ -29,12 +29,13 @@ prove_correct isMarkFor by
       ("{\"tool\":\"" ++ tool ++ "\",\"version\":\"" ++ version ++ "\",\"id\":\"") "\"}\n"
       (fun id => ∀ k < id.length, Pure.isIdChar (JSString.slice id k (k + 1)) = true)
     have h3 : ("\"}\n" : String).length = 3 := by decide
-    have hmid := RemovalRules.slice_length_min text
-      ("{\"tool\":\"" ++ tool ++ "\",\"version\":\"" ++ version ++ "\",\"id\":\"").length ((text.length : Int) - 3)
+    -- The middle's length, when a close fits in the text at all.
+    have hmid := fun (h0 : (0 : Int) ≤ (text.length : Int) - 3) => RemovalRules.slice_length_min text
+      ("{\"tool\":\"" ++ tool ++ "\",\"version\":\"" ++ version ++ "\",\"id\":\"").length ((text.length : Int) - 3) h0
     simp only [h3, Nat.cast_ofNat] at hsplit
     have h3' : ((text.length : Int) - 3).toNat = text.length - 3 := by omega
-    rw [h3'] at hmid
-    have hle := hmid.trans_le (Nat.min_le_left _ _)
+    simp only [h3'] at hmid
+    have hle := fun h0 => (hmid h0).trans_le (Nat.min_le_left _ _)
     clear hmid
     simp only [Pure.markLine] at *
     simp only [hsplit]
@@ -49,7 +50,7 @@ prove_correct isMarkFor by
     constructor
     · intro h2
       obtain ⟨hpos, hR⟩ := ensures_1_2.mp h2
-      have hgap := lt_of_lt_of_le hpos hle
+      have hgap := lt_of_lt_of_le hpos (hle (by omega))
       exact ⟨ensures_1.mp ha, ensures_1_1.mp ha1, by omega, by simpa using if_cond_3, by simpa using if_cond_4,
         hpos, hR⟩
     · rintro ⟨_, _, _, _, _, hpos, hR⟩

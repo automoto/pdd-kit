@@ -351,7 +351,7 @@ const trustGateStep: Command = {
 
 const pins: readonly ToolPin[] = [
   { tool: "lemmascript", version: lscPin.version, source: "https://www.npmjs.com/package/lemmascript" },
-  { tool: "LemmaScript", version: lscPin.commit, source: "https://github.com/midspiral/LemmaScript (tag v0.6.6)" },
+  { tool: "LemmaScript", version: lscPin.commit, source: `https://github.com/midspiral/LemmaScript (tag ${lscPin.tag})` },
   { tool: "velvet", version: lscPin.velvetCommit, source: "https://github.com/namin/velvet (branch lemma2)" },
   { tool: "mathlib", version: lscPin.mathlib, source: "LemmaScript's lake-manifest.json" },
   { tool: "lean", version: lscPin.lean, source: `https://github.com/leanprover/lean4 (tag v${leanToolchainPin.version}, commit ${leanToolchainPin.commit}), named by the lean-toolchain beside the package's lakefile` },

@@ -9,69 +9,69 @@ set_option velvet.semantics.termination "total"
 method spotSpokenVersion  returns (res : String)
   ensures ensures_1: (res = "2025-06-18" : Prop)
   do
-    return Pure.spotSpokenVersion 
+    return Pure.spotSpokenVersion
 
 method spotUnknownVersion  returns (res : String)
   ensures ensures_1: (res = "2025-11-25" : Prop)
   do
-    return Pure.spotUnknownVersion 
+    return Pure.spotUnknownVersion
 
 method spotSingleVersion  returns (res : String)
   ensures ensures_1: (res = "2025-11-25" : Prop)
   do
-    return Pure.spotSingleVersion 
+    return Pure.spotSingleVersion
 
 method spotRootItself  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRootItself 
+    return Pure.spotRootItself
 
 method spotBelowRoot  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotBelowRoot 
+    return Pure.spotBelowRoot
 
 method spotDotFolder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDotFolder 
+    return Pure.spotDotFolder
 
 method spotSibling  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotSibling 
+    return Pure.spotSibling
 
 method spotParent  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotParent 
+    return Pure.spotParent
 
 method spotDotDotName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDotDotName 
+    return Pure.spotDotDotName
 
 method spotDotDotNameChild  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDotDotNameChild 
+    return Pure.spotDotDotNameChild
 
 method spotDotDotNameWindowsChild  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDotDotNameWindowsChild 
+    return Pure.spotDotDotNameWindowsChild
 
 method spotParentChild  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotParentChild 
+    return Pure.spotParentChild
 
 method spotParentWindowsChild  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotParentWindowsChild 
+    return Pure.spotParentWindowsChild
 
 method spotOtherDrive  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotOtherDrive 
+    return Pure.spotOtherDrive

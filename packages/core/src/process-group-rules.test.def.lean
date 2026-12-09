@@ -9,39 +9,39 @@ set_option velvet.semantics.termination "total"
 method spotLowestPid  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotLowestPid 
+    return Pure.spotLowestPid
 
 method spotInitPid  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotInitPid 
+    return Pure.spotInitPid
 
 method spotHighestPid  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotHighestPid 
+    return Pure.spotHighestPid
 
 method spotWrappingPid  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotWrappingPid 
+    return Pure.spotWrappingPid
 
 method spotOwnPid  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotOwnPid 
+    return Pure.spotOwnPid
 
 method spotKnownOwnGroup  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKnownOwnGroup 
+    return Pure.spotKnownOwnGroup
 
 method spotOtherGroup  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotOtherGroup 
+    return Pure.spotOtherGroup
 
 method spotUnknownGroup  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotUnknownGroup 
+    return Pure.spotUnknownGroup
