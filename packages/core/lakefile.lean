@@ -50,3 +50,8 @@ lean_lib AstGrepPaging where
 lean_lib ProcessStatRules where
   srcDir := "src"
   roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
+
+-- src/workflows/lib/score-rules.ts and its tests
+lean_lib ScoreRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]

@@ -7,6 +7,7 @@ import { Check, Errors } from "typebox/value";
 
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
 import { shownPath } from "./repository-paths.ts";
+import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns as requiredRunsOf, scoredMutants, settledStatus, standing, stopReason } from "./score-rules.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
 
 export { equivalenceReviewSchema, mutationKinds, type EquivalenceReview, type MutationKind } from "./verdicts.ts";
@@ -67,7 +68,8 @@ export const specQualityThresholds = {
     coverage: 80,
 } as const;
 
-const count = Type.Integer({ minimum: 0 });
+/** A count in a report: a whole number Node holds exactly, the range the score rules are proved over. */
+const count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const time = Type.String();
 /** A file a run read, relative to the report's root, with the SHA-256 of its text when the run started. */
 const hashedFile = Type.Object({ path: Type.String({ minLength: 1 }), sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }) });
@@ -127,9 +129,9 @@ export type MutationReport = Static<typeof mutationReportSchema>;
 
 /** Why a partial mutation run stopped, as its report says it. */
 export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, string> = {
-    survivor: "stopped at its first survivor",
-    sample: "stopped at the end of its --sample",
-    budget: "stopped when its --budget ran out",
+    survivor: stopReason("survivor"),
+    sample: stopReason("sample"),
+    budget: stopReason("budget"),
 };
 
 /**
@@ -138,15 +140,10 @@ export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, stri
  * cache), each of which ended on its own: killed, survived or timed out, and too few timed out to hide a weak spec.
  */
 export function notFullRun(report: MutationReport): string | undefined {
-    const again = "run mutate again without --sample or --budget";
-    if (report.partial || report.stopped !== undefined) return `it is partial: it ${stoppedBecause[report.stopped ?? "sample"]}, after ${report.generated} of ${report.planned} mutants; ${again}`;
-    if (report.planned !== report.generated) return `it ran ${report.generated} of the ${report.planned} mutants it chose; ${again}`;
-    if (report.cached > 0) return `it reused ${report.cached} outcomes from a cache, which only an iteration run reads; ${again}`;
     const errors = report.mutants.filter(mutant => mutant.outcome === "error").length;
-    if (errors) return `${errors} of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again`;
     const timedOut = report.mutants.filter(mutant => mutant.outcome === "timeout").length;
-    if (timedOut > report.mutants.length * specQualityThresholds.timeoutShare) return `too many timeouts: ${timedOut} of its ${report.mutants.length} mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again`;
-    return undefined;
+    const problem = fullRunProblem(report.partial, report.stopped !== undefined, report.stopped ?? "sample", report.generated, report.planned, report.cached, errors, timedOut, report.mutants.length);
+    return problem === "" ? undefined : problem;
 }
 
 /** What `differential --out` writes. */
@@ -176,7 +173,7 @@ export type DifferentialReport = Static<typeof differentialReportSchema>;
 
 /** The score of a mutation run: the killed share of every mutant judged (every one but the unviable) that isn't a confirmed equivalent. */
 export function mutationScore(report: Pick<MutationReport, "generated" | "killed" | "unviable">, confirmedEquivalents: number): number {
-    const counted = report.generated - report.unviable - confirmedEquivalents;
+    const counted = scoredMutants(report.generated, report.unviable, confirmedEquivalents);
     return counted <= 0 ? 0 : Math.min(1, report.killed / counted);
 }
 
@@ -202,10 +199,8 @@ export interface GatedUnit {
  * finished proof, and the differential run again where there is a model or extraction.
  */
 export function requiredRuns(phase: "plan" | "prove", relation: RelationKind | null): { mutation: MutationKind[]; differential: boolean } {
-    if (relation === null) return { mutation: [], differential: false };
-    const separate = relation === "model" || relation === "extraction";
-    if (phase === "plan") return { mutation: separate ? ["spec", "model"] : ["spec"], differential: separate };
-    return { mutation: [relation === "model" ? "model" : "code"], differential: separate };
+    const runs = requiredRunsOf(phase, relation ?? "none");
+    return { mutation: mutationKinds.filter(kind => runs[kind]), differential: runs.differential };
 }
 
 /** One unit's runs as a verdict or the command line names them: the reports, and the survivors claimed equivalent. */
@@ -514,15 +509,16 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             for (const [key, entry] of judged.filter(([, value]) => value.survived)) {
                 survivors.push({ key, unit: unit.name, kind, mutant: entry.mutant, check: entry.check, status: entry.claim === undefined ? "open" : "claimed", reason: entry.claim ?? "" });
             }
-            if (claimed > judged.length * thresholds.equivalentShare) {
+            if (claimsTooMany(claimed, judged.length)) {
                 problems.push(`${unit.name}: ${claimed} of ${judged.length} ${kind} mutants are claimed equivalent, more than a fifth: mutate the code the spec is about, not code nothing observes.`);
             }
             // An unviable mutant's site can't be judged, so the bar asks for every site that can when there are fewer than it.
-            const wanted = Math.min(thresholds.mutants[kind], Math.max(0, available - unviable));
-            if (available === 0) problems.push(`${unit.name}: the ${kind} mutation runs' files have no site to mutate; mutate the file that holds the ${kind}.`);
-            else if (entries.length && !judged.length) problems.push(`${unit.name}: none of the ${unviable} ${kind} mutants could be judged: the check exited 125 on each, as when the backend's tool refuses to read the mutated files, so no contract was checked.`);
-            else if (unviable > entries.length * thresholds.unviableShare) problems.push(`${unit.name}: ${unviable} of ${entries.length} ${kind} mutants couldn't be judged (the check exited 125, as when the backend's tool refuses to read the mutated files), more than half: the run judged too little of the files to count.`);
-            else if (judged.length < wanted) {
+            const wanted = mutantsWanted(thresholds.mutants[kind], available, unviable);
+            const short = countProblem(available, entries.length, judged.length, unviable, wanted);
+            if (short === "no-sites") problems.push(`${unit.name}: the ${kind} mutation runs' files have no site to mutate; mutate the file that holds the ${kind}.`);
+            else if (short === "none-judged") problems.push(`${unit.name}: none of the ${unviable} ${kind} mutants could be judged: the check exited 125 on each, as when the backend's tool refuses to read the mutated files, so no contract was checked.`);
+            else if (short === "too-many-unviable") problems.push(`${unit.name}: ${unviable} of ${entries.length} ${kind} mutants couldn't be judged (the check exited 125, as when the backend's tool refuses to read the mutated files), more than half: the run judged too little of the files to count.`);
+            else if (short === "too-few") {
                 problems.push(unviable
                     ? `${unit.name}: ${judged.length} distinct ${kind} mutants were judged and ${unviable} were unviable, fewer judged than the ${wanted} required (${thresholds.mutants[kind]}, or every site that can be judged when the files have fewer).`
                     : `${unit.name}: ${judged.length} distinct ${kind} mutants ran, fewer than the ${wanted} required (${thresholds.mutants[kind]}, or every site when the files have fewer).`);
@@ -591,16 +587,16 @@ export function settleSpecQuality(judgement: SpecQualityJudgement, reviews: read
     const survivors = judgement.survivors.map((survivor): Survivor => {
         if (survivor.status === "open") return survivor;
         const said = decisions.get(survivor.key) ?? [];
-        if (!said.length) return { ...survivor, status: "claimed" };
-        return { ...survivor, status: said.every(decision => decision.decision === "equivalent" && decision.evidence.some(isCited)) ? "confirmed" : "rejected" };
+        return { ...survivor, status: settledStatus(true, said.length, said.every(decision => decision.decision === "equivalent" && decision.evidence.some(isCited))) };
     });
     const gaps = judgement.differential.filter(run => run.disagreements > 0).map(disagreement);
     const pending: string[] = [];
     for (const survivor of survivors) {
-        if (survivor.status === "confirmed") continue;
+        const counts = standing(survivor.status);
+        if (counts === "cleared") continue;
         const head = `${survivor.unit}: ${survivor.kind} mutant ${survivor.mutant.id} survived (${where(survivor.mutant)}), key ${survivor.key}`;
-        if (survivor.status === "open") gaps.push(`${head}: nothing the run checked noticed it, so ${unpinned[survivor.kind]}.`);
-        else if (survivor.status === "claimed") pending.push(`${head}: claimed equivalent (${survivor.reason}), waiting for an independent reviewer to confirm it.`);
+        if (counts === "pending") pending.push(`${head}: claimed equivalent (${survivor.reason}), waiting for an independent reviewer to confirm it.`);
+        else if (survivor.status === "open") gaps.push(`${head}: nothing the run checked noticed it, so ${unpinned[survivor.kind]}.`);
         else {
             const said = decisions.get(survivor.key)!;
             const told = said.find(decision => decision.decision === "distinguishable" && decision.input.trim());
@@ -619,6 +615,6 @@ export function settleSpecQuality(judgement: SpecQualityJudgement, reviews: read
         ];
         return parts.length ? [`${unit}: ${parts.join("; ")}`] : [];
     });
-    const status = gaps.length || judgement.problems.length ? "fail" : pending.length ? "pending-review" : "pass";
+    const status = gateStatus(gaps.length, judgement.problems.length, pending.length);
     return { ...judgement, status, pass: status === "pass", gaps, pending, survivors, mutation, summary };
 }
