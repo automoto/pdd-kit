@@ -55,15 +55,24 @@ export const codeMask = (text: string, language: MutantLanguage): boolean[] => m
 /**
  * The offsets of `text` that are code, as {@link codeMask} gives them, and those that are a spec written into the code's
  * own file: a LemmaScript `//@` line, from its `//@` to its end; a pal-csharp spec attribute's string, quotes included;
- * a PAL annotation macro's call ({@link markPal}); and Verus's spec ({@link markVerus}).
+ * a PAL annotation macro's call ({@link markPal}); and Verus's spec ({@link markVerus}). Rust and C are read by their
+ * own lexers ({@link lexRust}, {@link lexC}), and their spec is found among their tokens, so a spec written as an
+ * example in a comment or a string is no spec, and a comment between two tokens changes nothing.
  */
 function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
-    const mask = new Array<boolean>(text.length).fill(true);
     const spec = new Array<boolean>(text.length).fill(false);
-    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
+    if (language === "rust" || language === "c") {
+        const { code, tokens } = language === "rust" ? lexRust(text) : lexC(text);
+        const markTokens: MarkTokens = (from, to) => { if (to > from) mark(tokens[from]!.start, tokens[to - 1]!.end); };
+        if (language === "rust") markVerus(tokens, markTokens);
+        else markPal(tokens, markTokens);
+        return { code, spec };
+    }
+    const mask = new Array<boolean>(text.length).fill(true);
+    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const cLike = language === "c-like" || language === "typescript" || language === "csharp" || language === "c" || language === "rust";
+    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
     const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
     const nests = language === "lean" || language === "tla" || language === "fstar";
@@ -127,23 +136,190 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         }
         at++;
     }
-    if (language === "c") markPal(text, mask, mark);
-    if (language === "rust") markVerus(text, mask, mark);
     return { code: mask, spec };
 }
+
+/**
+ * A token of a Rust or C file: a word (a name, a keyword or a number), a literal (a string or a char), a lifetime or a
+ * label, or punctuation. Comments, white space and C's line splices are no token, so what the scan below reads can't
+ * change with a comment between two tokens. `start` and `end` are offsets into the file.
+ */
+interface Token {
+    text: string;
+    kind: "word" | "literal" | "lifetime" | "punct";
+    start: number;
+    end: number;
+}
+
+/** The punctuation of more than one character that the scan tells apart, longest first. */
+const punctuation = ["<==>", "==>", "===", "!==", "->", "=>", "::", "==", "!=", "<=", ">=", "&&", "||"];
+
+/** A character of a Rust or C name, as their lexers read names: Unicode's identifier characters, digits and `_`. */
+const isNameChar = (char: string | undefined) => char !== undefined && /\p{XID_Continue}/u.test(char);
+
+/**
+ * The tokens of `text` past `at`, as {@link Token}s: each name and number is one word, a raw name such as `r#type` too;
+ * the longest of {@link punctuation} or one character is punctuation. `literal` reads a string or a char at `at`, and
+ * `comment` a comment, each giving where it ends.
+ */
+function tokenize(text: string, comment: (at: number) => number | undefined, literal: (at: number) => number | undefined, lifetime: (at: number) => number | undefined): Token[] {
+    const tokens: Token[] = [];
+    let at = 0;
+    while (at < text.length) {
+        if (/\s/.test(text[at]!)) {
+            at++;
+            continue;
+        }
+        const skip = comment(at);
+        if (skip !== undefined) {
+            at = skip;
+            continue;
+        }
+        let end = literal(at);
+        let kind: Token["kind"] = "literal";
+        if (end === undefined && (end = lifetime(at)) !== undefined) kind = "lifetime";
+        else if (end === undefined && isNameChar(String.fromCodePoint(text.codePointAt(at)!))) {
+            kind = "word";
+            end = at;
+            if (text.startsWith("r#", at) && isNameChar(text[at + 2])) end += 2;
+            while (end < text.length && isNameChar(String.fromCodePoint(text.codePointAt(end)!))) end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+        } else if (end === undefined) {
+            kind = "punct";
+            end = at + (punctuation.find(token => text.startsWith(token, at))?.length ?? 1);
+        }
+        tokens.push({ text: text.slice(at, end), kind, start: at, end });
+        at = end;
+    }
+    return tokens;
+}
+
+/**
+ * Rust's tokens, by the rules of Rust's lexer, and the offsets that are code: all but comments and literals. A line or
+ * doc comment runs to its line's end; block comments nest, and one left open runs to the end. A string, byte string or
+ * C string runs on over escapes and lines; a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`) ends only at its own `"` and
+ * hashes. A `'` opens a char or byte literal only before an escape, or before one character and a `'`; otherwise it
+ * begins a lifetime or a label, as in `&'a T` or `'outer: loop`.
+ */
+function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
+    const comment = (at: number) => {
+        if (text.startsWith("//", at)) {
+            const end = text.indexOf("\n", at);
+            return end === -1 ? text.length : end;
+        }
+        if (!text.startsWith("/*", at)) return undefined;
+        let depth = 0;
+        for (let scan = at; scan < text.length; scan++) {
+            if (text.startsWith("/*", scan)) depth++, scan++;
+            else if (text.startsWith("*/", scan) && --depth === 0) return scan + 2;
+            else if (text.startsWith("*/", scan)) scan++;
+        }
+        return text.length;
+    };
+    const literal = (at: number) => {
+        if (isNameChar(text[at - 1])) return undefined;
+        const raw = /^[bc]?r(#*)"/.exec(text.slice(at, at + 260));
+        if (raw) {
+            const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
+            return end === -1 ? text.length : end + 1 + raw[1]!.length;
+        }
+        const quote = /^[bc]?"/.exec(text.slice(at, at + 2))?.[0].length ?? (text.startsWith("b'", at) ? 2 : text[at] === "'" ? 1 : 0);
+        if (quote === 0) return undefined;
+        const open = at + quote - 1;
+        if (text[open] === "\"") return quotedEnd(text, open, true);
+        if (text[open + 1] === "\\") return quotedEnd(text, open, false);
+        const width = (text.codePointAt(open + 1) ?? 0) > 0xffff ? 2 : 1;
+        return text[open + 1 + width] === "'" && text[open + 1] !== "\n" ? open + 2 + width : undefined;
+    };
+    const lifetime = (at: number) => {
+        if (text[at] !== "'" || !isNameChar(text[at + 1])) return undefined;
+        let end = at + 1;
+        while (end < text.length && isNameChar(text[end])) end++;
+        return end;
+    };
+    const tokens = tokenize(text, comment, literal, lifetime);
+    const code = new Array<boolean>(text.length).fill(false);
+    for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = true;
+    return { code, tokens };
+}
+
+/**
+ * C's tokens and the offsets that are code, by C's translation phases. Phase 2 comes first: each line that ends in a
+ * backslash is joined to the next ({@link spliced}), so a splice can fall inside a name, inside the pair that opens or
+ * closes a comment, or before an annotation's `(`, and a `//` comment goes on over it; the splices aren't code. Then a
+ * `//` comment runs to its line's end, a block comment to its first close (they don't nest), and a string or char
+ * literal runs on over escapes to its line's end at the latest. Trigraphs aren't read, as C23 and GNU C read none: a
+ * `??/` is no backslash.
+ */
+function lexC(text: string): { code: boolean[]; tokens: Token[] } {
+    const offsets = spliced(text);
+    const logical = offsets.map(at => text[at]).join("");
+    const comment = (at: number) => {
+        if (logical.startsWith("//", at)) {
+            const end = logical.indexOf("\n", at);
+            return end === -1 ? logical.length : end;
+        }
+        if (!logical.startsWith("/*", at)) return undefined;
+        const end = logical.indexOf("*/", at + 2);
+        return end === -1 ? logical.length : end + 2;
+    };
+    const literal = (at: number) => (logical[at] === "\"" || logical[at] === "'" ? quotedEnd(logical, at, false) : undefined);
+    const tokens = tokenize(logical, comment, literal, () => undefined).map(token => ({ ...token, start: offsets[token.start]!, end: offsets[token.end - 1]! + 1 }));
+    const code = new Array<boolean>(text.length).fill(false);
+    for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = !isSplice(text, at);
+    return { code, tokens };
+}
+
+/**
+ * The offset of each character C reads in `text` after joining each line that ends in a backslash to the next one
+ * (translation phase 2): every offset but those of each backslash-newline, or backslash-CR-LF, pair.
+ */
+function spliced(text: string): number[] {
+    const offsets: number[] = [];
+    for (let at = 0; at < text.length; at++) {
+        if (text[at] === "\\" && text[at + 1] === "\n") at++;
+        else if (text[at] === "\\" && text[at + 1] === "\r" && text[at + 2] === "\n") at += 2;
+        else offsets.push(at);
+    }
+    return offsets;
+}
+
+/** Whether the offset `at` is part of a line splice: a backslash before a newline, or the newline (or CR-LF) after one. */
+const isSplice = (text: string, at: number) =>
+    (text[at] === "\\" && (text[at + 1] === "\n" || (text[at + 1] === "\r" && text[at + 2] === "\n")))
+    || (text[at] === "\n" && (text[at - 1] === "\\" || (text[at - 1] === "\r" && text[at - 2] === "\\")))
+    || (text[at] === "\r" && text[at - 1] === "\\" && text[at + 1] === "\n");
+
+/** The offset just past the string or the escaped char literal that opens at `at`; with `lines`, it may run over lines. */
+function quotedEnd(text: string, at: number, lines: boolean): number {
+    const quote = text[at]!;
+    let scan = at + 1;
+    while (scan < text.length && text[scan] !== quote && (lines || text[scan] !== "\n")) scan += text[scan] === "\\" ? 2 : 1;
+    return Math.min(scan + 1, text.length);
+}
+
+/**
+ * The offsets of each token of a Rust or C file, as its own lexer reads them ({@link lexRust}, {@link lexC}); undefined
+ * for another language.
+ */
+export function sourceTokens(text: string, language: MutantLanguage): { start: number; end: number }[] | undefined {
+    if (language !== "rust" && language !== "c") return undefined;
+    return (language === "rust" ? lexRust(text) : lexC(text)).tokens.map(({ start, end }) => ({ start, end }));
+}
+
+/** Marks the offsets of `tokens` from the one at `from` to the one before `to`. */
+type MarkTokens = (from: number, to: number) => void;
 
 /**
  * PAL's annotation macros that take arguments, as the pinned PAL's `test/pal.h` defines them: each is empty in a plain C
  * build, so all it holds is spec. Its `_container_of` is C, not an annotation.
  */
-const palAnnotations = /\b(?:_requires|_ensures|_preserves|_preserves_value|_same_as_old|_refine|_refines|_refine_always|_refine_uninit|_refine_value|_invariant|_decreases|_assert|_ghost_stmt|_ghost_arg|_include_pulse|_inline_pulse|_let|_let_rec|_letimpure|_type|_do_while_first|_do_while_cond)\b/g;
+const palAnnotations = new Set(["_requires", "_ensures", "_preserves", "_preserves_value", "_same_as_old", "_refine", "_refines", "_refine_always", "_refine_uninit", "_refine_value", "_invariant", "_decreases", "_assert", "_ghost_stmt", "_ghost_arg", "_include_pulse", "_inline_pulse", "_let", "_let_rec", "_letimpure", "_type", "_do_while_first", "_do_while_cond"]);
 
-/** Marks each call of a PAL annotation macro in `text`, from its name to its closing parenthesis. */
-function markPal(text: string, code: readonly boolean[], mark: (from: number, to: number) => void) {
-    for (const match of text.matchAll(palAnnotations)) {
-        const open = nextCode(text, code, match.index + match[0].length);
-        if (code[match.index] && text[open] === "(") mark(match.index, closeOf(text, code, open));
-    }
+/** Marks each call of a PAL annotation macro among C's `tokens`, from its name to its closing parenthesis. */
+function markPal(tokens: readonly Token[], mark: MarkTokens) {
+    tokens.forEach((token, at) => {
+        if (token.kind === "word" && palAnnotations.has(token.text) && tokens[at + 1]?.text === "(") mark(at, closeOf(tokens, at + 1));
+    });
 }
 
 /**
@@ -159,125 +335,105 @@ const closureClauses = new Set(["requires", "ensures", "opens_invariants"]);
 /** Verus's macros whose whole call is spec: its proof macros and the pinned Verus's state_machines_macros. */
 const verusSpecMacros = new Set(["proof", "proof_decl", "proof_with", "state_machine", "tokenized_state_machine", "tokenized_state_machine_vstd", "case_on_next", "case_on_next_strong", "case_on_init"]);
 
+const opens = (token: Token | undefined) => token !== undefined && token.kind === "punct" && (token.text === "(" || token.text === "[" || token.text === "{");
+const closes = (token: Token | undefined) => token !== undefined && token.kind === "punct" && (token.text === ")" || token.text === "]" || token.text === "}");
+const punct = (token: Token | undefined, ...texts: string[]) => token !== undefined && token.kind === "punct" && texts.includes(token.text);
+const word = (token: Token | undefined, ...texts: string[]) => token !== undefined && token.kind === "word" && (texts.length === 0 || texts.includes(token.text));
+
 /**
- * Marks Verus's spec in a Rust file: anywhere, a `#[verus_spec …]` attribute and a call of one of
+ * Marks Verus's spec among Rust's `tokens`: anywhere, a `#[verus_spec …]` attribute and a call of one of
  * {@link verusSpecMacros}; and inside a `verus!` call, what {@link markVerusItems} names. What's left is the code a Rust
- * build keeps. A macro's name, its `!` and its bracket may have white space and comments between them.
+ * build keeps.
  */
-function markVerus(text: string, code: readonly boolean[], mark: (from: number, to: number) => void) {
-    for (let at = 0; at < text.length; at++) {
-        if (text[at] === "#" && code[at]) {
-            const bang = nextCode(text, code, at + 1);
-            const open = text[bang] === "!" ? nextCode(text, code, bang + 1) : bang;
-            if (text[open] === "[" && wordAt(text, code, nextCode(text, code, open + 1)) === "verus_spec") mark(at, closeOf(text, code, open));
-            continue;
+function markVerus(tokens: readonly Token[], mark: MarkTokens) {
+    tokens.forEach((token, at) => {
+        if (punct(token, "#")) {
+            const open = punct(tokens[at + 1], "!") ? at + 2 : at + 1;
+            if (punct(tokens[open], "[") && word(tokens[open + 1], "verus_spec")) mark(at, closeOf(tokens, open));
+        } else if (word(token) && punct(tokens[at + 1], "!") && opens(tokens[at + 2])) {
+            if (token.text === "verus") markVerusItems(tokens, mark, at + 3, closeOf(tokens, at + 2) - 1);
+            else if (verusSpecMacros.has(token.text)) mark(at, closeOf(tokens, at + 2));
         }
-        const word = wordAt(text, code, at);
-        if (word === undefined) continue;
-        const bang = nextCode(text, code, at + word.length);
-        const open = nextCode(text, code, bang + 1);
-        if (text[bang] === "!" && "([{".includes(text[open] ?? ")")) {
-            if (word === "verus") markVerusItems(text, code, mark, open + 1, closeOf(text, code, open) - 1);
-            else if (verusSpecMacros.has(word)) mark(at, closeOf(text, code, open));
-        }
-        at += word.length - 1;
-    }
+    });
 }
 
 /**
- * Marks the spec in `text` from `from` to `end`, the inside of a `verus!` call: the clauses after each function's
+ * Marks the spec among `tokens` from `from` to `end`, the inside of a `verus!` call: the clauses after each function's
  * signature, each loop's head and each closure's parameters; each spec, proof or axiom function or constant, and each
  * `assume_specification`, whole; each `proof { … }` block; each ghost `assert(…)`, `assert forall` or `assume(…)`, with
  * its `by` part; each `let ghost` and `let tracked`; and each `Ghost(…)` and `Tracked(…)`. The pinned Verus's keywords
  * are names too where its syntax takes no keyword, as in `let requires = x > 3;`, `s.invariant` or `s.assert(2)`, and
  * those stay code.
  */
-function markVerusItems(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number) {
+function markVerusItems(tokens: readonly Token[], mark: MarkTokens, from: number, end: number) {
     let at = from;
     while (at < end) {
-        if (text[at] === "|" && code[at] && opensClosure(text, code, at, from)) {
-            at = closureSpec(text, code, mark, at, end);
+        const token = tokens[at]!;
+        if (punct(token, "|", "||") && opensClosure(tokens, at, from)) {
+            at = closureSpec(tokens, mark, at, end);
             continue;
         }
-        const word = wordAt(text, code, at);
-        if (word === undefined || follows(text, code, at, from, ".") || follows(text, code, at, from, "::")) {
-            at += word?.length ?? 1;
+        if (!word(token) || (at > from && punct(tokens[at - 1], ".", "::"))) {
+            at++;
             continue;
         }
-        const after = at + word.length;
-        const next = nextCode(text, code, after);
+        const next = tokens[at + 1];
         let stop: number | undefined;
-        if (word === "fn") {
-            at = signatureSpec(text, code, mark, after, end);
+        if (token.text === "fn") {
+            const { spec, body } = signatureParts(tokens, at + 1, end);
+            if (spec !== undefined) mark(spec, body);
+            at = Math.max(body, at + 1);
             continue;
         }
-        if (word === "while" || word === "loop" || (word === "for" && opensLoop(text, code, at, from))) {
-            at = headSpec(text, code, mark, word, after, end);
+        if (word(token, "while", "loop") || (word(token, "for") && opensLoop(tokens, at, from))) {
+            at = headSpec(tokens, mark, token.text, at + 1, end);
             continue;
         }
-        if (word === "proof" && text[next] === "{") stop = closeOf(text, code, next);
-        else if (word === "spec" || word === "proof" || word === "axiom") {
-            const item = word === "spec" && text[next] === "(" ? nextCode(text, code, closeOf(text, code, next)) : next;
-            const kind = wordAt(text, code, item);
-            if (kind === "const") stop = statementEnd(text, code, item + kind.length, end);
-            else if (kind === "fn") {
-                const { body } = signatureParts(text, code, item + kind.length, end);
-                stop = text[body] === "{" ? closeOf(text, code, body) : text[body] === ";" ? body + 1 : body;
+        if (word(token, "proof") && punct(next, "{")) stop = closeOf(tokens, at + 1);
+        else if (word(token, "spec", "proof", "axiom")) {
+            const item = word(token, "spec") && punct(next, "(") ? closeOf(tokens, at + 1) : at + 1;
+            if (word(tokens[item], "const")) stop = statementEnd(tokens, item + 1, end);
+            else if (word(tokens[item], "fn")) {
+                const { body } = signatureParts(tokens, item + 1, end);
+                stop = punct(tokens[body], "{") ? closeOf(tokens, body) : punct(tokens[body], ";") ? body + 1 : body;
             }
-        } else if (word === "assume_specification" && (text[next] === "<" || text[next] === "[")) stop = statementEnd(text, code, after, end);
-        else if ((word === "assert" || word === "assume") && (text[next] === "(" || (word === "assert" && wordAt(text, code, next) === "forall"))) stop = statementEnd(text, code, after, end);
-        else if (word === "let" && ["ghost", "tracked"].includes(wordAt(text, code, next) ?? "") && !"=:".includes(text[nextCode(text, code, next + 5)] ?? "=")) {
-            stop = statementEnd(text, code, next, end);
-        } else if ((word === "Ghost" || word === "Tracked") && text[next] === "(") stop = closeOf(text, code, next);
+        } else if (word(token, "assume_specification") && punct(next, "<", "[")) stop = statementEnd(tokens, at + 1, end);
+        else if (word(token, "assert", "assume") && (punct(next, "(") || (word(token, "assert") && word(next, "forall")))) stop = statementEnd(tokens, at + 1, end);
+        else if (word(token, "let") && word(next, "ghost", "tracked") && !punct(tokens[at + 2], "=", ":")) stop = statementEnd(tokens, at + 1, end);
+        else if (word(token, "Ghost", "Tracked") && punct(next, "(")) stop = closeOf(tokens, at + 1);
         if (stop !== undefined) mark(at, stop);
-        at = Math.max(stop ?? after, after);
+        at = Math.max(stop ?? at + 1, at + 1);
     }
-}
-
-/**
- * Marks the spec of the function whose `fn` ends at `from` ({@link signatureParts}). Returns where scanning goes on: the
- * body, or the `;`.
- */
-function signatureSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number): number {
-    const { spec, body } = signatureParts(text, code, from, end);
-    if (spec !== undefined) mark(spec, body);
-    return body;
 }
 
 /**
  * The parts of the signature of the function whose `fn` ends at `from`: where its spec starts, the first of
  * {@link signatureClauses} after its name, generics, parameters, return type and `where` clause; and where its body's
  * `{` or its `;` is. A `{` inside a type's `<…>` is a const generic's block, as in `-> Answer<{ 7 }>`. The name may be
- * a `macro_rules!` variable, such as `$name`.
+ * a raw or Unicode name, or a `macro_rules!` variable, such as `$name`.
  */
-function signatureParts(text: string, code: readonly boolean[], from: number, end: number): { spec?: number; body: number } {
-    let at = nextCode(text, code, from);
-    if (text[at] === "$") at++;
-    at = nextCode(text, code, at + (wordAt(text, code, at)?.length ?? 0));
-    if (text[at] === "<") at = nextCode(text, code, angleEnd(text, code, at));
-    if (text[at] !== "(") return { body: at };
+function signatureParts(tokens: readonly Token[], from: number, end: number): { spec?: number; body: number } {
+    let at = from;
+    if (punct(tokens[at], "$")) at++;
+    if (word(tokens[at])) at++;
+    if (punct(tokens[at], "<")) at = angleEnd(tokens, at);
+    if (!punct(tokens[at], "(")) return { body: at };
     let depth = 0;
     let angles = 0;
-    for (at = closeOf(text, code, at); at < end; at++) {
-        if (!code[at]) continue;
-        const char = text[at]!;
-        if (char === "<") angles++;
-        else if (char === ">" && angles > 0 && text[at - 1] !== "-" && text[at - 1] !== "=") angles--;
+    for (at = closeOf(tokens, at); at < end; at++) {
+        const token = tokens[at]!;
+        if (punct(token, "<")) angles++;
+        else if (punct(token, ">") && angles > 0) angles--;
         if (depth === 0) {
-            const word = wordAt(text, code, at);
-            if (word !== undefined) {
-                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) return { spec: at, body: clauseEnd(text, code, at, end, signatureClauses) };
-                at += word.length - 1;
+            if (word(token) && signatureClauses.has(token.text) && angles === 0 && endsType(tokens, at, from)) return { spec: at, body: clauseEnd(tokens, at, end, signatureClauses) };
+            if (punct(token, "{") && angles > 0) {
+                at = closeOf(tokens, at) - 1;
                 continue;
             }
-            if (char === "{" && angles > 0) {
-                at = closeOf(text, code, at) - 1;
-                continue;
-            }
-            if (char === "{" || char === ";") return { body: at };
+            if (punct(token, "{", ";")) return { body: at };
         }
-        if (char === "(" || char === "[") depth++;
-        else if (char === ")" || char === "]") {
+        if (punct(token, "(", "[")) depth++;
+        else if (punct(token, ")", "]")) {
             if (depth === 0) return { body: at };
             depth--;
         }
@@ -286,22 +442,18 @@ function signatureParts(text: string, code: readonly boolean[], from: number, en
 }
 
 /**
- * Whether the word at `at` follows a whole type, parameter list or bound, so that a clause can start there: a name that
+ * Whether the token at `at` follows a whole type, parameter list or bound, so that a clause can start there: a name that
  * isn't a word a type goes on after (`dyn`, `impl`, `mut` and the like), a generic's `>`, a closing bracket, or the
  * comma that ends a `where` clause. The word right after `->`, `::` or `:` is a type's name, even one spelled like a
- * clause, as in `-> ensures<7>`, and so is one inside a type's `<…>`, which the caller leaves out.
+ * clause, as in `-> ensures<7>`, and so is one after a reference's lifetime, as in `-> &'a ensures<7>`. A lifetime that
+ * ends a bound, as in `impl Fn() + 'a`, ends a type.
  */
-function endsType(text: string, code: readonly boolean[], at: number, from: number): boolean {
-    let before = at - 1;
-    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
-    if (before < from) return false;
-    const char = text[before]!;
-    if (char === ")" || char === "]" || char === ",") return true;
-    if (char === ">") return text[before - 1] !== "-" && text[before - 1] !== "=";
-    if (!isWordChar(char)) return false;
-    let start = before;
-    while (start > from && isWordChar(text[start - 1])) start--;
-    return !["dyn", "impl", "mut", "where", "fn", "for", "as", "const", "unsafe", "extern", "in"].includes(text.slice(start, before + 1));
+function endsType(tokens: readonly Token[], at: number, from: number): boolean {
+    const before = tokens[at - 1];
+    if (at - 1 < from || before === undefined) return false;
+    if (punct(before, ")", "]", ",", ">")) return true;
+    if (before.kind === "lifetime") return !punct(tokens[at - 2], "&", "&&");
+    return word(before) && !["dyn", "impl", "mut", "where", "fn", "for", "as", "const", "unsafe", "extern", "in"].includes(before.text);
 }
 
 /**
@@ -309,63 +461,45 @@ function endsType(text: string, code: readonly boolean[], at: number, from: numb
  * that ends its head to the body's `{`. A `while` takes its condition first and a `for` its pattern and iterator, both
  * read as {@link scanExpression} reads an expression. Returns where scanning goes on: the body.
  */
-function headSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, loop: string, from: number, end: number): number {
+function headSpec(tokens: readonly Token[], mark: MarkTokens, loop: string, from: number, end: number): number {
     let head = from;
     if (loop === "for") {
         head = end;
         for (let at = from, depth = 0; at < end; at++) {
-            if (!code[at]) continue;
-            const char = text[at]!;
-            if (depth === 0 && wordAt(text, code, at) === "in") {
-                head = at + 2;
+            if (depth === 0 && word(tokens[at], "in")) {
+                head = at + 1;
                 break;
             }
-            if (depth === 0 && char === ";") return at;
-            if (char === "(" || char === "[" || char === "{") depth++;
-            else if ((char === ")" || char === "]" || char === "}") && --depth < 0) return at;
+            if (depth === 0 && punct(tokens[at], ";")) return at;
+            if (opens(tokens[at])) depth++;
+            else if (closes(tokens[at]) && --depth < 0) return at;
         }
     }
-    const stop = scanExpression(text, code, head, end, loop !== "loop", word => loopClauses.has(word));
-    const word = wordAt(text, code, stop);
-    if (word === undefined || !loopClauses.has(word)) return stop;
-    const body = clauseEnd(text, code, stop, end);
+    const stop = scanExpression(tokens, head, end, loop !== "loop", text => loopClauses.has(text));
+    if (!word(tokens[stop]) || !loopClauses.has(tokens[stop]!.text)) return stop;
+    const body = clauseEnd(tokens, stop, end);
     mark(stop, body);
     return body;
-}
-
-/** Whether the code before `at`, past white space and comments back to `from`, ends with `token`: a `.` or `::` makes the word at `at` a field, a method or a path's part, never a keyword. */
-function follows(text: string, code: readonly boolean[], at: number, from: number, token: string): boolean {
-    let before = at - 1;
-    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
-    return before - token.length + 1 >= from && text.startsWith(token, before - token.length + 1);
 }
 
 /**
  * Whether the `for` at `at` opens a loop: it starts a statement or an expression, as after `return` or `=`, not the
  * trait's `for` in `impl View for TreeMap<K, V>` (after a type) or a bound's `for<'a>`.
  */
-function opensLoop(text: string, code: readonly boolean[], at: number, from: number): boolean {
-    if (text[nextCode(text, code, at + 3)] === "<") return false;
-    let before = at - 1;
-    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
-    if (before < from) return true;
-    const char = text[before]!;
-    if (char === ">") return text[before - 1] === "=";
-    if (char === ")" || char === "]") return false;
-    if (!isWordChar(char)) return true;
-    let start = before;
-    while (start > from && isWordChar(text[start - 1])) start--;
-    return ["return", "break", "yield", "in", "else", "if", "while", "match", "loop", "unsafe", "move"].includes(text.slice(start, before + 1));
+function opensLoop(tokens: readonly Token[], at: number, from: number): boolean {
+    if (punct(tokens[at + 1], "<")) return false;
+    const before = tokens[at - 1];
+    if (at - 1 < from || before === undefined) return true;
+    if (punct(before, ">", ")", "]")) return false;
+    if (word(before)) return ["return", "break", "yield", "in", "else", "if", "while", "match", "loop", "unsafe", "move"].includes(before.text);
+    return before.kind === "punct";
 }
 
-/** Whether the `|` at `at` opens a closure's parameters: it starts an expression, not an `|` or `||` between two. */
-function opensClosure(text: string, code: readonly boolean[], at: number, from: number): boolean {
-    let before = at - 1;
-    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
-    if (before < from || "(,={;[:".includes(text[before]!) || (text[before] === ">" && text[before - 1] === "=")) return true;
-    let start = before + 1;
-    while (start > from && isWordChar(text[start - 1])) start--;
-    return ["move", "return"].includes(text.slice(start, before + 1));
+/** Whether the `|` or `||` at `at` opens a closure's parameters: it starts an expression, not an `|` or `||` between two. */
+function opensClosure(tokens: readonly Token[], at: number, from: number): boolean {
+    const before = tokens[at - 1];
+    if (at - 1 < from || before === undefined) return true;
+    return punct(before, "(", ",", "=", "{", ";", "[", ":", "=>") || word(before, "move", "return");
 }
 
 /**
@@ -373,51 +507,46 @@ function opensClosure(text: string, code: readonly boolean[], at: number, from: 
  * the first of {@link closureClauses} to the body's `{`. Returns where scanning goes on: the body when there are clauses,
  * and otherwise just past the `|`, as for a `|` that turns out to open no parameters.
  */
-function closureSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, at: number, end: number): number {
+function closureSpec(tokens: readonly Token[], mark: MarkTokens, at: number, end: number): number {
     let close = at + 1;
-    if (text[close] !== "|") {
+    if (punct(tokens[at], "|")) {
         for (let depth = 0; close < end; close++) {
-            if (!code[close]) continue;
-            const char = text[close]!;
-            if (char === "(" || char === "[" || char === "{") depth++;
-            else if (char === ")" || char === "]" || char === "}") depth--;
-            else if ((char === "|" || char === ";") && depth === 0) break;
-            if (depth < 0) break;
+            if (opens(tokens[close])) depth++;
+            else if (closes(tokens[close]) && --depth < 0) return at + 1;
+            else if (depth === 0 && punct(tokens[close], ";")) return at + 1;
+            else if (depth === 0 && punct(tokens[close], "|")) break;
         }
-        if (text[close] !== "|") return at + 1;
+        if (!punct(tokens[close], "|")) return at + 1;
+        close++;
     }
-    let next = nextCode(text, code, close + 1);
-    if (text.startsWith("->", next)) {
-        const from = next;
+    let next = close;
+    if (punct(tokens[next], "->")) {
         let depth = 0;
         let angles = 0;
-        for (next += 2; next < end; next++) {
-            if (!code[next]) continue;
-            const char = text[next]!;
-            if (char === "<") angles++;
-            else if (char === ">" && angles > 0 && text[next - 1] !== "-" && text[next - 1] !== "=") angles--;
-            if (depth === 0 && angles === 0 && (char === "{" || (closureClauses.has(wordAt(text, code, next) ?? "") && endsType(text, code, next, from)))) break;
-            if (char === "{" && angles > 0) next = closeOf(text, code, next) - 1;
-            else if (char === "(" || char === "[") depth++;
-            else if (char === ")" || char === "]") depth--;
+        for (next++; next < end; next++) {
+            const token = tokens[next]!;
+            if (punct(token, "<")) angles++;
+            else if (punct(token, ">") && angles > 0) angles--;
+            if (depth === 0 && angles === 0 && (punct(token, "{") || (word(token) && closureClauses.has(token.text) && endsType(tokens, next, close)))) break;
+            if (punct(token, "{") && angles > 0) next = closeOf(tokens, next) - 1;
+            else if (punct(token, "(", "[")) depth++;
+            else if (punct(token, ")", "]")) depth--;
         }
     }
-    const word = wordAt(text, code, next);
-    if (word === undefined || !closureClauses.has(word)) return at + 1;
-    const stop = clauseEnd(text, code, next + word.length, end);
+    if (!word(tokens[next]) || !closureClauses.has(tokens[next]!.text)) return at + 1;
+    const stop = clauseEnd(tokens, next, end);
     mark(next, stop);
     return stop;
 }
 
-/** The offset just past the `>` that closes the generics opening at `open`, an `->` inside them left alone. */
-function angleEnd(text: string, code: readonly boolean[], open: number): number {
+/** The index just past the `>` that closes the generics opening at `open`. */
+function angleEnd(tokens: readonly Token[], open: number): number {
     let depth = 0;
-    for (let at = open; at < text.length; at++) {
-        if (!code[at]) continue;
-        if (text[at] === "<") depth++;
-        else if (text[at] === ">" && text[at - 1] !== "-" && --depth === 0) return at + 1;
+    for (let at = open; at < tokens.length; at++) {
+        if (punct(tokens[at], "<")) depth++;
+        else if (punct(tokens[at], ">") && --depth === 0) return at + 1;
     }
-    return text.length;
+    return tokens.length;
 }
 
 /**
@@ -425,7 +554,7 @@ function angleEnd(text: string, code: readonly boolean[], open: number): number 
  * names the clauses that may follow it in a function's signature, where Verus takes a block followed by a `,` as one
  * of the clause's expressions; a loop's or a closure's clauses take none.
  */
-const clauseEnd = (text: string, code: readonly boolean[], from: number, end: number, clauses?: ReadonlySet<string>) => scanExpression(text, code, from, end, true, undefined, clauses);
+const clauseEnd = (tokens: readonly Token[], from: number, end: number, clauses?: ReadonlySet<string>) => scanExpression(tokens, from, end, true, undefined, clauses);
 
 /**
  * The words in an expression that wait for a block after a condition or a scrutinee (`if x { … }`, `match x { … }`,
@@ -438,61 +567,56 @@ const blockPrefixes = new Set(["unsafe", "loop", "async", "const"]);
  * Scans an expression from `from` as Rust reads a condition or a Verus clause, where a `{` ends it: a `{` where an
  * operand is due is a block in it, and so is the block that one of {@link blockWords}, {@link blockPrefixes} or an
  * `else` in it waits for, as in `while if { x < 3 } { true } else { false } invariant …` or
- * `while unsafe { x < 3 } invariant …`. Where a
- * function's clause or its next expression starts, after one of `clauses` or a `,`, a `{` is the body unless a `,`
- * follows its block, as the pinned Verus reads `requires x < 7, { x < 9 }, { x != 3 }`; without `clauses`, as in a
- * loop's or a closure's clauses, it is the body. Returns the offset of the first `{` that is the body, of a `;`, of a
- * bracket that closes what holds the expression, or of the first word that `stop` accepts after a whole operand while
- * nothing waits for its block. `due` says whether an operand is due at `from`.
+ * `while unsafe { x < 3 } invariant …`. Where a function's clause or its next expression starts, after one of
+ * `clauses` or a `,`, a `{` is the body unless a `,` follows its block, as the pinned Verus reads
+ * `requires x < 7, { x < 9 }, { x != 3 }`; without `clauses`, as in a loop's or a closure's clauses, it is the body.
+ * Returns the index of the first `{` that is the body, of a `;`, of a bracket that closes what holds the expression, or
+ * of the first word that `stop` accepts after a whole operand while nothing waits for its block. `due` says whether an
+ * operand is due at `from`.
  */
-function scanExpression(text: string, code: readonly boolean[], from: number, end: number, due: boolean, stop?: (word: string) => boolean, clauses?: ReadonlySet<string>): number {
+function scanExpression(tokens: readonly Token[], from: number, end: number, due: boolean, stop?: (word: string) => boolean, clauses?: ReadonlySet<string>): number {
     let depth = 0;
     let operand = !due;
     let start = false;
     const waiting: string[] = [];
     for (let at = from; at < end; at++) {
-        const char = text[at]!;
-        if (!code[at]) {
-            if (depth === 0 && (char === "\"" || char === "'")) {
-                operand = true;
-                start = false;
-            }
-            continue;
-        }
-        if (/\s/.test(char)) continue;
+        const token = tokens[at]!;
         if (depth > 0) {
-            if (char === "(" || char === "[" || char === "{") depth++;
-            else if ((char === ")" || char === "]" || char === "}") && --depth === 0) operand = true;
+            if (opens(token)) depth++;
+            else if (closes(token) && --depth === 0) operand = true;
             continue;
         }
-        const word = wordAt(text, code, at);
-        if (word !== undefined) {
-            if (operand && waiting.length === 0 && stop?.(word)) return at;
-            if (blockWords.has(word)) waiting.push(word);
-            start = word !== "atomically" && clauses?.has(word) === true && waiting.length === 0;
-            operand = start || !blockWords.has(word) && !blockPrefixes.has(word) && !["else", "in", "as", "move", "return"].includes(word);
-            at += word.length - 1;
+        if (token.kind === "literal" || token.kind === "lifetime") {
+            operand = true;
+            start = false;
             continue;
         }
-        if (char === "{" && start) {
-            const close = closeOf(text, code, at);
-            if (text[nextCode(text, code, close)] !== ",") return at;
+        if (token.kind === "word") {
+            if (operand && waiting.length === 0 && stop?.(token.text)) return at;
+            if (blockWords.has(token.text)) waiting.push(token.text);
+            start = token.text !== "atomically" && clauses?.has(token.text) === true && waiting.length === 0;
+            operand = start || (!blockWords.has(token.text) && !blockPrefixes.has(token.text) && !["else", "in", "as", "move", "return"].includes(token.text));
+            continue;
+        }
+        if (punct(token, "{") && start) {
+            const close = closeOf(tokens, at);
+            if (!punct(tokens[close], ",")) return at;
             at = close - 1;
             operand = true;
             start = false;
             continue;
         }
-        if (char === "{" && (!operand || waiting.length > 0)) {
+        if (punct(token, "{") && (!operand || waiting.length > 0)) {
             if (operand) waiting.pop();
-            at = closeOf(text, code, at) - 1;
+            at = closeOf(tokens, at) - 1;
             operand = true;
             continue;
         }
-        if (char === "{" || char === ";" || char === ")" || char === "]" || char === "}") return at;
-        start = char === "," && clauses !== undefined;
-        if (char === "(" || char === "[") depth++;
-        else if (char === ",") operand = true;
-        else if (char !== "?") operand = false;
+        if (punct(token, "{", ";") || closes(token)) return at;
+        start = punct(token, ",") && clauses !== undefined;
+        if (opens(token)) depth++;
+        else if (punct(token, ",")) operand = true;
+        else if (!punct(token, "?")) operand = false;
     }
     return end;
 }
@@ -501,24 +625,21 @@ function scanExpression(text: string, code: readonly boolean[], from: number, en
  * Where a ghost statement that starts at `from` ends: just past its `;`, just past the block a `by` gives it, or at a
  * bracket that closes what holds it.
  */
-function statementEnd(text: string, code: readonly boolean[], from: number, end: number): number {
+function statementEnd(tokens: readonly Token[], from: number, end: number): number {
     let depth = 0;
     let by = false;
     for (let at = from; at < end; at++) {
-        if (!code[at]) continue;
-        const char = text[at]!;
+        const token = tokens[at]!;
         if (depth === 0) {
-            const word = wordAt(text, code, at);
-            if (word !== undefined) {
-                by ||= word === "by";
-                at += word.length - 1;
+            if (word(token)) {
+                by ||= token.text === "by";
                 continue;
             }
-            if (char === ";") return at + 1;
-            if (char === "{" && by) return closeOf(text, code, at);
+            if (punct(token, ";")) return at + 1;
+            if (punct(token, "{") && by) return closeOf(tokens, at);
         }
-        if (char === "(" || char === "[" || char === "{") depth++;
-        else if (char === ")" || char === "]" || char === "}") {
+        if (opens(token)) depth++;
+        else if (closes(token)) {
             if (depth === 0) return at;
             depth--;
         }
@@ -526,33 +647,14 @@ function statementEnd(text: string, code: readonly boolean[], from: number, end:
     return end;
 }
 
-const isWordChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_]/.test(char);
-
-/** The word of code that starts at `at`, or undefined when no word starts there. */
-function wordAt(text: string, code: readonly boolean[], at: number): string | undefined {
-    if (!code[at] || !isWordChar(text[at]) || isWordChar(text[at - 1])) return undefined;
-    let end = at;
-    while (isWordChar(text[end])) end++;
-    return text.slice(at, end);
-}
-
-/** The offset of the first code character at or after `from` that isn't white space, or `text.length`. */
-function nextCode(text: string, code: readonly boolean[], from: number): number {
-    let at = from;
-    while (at < text.length && (!code[at] || /\s/.test(text[at]!))) at++;
-    return at;
-}
-
-/** The offset just past the bracket that closes the one at `open`, counting only code; `text.length` when none does. */
-function closeOf(text: string, code: readonly boolean[], open: number): number {
+/** The index just past the bracket that closes the one at `open`; `tokens.length` when none does. */
+function closeOf(tokens: readonly Token[], open: number): number {
     let depth = 0;
-    for (let at = open; at < text.length; at++) {
-        if (!code[at]) continue;
-        const char = text[at]!;
-        if (char === "(" || char === "[" || char === "{") depth++;
-        else if ((char === ")" || char === "]" || char === "}") && --depth === 0) return at + 1;
+    for (let at = open; at < tokens.length; at++) {
+        if (opens(tokens[at])) depth++;
+        else if (closes(tokens[at]) && --depth === 0) return at + 1;
     }
-    return text.length;
+    return tokens.length;
 }
 
 /** A `'` that opens a character literal (`'a'`, `'\n'`, `'\u{1F600}'`), not a Rust lifetime or a Lean prime. */

@@ -1,14 +1,14 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import type { Resolution } from "../src/backends/types.ts";
-import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants } from "../src/workflows/lib/mutants.ts";
+import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
 import {
     judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
     type JudgeInput, type MutationReport, type UnitRuns,
@@ -126,83 +126,261 @@ test("in a Rust file, Verus's spec is its clauses, spec and proof functions, pro
     assert.deepEqual([spec.length, code.length], [29, 17]);
 });
 
-test("inside verus!, a clause follows a signature, a loop's head or a closure's parameters; a variable named like one is code", () => {
-    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
-    const spaced = "verus ! /* the macro */ {\nfn f(x: u32) -> bool\n    requires x <= 7,\n{\n    x < 3\n}\n}\n";
-    assert.deepEqual(sites(spaced, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "verus ! with a space and a comment is verus!");
-    assert.deepEqual(sites(spaced, "code"), ["5:<-><=", "5:3->4", "5:3->2"]);
-    const variable = "verus! {\nfn g(x: u32) -> (r: bool)\n    ensures r == (x > 3 && x != 7),\n{\n    let requires = x > 3;\n    requires && x != 7\n}\n}\n";
-    assert.deepEqual(sites(variable, "spec"), ["3:==->!=", "3:>->>=", "3:3->4", "3:3->2", "3:&&->||", "3:!=->==", "3:7->8", "3:7->6"]);
-    assert.deepEqual(sites(variable, "code"), ["5:>->>=", "5:3->4", "5:3->2", "6:&&->||", "6:!=->==", "6:7->8", "6:7->6"], "a variable named requires is code");
-    const closure = [
-        "verus! {",
-        "fn h(v: u32) -> u32 {",
-        "    let invariant = v + 1;",
-        "    let add = |x: u32| -> (r: u32) requires x < 9 ensures r == x + 1 { x + 1 };",
-        "    while invariant > 2 && v < 5 invariant v < 5 { }",
-        "    add(invariant)",
-        "}",
-        "}",
-        "",
-    ].join("\n");
-    assert.deepEqual(sites(closure, "spec"), ["4:<-><=", "4:9->10", "4:9->8", "4:==->!=", "4:+->-", "4:1->2", "4:1->0", "5:<-><=", "5:5->6", "5:5->4"], "the closure's clauses and the loop's invariant");
-    assert.deepEqual(sites(closure, "code"), [
-        "3:+->-", "3:1->2", "3:1->0",
-        "4:+->-", "4:1->2", "4:1->0",
-        "5:>->>=", "5:2->3", "5:2->1", "5:&&->||", "5:<-><=", "5:5->6", "5:5->4",
-    ], "the variable named invariant, the closure's body and the loop's condition");
+/** Each reviewer's example of a boundary the split must hold, with its spec run's and its code run's mutants. */
+const boundaryCases: Array<{ name: string; path: string; text: string; spec: string[]; code: string[] }> = [
+    {
+        name: "verus ! with a space and a comment is verus!",
+        path: "lib.rs",
+        text: "verus ! /* the macro */ {\nfn f(x: u32) -> bool\n    requires x <= 7,\n{\n    x < 3\n}\n}\n",
+        spec: ["3:<=-><", "3:7->8", "3:7->6"],
+        code: ["5:<-><=", "5:3->4", "5:3->2"],
+    },
+    {
+        name: "a variable named requires is code",
+        path: "lib.rs",
+        text: "verus! {\nfn g(x: u32) -> (r: bool)\n    ensures r == (x > 3 && x != 7),\n{\n    let requires = x > 3;\n    requires && x != 7\n}\n}\n",
+        spec: ["3:==->!=", "3:>->>=", "3:3->4", "3:3->2", "3:&&->||", "3:!=->==", "3:7->8", "3:7->6"],
+        code: ["5:>->>=", "5:3->4", "5:3->2", "6:&&->||", "6:!=->==", "6:7->8", "6:7->6"],
+    },
+    {
+        name: "a closure's clauses and a loop's invariant are spec, a variable named invariant in the loop's condition is code",
+        path: "lib.rs",
+        text: "verus! {\nfn h(v: u32) -> u32 {\n    let invariant = v + 1;\n    let add = |x: u32| -> (r: u32) requires x < 9 ensures r == x + 1 { x + 1 };\n    while invariant > 2 && v < 5 invariant v < 5 { }\n    add(invariant)\n}\n}\n",
+        spec: ["4:<-><=", "4:9->10", "4:9->8", "4:==->!=", "4:+->-", "4:1->2", "4:1->0", "5:<-><=", "5:5->6", "5:5->4"],
+        code: ["3:+->-", "3:1->2", "3:1->0", "4:+->-", "4:1->2", "4:1->0", "5:>->>=", "5:2->3", "5:2->1", "5:&&->||", "5:<-><=", "5:5->6", "5:5->4"],
+    },
+    {
+        name: "a struct literal in parentheses stays in its clause, and a variable, field or method named like a keyword is code",
+        path: "lib.rs",
+        text: "verus! {\npub struct Pair { pub a: u32, pub b: u32 }\npub open spec fn check(p: Pair) -> bool recommends p == (Pair { a: 1, b: 2 }) { p.a < p.b }\nfn make(x: u32, s: S) -> (r: Pair)\n    ensures r == (Pair { a: x, b: x + 1 }),\n{\n    let returns = x + 1;\n    if returns > 0 { s.invariant(returns) } else { s.assert(2) }\n}\n}\n",
+        spec: ["3:==->!=", "3:1->2", "3:1->0", "3:2->3", "3:2->1", "3:<-><=", "5:==->!=", "5:+->-", "5:1->2", "5:1->0"],
+        code: ["7:+->-", "7:1->2", "7:1->0", "8:>->>=", "8:0->1", "8:2->3", "8:2->1"],
+    },
+    {
+        name: "a block in a loop's condition is the condition",
+        path: "lib.rs",
+        text: "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n",
+        spec: ["4:<=-><", "4:7->8", "4:7->6"],
+        code: ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"],
+    },
+    {
+        name: "a type named like a clause keyword is the return type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn r(x: u32) -> ensures<7>\n    requires x < 2,\n{\n    ensures::<7> {}\n}\n}\n",
+        spec: ["4:<-><=", "4:2->3", "4:2->1"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="],
+    },
+    {
+        name: "an if whose condition is a block is all condition",
+        path: "lib.rs",
+        text: "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while if { x < 3 } { true } else { false } invariant x <= 7, { x = x + 1; }\n}\n}\n",
+        spec: ["4:<=-><", "4:7->8", "4:7->6"],
+        code: ["4:<-><=", "4:3->4", "4:3->2", "4:true->false", "4:false->true", "4:+->-", "4:1->2", "4:1->0"],
+    },
+    {
+        name: "a const generic's block is all return type",
+        path: "lib.rs",
+        text: "verus! {\nstruct Answer<const N: usize> {}\nfn f(x: u32) -> Answer<{ 7 }>\n    requires x <= 9,\n{\n    Answer::<7> {}\n}\n}\n",
+        spec: ["4:<=-><", "4:9->10", "4:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="],
+    },
+    {
+        name: "an unsafe block is a condition",
+        path: "lib.rs",
+        text: "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while unsafe { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n",
+        spec: ["4:<=-><", "4:7->8", "4:7->6"],
+        code: ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"],
+    },
+    {
+        name: "a for after return is a loop",
+        path: "lib.rs",
+        text: "verus! {\nfn s(x: u32) {\n    return for i in 0u32..3u32 invariant x <= 7, { let y = i + 1; };\n}\n}\n",
+        spec: ["3:<=-><", "3:7->8", "3:7->6"],
+        code: ["3:+->-", "3:1->2", "3:1->0"],
+    },
+    {
+        name: "a braced requirement a comma follows is a requirement, and the block no comma follows is the body",
+        path: "lib.rs",
+        text: "verus! {\nfn t(x: u32) -> bool\n    requires x < 7, { x < 9 }, { x != 3 }\n}\n",
+        spec: ["3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:9->10", "3:9->8"],
+        code: ["3:!=->==", "3:3->4", "3:3->2"],
+    },
+    {
+        name: "a reference's lifetime keeps a type spelled like a clause in the type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'a>(v: &'a ensures<7>, x: u32) -> &'a ensures<7> requires x < 9, { v }\n}\n",
+        spec: ["3:<-><=", "3:9->10", "3:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
+    },
+    {
+        name: "a comment between & and the lifetime changes nothing",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'a>(v: &'a ensures<7>, x: u32) -> & /* a comment */ 'a ensures<7> requires x < 9, { v }\n}\n",
+        spec: ["3:<-><=", "3:9->10", "3:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
+    },
+    {
+        name: "&'static keeps a type spelled like a clause in the type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn keep(x: u32) -> &'static ensures<5> requires x < 4, { unreachable!() }\n}\n",
+        spec: ["3:<-><=", "3:4->5", "3:4->3"],
+        code: ["2:>->>=", "3:5->6", "3:5->4", "3:>->>="],
+    },
+    {
+        name: "a } in a nested comment ends no verus!",
+        path: "lib.rs",
+        text: "verus! {\n/* outer /* inner */ } outer */\nfn f(x: u32) -> bool requires x < 7, { x < 9 }\n}\n",
+        spec: ["3:<-><=", "3:7->8", "3:7->6"],
+        code: ["3:<-><=", "3:9->10", "3:9->8"],
+    },
+    {
+        name: "an outer comment its inner */ doesn't close runs to the end",
+        path: "lib.rs",
+        text: "verus! {\nfn h(x: u32) -> bool requires x < 4, { x > 2 }\n}\n/* outer /* inner */ x < 8 stays in the outer comment\n",
+        spec: ["2:<-><=", "2:4->5", "2:4->3"],
+        code: ["2:>->>=", "2:2->3", "2:2->1"],
+    },
+    {
+        name: "a raw name is a function's name",
+        path: "lib.rs",
+        text: "verus! {\nfn r#type(x: u32) -> bool requires x < 9, { x > 2 }\n}\n",
+        spec: ["2:<-><=", "2:9->10", "2:9->8"],
+        code: ["2:>->>=", "2:2->3", "2:2->1"],
+    },
+    {
+        name: "a Unicode name is a function's name",
+        path: "lib.rs",
+        text: "verus! {\nfn seuil_é(x: u32) -> bool requires x < 8, { x > 1 }\n}\n",
+        spec: ["2:<-><=", "2:8->9", "2:8->7"],
+        code: ["2:>->>=", "2:1->2", "2:1->0"],
+    },
+    {
+        name: "an example in a nested comment is no spec",
+        path: "lib.rs",
+        text: "/* An example: /* nested */ verus! { fn f(x: u32) requires x < 1 { } } */\nfn real(x: u32) -> bool { x > 2 }\n",
+        spec: ["2:>->>=", "2:2->3", "2:2->1"],
+        code: ["2:>->>=", "2:2->3", "2:2->1"],
+    },
+    {
+        name: "an example in a raw string is no spec",
+        path: "lib.rs",
+        text: "const EXAMPLE: &str = r#\"x \"verus! { fn f(x: u32) requires x < 1 { } }\" y\"#;\nfn real(x: u32) -> bool { x > 2 }\n",
+        spec: ["2:>->>=", "2:2->3", "2:2->1"],
+        code: ["2:>->>=", "2:2->3", "2:2->1"],
+    },
+    {
+        name: "an example in a multi-line string is no spec",
+        path: "lib.rs",
+        text: "const EXAMPLE: &str = \"first line\nverus! { fn f(x: u32) requires x < 1 { } }\";\nfn real(x: u32) -> bool { x > 2 }\n",
+        spec: ["3:>->>=", "3:2->3", "3:2->1"],
+        code: ["3:>->>=", "3:2->3", "3:2->1"],
+    },
+    {
+        name: "an example after a spliced C line comment is no spec",
+        path: "lib.c",
+        text: "// An example of PAL's syntax: \\\nint f(int x) _requires(x < 1) { return x; }\nint real(int x) { return x > 2; }\n",
+        spec: ["3:>->>=", "3:2->3", "3:2->1"],
+        code: ["3:>->>=", "3:2->3", "3:2->1"],
+    },
+    {
+        name: "a splice before an annotation's ( or inside its name changes nothing",
+        path: "lib.c",
+        text: "int f(int x) _requires \\\n(x < 7) _ensures(return < 8) { return x < 9; }\nint g(int x) _requ\\\nires(x < 5) { return x > 2; }\n",
+        spec: ["2:<-><=", "2:7->8", "2:7->6", "2:<-><=", "2:8->9", "2:8->7", "4:<-><=", "4:5->6", "4:5->4"],
+        code: ["2:<-><=", "2:9->10", "2:9->8", "4:>->>=", "4:2->3", "4:2->1"],
+    },
+    {
+        name: "a trigraph is read as GNU C and C23 read it, as no backslash",
+        path: "lib.c",
+        text: "// a comment ??/\nint seen = 911;\nint real(int x) _requires(x < 5) { return x > 2; }\n",
+        spec: ["3:<-><=", "3:5->6", "3:5->4"],
+        code: ["2:911->912", "2:911->910", "3:>->>=", "3:2->3", "3:2->1"],
+    },
+];
+
+test("each example from the reviews of where spec ends splits into its spec and its code", () => {
+    for (const { name, path, text, spec, code } of boundaryCases) {
+        const sites = (kind: "spec" | "code") => mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+        assert.deepEqual(sites("spec"), spec, `${name}: its spec run`);
+        assert.deepEqual(sites("code"), code, `${name}: its code run`);
+    }
 });
 
-test("inside verus!, a struct literal in parentheses stays in its clause, and a field, method or variable named like a keyword is code", () => {
-    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
-    const text = [
-        "verus! {",
-        "pub struct Pair { pub a: u32, pub b: u32 }",
-        "pub open spec fn check(p: Pair) -> bool recommends p == (Pair { a: 1, b: 2 }) { p.a < p.b }",
-        "fn make(x: u32, s: S) -> (r: Pair)",
-        "    ensures r == (Pair { a: x, b: x + 1 }),",
-        "{",
-        "    let returns = x + 1;",
-        "    if returns > 0 { s.invariant(returns) } else { s.assert(2) }",
-        "}",
-        "}",
-        "",
-    ].join("\n");
-    assert.deepEqual(sites(text, "spec"), ["3:==->!=", "3:1->2", "3:1->0", "3:2->3", "3:2->1", "3:<-><=", "5:==->!=", "5:+->-", "5:1->2", "5:1->0"], "the spec fn whole, and the ensures with its struct literal");
-    assert.deepEqual(sites(text, "code"), ["7:+->-", "7:1->2", "7:1->0", "8:>->>=", "8:0->1", "8:2->3", "8:2->1"], "the variable named returns, and the methods named invariant and assert");
+test("a comment between any two tokens of a Rust or C file changes no mutant's kind", () => {
+    const fixture = (file: string) => ({ path: file, text: readFileSync(join(import.meta.dirname, "fixtures", "mutants", file), "utf8") });
+    const files = [
+        ...boundaryCases,
+        fixture("sum.c"),
+        fixture("double.rs"),
+        ...["rust", "c"].flatMap(folder => readdirSync(join(import.meta.dirname, "fixtures", "mutants", "lexer", folder)).map(file => fixture(join("lexer", folder, file)))),
+    ];
+    const comment = " /* c */ ";
+    for (const { path, text } of files) {
+        const language = mutantLanguage(path)!;
+        const kinds = (source: string, shift: (start: number) => number) => {
+            const spec = new Set(mutantsOf(source, language, "spec").map(mutant => mutant.start));
+            return new Map(mutantsOf(source, language).map(mutant => [`${shift(mutant.start)}:${mutant.operator}:${mutant.replacement}`, spec.has(mutant.start)]));
+        };
+        const before = kinds(text, start => start);
+        const tokens = sourceTokens(text, language)!;
+        for (let at = 0; at + 1 < tokens.length; at++) {
+            const insert = tokens[at]!.end;
+            const after = kinds(`${text.slice(0, insert)}${comment}${text.slice(insert)}`, start => (start >= insert ? start - comment.length : start));
+            for (const [site, spec] of after) {
+                if (before.has(site)) assert.equal(spec, before.get(site), `${path}: a comment at ${insert} moved ${site} to the ${spec ? "spec" : "code"} run`);
+            }
+        }
+    }
 });
 
-test("inside verus!, a block in a loop's condition is the condition, and a type named like a clause keyword is the return type", () => {
-    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
-    const block = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
-    assert.deepEqual(sites(block, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after a block condition");
-    assert.deepEqual(sites(block, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"], "the block condition and the body");
-    const named = "verus! {\nstruct ensures<const N: usize> {}\nfn r(x: u32) -> ensures<7>\n    requires x < 2,\n{\n    ensures::<7> {}\n}\n}\n";
-    assert.deepEqual(sites(named, "spec"), ["4:<-><=", "4:2->3", "4:2->1"], "the requires after the return type");
-    assert.deepEqual(sites(named, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type ensures<7>, and the struct literal in the body");
-});
-
-test("inside verus!, an if whose condition is a block is all condition, and a const generic's block is all return type", () => {
-    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
-    const condition = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while if { x < 3 } { true } else { false } invariant x <= 7, { x = x + 1; }\n}\n}\n";
-    assert.deepEqual(sites(condition, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the if");
-    assert.deepEqual(sites(condition, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:true->false", "4:false->true", "4:+->-", "4:1->2", "4:1->0"], "the if, its condition's block, its branches, and the body");
-    const generic = "verus! {\nstruct Answer<const N: usize> {}\nfn f(x: u32) -> Answer<{ 7 }>\n    requires x <= 9,\n{\n    Answer::<7> {}\n}\n}\n";
-    assert.deepEqual(sites(generic, "spec"), ["4:<=-><", "4:9->10", "4:9->8"], "the requires after Answer<{ 7 }>");
-    assert.deepEqual(sites(generic, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type with its const generic block, and the body");
-});
-
-test("inside verus!, an unsafe block is a condition, a for after return is a loop, and a braced requirement before a comma is spec", () => {
-    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
-    const unsafe = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while unsafe { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
-    assert.deepEqual(sites(unsafe, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the unsafe block");
-    assert.deepEqual(sites(unsafe, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"]);
-    const returned = "verus! {\nfn s(x: u32) {\n    return for i in 0u32..3u32 invariant x <= 7, { let y = i + 1; };\n}\n}\n";
-    assert.deepEqual(sites(returned, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "the invariant of the loop after return");
-    assert.deepEqual(sites(returned, "code"), ["3:+->-", "3:1->2", "3:1->0"]);
-    const braced = "verus! {\nfn t(x: u32) -> bool\n    requires x < 7, { x < 9 }, { x != 3 }\n}\n";
-    assert.deepEqual(sites(braced, "spec"), ["3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:9->10", "3:9->8"], "a braced requirement a comma follows is a requirement");
-    assert.deepEqual(sites(braced, "code"), ["3:!=->==", "3:3->4", "3:3->2"], "the braced block no comma follows is the body");
+test("Rust's and C's own lexers keep each comment, string and char literal of a corpus the pinned rustc, Verus and Clang accept out of the mutants", () => {
+    const real = (line: number) => [`${line}:>->>=`, `${line}:2->3`, `${line}:2->1`];
+    // Each file, its mutants, and for a file with spec of its own, its spec run's.
+    const corpus: Array<[string, string[], string[]?]> = [
+        ["rust/line-comment.rs", real(2)],
+        ["rust/doc-comment.rs", real(2)],
+        ["rust/inner-doc-comment.rs", real(2)],
+        ["rust/nested-comment.rs", real(2)],
+        ["rust/multiline-comment.rs", real(4)],
+        ["rust/escaped-quote.rs", real(2)],
+        ["rust/multiline-string.rs", real(3)],
+        ["rust/string-continuation.rs", real(3)],
+        ["rust/raw-strings.rs", real(4)],
+        ["rust/byte-and-c-strings.rs", real(4)],
+        ["rust/char-literals.rs", real(7)],
+        ["rust/lifetimes-and-labels.rs", ["1:0->1", ...real(2)]],
+        ["rust/raw-identifier.rs", ["1:+->-", "1:1->2", "1:1->0", ...real(2)]],
+        ["rust/verus-example.rs", ["1:*->+", "4:<-><=", "4:5->6", "4:5->4", ...real(4)], ["4:<-><=", "4:5->6", "4:5->4"]],
+        ["rust/lifetime-after-comment.rs", ["1:*->+", "3:>->>=", "4:7->8", "4:7->6", "4:7->8", "4:7->6", "4:>->>=", "4:<-><=", "4:9->10", "4:9->8"], ["4:<-><=", "4:9->10", "4:9->8"]],
+        ["c/line-comment.c", real(2)],
+        ["c/spliced-line-comment.c", real(3)],
+        ["c/spliced-comment-opener.c", real(3)],
+        ["c/spliced-comment-closer.c", real(3)],
+        ["c/multiline-comment.c", real(4)],
+        ["c/escaped-string.c", ["1:*->+", ...real(2)]],
+        ["c/spliced-string.c", ["1:*->+", ...real(3)]],
+        ["c/char-constants.c", real(5)],
+        ["c/pal-example.c", ["3:<-><=", "3:5->6", "3:5->4", ...real(3)], ["3:<-><=", "3:5->6", "3:5->4"]],
+        ["c/pal-spliced-annotation.c", [
+            "3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:8->9", "3:8->7", "3:<-><=", "3:9->10", "3:9->8", "5:<-><=", "5:5->6", "5:5->4", ...real(5),
+        ], ["3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:8->9", "3:8->7", "5:<-><=", "5:5->6", "5:5->4"]],
+    ];
+    const without = (all: readonly string[], spec: readonly string[]) => {
+        const left = [...spec];
+        return all.filter(site => {
+            const at = left.indexOf(site);
+            if (at === -1) return true;
+            left.splice(at, 1);
+            return false;
+        });
+    };
+    for (const [file, all, spec] of corpus) {
+        const text = readFileSync(join(import.meta.dirname, "fixtures", "mutants", "lexer", file), "utf8");
+        const sites = (kind?: "spec" | "code") => mutantsOf(text, mutantLanguage(file)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+        assert.deepEqual(sites(), all, `${file}: its mutants`);
+        assert.deepEqual(sites("spec"), spec ?? all, `${file}: a spec run's`);
+        assert.deepEqual(sites("code"), spec === undefined ? all : without(all, spec), `${file}: a code run's`);
+    }
 });
 
 test("C and Rust with no spec of their own are all code to every run", () => {
