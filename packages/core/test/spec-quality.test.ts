@@ -1,6 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,146 @@ test("only a TypeScript file's //@ lines and a C# file's spec attributes are its
     }
 });
 
+const fixtureSites = (path: string, kind?: "spec" | "code") => {
+    const text = readFileSync(join(import.meta.dirname, "fixtures", "mutants", path), "utf8");
+    return mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+};
+
+test("in a C file, PAL's annotation macros are its spec: a spec run mutates only inside them, a code run only the rest", () => {
+    const spec = [
+        "5:0->1", "5:<=-><", "5:&&->||", "5:<-><=", "5:100->101", "5:100->99",
+        "6:==->!=", "6:*->+", "6:+->-", "6:1->2", "6:1->0", "6:2->3", "6:2->1",
+        "11:<=-><", "11:&&->||", "11:==->!=", "11:*->+", "11:+->-", "11:1->2", "11:1->0", "11:2->3", "11:2->1",
+        "12:-->+",
+        "17:==->!=", "17:*->+", "17:+->-", "17:1->2", "17:1->0", "17:2->3", "17:2->1",
+    ];
+    const code = ["8:0->1", "9:0->1", "10:<-><=", "14:+->-", "14:1->2", "14:1->0", "15:+->-"];
+    assert.deepEqual(fixtureSites("sum.c", "spec"), spec, "_requires, _ensures, _invariant, _decreases and _assert");
+    assert.deepEqual(fixtureSites("sum.c", "code"), code, "the C the compiler keeps");
+    assert.deepEqual([...spec, ...code].sort(), fixtureSites("sum.c").sort(), "together they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length], [30, 7]);
+});
+
+test("in a Rust file, Verus's spec is its clauses, spec and proof functions, proof blocks and ghost code inside verus!", () => {
+    const spec = [
+        "6:2->3", "6:2->1", "6:*->+",
+        "10:>=->>", "10:0->1",
+        "11:>=->>",
+        "16:<-><=", "16:1000->1001", "16:1000->999",
+        "17:==->!=", "17:==->!=", "17:>->>=", "17:0->1", "17:+->-", "17:0->1",
+        "19:2->3", "19:2->1", "19:*->+",
+        "23:<=-><", "23:2->3", "23:2->1", "23:==->!=", "23:*->+",
+        "24:2->3", "24:2->1", "24:-->+",
+        "29:>=->>", "29:0->1",
+        "30:==->!=",
+    ];
+    const code = [
+        "1:*->+",
+        "20:0->1", "21:0->1",
+        "22:<-><=", "22:2->3", "22:2->1",
+        "26:+->-", "27:+->-", "27:1->2", "27:1->0",
+        "37:>->>=", "37:3->4", "37:3->2",
+        "38:&&->||", "38:!=->==", "38:7->8", "38:7->6",
+    ];
+    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses, the spec fn and the proof fn, the ghost let, the proof block and the ghost assert");
+    assert.deepEqual(fixtureSites("double.rs", "code"), code, "the exec code in verus!, and the plain Rust outside it, whose requires is a variable");
+    assert.deepEqual([...spec, ...code].sort(), fixtureSites("double.rs").sort(), "together they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length], [29, 17]);
+});
+
+test("inside verus!, a clause follows a signature, a loop's head or a closure's parameters; a variable named like one is code", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const spaced = "verus ! /* the macro */ {\nfn f(x: u32) -> bool\n    requires x <= 7,\n{\n    x < 3\n}\n}\n";
+    assert.deepEqual(sites(spaced, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "verus ! with a space and a comment is verus!");
+    assert.deepEqual(sites(spaced, "code"), ["5:<-><=", "5:3->4", "5:3->2"]);
+    const variable = "verus! {\nfn g(x: u32) -> (r: bool)\n    ensures r == (x > 3 && x != 7),\n{\n    let requires = x > 3;\n    requires && x != 7\n}\n}\n";
+    assert.deepEqual(sites(variable, "spec"), ["3:==->!=", "3:>->>=", "3:3->4", "3:3->2", "3:&&->||", "3:!=->==", "3:7->8", "3:7->6"]);
+    assert.deepEqual(sites(variable, "code"), ["5:>->>=", "5:3->4", "5:3->2", "6:&&->||", "6:!=->==", "6:7->8", "6:7->6"], "a variable named requires is code");
+    const closure = [
+        "verus! {",
+        "fn h(v: u32) -> u32 {",
+        "    let invariant = v + 1;",
+        "    let add = |x: u32| -> (r: u32) requires x < 9 ensures r == x + 1 { x + 1 };",
+        "    while invariant > 2 && v < 5 invariant v < 5 { }",
+        "    add(invariant)",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    assert.deepEqual(sites(closure, "spec"), ["4:<-><=", "4:9->10", "4:9->8", "4:==->!=", "4:+->-", "4:1->2", "4:1->0", "5:<-><=", "5:5->6", "5:5->4"], "the closure's clauses and the loop's invariant");
+    assert.deepEqual(sites(closure, "code"), [
+        "3:+->-", "3:1->2", "3:1->0",
+        "4:+->-", "4:1->2", "4:1->0",
+        "5:>->>=", "5:2->3", "5:2->1", "5:&&->||", "5:<-><=", "5:5->6", "5:5->4",
+    ], "the variable named invariant, the closure's body and the loop's condition");
+});
+
+test("inside verus!, a struct literal in parentheses stays in its clause, and a field, method or variable named like a keyword is code", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const text = [
+        "verus! {",
+        "pub struct Pair { pub a: u32, pub b: u32 }",
+        "pub open spec fn check(p: Pair) -> bool recommends p == (Pair { a: 1, b: 2 }) { p.a < p.b }",
+        "fn make(x: u32, s: S) -> (r: Pair)",
+        "    ensures r == (Pair { a: x, b: x + 1 }),",
+        "{",
+        "    let returns = x + 1;",
+        "    if returns > 0 { s.invariant(returns) } else { s.assert(2) }",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    assert.deepEqual(sites(text, "spec"), ["3:==->!=", "3:1->2", "3:1->0", "3:2->3", "3:2->1", "3:<-><=", "5:==->!=", "5:+->-", "5:1->2", "5:1->0"], "the spec fn whole, and the ensures with its struct literal");
+    assert.deepEqual(sites(text, "code"), ["7:+->-", "7:1->2", "7:1->0", "8:>->>=", "8:0->1", "8:2->3", "8:2->1"], "the variable named returns, and the methods named invariant and assert");
+});
+
+test("inside verus!, a block in a loop's condition is the condition, and a type named like a clause keyword is the return type", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const block = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(block, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after a block condition");
+    assert.deepEqual(sites(block, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"], "the block condition and the body");
+    const named = "verus! {\nstruct ensures<const N: usize> {}\nfn r(x: u32) -> ensures<7>\n    requires x < 2,\n{\n    ensures::<7> {}\n}\n}\n";
+    assert.deepEqual(sites(named, "spec"), ["4:<-><=", "4:2->3", "4:2->1"], "the requires after the return type");
+    assert.deepEqual(sites(named, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type ensures<7>, and the struct literal in the body");
+});
+
+test("inside verus!, an if whose condition is a block is all condition, and a const generic's block is all return type", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const condition = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while if { x < 3 } { true } else { false } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(condition, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the if");
+    assert.deepEqual(sites(condition, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:true->false", "4:false->true", "4:+->-", "4:1->2", "4:1->0"], "the if, its condition's block, its branches, and the body");
+    const generic = "verus! {\nstruct Answer<const N: usize> {}\nfn f(x: u32) -> Answer<{ 7 }>\n    requires x <= 9,\n{\n    Answer::<7> {}\n}\n}\n";
+    assert.deepEqual(sites(generic, "spec"), ["4:<=-><", "4:9->10", "4:9->8"], "the requires after Answer<{ 7 }>");
+    assert.deepEqual(sites(generic, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type with its const generic block, and the body");
+});
+
+test("inside verus!, an unsafe block is a condition, a for after return is a loop, and a braced requirement before a comma is spec", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const unsafe = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while unsafe { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(unsafe, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the unsafe block");
+    assert.deepEqual(sites(unsafe, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"]);
+    const returned = "verus! {\nfn s(x: u32) {\n    return for i in 0u32..3u32 invariant x <= 7, { let y = i + 1; };\n}\n}\n";
+    assert.deepEqual(sites(returned, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "the invariant of the loop after return");
+    assert.deepEqual(sites(returned, "code"), ["3:+->-", "3:1->2", "3:1->0"]);
+    const braced = "verus! {\nfn t(x: u32) -> bool\n    requires x < 7, { x < 9 }, { x != 3 }\n}\n";
+    assert.deepEqual(sites(braced, "spec"), ["3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:9->10", "3:9->8"], "a braced requirement a comma follows is a requirement");
+    assert.deepEqual(sites(braced, "code"), ["3:!=->==", "3:3->4", "3:3->2"], "the braced block no comma follows is the body");
+});
+
+test("C and Rust with no spec of their own are all code to every run", () => {
+    const files = {
+        "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",
+        "plain.rs": "fn ensures(requires: u32) -> bool { requires > 2 }\n",
+        "runtime.rs": "verus! {\nfn check(x: u32) { assert!(x > 1); }\n}\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+        const language = mutantLanguage(path)!;
+        const all = mutantsOf(text, language);
+        assert.ok(all.length > 0, `${path} has code to mutate`);
+        for (const kind of ["spec", "code"] as const) assert.deepEqual(mutantsOf(text, language, kind), all, `${path}: a ${kind} run takes the whole file`);
+    }
+});
+
 test("TLA+ mutants swap /\\ and \\/, = and #, and drop a conjunct that isn't the head of its definition", () => {
     const spec = "Next == /\\ x < 3\n        /\\ x' = x + 1\nInv == x # 4\n";
     const all = mutantsOf(spec, "tla");
@@ -99,7 +240,7 @@ test("a file's mutants are the same every time, and a sample is seeded and keeps
     assert.deepEqual(sample, sampleMutants(all, 4, "seed"));
     assert.deepEqual(new Set(sample.map(mutant => mutant.operator)), new Set(["relational", "logical", "arithmetic", "constant"]));
     assert.deepEqual(sampleMutants(all, 100, "seed"), all, "a sample as large as the list is the list");
-    assert.equal(mutantLanguage("src/lib.rs"), "c-like");
+    assert.equal(mutantLanguage("src/lib.rs"), "rust");
     assert.equal(mutantLanguage("verified/tla/Lock/Lock.tla"), "tla");
     assert.equal(mutantLanguage("README.md"), undefined);
 });

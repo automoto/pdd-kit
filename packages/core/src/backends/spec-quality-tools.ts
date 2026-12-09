@@ -304,7 +304,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
         ],
         options: [
-            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a TypeScript file with LemmaScript's //@ lines, or a C# file with pal-csharp's spec attributes, spec mutates only that spec and code only the rest." },
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
             { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own check. Must exit 0 on pass and 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },

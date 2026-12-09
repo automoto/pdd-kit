@@ -120,7 +120,13 @@ Replace the following:
 - `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
 - The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
-- In a TypeScript file with LemmaScript's `//@` lines, or a C# file with pal-csharp's spec attributes, `--kind spec` changes only that spec. `--kind code` changes only the rest. In any other file, such a line is a comment and such a string is a string, so neither kind changes it.
+- A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
+  - TypeScript: LemmaScript's `//@` lines.
+  - C#: pal-csharp's spec attributes.
+  - C: PAL's annotation macros, such as `_requires`, `_ensures`, `_invariant` and `_ghost_stmt`.
+  - Rust: inside `verus!`, Verus's clauses (such as `requires`, `ensures`, `invariant` and `decreases`), spec and proof functions, proof blocks, and ghost `assert`, `assume` and `let`. Anywhere in the file, the `#[verus_spec]` attribute and Verus's proof and state machine macros.
+
+  In any other file, a `//@` line is a comment and a spec-like attribute string is a string, so neither kind changes it.
 - `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
 - `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
 
