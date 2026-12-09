@@ -1,12 +1,12 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { emittedVerusGateBody, joinEmitted } from "../scripts/verus-trust-gate.ts";
@@ -16,6 +16,7 @@ import { verusRelease } from "../src/backends/verus/release.ts";
 import { trustGateFile, trustGateScript, verusGateBody } from "../src/backends/trust-kit/file.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { platformOf } from "../src/backends/install.ts";
+import { programFile, systemFolders, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 
@@ -122,13 +123,11 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  console.error('verification results:: 1 verified, 0 errors');",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
-    await writeFile(join(bin, "cargo"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, "cargo.cjs"))} "$@"\n`);
-    await chmod(join(bin, "cargo"), 0o755);
+    writeStandIn(join(bin, "cargo"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, "cargo.cjs"))} "$@"\n`);
     if (verusVersion !== null) {
-        await writeFile(join(bin, "verus"), `#!/bin/sh\necho "verus $*" >> ${JSON.stringify(calls)}\n[ -z "$PDD_KIT_CALLER_ONLY" ] || echo "leak verus" >> ${JSON.stringify(calls)}\nprintf 'Verus\\n  Version: %s\\n  Profile: release\\n  Toolchain: 1.100.0-x86_64-unknown-linux-gnu\\n' ${JSON.stringify(verusVersion)}\n`);
-        await chmod(join(bin, "verus"), 0o755);
+        writeStandIn(join(bin, "verus"), `#!/bin/sh\necho "verus $*" >> ${JSON.stringify(calls)}\n[ -z "$PDD_KIT_CALLER_ONLY" ] || echo "leak verus" >> ${JSON.stringify(calls)}\nprintf 'Verus\\n  Version: %s\\n  Profile: release\\n  Toolchain: 1.100.0-x86_64-unknown-linux-gnu\\n' ${JSON.stringify(verusVersion)}\n`);
         // The release's Z3 beside it, as a bundle has one.
-        await writeFile(join(bin, "z3"), "#!/bin/sh\n", { mode: 0o755 });
+        writeStandIn(join(bin, "z3"), "#!/bin/sh\n");
     }
     // The toolchain's rust-src, as much of it as the account reads: a lang item's trait and an auto trait.
     const sysroot = join(root, "rustup", "toolchains", "fake");
@@ -141,11 +140,12 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         await mkdir(join(library, crate, "src"), { recursive: true });
         await writeFile(join(library, crate, "src", "lib.rs"), text);
     }
-    await writeFile(join(bin, "rustc"), `#!/bin/sh\necho "rustc $*" >> ${JSON.stringify(calls)}\n[ -z "$PDD_KIT_CALLER_ONLY" ] || echo "leak rustc" >> ${JSON.stringify(calls)}\necho ${JSON.stringify(sysroot)}\n`);
-    await chmod(join(bin, "rustc"), 0o755);
+    writeStandIn(join(bin, "rustc"), `#!/bin/sh\necho "rustc $*" >> ${JSON.stringify(calls)}\n[ -z "$PDD_KIT_CALLER_ONLY" ] || echo "leak rustc" >> ${JSON.stringify(calls)}\necho ${JSON.stringify(sysroot)}\n`);
     // The stand-ins name their files themselves: the account runs every command in an environment of its own. The Z3 is
     // the one beside this verus, as the account requires, never one an earlier real-Verus test named in this process.
-    const env = { PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: join(root, "tmp"), VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, "z3") };
+    // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
+    const temporary = join(root, "tmp");
+    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: temporary, ...process.platform === "win32" ? { TEMP: temporary, TMP: temporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
@@ -296,7 +296,7 @@ test("the committed script compares nothing and exits 1, naming the fix, when th
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     const run = await script(crate, ["--expect", "trusted.txt"], env);
     assert.equal(run.code, 1, `${run.out}${run.err}`);
-    assert.match(run.err, new RegExp(`reads the VIR log of Verus ${verusRelease.version.replaceAll(".", "\\.")}, and the Verus on PATH, \\S+\\/verus, is 0\\.2099\\.01\\.01\\.0000000, so`));
+    assert.match(run.err, new RegExp(`reads the VIR log of Verus ${verusRelease.version.replaceAll(".", "\\.")}, and the Verus on PATH, \\S+[\\\\/]verus(?:\\.exe)?, is 0\\.2099\\.01\\.01\\.0000000, so`));
     assert.match(run.err, /so it compared nothing\. Install Verus \S+ in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus\. Or write trust-gate\.mjs again with `pdd-kit tool verus trust-gate`/);
     assert.ok(run.err.endsWith(`To install:\n  ${verusInstallLines(verusRelease, platformOf()).join("; ")}\n`), run.err);
     assert.doesNotMatch(run.out, /trust account:/);
@@ -309,12 +309,12 @@ const installFix = (text: string) => text.includes([
     `  ${verusInstallLines(verusRelease, platformOf()).join("; ")}\n`,
 ].join(""));
 
-/** A Verus release bundle of the pinned commit in `folder`, whose verus logs each call to `calls` and names `version`. */
-async function bundleIn(folder: string, calls: string, version = verusRelease.version): Promise<void> {
+/** A Verus release bundle of the pinned commit in `folder`, whose verus logs each call to `calls` and names `version`; the names of its files. */
+async function bundleIn(folder: string, calls: string, version = verusRelease.version): Promise<string[]> {
     await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, "verus"), `#!/bin/sh\necho "verus $*" >> ${JSON.stringify(calls)}\nprintf 'Verus\\n  Version: %s\\n  Profile: release\\n  Toolchain: 1.100.0-x86_64-unknown-linux-gnu\\n' ${JSON.stringify(version)}\n`, { mode: 0o755 });
-    await writeFile(join(folder, "z3"), "#!/bin/sh\n", { mode: 0o755 });
+    const programs = [...writeStandIn(join(folder, "verus"), `#!/bin/sh\necho "verus $*" >> ${JSON.stringify(calls)}\nprintf 'Verus\\n  Version: %s\\n  Profile: release\\n  Toolchain: 1.100.0-x86_64-unknown-linux-gnu\\n' ${JSON.stringify(version)}\n`), ...writeStandIn(join(folder, "z3"), "#!/bin/sh\n")];
     await writeFile(join(folder, "version.json"), JSON.stringify({ verus: { version, commit: verusRelease.commit } }));
+    return [...programs.map(program => basename(program)), "version.json"];
 }
 
 test("a verus only in the project, as its .verus holds one, is never run: the committed script and the tool say where it is, why, and the command that installs Verus in pdd-kit's tools folder; with no verus at all, that there is none", async t => {
@@ -330,7 +330,7 @@ test("a verus only in the project, as its .verus holds one, is never run: the co
     const inProject = { ...env, PATH: `${project}${delimiter}${env.PATH}` };
     const refused = await script(crate, ["--expect", "trusted.txt"], inProject);
     assert.equal(refused.code, 1, `${refused.out}${refused.err}`);
-    assert.ok(refused.err.includes(`, and the verus on PATH, ${join(project, "verus")}, is in a folder of the project or the temporary folder, where the account never runs a program, so it compared nothing. `), refused.err);
+    assert.ok(refused.err.includes(`, and the verus on PATH, ${join(project, programFile("verus"))}, is in a folder of the project or the temporary folder, where the account never runs a program, so it compared nothing. `), refused.err);
     assert.ok(installFix(refused.err), refused.err);
     assert.ok(refused.err.includes(`so it compared nothing. Take ${project} off PATH, and install Verus `), "the project's copy leaves PATH");
     assert.doesNotMatch(refused.out, /trust account:/);
@@ -339,7 +339,8 @@ test("a verus only in the project, as its .verus holds one, is never run: the co
 
 test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release into pdd-kit's tools folder first, checksum first, as scaffold does: never cargo's own hint, and never the project's .verus", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
-    const root = dirname(dirname(dirname(crate)));
+    // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
+    const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     const project = join(crate, ".verus", here);
     await bundleIn(project, join(root, "project-calls.log"));
@@ -348,7 +349,7 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
     const releases = join(root, "releases");
     await mkdir(join(releases, "release", verusRelease.version), { recursive: true });
     await writeFile(join(releases, "release", verusRelease.version, `verus-${verusRelease.version}-${verusBundleName()}.zip`), zip([{ name: `${here}/verus`, content: "#!/bin/sh\n", mode: 0o100755 }]));
-    const refused = await tool({ ...inProject, VERUS_RELEASES_URL: `file://${releases}` }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    const refused = await tool({ ...inProject, VERUS_RELEASES_URL: pathToFileURL(releases).href }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     assert.equal(refused.code, 1, refused.out);
     assert.match(refused.out, new RegExp(`^verus trust couldn't run: verus ${verusRelease.version.replaceAll(".", "\\.")} isn't installed, and installing it into \\S+ failed: .* exited 1: verus-${verusRelease.version.replaceAll(".", "\\.")}-${verusBundleName()}\\.zip has SHA-256 [0-9a-f]{64}, not the ${pinnedHere()} pdd-kit pins, so nothing was installed`, "s"));
     assert.doesNotMatch(refused.out, /cargo search|no such command/);
@@ -356,7 +357,12 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
     // The release installed in the tools folder, as a checked install leaves it: the account runs it, never the project's.
     await bundleIn(join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here), join(dirname(crate), "calls.log"));
     const run = await tool(inProject, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
-    assert.equal(verdict(run.out), `trust account: matches ${join(crate, "trusted.txt")}`, run.out);
+    if (process.platform === "win32") {
+        // On Windows cmd, PowerShell, Node and Rust each pick a verus differently, so every one PATH names is held to
+        // the trust rule: the project's fails the account for as long as it stays on PATH.
+        assert.ok(run.out.includes(`BUILD ENV PATH: verus is ${join(project, programFile("verus"))}, in a folder of the project or the temporary folder`), run.out);
+        assert.equal(verdict(run.out), `trust account: DIFFERS from ${join(crate, "trusted.txt")}`, run.out);
+    } else assert.equal(verdict(run.out), `trust account: matches ${join(crate, "trusted.txt")}`, run.out);
     assert.ok((await calls()).some(call => call.startsWith("cargo verus verify")), "the account ran Verus");
     assert.equal(await readFile(join(root, "project-calls.log"), "utf8").catch(() => ""), "", "the project's verus never ran");
 });
@@ -392,12 +398,13 @@ test("a bundle in the tools folder that isn't the pinned release, its version.js
 
 test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release from its mirror into the tools folder, says so, and runs it; once it is there, it installs nothing and says nothing of it", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
-    const root = dirname(dirname(dirname(crate)));
+    // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
+    const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     // A bundle of the pinned release on a mirror, and the pin naming its zip's SHA-256 for this test.
     const staged = join(root, "staged", here);
-    await bundleIn(staged, join(dirname(crate), "calls.log"));
-    const entries = await Promise.all(["verus", "z3", "version.json"].map(async name => ({ name: `${here}/${name}`, content: await readFile(join(staged, name), "utf8"), mode: name === "version.json" ? 0o100644 : 0o100755 })));
+    const files = await bundleIn(staged, join(dirname(crate), "calls.log"));
+    const entries = await Promise.all(files.map(async name => ({ name: `${here}/${name}`, content: await readFile(join(staged, name)), mode: name === "version.json" ? 0o100644 : 0o100755 })));
     const archive = zip(entries);
     const releases = join(root, "releases");
     await mkdir(join(releases, "release", verusRelease.version), { recursive: true });
@@ -406,7 +413,7 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
     const pinned = pinnedHere();
     pin[platformOf()] = createHash("sha256").update(archive).digest("hex");
     t.after(() => { pin[platformOf()] = pinned; });
-    const online = { ...env, ATOMIC_OFFLINE: "0", VERUS_RELEASES_URL: `file://${releases}` };
+    const online = { ...env, ATOMIC_OFFLINE: "0", VERUS_RELEASES_URL: pathToFileURL(releases).href };
     const folder = join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here);
     const first = await tool(online, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     assert.ok(first.out.startsWith(`note: installed Verus ${verusRelease.version}, the release pdd-kit pins, in ${folder}, its SHA-256 checked first\n`), first.out);
@@ -618,7 +625,7 @@ test("prove, for a crate of the earlier layout with its trusted.txt, fails under
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     const shim = join(dirname(crate), "pdd-kit-bin");
     await mkdir(shim);
-    await writeFile(join(shim, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(repository, "bin/pdd-kit.mjs"))} "$@"\n`, { mode: 0o755 });
+    writeStandIn(join(shim, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(repository, "bin/pdd-kit.mjs"))} "$@"\n`);
     const prove = (ci: string | undefined) => execFileAsync(verusProve.argv[0]!, verusProve.argv.slice(1), { cwd: crate, env: { ...process.env, ...env, PATH: `${shim}${delimiter}${env.PATH}`, CI: ci ?? "" }, timeout: 300_000 })
         .then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
     const committed = join(crate, ".github", "pdd-kit", trustGateFile);
@@ -642,7 +649,7 @@ test("prove fails exactly when the trust account isn't justified, printing it", 
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::read_input\n");
     const shim = join(dirname(crate), "pdd-kit-bin");
     await mkdir(shim);
-    await writeFile(join(shim, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(repository, "bin/pdd-kit.mjs"))} "$@"\n`, { mode: 0o755 });
+    writeStandIn(join(shim, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(repository, "bin/pdd-kit.mjs"))} "$@"\n`);
     const run = await execFileAsync(verusProve.argv[0]!, verusProve.argv.slice(1), { cwd: crate, env: { ...process.env, ...env, PATH: `${shim}${delimiter}${env.PATH}`, CI: "" }, timeout: 300_000 })
         .then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
     assert.notEqual(run.code, 0, run.out);
@@ -743,13 +750,13 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
 test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and to install Rust with rustup", async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     const bin = env.PATH!.split(delimiter)[0]!;
-    await rm(join(bin, "cargo"));
+    for (const program of new Set(["cargo", programFile("cargo")])) await rm(join(bin, program));
     const run = await tool({ ...env, PATH: [bin, dirname(process.execPath)].join(delimiter) }, "trust", ["--crate", crate]);
     assert.match(run.out, /cargo couldn't start in \S+ \(.*ENOENT.*\): install Rust with rustup \(the pdd-setup skill installs the toolchain Verus pins\), then run this again/, run.out);
     assert.doesNotMatch(run.out, /cargo metadata failed in \S+: $/m, "never an empty reason");
 });
 
-test("pdd-kit tool verus trust with a cargo a signal stops says it was stopped, never that cargo couldn't start", async t => {
+test("pdd-kit tool verus trust with a cargo a signal stops says it was stopped, never that cargo couldn't start", { skip: process.platform === "win32" ? "Windows has no signals: a program stopped there has an exit code" : false }, async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     const bin = env.PATH!.split(delimiter)[0]!;
     await writeFile(join(bin, "cargo"), "#!/bin/sh\nkill -KILL $$\n", { mode: 0o755 });
@@ -774,7 +781,9 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, "the gate fails");
     const real = await realpath(crate);
-    assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${real}, which sets it up, then run this again.\n`), run.out);
+    // The folder as a shell word: a Windows path, with its backslashes, quoted.
+    const realWord = process.platform === "win32" ? `'${real}'` : real;
+    assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
     assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
     await commitGate(crate);
     const committed = await script(crate, ["--crate", crate], env);
@@ -786,8 +795,10 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const quoted = await tool(env, "trust", ["--crate", spaced]);
     const word = /Run pdd-kit tool verus scaffold --crate (.+), which sets it up/.exec(quoted.out)?.[1];
     assert.ok(word !== undefined, quoted.out);
-    // The shell parses the pasted word as it would on a command line: `set --` with it makes it the one argument.
-    assert.equal((await execFileAsync("sh", ["-c", 'eval "set -- $1"; [ "$#" = 1 ] && printf %s "$1"', "sh", word!])).stdout, await realpath(spaced));
+    // The shell parses the pasted word as it would on a command line: `set --` with it makes it the one argument. It reaches
+    // the shell on its standard input, which hands it over byte for byte on Windows too.
+    const parsed = spawnSync("sh", ["-c", 'IFS= read -r word; eval "set -- $word"; [ "$#" = 1 ] && printf %s "$1"'], { input: word!, encoding: "utf8" });
+    assert.equal(parsed.stdout, await realpath(spaced), parsed.stderr);
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo verus")), [], "Verus never ran");
 });
 

@@ -21,6 +21,7 @@ import { unitSource } from "../src/backends/layout.ts";
 import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
+import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, logDrift, missingVerus, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
@@ -95,7 +96,7 @@ test("supports() asks the installed Verus about the unit's existing .rs files, w
     assert.ok((await verusSupports(rustUnit({ files: [stub, "verified/verus/Cargo.toml", "verified/verus/Cargo.lock", "verified/verus/rust-toolchain.toml"] }), project, signal())).ok, "the crate's manifest, lock and toolchain files are part of it");
     assert.ok((await verusSupports(rustUnit({ files: [stub, "verified/verus/spec/nowhere.rs"] }), project, signal())).ok, "a .rs file the plan will create isn't asked about");
     const unreadable = await verusSupports(rustUnit({ files: [`${stub}/inner.rs`] }), project, signal());
-    assert.ok(!unreadable.ok && /increment\.rs\/inner\.rs can't be read/.test(unreadable.reasons.join()), "a path under a file can't be created, so Verus still says it can't read it");
+    assert.ok(!unreadable.ok && /increment\.rs[\\/]inner\.rs can't be read/.test(unreadable.reasons.join()), `a path under a file can't be created, so Verus still says it can't read it: ${unreadable.ok ? "" : unreadable.reasons.join()}`);
     for (const files of [[], ["verified/verus/Cargo.toml"]]) {
         const none = await verusSupports(rustUnit({ files }), project, signal());
         assert.ok(!none.ok && /names no Rust source file/.test(none.reasons.join()), files.join());
@@ -153,8 +154,9 @@ test("a Verus that is missing or another build than the pin is installed at the 
         await assert.rejects(ask(), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, String(error));
             assert.ok(error.message.startsWith(`verus ${verusRelease.version} isn't installed, and installing it into `), error.message);
-            assert.ok(error.message.includes(`/verus/${verusRelease.version} failed: `), error.message);
-            assert.match(error.message, / failed: `node \S+artifact-install\.mjs \S+\/verus-\S+\.zip [0-9a-f]{64} \.verus \.` exited 1: curl: \(\d+\) [^\n]*\ncurl couldn't download \S+ \(exit \d+\), so nothing was installed/);
+            assert.ok(error.message.includes(`${join("verus", verusRelease.version)} failed: `), error.message);
+            // The script's path is quoted for the shell where it holds a backslash, on Windows.
+            assert.match(error.message, / failed: `node \S+artifact-install\.mjs'? \S+\/verus-\S+\.zip [0-9a-f]{64} \.verus \.` exited 1: curl: \(\d+\) [^\n]*\ncurl couldn't download \S+ \(exit \d+\), so nothing was installed/);
             assert.match(error.message, /Its install downloads from github\.com, release-assets\.githubusercontent\.com, .*: when a network or sandbox blocks them, allow them/);
             return true;
         });
@@ -296,7 +298,8 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
         execFileSync("git", ["-C", dir, "add", "-A"]);
         return dir;
     };
-    const step = (cwd: string) => promisify(execFile)(verusCiProve.argv[0]!, verusCiProve.argv.slice(1), { cwd, env: { PATH: process.env.PATH! } })
+    const [program, ...args] = shArgv(verusCiProve.argv, root);
+    const step = (cwd: string) => promisify(execFile)(program!, args, { cwd, env: { PATH: process.env.PATH! } })
         .then(result => ({ code: 0, out: result.stdout, err: result.stderr }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: error.stdout, err: error.stderr }));
     const verified = "use vstd::prelude::*;\nverus! {\npub fn f() {}\n} // verus!\n";
     const manifest = (name: string, table: boolean) => `[package]\nname = "${name}"\nversion = "0.1.0"\n${table ? "\n[package.metadata.verus]\nverify = true\n" : ""}`;
@@ -340,11 +343,14 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
     assert.equal(gone.code, 1, `${gone.out}${gone.err}`);
     assert.match(gone.err, /core\/src\/gone\.rs/);
 
-    // A name with a newline would read as two names that may both exist: the step stops instead of misreading it.
-    const newline = await repo("newline-name", { "backend/Cargo.toml": manifest("backend", true), "backend/src/lib.rs": verified, "core/src/plain.rs": "fn plain() {}\n", "also-plain.rs": "fn also() {}\n", "core/src/plain.rs\nalso-plain.rs": verified });
-    const split = await step(newline);
-    assert.equal(split.code, 1, `${split.out}${split.err}`);
-    assert.match(split.err, /git tracks a file whose name holds a newline, which this step can't read as one name, so it stops: rename it\n$/);
+    // A name with a newline would read as two names that may both exist: the step stops instead of misreading it. Windows
+    // can't name a file with a newline.
+    if (process.platform !== "win32") {
+        const newline = await repo("newline-name", { "backend/Cargo.toml": manifest("backend", true), "backend/src/lib.rs": verified, "core/src/plain.rs": "fn plain() {}\n", "also-plain.rs": "fn also() {}\n", "core/src/plain.rs\nalso-plain.rs": verified });
+        const split = await step(newline);
+        assert.equal(split.code, 1, `${split.out}${split.err}`);
+        assert.match(split.err, /git tracks a file whose name holds a newline, which this step can't read as one name, so it stops: rename it\n$/);
+    }
 
     const top = await repo("crate-at-the-top", { "Cargo.toml": manifest("top", true), "src/lib.rs": verified, "tests/spot.rs": "use vstd::prelude::*;\n" });
     assert.equal((await step(top)).code, 0, "a crate at the repository's top holds every file under it");
@@ -371,7 +377,7 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
     // A crate whose folder is gone by the time its turn comes is said to be unentered, never to have failed a gate that
     // didn't run, and no local check is offered for a folder that isn't there.
     const vanishing = await repo("vanishing", { "a/Cargo.toml": manifest("a", true), "a/src/lib.rs": verified, "b/Cargo.toml": manifest("b", true), "b/src/lib.rs": verified });
-    await writeFile(join(vanishing, ".github", "pdd-kit", "trust-gate.mjs"), "import { rmSync } from \"node:fs\";\nif (process.cwd().endsWith(\"/a\")) rmSync(\"../b\", { recursive: true, force: true });\n");
+    await writeFile(join(vanishing, ".github", "pdd-kit", "trust-gate.mjs"), "import { rmSync } from \"node:fs\";\nif (/[\\\\/]a$/.test(process.cwd())) rmSync(\"../b\", { recursive: true, force: true });\n");
     const unentered = await step(vanishing);
     assert.equal(unentered.code, 1, `${unentered.out}${unentered.err}`);
     assert.ok(unentered.err.endsWith("b's folder couldn't be entered, so its trust gate didn't run.\n"), unentered.err);

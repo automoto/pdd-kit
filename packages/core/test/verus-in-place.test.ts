@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -21,6 +21,7 @@ import { trustItems, trustMatches } from "../src/backends/verus/trust.ts";
 import { ghostPaths, readImplNames, readVirLog, rustName, type RustName, type VirFunction, type VirLog, type VirPathText } from "../src/backends/verus/vir.ts";
 import { runProcess } from "../src/workflows/lib/processes.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
+import { writeStandIn } from "./support/stand-in.ts";
 import { assertLinearTime } from "./support/linear-time.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { implTable, tableMacros, tablePreamble } from "./support/verus-impl-table.ts";
@@ -737,7 +738,7 @@ async function scaffoldProject(t: TestContext): Promise<{ root: string; calls: (
     const bin = join(root, ".bin");
     await mkdir(bin);
     const calls = join(root, ".calls");
-    await writeFile(join(bin, "cargo"), [
+    writeStandIn(join(bin, "cargo"), [
         "#!/bin/sh",
         `echo "cargo $*" >> ${JSON.stringify(calls)}`,
         "if [ \"$1 $2\" = \"verus new\" ]; then",
@@ -748,7 +749,6 @@ async function scaffoldProject(t: TestContext): Promise<{ root: string; calls: (
         "elif [ \"$1 $2\" = \"verus verify\" ] && [ -e .unverified ]; then echo 'error: postcondition not satisfied' >&2; echo 'verification results:: 0 verified, 1 errors' >&2; exit 1",
         "elif [ \"$1 $2\" = \"verus verify\" ]; then echo 'verification results:: 1 verified, 0 errors' >&2; fi",
     ].join("\n"));
-    await chmod(join(bin, "cargo"), 0o755);
     process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
     t.after(() => { process.env.PATH = original; });
     execFileSync("git", ["init", "-q", root]);
@@ -763,7 +763,7 @@ test("scaffold sets a workspace member up in place and writes nothing outside it
     await writeFile(join(root, "backend", "src", "lib.rs"), "//! The shop's backend.\npub mod handlers;\n");
     await writeFile(join(root, "backend", "src", "main.rs"), "fn main() {}\n");
     const out = await scaffoldCrate({ crate: join(root, "backend") }, signal());
-    assert.match(out, /backend\/Cargo\.toml: added the dependency vstd = "=0\.0\.0-2026-11-29-0413"; verify = true under \[package\.metadata\.verus\]; the cfg lint/);
+    assert.match(out, /backend[\\/]Cargo\.toml: added the dependency vstd = "=0\.0\.0-2026-11-29-0413"; verify = true under \[package\.metadata\.verus\]; the cfg lint/);
     assert.match(out, /verification results:: 1 verified, 0 errors/);
     assert.equal(await readFile(join(root, "backend", "src", "lib.rs"), "utf8"), "//! The shop's backend.\n\n#[cfg(verus_only)]\nmod verus_specs;\n\npub mod handlers;\n", "the library's root, which the binary imports");
     assert.match(await readFile(join(root, "backend", "src", "verus_specs.rs"), "utf8"), /^\/\/! The crate's one spec module, compiled only by the verifier/);
