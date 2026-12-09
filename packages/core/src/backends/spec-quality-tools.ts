@@ -13,6 +13,7 @@ import {
     differentialReportSchemaId, gateReportSchemaId, judgeSpecQuality, mutationKinds, mutationReportSchemaId, mutationScore, readReport, specQualityThresholds, stoppedBecause,
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
+import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
@@ -378,21 +379,22 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
-        const relativeFiles = files.map(file => relative(root, resolve(root, file)));
+        // Each as written from the project, `..` and all, with / between names as the gate and the plan name files on every
+        // system, and no link followed: a file reached through one is refused below, never taken for the file it leads to.
+        const relativeFiles = files.map(file => relative(root, resolve(root, file)).split(sep).join("/"));
         const outside = relativeFiles.filter(leavesFolder);
         // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
         const inputs: MutationReport["inputs"] = [];
         for (const input of new Set(optionValues(args, "--input").map(file => resolve(root, file)))) {
             const text = await readFile(input).catch(() => undefined);
             if (text === undefined) throw new Error(`--input ${input} can't be read.`);
-            const inProject = relative(root, input);
-            inputs.push({ path: leavesFolder(inProject) ? input : inProject, sha256: sha256(text) });
+            inputs.push({ path: pathFrom(root, input), sha256: sha256(text) });
         }
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
         // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run
         // does: the sh line knowledge shows for them, its paths with forward slashes, run in sh from the tree's root on
         // every system (Git for Windows' sh on Windows, never cmd).
-        const own = given === undefined ? context?.check(relativeFiles.map(file => file.split(sep).join("/")), root) : undefined;
+        const own = given === undefined ? context?.check(relativeFiles, root) : undefined;
         if (given === undefined && own === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
         const ownArgv = own === undefined ? undefined : shArgv(own.line);
         if (own !== undefined && ownArgv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
@@ -699,10 +701,10 @@ const differential: BackendTool = {
         const dir = dirname(manifestPath);
         // What the run reads, hashed as it starts, so the gate can tell when the code, the model or the harness changed.
         const named = Array.isArray(manifest.files) && manifest.files.every(file => typeof file === "string") ? manifest.files : [];
-        const edgeFile = typeof manifest.edge_cases === "string" ? relative(root, resolve(dir, manifest.edge_cases)) : undefined;
+        const edgeFile = typeof manifest.edge_cases === "string" ? pathFrom(root, resolve(dir, manifest.edge_cases)) : undefined;
         const hashed: DifferentialReport["files"] = [];
         const unread: string[] = [];
-        for (const path of [...new Set([...named.map(file => relative(root, resolve(root, file))), ...edgeFile === undefined ? [] : [edgeFile]])]) {
+        for (const path of [...new Set([...named.map(file => pathFrom(root, resolve(root, file))), ...edgeFile === undefined ? [] : [edgeFile]])]) {
             const text = await readFile(resolve(root, path)).catch(() => undefined);
             if (text === undefined) unread.push(path);
             else hashed.push({ path, sha256: sha256(text) });
@@ -769,7 +771,7 @@ const differential: BackendTool = {
             else errors.push("coverage printed no percentage from 0 to 100 last");
         }
         const report: DifferentialReport = {
-            schema: differentialReportSchemaId, root, manifest: { path: relative(root, manifestPath), sha256: sha256(manifestText) }, files: hashed,
+            schema: differentialReportSchemaId, root, manifest: { path: pathFrom(root, manifestPath), sha256: sha256(manifestText) }, files: hashed,
             mode: pairwise ? "pairwise" : "replay", seed, cases: caseCount, edge_cases: edgeCount, disagreements, examples, coverage, errors, started, finished: new Date().toISOString(),
         };
         await mkdir(dirname(resolve(out)), { recursive: true });
@@ -903,10 +905,10 @@ const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
         }
         const scratch = optionValue(args, "--scratch");
         const judgement = await judgeSpecQuality({
-            phase, cwd: root, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => relative(root, resolve(root, file))) }], reports: [runs],
-            specFiles: optionValues(args, "--spec").map(file => relative(root, resolve(root, file))),
-            spotFiles: optionValues(args, "--spot").map(file => relative(root, resolve(root, file))),
-            proofFiles: optionValues(args, "--proof").map(file => relative(root, resolve(root, file))), ...scratch === undefined ? {} : { scratch: resolve(root, scratch) }, reviews,
+            phase, cwd: root, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => pathFrom(root, resolve(root, file))) }], reports: [runs],
+            specFiles: optionValues(args, "--spec").map(file => pathFrom(root, resolve(root, file))),
+            spotFiles: optionValues(args, "--spot").map(file => pathFrom(root, resolve(root, file))),
+            proofFiles: optionValues(args, "--proof").map(file => pathFrom(root, resolve(root, file))), ...scratch === undefined ? {} : { scratch: resolve(root, scratch) }, reviews,
         });
         const unknown = claims.filter(claim => !judgement.survivors.some(survivor => survivor.mutant.id === claim.id));
         if (unknown.length) {

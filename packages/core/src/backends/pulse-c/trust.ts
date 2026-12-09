@@ -48,7 +48,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { realPathAsStored } from "../contained.ts";
+import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
@@ -281,7 +281,7 @@ type FuncModule = { run: number; module: string; origin: ModuleOrigin; kind: "ex
 /** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
 export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean }> {
   const root = resolve(options.root);
-  const show = (path: string) => relative(root, path).split(sep).join("/") || path;
+  const show = (path: string) => shownPath(root, path);
   const lines: string[] = [];
   let problems = 0;
   const fail = (line: string) => { problems++; lines.push(line); };

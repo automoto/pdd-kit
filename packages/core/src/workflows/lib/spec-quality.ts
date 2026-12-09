@@ -5,8 +5,8 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
-import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
+import { pathFrom } from "./repository-paths.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
 
 export { equivalenceReviewSchema, mutationKinds, type EquivalenceReview, type MutationKind } from "./verdicts.ts";
@@ -306,11 +306,8 @@ const inside = (directory: string, path: string) => {
 
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
-/** A path as the gate compares it: relative to the project when inside it, else absolute. */
-const inProject = (cwd: string, path: string) => {
-    const from = relative(resolve(cwd), resolve(cwd, path));
-    return leavesFolder(from) ? resolve(cwd, path) : from;
-};
+/** A path as the gate compares and shows it: from the project as written, with / between names, else absolute. */
+const inProject = (cwd: string, path: string) => pathFrom(cwd, resolve(cwd, path));
 
 const firstErrors = (schema: TSchema, value: unknown) =>
     [...Errors(schema, value)].slice(0, 3).map(error => `${error.instancePath || "/"} ${error.message}`).join("; ");
@@ -440,8 +437,9 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 else if (unnamed.length) problems.push(`${unit.name}: the ${kind} mutation run ${path} doesn't name ${unnamed.join(", ")} with --input, though its check reads ${unnamed.length === 1 ? "it" : "them"}.`);
                 if (kind === "model") modelInputs.push({ path, read: named });
                 const paths = report.files.map(file => file.path);
-                const notSpec = paths.filter(file => !input.specFiles.includes(file));
-                const spec = paths.filter(file => input.specFiles.includes(file));
+                const specFiles = new Set(input.specFiles.map(file => inProject(input.cwd, file)));
+                const notSpec = paths.filter(file => !specFiles.has(inProject(input.cwd, file)));
+                const spec = paths.filter(file => specFiles.has(inProject(input.cwd, file)));
                 if (input.specFiles.length && kind === "spec" && notSpec.length) problems.push(`${unit.name}: the spec mutation run mutated ${notSpec.join(", ")}, which isn't a spec file of the plan.`);
                 if (kind === "model" && spec.length) problems.push(`${unit.name}: the model mutation run mutated the spec file ${spec.join(", ")}; a model run mutates the model.`);
                 const notSurvived = report.mutants.filter(mutant => mutant.outcome === "killed" || mutant.outcome === "timeout").length;

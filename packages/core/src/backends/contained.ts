@@ -1,21 +1,8 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-/**
- * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
- * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
- * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
- * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
- * neither resolves throws, as realpathSync does.
- */
-export function realPathAsStored(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return realpathSync(path);
-  }
-}
+import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
 
 /**
  * The repository `path` is in, found from the path as written, never through a link the repository commits. Going up,

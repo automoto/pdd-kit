@@ -7,6 +7,7 @@
  * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
  * committed trust gate carries it.
  */
+import { shownPath } from "../../workflows/lib/repository-paths.ts";
 
 export type Language = "typescript" | "c" | "csharp";
 
@@ -195,7 +196,7 @@ export type Site = { label: string; source?: SourceText; anchors: number[]; thro
 /** What a gate found: the lines to print and how many of them fail the gate. */
 export type Account = { lines: string[]; problems: number };
 
-const where = (source: SourceText, line: number, root: string) => `${source.path.startsWith(`${root}/`) ? source.path.slice(root.length + 1) : source.path}:${line}`;
+const where = (source: SourceText, line: number, root: string) => `${shownPath(root, source.path)}:${line}`;
 
 /**
  * Each site with its TRUSTED comment or MISSING, then each TRUSTED comment in an `owned` source that sits on no site as

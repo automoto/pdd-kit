@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -155,6 +155,66 @@ const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
 return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
+// workflows/lib/repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules, since the committed trust gate carries it.
+ */
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does.
+ */
+function realPathAsStored(path) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch {
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside. Every spelling of one file (through a link, in another case on a case-blind file system, or by its
+ * Windows 8.3 short name) gives one repository path, so a trust account compares and shows them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    if (from === "")
+        return ".";
+    if (isAbsolute(from) || from.split(sep)[0] === "..")
+        return undefined;
+    return from.split(sep).join("/");
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`. A tool that must not act through a link (mutate writes only to a file reached through none) names
+ * files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return from === "" ? "." : isAbsolute(from) || from.split(sep)[0] === ".." ? path : from.split(sep).join("/");
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written.
+ */
+const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
 // backends/trust-kit/sites.ts
 const module_backends_trust_kit_sites = (() => {
 /**
@@ -166,6 +226,7 @@ const module_backends_trust_kit_sites = (() => {
  * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
  * committed trust gate carries it.
  */
+const { shownPath } = module_workflows_lib_repository_paths;
 /** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
 function quotedEnd(text, at, quote) {
     let end = at + 1;
@@ -353,7 +414,7 @@ function blockTop(source, line) {
 }
 /** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
 const trustedBetween = (source, top, line) => source.comments.filter(comment => comment.line >= top && comment.line <= line && isTrusted(comment));
-const where = (source, line, root) => `${source.path.startsWith(`${root}/`) ? source.path.slice(root.length + 1) : source.path}:${line}`;
+const where = (source, line, root) => `${shownPath(root, source.path)}:${line}`;
 /**
  * Each site with its TRUSTED comment or MISSING, then each TRUSTED comment in an `owned` source that sits on no site as
  * STRAY. Sites whose comment blocks start on the same line are one group, and the group needs exactly one TRUSTED
@@ -1248,78 +1309,6 @@ function escapes(constant, allowed, generated) {
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust };
 })();
 
-// backends/contained.ts
-const module_backends_contained = (() => {
-/**
- * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
- * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
- * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
- * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
- * neither resolves throws, as realpathSync does.
- */
-function realPathAsStored(path) {
-    try {
-        return realpathSync.native(path);
-    }
-    catch {
-        return realpathSync(path);
-    }
-}
-/**
- * The repository `path` is in, found from the path as written, never through a link the repository commits. Going up,
- * the first folder with a .git is the top: one that isn't a symbolic link, or, when none is below it, the user's own
- * link to their checkout. A symbolic link crossed above the top that a further folder with a .git holds (by its real
- * path or through the user's own link) makes that folder the top instead, since the inner checkout is reached through
- * the outer repository's link, which the walk down then refuses. With none, there is no top.
- */
-async function repositoryTop(path) {
-    let top;
-    let linked;
-    let linkAbove = false;
-    for (let at = resolve(path);; at = dirname(at)) {
-        const found = await lstat(at).catch(() => undefined);
-        const link = found?.isSymbolicLink() === true;
-        if (found !== undefined && existsSync(join(at, ".git"))) {
-            if (top === undefined && !link)
-                top = at;
-            else if (top !== undefined && linkAbove) {
-                top = at;
-                linkAbove = false;
-            }
-            else if (top === undefined)
-                linked = at;
-        }
-        // A link strictly above the top: the top's own link, the user's way into their checkout, isn't one.
-        if (link && top !== undefined && top !== at)
-            linkAbove = true;
-        if (dirname(at) === at)
-            return top ?? linked;
-    }
-}
-/**
- * The first symbolic link on the way to `path`, which pdd-kit writes for a folder the user named, `start`: from the
- * repository's top down, or with no repository from `start` itself down, every folder and `path` itself. A repository's
- * committed files are untrusted, and a link it commits can point anywhere, so nothing pdd-kit writes into a repository
- * is read or written through one. It reads the folders as they are when it runs; pdd-kit's own writes go through
- * directory handles instead (contained-writes.ts), which a later swap of a folder for a link can't redirect.
- */
-async function linkOnTheWay(start, path) {
-    const from = await repositoryTop(start) ?? dirname(resolve(start));
-    const parts = relative(from, resolve(path)).split(sep).filter(Boolean);
-    let at = from;
-    for (const [index, part] of parts.entries()) {
-        at = join(at, part);
-        const found = await lstat(at).catch(() => undefined);
-        if (found === undefined)
-            return undefined;
-        if (found.isSymbolicLink())
-            return { link: at, folder: index < parts.length - 1 };
-    }
-    return undefined;
-}
-return { realPathAsStored, repositoryTop, linkOnTheWay };
-})();
-
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
@@ -1592,8 +1581,13 @@ function openedFiles(dependencies, cwd) {
     const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
     const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
     const files = [];
+    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
+    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
+    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
+    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
     for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
-        files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
+        files.push(resolve(cwd, unescaped(word)));
     return files;
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
@@ -2446,7 +2440,7 @@ const module_backends_pulse_c_trust = (() => {
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { realPathAsStored } = module_backends_contained;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
@@ -2652,7 +2646,7 @@ const declarationsAt = (readings, origin, name) => readings.flatMap(reading => r
 /** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
 async function palTrust(options) {
     const root = resolve(options.root);
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    const show = (path) => shownPath(root, path);
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
@@ -3098,6 +3092,7 @@ const module_backends_pulse_csharp_trust = (() => {
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
+const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
@@ -3412,7 +3407,9 @@ function irInlinePulses(ir, cwd) {
 async function palcsTrust(options) {
     const root = resolve(options.root);
     const out = resolve(root, options.out);
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    const show = (path) => shownPath(root, path);
+    /** One key for every spelling of a file the tools and the build report (a link, a Windows 8.3 short name): its repository path. */
+    const key = (path) => repositoryPath(root, path) ?? resolve(path);
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
@@ -3464,11 +3461,11 @@ async function palcsTrust(options) {
         if (text === undefined)
             fail(`PROBLEM    ${show(path)} can't be read`);
         else
-            sources.set(path, readSourceText(path, text, "csharp"));
+            sources.set(key(path), readSourceText(path, text, "csharp"));
     }
     const sites = [];
     const place = (label, file, line) => {
-        const source = sources.get(file);
+        const source = sources.get(key(file));
         return source === undefined ? { label: `${label}, which the tools place outside the files given (${show(file)}:${line})`, anchors: [] } : { label, source, anchors: [line] };
     };
     // What the build that ships compiles, which palcs's compilation must match member for member.
@@ -3477,9 +3474,11 @@ async function palcsTrust(options) {
         fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
     else {
         lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
+        // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
+        // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
         if (options.project !== undefined)
             for (const file of build.files.filter(entry => !files.includes(entry)))
-                fail(`DRIFT      ${show(file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+                fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
     }
     const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
     if (typeof markers === "string")

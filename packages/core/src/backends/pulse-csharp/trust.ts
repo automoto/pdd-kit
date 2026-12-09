@@ -33,6 +33,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 
@@ -373,7 +374,9 @@ export type PalcsTrustOptions = {
 export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: string; ok: boolean }> {
   const root = resolve(options.root);
   const out = resolve(root, options.out);
-  const show = (path: string) => relative(root, path).split(sep).join("/") || path;
+  const show = (path: string) => shownPath(root, path);
+  /** One key for every spelling of a file the tools and the build report (a link, a Windows 8.3 short name): its repository path. */
+  const key = (path: string) => repositoryPath(root, path) ?? resolve(path);
   const lines: string[] = [];
   let problems = 0;
   const fail = (line: string) => { problems++; lines.push(line); };
@@ -416,11 +419,11 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   for (const path of files) {
     const text = await readFile(path, "utf8").catch(() => undefined);
     if (text === undefined) fail(`PROBLEM    ${show(path)} can't be read`);
-    else sources.set(path, readSourceText(path, text, "csharp"));
+    else sources.set(key(path), readSourceText(path, text, "csharp"));
   }
   const sites: Site[] = [];
   const place = (label: string, file: string, line: number): Site => {
-    const source = sources.get(file);
+    const source = sources.get(key(file));
     return source === undefined ? { label: `${label}, which the tools place outside the files given (${show(file)}:${line})`, anchors: [] } : { label, source, anchors: [line] };
   };
   // What the build that ships compiles, which palcs's compilation must match member for member.
@@ -428,7 +431,9 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   if (typeof build === "string") fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
   else {
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${show(file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
+    // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") fail(`PROBLEM    ${markers}`);
