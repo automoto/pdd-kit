@@ -1,0 +1,11 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "coverage": ["node", "coverage.mjs"],
+  "files": [
+    "packages/core/src/mcp/server.ts",
+    "models/tla/McpRoots/McpRoots.tla",
+    "models/tla/McpRoots/crosscheck/TraceMcpRoots.tla",
+    "models/tla/McpRoots/crosscheck/replay.mjs",
+    "models/tla/McpRoots/crosscheck/coverage.mjs"
+  ]
+}
