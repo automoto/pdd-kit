@@ -35,7 +35,7 @@
   "scripts": {
     "build": "napi build --platform --release --esm",
     "ensure": "node ensure.mjs",
-    "test": "cargo test"
+    "test": "cargo test --workspace"
   },
   "devDependencies": {
     "@napi-rs/cli": "3.11.1"

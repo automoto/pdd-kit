@@ -5,11 +5,15 @@ version = "0.1.0-alpha.3"
 license = "MIT"
 publish = false
 
+[workspace]
+members = ["kernel"]
+
 [lib]
 crate-type = ["cdylib"]
 name = "pdd_kit_natives"
 
 [dependencies]
+pdd-kit-natives-kernel = { path = "kernel" }
 ast-grep-core = "=0.51.3"
 tree-sitter-language = "0.1.9"
 dunce = "1.0.5"

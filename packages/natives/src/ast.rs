@@ -15,6 +15,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use crate::language::PddLang;
+use pdd_kit_natives_kernel::paging::{page, page_size};
 
 #[napi(object)]
 pub struct AstGrepOptions {
@@ -161,7 +162,7 @@ fn search(options: AstGrepOptions, aborted: Arc<AtomicBool>) -> Result<AstGrepRe
     if options.paths.is_empty() {
         return Err(Error::from_reason("paths must not be empty"));
     }
-    let limit = options.limit.unwrap_or(50).max(1) as usize;
+    let limit = page_size(options.limit);
     let offset = options.offset.unwrap_or(0) as usize;
     let roots = options.roots.as_deref().map(real_roots);
     let (candidates, mut parse_errors) = collect_candidates(&options.paths, roots.as_deref(), &control)?;
@@ -241,16 +242,12 @@ fn search(options: AstGrepOptions, aborted: Arc<AtomicBool>) -> Result<AstGrepRe
             .then(left.byte_start.cmp(&right.byte_start))
             .then(left.byte_end.cmp(&right.byte_end))
     });
-    let total_matches = all_matches.len();
     let files_with_matches = all_matches
         .iter()
         .enumerate()
         .filter(|(index, found)| *index == 0 || all_matches[index - 1].path != found.path)
         .count();
-    let start = offset.min(total_matches);
-    let end = start.saturating_add(limit).min(total_matches);
-    let limit_reached = end < total_matches;
-    let matches = all_matches.into_iter().skip(start).take(limit).collect();
+    let (matches, limit_reached, total_matches) = page(all_matches, offset, limit);
 
     Ok(AstGrepResult {
         matches,

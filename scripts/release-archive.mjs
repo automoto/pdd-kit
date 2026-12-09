@@ -28,6 +28,7 @@ export const archivePathspecs = [
   ":(exclude,glob)packages/*/src/**/*.spec.lean", ":(exclude,glob)packages/*/src/**/*.proof.lean",
   ":(exclude,glob)packages/*/src/**/*.test.ts",
   ":(exclude).pdd-kit", ":(exclude)models",
+  ":(exclude)packages/natives/kernel",
 ];
 
 /** The vendored grammars are compiled into the native module: their sources stay out, their licenses ship with it. */

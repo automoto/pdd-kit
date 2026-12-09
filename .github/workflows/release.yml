@@ -219,6 +219,7 @@ jobs:
           test ! -e "$check/pdd-kit/node_modules"
           test ! -e "$check/pdd-kit/packages/natives/Cargo.toml"
           test ! -e "$check/pdd-kit/packages/natives/src"
+          test ! -e "$check/pdd-kit/packages/natives/kernel"
           test ! -e "$check/pdd-kit/tests"
           if ! node scripts/release-archive.mjs check "$RUNNER_TEMP/check/pdd-kit"; then
             echo "::error::The archive holds the release test's gh stand-in, or mentions it"

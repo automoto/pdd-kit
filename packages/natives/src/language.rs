@@ -21,23 +21,10 @@ use tree_sitter_language::LanguageFn;
 
 use crate::verus::Verus;
 
-fn pre_process_pattern(expando: char, query: &str) -> Cow<'_, str> {
-    let mut ret = Vec::with_capacity(query.len());
-    let mut dollar_count = 0;
-    for c in query.chars() {
-        if c == '$' {
-            dollar_count += 1;
-            continue;
-        }
-        let need_replace = matches!(c, 'A'..='Z' | '_') || dollar_count == 3;
-        let sigil = if need_replace { expando } else { '$' };
-        ret.extend(std::iter::repeat_n(sigil, dollar_count));
-        dollar_count = 0;
-        ret.push(c);
-    }
-    let sigil = if dollar_count == 3 { expando } else { '$' };
-    ret.extend(std::iter::repeat_n(sigil, dollar_count));
-    Cow::Owned(ret.into_iter().collect())
+/// The pattern ast-grep parses: `query` with each metavariable's `$` sigils written as the language's `expando`
+/// character, for a language whose grammar can't parse `$` where a metavariable stands.
+pub(crate) fn pre_process_pattern(expando: char, query: &str) -> Cow<'_, str> {
+    Cow::Owned(pdd_kit_natives_kernel::sigils::translate(expando, query).into_iter().collect())
 }
 
 macro_rules! impl_lang {
