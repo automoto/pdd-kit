@@ -591,7 +591,8 @@ test("editing what a mutation run's check reads (the SPOTs, the harness or the r
     const blind = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: spec, survivors: [] }, { kind: "model", report: model, survivors: [] }] }], { spotFiles: [qualityFiles.spots] });
     assert.deepEqual(blind.problems, [
         `Increment: the spec mutation run ${spec} names no --input, so the gate can't tell when what its check reads changes.`,
-        `Increment: the model mutation run ${model} doesn't name ${qualityFiles.manifest} with --input, though its check, the differential harness, reads it.`,
+        // The harness's files are named from the project as this system names a path: crosscheck\Increment\… on Windows.
+        `Increment: the model mutation run ${model} doesn't name ${join(...qualityFiles.manifest.split("/"))} with --input, though its check, the differential harness, reads it.`,
     ]);
     await writeFile(spec, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { inputs: [qualityFiles.manifest] })));
     const noSpots = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: spec, survivors: [] }, given[0]!.mutation[1]!] }], { spotFiles: [qualityFiles.spots] });
