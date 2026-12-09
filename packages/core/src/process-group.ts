@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import { isSafeGroupId } from "./process-group-rules.ts";
+
 /**
  * Maximum signed 32-bit POSIX `pid_t`. Node.js passes PIDs through V8 `ToInt32` to libuv `uv_kill(int, int)`, so
  * larger JS integers wrap: `-(2 ** 32)` becomes `0` (own process group) and `-(2 ** 32 + 1)` becomes `-1` (every
@@ -46,11 +48,8 @@ export function isValidPositivePid(pid: unknown): pid is number {
  */
 export function isSafeProcessGroupId(pid: unknown): pid is number {
   if (typeof pid !== "number" || !Number.isInteger(pid)) return false;
-  if (pid < 2 || pid > maxPosixPid) return false;
-  if (pid === process.pid) return false;
-  const own = currentProcessGroupId();
-  if (own !== undefined && pid === own) return false;
-  return true;
+  if (!isSafeGroupId(pid, process.pid, undefined)) return false;
+  return isSafeGroupId(pid, process.pid, currentProcessGroupId());
 }
 
 /**

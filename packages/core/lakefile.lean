@@ -18,7 +18,8 @@ lean_lib ShellWords where
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
+    `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
