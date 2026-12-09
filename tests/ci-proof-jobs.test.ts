@@ -17,8 +17,9 @@ type Change = { why: string } & ({ before: string; add: Run } | { replace: strin
 /**
  * The proof jobs in .github/workflows/test.yml run PDD Kit's proofs of itself with the CI steps that
  * `pdd-kit tool <backend> knowledge` prints for a project, copied as they are and in their order. A change to those
- * steps changes the jobs in the same pull request. Each job may differ from its backend's steps only by the changes
- * listed here, each at its place, with its reason; any other difference fails, and so does a listed change that is gone.
+ * steps changes the jobs in the same pull request. Each job may differ from its backend's steps only by the steps every
+ * job runs first (`ciOnly`) and the changes listed here, each at its place, with its reason; any other difference fails,
+ * and so does a listed change that is gone.
  */
 const jobs: Record<string, { backend: string; changes: Change[] }> = {
   "proofs-lemmascript": {
@@ -50,7 +51,15 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
   },
 };
 
-type Workflow = { jobs: Record<string, { steps: { run?: string; "working-directory"?: string }[] }> };
+/**
+ * Steps every job in test.yml runs before its own, which no backend's knowledge prints, matched by their exact name. Each
+ * proof job runs each of them once, first, with the same command, in the same folder, as the test job.
+ */
+const ciOnly: Record<string, string> = {
+  "Check Node.js against engines": "the check that the runner's Node.js meets package.json's engines.node floor, which runs first in every job",
+};
+
+type Workflow = { jobs: Record<string, { steps: { name?: string; run?: string; "working-directory"?: string }[] }> };
 
 /** The steps a job runs: its backend's steps, as knowledge prints them, with the job's changes made at their places. */
 function expected(steps: readonly { name: string; run: Run["run"] }[], changes: readonly Change[], job: string): Run[] {
@@ -74,10 +83,18 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
     const backend = registry.find(entry => entry.id === job.backend);
     assert.ok(backend, `no backend ${job.backend}`);
     assert.ok(workflow.jobs[name], `test.yml has no job ${name}`);
-    const runs: Run[] = workflow.jobs[name].steps.flatMap(step => step.run === undefined ? [] : [{
-      run: step.run.replace(/\n$/, ""),
+    const steps = workflow.jobs[name].steps.filter(step => step.run !== undefined);
+    const shared = Object.keys(ciOnly);
+    assert.deepEqual(steps.slice(0, shared.length).map(step => step.name), shared, `${name} doesn't start with the steps every job runs first: ${shared.join(", ")}`);
+    for (const step of steps.slice(0, shared.length)) {
+      const own = workflow.jobs.test?.steps.find(other => other.name === step.name);
+      assert.equal(step.run, own?.run, `${name}'s "${step.name}" isn't the test job's command`);
+      assert.equal(step["working-directory"], own?.["working-directory"], `${name}'s "${step.name}" doesn't run in the test job's folder`);
+    }
+    const runs: Run[] = steps.slice(shared.length).map(step => ({
+      run: step.run!.replace(/\n$/, ""),
       ...step["working-directory"] === undefined ? {} : { cwd: step["working-directory"] },
-    }]);
+    }));
     const own = [...backend.ci.install, ...backend.ci.steps].map(step => ({ name: step.name, run: shellLine(step.run) }));
     assert.deepEqual(
       runs,
