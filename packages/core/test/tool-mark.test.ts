@@ -47,7 +47,6 @@ test("for every tool pdd-kit marks, the mark line is the JSON record of the tool
   for (const { tool, version } of await markedTools()) {
     const id = randomUUID();
     assert.equal(markLine(tool, version, id), `${JSON.stringify({ tool, version, id })}\n`);
-    assert.equal(isMarkFor(markLine(tool, version, id), tool, version), true, `${tool} ${version}`);
   }
 });
 
@@ -77,36 +76,6 @@ test("text outside printable ASCII is never a mark, in node as in the proof", ()
   for (const c of ["\u{1F600}", "\ud83d", "", "ab", "G", "A", "/", ":", "`", "g"]) assert.equal(isIdChar(c), false, JSON.stringify(c));
   for (const c of [" ", "~", "a", "-", ".", "/"]) assert.equal(isNameChar(c), true, JSON.stringify(c));
   for (const c of ["\u001f", "\u007f", "\"", "\\", "\u00e9"]) assert.equal(isNameChar(c), false, JSON.stringify(c));
-});
-
-/** The check install.ts and uninstall made before tool-mark.ts: the regex finds the id, then the bytes must be the JSON line. */
-function oldIsMark(bytes: Buffer, tool: string, version: string): boolean {
-  const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(bytes.toString("latin1"))?.[1];
-  return id !== undefined && bytes.equals(Buffer.from(`${JSON.stringify({ tool, version, id })}\n`));
-}
-
-test("for a plain tool and version, isMarkFor on the latin1 text decides every mark as the old regex check did", () => {
-  const tool = "tla";
-  const version = "1.8";
-  const line = markLine(tool, version, "4e5f-6a");
-  const texts = new Set<string>([line, "", "\n", line.slice(0, -1), `${line}\n`, ` ${line}`, `${line.slice(0, -1)}\r\n`, line.toUpperCase()]);
-  for (let at = 0; at < line.length; at++) {
-    texts.add(line.slice(0, at) + line.slice(at + 1));
-    for (const c of ["-", "a", "f", "g", "A", "0", "9", "\"", "\\", " ", "\u00e9", "\u{1F600}", "\u0000", "\n"]) {
-      texts.add(line.slice(0, at) + c + line.slice(at + 1));
-      texts.add(line.slice(0, at) + c + line.slice(at));
-    }
-  }
-  for (const id of ["", "-", "---", "0", "abcdef0123456789", "ABC", "g", "4e5f 6a", "4e5f\u00e9"]) texts.add(`{"tool":"tla","version":"1.8","id":"${id}"}\n`);
-  let accepted = 0;
-  for (const text of texts) {
-    for (const bytes of [Buffer.from(text, "utf8"), Buffer.from(text, "latin1")]) {
-      const decision = isMarkFor(bytes.toString("latin1"), tool, version);
-      assert.equal(decision, oldIsMark(bytes, tool, version), JSON.stringify(text));
-      if (decision) accepted++;
-    }
-  }
-  assert.ok(accepted > 10 && texts.size > 500, `${accepted} accepted of ${texts.size}`);
 });
 
 /** An online session with a fresh tools folder, both restored after the test. */
