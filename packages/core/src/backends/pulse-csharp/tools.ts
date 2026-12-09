@@ -7,11 +7,12 @@ import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSo
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { dotnetSdk } from "./dotnet.ts";
 import { ilCallees, palDefinedIn } from "./il.ts";
 import { csharpMarkers } from "./markers.ts";
 import { palcsHome, palcsLine, runPalcs } from "./palcs.ts";
 import { palcsPaths } from "./setup.ts";
-import { requireBuilt, requireProgram, requireStarted } from "../programs.ts";
+import { requireBuilt, requireStarted } from "../programs.ts";
 
 const csharpArguments = (args: readonly string[], cwd: string) => args.filter(argument => !argument.startsWith("--")).map(file => resolve(cwd, file));
 
@@ -74,6 +75,7 @@ const ilHelp: ToolHelp = {
   usage: "pdd-kit tool pulse-csharp il <file.cs>…",
   details: [
     "Compiles the C# files as a stock library without PAL defined, lists every non-[Spec]/non-[Lemma] method body whose IL still calls into PalLang, and lists nearby .csproj files whose DefineConstants include PAL.",
+    "The stock build is pdd-kit's own project, so it builds with the .NET SDK pdd-kit pins and no other; the nearby projects are evaluated with the SDK each one's own global.json selects, which the output names.",
   ],
   arguments: [
     { term: "<file.cs>…", description: "One or more C# source files to compile and inspect." },
@@ -81,7 +83,7 @@ const ilHelp: ToolHelp = {
   options: [],
   exitCodes: [
     { term: "0", description: "Built the assembly and printed IL and DefineConstants findings (or build diagnostics)." },
-    { term: "1", description: "dotnet isn't on PATH, or the run couldn't complete." },
+    { term: "1", description: "dotnet isn't on PATH, or the run couldn't complete. Without the pinned .NET SDK, the output says how to install it." },
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
   ],
   example: "pdd-kit tool pulse-csharp il src/Ledger.cs",
@@ -100,7 +102,7 @@ const il: BackendTool = {
     const cwd = process.cwd();
     const files = csharpArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C# files to build: pdd-kit tool pulse-csharp il <file.cs>…");
-    await requireProgram(["dotnet", "--version"], { path: cwd }, signal, "Install the .NET SDK pal-csharp pins; pdd-setup names it.");
+    await dotnetSdk();
     const home = palcsHome(cwd);
     return [...await ilCallees(files, palcsPaths(home).annotations, signal), "--- DefineConstants of the projects around the files", ...await palDefinedIn(cwd, files, signal)].join("\n");
   },

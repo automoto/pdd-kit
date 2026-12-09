@@ -791,7 +791,7 @@ test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each
     { kind: "attribute" as const, file, line: 12, name: "RequiresAttribute" },
     { kind: "attribute" as const, file, line: 16, name: "AdmitAttribute" },
   ];
-  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "" };
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
   const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
   assert.equal(result.ok, false);
   for (const expected of [
@@ -818,7 +818,7 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
     { kind: "attribute" as const, file, line: 5, name: "WrappingAttribute" },
     { kind: "drift" as const, file, line: 6, name: "Inc.Mix(int)", message: "palcs reads `a * 31 ;` where the Release build of Unit.csproj compiles `a * 37 ;`" },
   ];
-  const build = (checksOverflow: boolean) => ({ project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow, files: [file, join(root, "Extra.cs")], usings: "" });
+  const build = (checksOverflow: boolean) => ({ project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow, files: [file, join(root, "Extra.cs")], usings: "", sdk: "10.0.405" });
   const checked = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build: build(true) });
   assert.match(checked.text, /^DRIFT {6}Inc\.cs:6 {2}Inc\.Mix\(int\): palcs reads `a \* 31 ;` where the Release build of Unit\.csproj compiles `a \* 37 ;`$/m);
   assert.match(checked.text, /^OVERFLOW {3}Inc\.cs:5 {2}\[Wrapping\] has palcs take this arithmetic as two's complement, but the Release build of Unit\.csproj checks overflow/m);
@@ -838,7 +838,7 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
   const alias = join(links, "repository", "Inc.cs");
-  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "" };
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "", sdk: "10.0.405" };
   const result = await palcsTrust({ files: [join(root, "Inc.cs")], out: join(root, "out"), root, palcs: "unused", markers: [], build, project: join(root, "Unit.csproj") });
   assert.ok(result.text.split("\n").includes(`DRIFT      ${alias}  the Release build of Unit.csproj compiles it, and palcs translated it with none of the project's other files`), result.text);
   assert.equal(result.ok, false);

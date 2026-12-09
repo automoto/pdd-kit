@@ -32,7 +32,7 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
     [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which clones PAL at [0-9a-f]{40} and builds it\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
     [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-setup, which builds pal-csharp's palcs at its pin\.\n$/],
-    [["pulse-csharp", "il", "a.cs"], /^pulse-csharp il couldn't run: dotnet isn't installed or isn't on PATH /],
+    [["pulse-csharp", "il", "a.cs"], /^pulse-csharp il couldn't run: dotnet isn't on PATH: install \.NET SDK \d+\.\d+\.\d+ exactly \(pdd-setup does/],
   ];
   for (const [args, message] of cases) {
     const result = await run(args);

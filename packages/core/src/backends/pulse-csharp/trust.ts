@@ -36,6 +36,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
+import { sdkGlobalJson } from "./setup.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -247,7 +249,7 @@ export type Marker = { kind: "attribute" | "error" | "unbound" | "drift"; file: 
  * preprocessor symbols (the SDK's implicit ones included), language version, whether it checks overflow, the C# files it
  * compiles, and its global usings as C#.
  */
-export type ReleaseBuild = { project: string; name: string; defines: string; langVersion: string; checksOverflow: boolean; files: string[]; usings: string };
+export type ReleaseBuild = { project: string; name: string; defines: string; langVersion: string; checksOverflow: boolean; files: string[]; usings: string; sdk: string };
 
 /** The project that compiles `file`: the one .csproj in the nearest folder above it that has one, up to `root`; or why there is none. */
 async function projectOf(file: string, root: string): Promise<string> {
@@ -261,28 +263,35 @@ async function projectOf(file: string, root: string): Promise<string> {
 
 /**
  * The Release build of `project`, else of the project above the first of `files`, as `dotnet msbuild` evaluates it
- * (running the SDK's AddImplicitDefineConstants target for its implicit symbols), or why it can't be read.
+ * (running the SDK's AddImplicitDefineConstants target for its implicit symbols), with the SDK the project's own
+ * global.json selects, the one its real build uses; or why it can't be read. A build that compiles no file can't be read.
  */
 export async function releaseBuild(files: readonly string[], root: string, project?: string): Promise<ReleaseBuild | string> {
   let csproj: string;
+  let dotnet: string;
   try {
     csproj = project === undefined ? await projectOf(resolve(root, files[0]!), resolve(root)) : resolve(root, project);
+    dotnet = dotnetProgram();
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  const evaluated = await runIn(["dotnet", "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
+  const sdk = await projectSdk(dotnet, dirname(csproj));
+  const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
   if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
   try {
     const value = JSON.parse(evaluated.stdout) as { Properties?: Record<string, string>; Items?: Record<string, { Identity?: string; FullPath?: string; Alias?: string; Static?: string }[]> };
     const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
+    const compiled = (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    if (!compiled.length) return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item outside obj and bin (.NET SDK ${sdk})`;
     return {
       project: csproj,
       name: `the Release build of ${relative(resolve(root), csproj).split(sep).join("/")}`,
       defines: value.Properties?.DefineConstants ?? "",
       langVersion: value.Properties?.LangVersion ?? "",
       checksOverflow: (value.Properties?.CheckForOverflowUnderflow ?? "").toLowerCase() === "true",
-      files: (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin")),
+      files: compiled,
       usings: usings.join("\n"),
+      sdk,
     };
   } catch (error) {
     return `dotnet msbuild printed no Release build of ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
@@ -295,7 +304,7 @@ export async function releaseBuild(files: readonly string[], root: string, proje
  * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
  * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
  * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json picks the newest .NET SDK installed, as having none does, and no Directory.Build,
+ * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
  * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
  * configuration still applies, though the program has no package to restore. The folder is named by everything the
  * build is made from, so a program built otherwise is never run.
@@ -319,21 +328,27 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
     "</Project>",
     "",
   ].join("\n");
-  const globalJson = `${JSON.stringify({ sdk: { allowPrerelease: true } })}\n`;
+  const globalJson = sdkGlobalJson;
   const options = ["-c", "Release", "-nologo", "-noAutoResponse",
     ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
   const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
   const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
   const program = join(project, "bin", "TrustMarkers.dll");
+  let dotnet: string;
+  try {
+    dotnet = await dotnetSdk();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
   if (!existsSync(program)) {
     await mkdir(project, { recursive: true });
     await writeFile(join(project, "TrustMarkers.csproj"), csproj);
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
-    const built = await runIn(["dotnet", "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
+    const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
     if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
   }
-  const read = await runIn(["dotnet", program, ...files], cwd, build === undefined ? {} : {
+  const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? {} : {
     PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
   });
   if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
@@ -430,7 +445,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   const build = options.build ?? await releaseBuild(files, root, options.project);
   if (typeof build === "string") fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
   else {
-    lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
+    lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
     // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
     // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
     if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
@@ -466,13 +481,23 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
  * Pal.Annotations); none when it doesn't. CI translates each such project's files with palcs, as one compilation.
  */
 export async function csharpProjectFiles(csproj: string, cwd: string): Promise<string[] | string> {
-  const evaluated = await runIn(["dotnet", "msbuild", resolve(cwd, csproj), "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], cwd);
+  let dotnet: string;
+  try {
+    dotnet = dotnetProgram();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const project = resolve(cwd, csproj);
+  // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
+  const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
   if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
     if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`))) return [];
-    return (items.Compile ?? []).map(item => item.FullPath ?? resolve(cwd, item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    if (!compiled.length) return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
+    return compiled;
   } catch (error) {
     return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
   }

@@ -110,6 +110,13 @@ installed palcs compiles the files it is given against (`src/Pal.Compiler/Fronte
 that uses a test framework or a NuGet package): where it loads only the .NET framework and pal-csharp's annotations,
 keep the files it translates free of other assemblies.
 
+Two .NET SDKs can be in play. pdd-kit's own .NET projects (palcs's build, the program the trust gate reads palcs's
+compilation with, and the `il` tool's stock build) run only the SDK pdd-kit pins: each writes a `global.json` that pins it
+with no roll-forward, and stops, naming how to install it, when PATH's `dotnet` can't run it; pdd-setup installs it.
+The project's own build, and the gate's `dotnet msbuild` evaluation of it, use the SDK the project's own `global.json`
+selects, the one its real build uses, so what the gate compares is what ships. The `compared` line of the trust account
+names that SDK. `dotnet` comes from PATH's absolute folders only.
+
 | Tool | What it prints |
 |---|---|
 | `pdd-kit tool pulse-csharp report <file.cs>…` | palcs's diagnostics, F*'s messages and escape reports per module, and the lines of the C# and the generated F* that carry the markers in the cheat catalogue |

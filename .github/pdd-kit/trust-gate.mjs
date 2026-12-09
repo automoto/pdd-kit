@@ -3091,6 +3091,240 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { qualified, windowsPathFolders } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
+ * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
+ * none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
+})();
+
+// backends/pulse-csharp/setup.ts
+const module_backends_pulse_csharp_setup = (() => {
+const { absolutePathLines } = module_backends_path_program;
+const { posixSh } = module_backends_sh;
+/** pal-csharp at the commit the design pins; it has no tags. */
+const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
+/**
+ * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
+ * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
+ * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
+ * in tools/fstar/version.txt.
+ */
+const palcsFStar = {
+    version: "pal-csharp's source build of F* PR #4798",
+    commit: "b6b10e72d9cd42a56e5b09c25208de61119bf484",
+    head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
+    merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
+    z3: "5.3.0",
+};
+/**
+ * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
+ * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
+ * with whatever SDK its own global.json selects.
+ */
+const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
+/** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
+const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+/** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
+const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
+/** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
+const opamSwitch = "pal-csharp";
+const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
+/** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
+const palcsPaths = (home) => ({
+    palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
+    annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
+    library: join(home, "pulse"),
+    libraryCache: join(home, "pulse", "_cache"),
+    fstar: join(home, "tools", "fstar", "bin", "fstar.exe"),
+    fstarVersion: join(home, "tools", "fstar", "version.txt"),
+    z3: join(home, "tools", "fstar", "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+});
+const pins = [
+    palcsPin,
+    palcsSdkPin,
+    { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
+    { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
+];
+/** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
+const dotnetInstall = {
+    argv: [posixSh, "-c", [
+            ...absolutePathLines,
+            `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+            // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
+            'script="$(mktemp)"',
+            `trap 'rm -f "$script"' EXIT`,
+            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
+        ].join("\n")],
+};
+/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+const ocamlInstall = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
+            "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
+            `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
+            // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.
+            `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
+        ].join("\n")],
+};
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+const palcsInstall = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
+            // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
+            ...absolutePathLines,
+            "unset CDPATH",
+            `d=${palcsCheckout}`,
+            `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
+            `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
+            `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+            `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+            // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
+            ...absolutePathLines,
+            // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
+            // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
+            // change its hash.
+            // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
+            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
+            // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+            `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+            // `command` runs the dotnet program itself, never a shell function of that name.
+            '(cd "$d" && command dotnet build Pal.slnx)',
+            'make -C "$d" lib',
+        ].join("\n")],
+};
+/** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
+const palcsSmoke = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            `d=${palcsCheckout}`,
+            'w="$(mktemp -d)"',
+            "trap 'rm -rf \"$w\"' EXIT",
+            "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
+            `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" "$w/Smoke.cs"`,
+            `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+        ].join("\n")],
+};
+return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, ocamlInstall, palcsInstall, palcsSmoke };
+})();
+
+// backends/pulse-csharp/dotnet.ts
+const module_backends_pulse_csharp_dotnet = (() => {
+const { programOnPath } = module_backends_path_program;
+const { palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+/** How to get the pinned SDK, for a refusal. */
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version}) and put its dotnet on PATH`;
+const run = (argv, cwd, env) => new Promise(done => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+/**
+ * The dotnet on PATH, from its absolute folders only, so a folder a command runs in can't put a dotnet of its own in its
+ * place. It runs the user's own project, which selects its own SDK by its global.json. Throws when there is none.
+ */
+function dotnetProgram(env = process.env) {
+    const program = programOnPath("dotnet", env);
+    if (program === undefined)
+        throw new Error(`dotnet isn't on PATH: ${sdkInstallHint}.`);
+    return program;
+}
+const checked = new Map();
+/**
+ * The dotnet on PATH (see `dotnetProgram`), checked to run exactly the pinned SDK in a project of pdd-kit's own: in a
+ * folder holding only `sdkGlobalJson`, `dotnet --version` must print the pinned version. Every .NET project pdd-kit
+ * builds itself (palcs's, the trust account's TrustMarkers, the il tool's stock build) builds with this dotnet and that
+ * global.json. Throws, saying how to install the pinned SDK, otherwise. A dotnet checked once isn't checked again.
+ */
+function dotnetSdk(env = process.env) {
+    let program;
+    try {
+        program = dotnetProgram(env);
+    }
+    catch (error) {
+        return Promise.reject(error);
+    }
+    // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
+    const key = JSON.stringify([program, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const known = checked.get(key);
+    if (known !== undefined)
+        return known;
+    const check = (async () => {
+        const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
+        try {
+            await writeFile(join(scratch, "global.json"), sdkGlobalJson);
+            const version = await run([program, "--version"], scratch, env);
+            const reported = version.stdout.trim();
+            if (version.code === 0 && reported === palcsSdkPin.version)
+                return program;
+            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
+        }
+        finally {
+            await rm(scratch, { recursive: true, force: true });
+        }
+    })();
+    checked.set(key, check);
+    check.catch(() => checked.delete(key));
+    return check;
+}
+/** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
+async function projectSdk(program, folder, env = process.env) {
+    const version = await run([program, "--version"], folder, env);
+    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+}
+return { sdkInstallHint, dotnetProgram, dotnetSdk, projectSdk };
+})();
+
 // backends/pulse-csharp/trust.ts
 const module_backends_pulse_csharp_trust = (() => {
 /**
@@ -3125,6 +3359,8 @@ const module_backends_pulse_csharp_trust = (() => {
 const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
+const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -3334,30 +3570,38 @@ async function projectOf(file, root) {
 }
 /**
  * The Release build of `project`, else of the project above the first of `files`, as `dotnet msbuild` evaluates it
- * (running the SDK's AddImplicitDefineConstants target for its implicit symbols), or why it can't be read.
+ * (running the SDK's AddImplicitDefineConstants target for its implicit symbols), with the SDK the project's own
+ * global.json selects, the one its real build uses; or why it can't be read. A build that compiles no file can't be read.
  */
 async function releaseBuild(files, root, project) {
     let csproj;
+    let dotnet;
     try {
         csproj = project === undefined ? await projectOf(resolve(root, files[0]), resolve(root)) : resolve(root, project);
+        dotnet = dotnetProgram();
     }
     catch (error) {
         return error instanceof Error ? error.message : String(error);
     }
-    const evaluated = await runIn(["dotnet", "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
+    const sdk = await projectSdk(dotnet, dirname(csproj));
+    const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
     if (evaluated.code !== 0)
         return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
     try {
         const value = JSON.parse(evaluated.stdout);
         const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
+        const compiled = (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item outside obj and bin (.NET SDK ${sdk})`;
         return {
             project: csproj,
             name: `the Release build of ${relative(resolve(root), csproj).split(sep).join("/")}`,
             defines: value.Properties?.DefineConstants ?? "",
             langVersion: value.Properties?.LangVersion ?? "",
             checksOverflow: (value.Properties?.CheckForOverflowUnderflow ?? "").toLowerCase() === "true",
-            files: (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin")),
+            files: compiled,
             usings: usings.join("\n"),
+            sdk,
         };
     }
     catch (error) {
@@ -3370,7 +3614,7 @@ async function releaseBuild(files, root, project) {
  * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
  * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
  * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json picks the newest .NET SDK installed, as having none does, and no Directory.Build,
+ * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
  * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
  * configuration still applies, though the program has no package to restore. The folder is named by everything the
  * build is made from, so a program built otherwise is never run.
@@ -3394,22 +3638,29 @@ async function boundMarkers(home, files, cwd, build) {
         "</Project>",
         "",
     ].join("\n");
-    const globalJson = `${JSON.stringify({ sdk: { allowPrerelease: true } })}\n`;
+    const globalJson = sdkGlobalJson;
     const options = ["-c", "Release", "-nologo", "-noAutoResponse",
         ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
     const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
     const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
     const program = join(project, "bin", "TrustMarkers.dll");
+    let dotnet;
+    try {
+        dotnet = await dotnetSdk();
+    }
+    catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
     if (!existsSync(program)) {
         await mkdir(project, { recursive: true });
         await writeFile(join(project, "TrustMarkers.csproj"), csproj);
         await writeFile(join(project, "Program.cs"), markersProgram);
         await writeFile(join(project, "global.json"), globalJson);
-        const built = await runIn(["dotnet", "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
+        const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
         if (built.code !== 0)
             return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
     }
-    const read = await runIn(["dotnet", program, ...files], cwd, build === undefined ? {} : {
+    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? {} : {
         PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
     });
     if (read.code !== 0)
@@ -3503,7 +3754,7 @@ async function palcsTrust(options) {
     if (typeof build === "string")
         fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
     else {
-        lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
+        lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
         // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
         // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
         if (options.project !== undefined)
@@ -3548,7 +3799,16 @@ async function palcsTrust(options) {
  * Pal.Annotations); none when it doesn't. CI translates each such project's files with palcs, as one compilation.
  */
 async function csharpProjectFiles(csproj, cwd) {
-    const evaluated = await runIn(["dotnet", "msbuild", resolve(cwd, csproj), "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], cwd);
+    let dotnet;
+    try {
+        dotnet = dotnetProgram();
+    }
+    catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    const project = resolve(cwd, csproj);
+    // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
+    const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
     if (evaluated.code !== 0)
         return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
     try {
@@ -3556,7 +3816,10 @@ async function csharpProjectFiles(csproj, cwd) {
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
         if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`)))
             return [];
-        return (items.Compile ?? []).map(item => item.FullPath ?? resolve(cwd, item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
+        return compiled;
     }
     catch (error) {
         return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;

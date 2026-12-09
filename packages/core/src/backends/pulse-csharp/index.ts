@@ -8,7 +8,7 @@ import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts"
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
 import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsPaths, palcsPin, palcsCheckout, palcsSmoke, pins } from "./setup.ts";
+import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsPaths, palcsPin, palcsCheckout, palcsSdkPin, palcsSmoke, pins } from "./setup.ts";
 import { lemmaConditionalAwk } from "./markers.ts";
 import { pulseCsharpTerms } from "./terms.ts";
 import { pulseCsharpTools } from "./tools.ts";
@@ -144,7 +144,7 @@ export const pulseCsharp = {
     commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true), checksTogether: true, checkSkipsSpots: true },
     ci: {
         install: [
-            { name: "Install the .NET SDK 10.0 pal-csharp builds with", run: dotnetInstall, cacheKey: ["dotnet-10.0"] },
+            { name: `Install the .NET SDK pdd-kit pins (${palcsSdkPin.version}) that pal-csharp builds with`, run: dotnetInstall, cacheKey: [`dotnet-sdk-${palcsSdkPin.version}`] },
             { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
             { name: "Check out pal-csharp at its pinned commit and build its F* (about an hour cold), palcs and its Pulse library", run: palcsInstall, cacheKey: ["tools/fstar-source.txt", palcsPin.version] },
         ],
