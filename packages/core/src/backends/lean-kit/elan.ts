@@ -3,43 +3,51 @@ import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
+import { buildGuardLine, systemLine } from "../system.ts";
 import { findUnzipLines, unzipLine } from "../unzip.ts";
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
 
-type Target = keyof typeof elanPin.archives & keyof typeof leanToolchainPin.archives;
+/** A pin's release archives, by the target each is built for. */
+type Archives = Readonly<Record<string, { file: string; sha256: string }>>;
 
 /**
- * Each target elan and Lean publish an archive for, with what `uname -s` and `uname -m` print, joined by a dash, on the
- * machines it runs on, as `case` patterns. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
- * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated.
+ * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
+ * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
+ * whose C library is musl. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
+ * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated. A
+ * pin's archives are tried in this order, those it has alone, so a musl build a release adds is taken with no other change.
  */
-const targets: readonly (readonly [Target, string])[] = [
+const targets: readonly (readonly [string, string])[] = [
   ["x86_64-unknown-linux-gnu", "Linux-x86_64"],
+  ["x86_64-unknown-linux-musl", "Linux-x86_64-musl"],
   ["aarch64-unknown-linux-gnu", "Linux-aarch64 | Linux-arm64"],
+  ["aarch64-unknown-linux-musl", "Linux-aarch64-musl | Linux-arm64-musl"],
   ["aarch64-apple-darwin", "Darwin-arm64"],
   ["x86_64-apple-darwin", "Darwin-x86_64"],
   ["x86_64-pc-windows-msvc", "MINGW* | MSYS*"],
 ];
 
+/** The rows of {@link targets} `archives` has an archive for. */
+const targetsOf = (archives: Archives) => targets.filter(([target]) => Object.hasOwn(archives, target));
+
 /**
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
- * the pinned one: they pick the archive from `uname` (a machine with none stops before anything is downloaded), fetch it
+ * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
+ * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
  * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
  * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
-function checkedDownload(what: string, release: string, archives: Readonly<Record<Target, { file: string; sha256: string }>>): string[] {
-  const rows = targets.map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
+function checkedDownload(what: string, release: string, archives: Archives): string[] {
+  const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target]!.file} pinned=${archives[target]!.sha256} ;;`);
   return [
-    `case "$system" in ${rows.join(" ")} *) echo "pdd-kit pins no archive of ${what} for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac`,
+    `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
     `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
     `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
     'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
   ];
 }
-
-const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 
 /**
  * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
@@ -109,11 +117,14 @@ const homeRefusals = {
  * `lake`. It is one command a line, so `.join("\n")` is the script.
  */
 export function elanInstallLines(): string[] {
+  // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
+  // is musl, it stops first, before it downloads anything.
   return [
     "set -eu",
+    systemLine,
+    buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
     "if command -v elan >/dev/null; then exit 0; fi",
     ...elanHomeLines(),
-    system,
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
@@ -149,7 +160,7 @@ export function leanToolchainInstallLines(): string[] {
     'toolchains="$elan_dir/toolchains"',
     `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
     'if [ -e "$dest" ]; then exit 0; fi',
-    system,
+    systemLine,
     'command -p mkdir -p "$toolchains"',
     'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
     "trap 'command -p rm -rf \"$work\"' EXIT",

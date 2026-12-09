@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
+import { patternsOf, platformsText, systemLineOf } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** The script that hashes a folder the way `krmllib`'s pins were taken, everywhere alike (scripts/sha256-tree.mjs). */
@@ -67,6 +68,19 @@ export const fstarWindows = {
     } satisfies FStarChecksums,
 } as const;
 
+/** An F* release archive pdd-kit installs from, and the checksums of it and of the files in it. */
+export type FStarBuild = { readonly archive: string; readonly checksums: FStarChecksums };
+
+/**
+ * Each platform pdd-kit installs the pinned F* on, as system.ts names it, with the release's archive for it: Linux with
+ * glibc on x86_64, and Windows on x86_64. The release ships no build for a Linux whose C library is musl (its Linux
+ * programs need glibc), so there it installs none, and a build added here is installed with no other change.
+ */
+export const fstarBuilds: Readonly<Record<string, FStarBuild>> = {
+    "linux-x64": { archive: fstarArchive, checksums: fstarChecksums },
+    "win32-x64": fstarWindows,
+};
+
 /**
  * The command that installs the pinned F* from its release archive into ~/.local/fstar, with its binaries linked into
  * ~/.local/bin, the layout `https://aka.ms/install-fstar` makes, but through the pinned archive instead of whatever
@@ -74,17 +88,22 @@ export const fstarWindows = {
  * pinned ones, before anything the installed F* has is replaced. On Windows, which runs it in Git Bash's sh, it is the
  * release's Windows archive and checksums (`windows`), unpacked by Windows' own tar.exe, as Git Bash has no unzip; its
  * `krml` gets the `.exe` Windows runs it by, and nothing is linked, since a Windows program needs the files beside it:
- * its `bin` goes on PATH. Any other platform than Linux and Windows on x86_64 has no pin, so it installs nothing.
+ * its `bin` goes on PATH. A machine `builds` has no archive for, such as a Linux whose C library is musl, installs
+ * nothing: it stops before anything is downloaded, naming the platforms there are builds for.
  * krmllib's hash is Node's (scripts/sha256-tree.mjs): Git Bash's sha256sum writes `<sha256> *./<path>`, which hashes
  * differently from the Linux lines the pin was taken over.
  */
-export const fstarInstallCommand = (pins: FStarChecksums, windows: FStarChecksums = fstarWindows.checksums): Command => ({
+export const fstarInstallCommand = (builds: Readonly<Record<string, FStarBuild>> = fstarBuilds): Command => ({
     argv: ["sh", "-c", [
         "set -eu",
-        `case "$(uname -s)-$(uname -m)" in`,
-        `  Linux-x86_64) os=linux; a=${fstarArchive}; s=${pins.archive}; f=${pins["fstar.exe"]}; k=${pins.krml}; kl=${pins.krmllib}; z=${pins.z3}; zb=z3 ;;`,
-        `  MINGW*-x86_64|MSYS*-x86_64) os=windows; a=${fstarWindows.archive}; s=${windows.archive}; f=${windows["fstar.exe"]}; k=${windows.krml}; kl=${windows.krmllib}; z=${windows.z3}; zb=z3.exe ;;`,
-        `  *) echo "pdd-kit pins the F* ${fstarPin.version} checksums for Linux and Windows on x86_64 only, so it installs nothing here" >&2; exit 1 ;;`,
+        systemLineOf(""),
+        `case "$system" in`,
+        ...patternsOf(Object.keys(builds)).map(([platform, patterns]) => {
+            const { archive, checksums: pins } = builds[platform]!;
+            const windows = platform.startsWith("win32-");
+            return `  ${patterns}) os=${windows ? "windows" : "linux"}; a=${archive}; s=${pins.archive}; f=${pins["fstar.exe"]}; k=${pins.krml}; kl=${pins.krmllib}; z=${pins.z3}; zb=${windows ? "z3.exe" : "z3"} ;;`;
+        }),
+        `  *) echo "F* ${fstarPin.version} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(builds))}" >&2; exit 1 ;;`,
         "esac",
         'd="$HOME/.local/fstar"',
         'l="$HOME/.local/bin"',

@@ -28,6 +28,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
+import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "./unzip.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
@@ -1954,27 +1955,21 @@ export const verusBundleName = (platform: string = process.platform, arch: strin
   `${arch === "x64" ? "x86" : arch}-${platform === "darwin" ? "macos" : platform === "win32" ? "win" : platform}`;
 
 /**
- * What `uname -s` and `uname -m` print, joined by a dash, on each platform, as `case` patterns, in the order they are
- * tried. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an
- * ARM64 Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first.
+ * The platforms `release` has a bundle for that pdd-kit knows the name of (see verusBundleName): Node's
+ * `<platform>-<arch>`. A digest under another name, such as a musl Linux's, installs nothing until pdd-kit knows what
+ * Verus names that bundle: it is never given the name of another platform's.
  */
-const unamePatterns: readonly (readonly [string, string])[] = [
-  ["linux-x64", "Linux-x86_64"],
-  ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
-  ["darwin-arm64", "Darwin-arm64"],
-  ["darwin-x64", "Darwin-x86_64"],
-  ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
-  ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
-];
+export const verusPlatforms = (release: VerusRelease) => Object.keys(release.sha256).filter(platform => /^[a-z0-9]+-[a-z0-9]+$/.test(platform));
 
 /**
- * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname`, so
- * the same script serves a CI runner and a person's machine, whichever wrote it; or, given `platform` (as Node names it,
- * such as `win32-arm64`), that platform's bundle, as the account names the one it looks for: a Node that runs emulated,
- * x64 on an ARM64 machine, looks for another bundle than `uname` names. It is one command a line, so
- * `.join("; ")` is the same script on one line. A machine `release` has no bundle for stops it before anything is
- * downloaded. Nothing of the bundle lands where a program runs from before it is checked: it downloads the zip into a
- * folder mktemp makes, outside every folder the account trusts; stops unless the zip's SHA-256 is the one `release` pins
+ * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname` and,
+ * on Linux, its C library (see system.ts), so the same script serves a CI runner and a person's machine, whichever
+ * wrote it; or, given `platform` (as Node names it, such as `win32-arm64`), that platform's bundle, as the account names
+ * the one it looks for: a Node that runs emulated, x64 on an ARM64 machine, looks for another bundle than `uname` names.
+ * It is one command a line, so `.join("; ")` is the same script on one line. A machine `release` has no bundle for, such
+ * as a Linux whose C library is musl, stops it before anything is downloaded, naming the platforms it has bundles for.
+ * Nothing of the bundle lands where a program runs from before it is checked: it downloads the zip into a folder mktemp
+ * makes, outside every folder the account trusts; stops unless the zip's SHA-256 is the one `release` pins
  * for that bundle; unpacks it there; and only then moves that `.verus` into pdd-kit's tools folder,
  * `${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>`, where the account finds and trusts it. The folder is PDD
  * Kit's when this script makes it (one `mkdir`, which fails when it is there) or when its mark is, byte for byte, the one
@@ -1987,11 +1982,11 @@ const unamePatterns: readonly (readonly [string, string])[] = [
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 export function verusInstallLines(release: VerusRelease, only?: string): string[] {
-  const rows = only === undefined ? unamePatterns : [[only, "*"] as const];
+  const platforms = verusPlatforms(release);
+  const rows = only === undefined ? patternsOf(platforms) : [[only, "*"] as const];
   const bundles = rows.flatMap(([platform, patterns]) => {
-    const sha256 = Object.hasOwn(release.sha256, platform) ? release.sha256[platform] : undefined;
     const [system, arch] = platform.split("-");
-    return sha256 === undefined ? [] : [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${sha256} ;;`];
+    return platforms.includes(platform) ? [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${release.sha256[platform]} ;;`] : [];
   });
   // The id of the mark an install leaves, `{"tool":"verus","version":"<version>","id":"<id>"}`, as sed reads it from that
   // one line; the mark is PDD Kit's only when that record under that id is the whole file, byte for byte.
@@ -1999,8 +1994,8 @@ export function verusInstallLines(release: VerusRelease, only?: string): string[
   return [
     "set -eu",
     `version=${release.version}`,
-    'system="$(command -p uname -s)-$(command -p uname -m)"',
-    `case "$system" in ${bundles.join(" ")} *) echo "pdd-kit pins no bundle of Verus $version for ${only ?? "this machine ($system)"}, so nothing was installed" >&2; exit 1 ;; esac`,
+    systemLine,
+    `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     'zip="$work/verus.zip"',
@@ -2038,7 +2033,10 @@ export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironmen
     : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
   // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
   const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1]!)} off PATH, and i`;
-  return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, `${platform}-${process.arch}`).join("; ")}` };
+  // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
+  const here = hostPlatform(platform);
+  if (!verusPlatforms(release).includes(here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };
+  return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, here).join("; ")}` };
 }
 
 /** The verus the account runs: the first on the PATH of `environment`, as Rust's Command finds it. */

@@ -1,4 +1,5 @@
-import { ToolInstallStop } from "./install.ts";
+import { platformOf, ToolInstallStop } from "./install.ts";
+import { patternsOf, platformsText, systemLine } from "./system.ts";
 import type { Command } from "./types.ts";
 import { onPath } from "./verus/account.ts";
 import { rustupPin } from "./verus/release.ts";
@@ -10,29 +11,19 @@ export interface RustupInitPin {
 }
 
 /**
- * What `uname -s` and `uname -m` print, joined by a dash, on each platform, as `case` patterns, in the order they are
- * tried. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an
- * ARM64 Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first.
+ * The `rustup-init` `pin` holds for a platform and architecture as Node names them, on a musl Linux its musl build (see
+ * system.ts), or undefined when it holds none.
  */
-const unamePatterns: readonly (readonly [string, string])[] = [
-  ["linux-x64", "Linux-x86_64"],
-  ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
-  ["darwin-arm64", "Darwin-arm64"],
-  ["darwin-x64", "Darwin-x86_64"],
-  ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
-  ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
-];
-
-/** The `rustup-init` `pin` holds for a platform and architecture as Node names them, or undefined when it holds none. */
 export function pinnedRustupInit(platform: string = process.platform, arch: string = process.arch, pin: RustupInitPin = rustupPin) {
-  const key = `${platform}-${arch}`;
+  const key = platformOf(platform as NodeJS.Platform, arch as NodeJS.Architecture);
   return Object.hasOwn(pin.init, key) ? pin.init[key] : undefined;
 }
 
 /**
  * The shell lines that install rustup where `needs` (rustup, or cargo) isn't on PATH, with `pin`'s `rustup-init` for the
- * machine they run on, which they read from `uname`, so the same lines serve a CI runner and a person's machine, whichever
- * wrote them. A machine `pin` has no `rustup-init` for stops them before anything is downloaded. They download it into a
+ * machine they run on, which they read from `uname` and, on Linux, its C library (system.ts's systemLine), so the same
+ * lines serve a CI runner and a person's machine, whichever wrote them. A machine `pin` has no `rustup-init` for, such as
+ * a Linux whose C library is musl, stops them before anything is downloaded, naming the platforms it has one for. They download it into a
  * folder mktemp makes, run it only when its SHA-256 is the one `pin` lists for that machine, and run it as rustup's own
  * install script does: `-y --no-modify-path --default-toolchain <defaultToolchain>`. Every program they run is the
  * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
@@ -44,10 +35,7 @@ export function pinnedRustupInit(platform: string = process.platform, arch: stri
  * `--no-modify-path` leaves it off.
  */
 export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: string, pin: RustupInitPin = rustupPin): string[] {
-  const inits = unamePatterns.flatMap(([platform, patterns]) => {
-    const init = pinnedRustupInit(...(platform.split("-") as [string, string]), pin);
-    return init === undefined ? [] : [`${patterns}) triple=${init.triple} pinned=${init.sha256} ;;`];
-  });
+  const inits = patternsOf(Object.keys(pin.init)).map(([platform, patterns]) => `${patterns}) triple=${pin.init[platform]!.triple} pinned=${pin.init[platform]!.sha256} ;;`);
   return [
     `command -v ${needs} >/dev/null 2>&1 || (`,
     "set -eu",
@@ -61,8 +49,8 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     'authority="${authority%%/*}"',
     `case "$authority" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
     `case "$root" in https://*) [ -n "$authority" ] || { echo "RUSTUP_UPDATE_ROOT names no host after https://, so nothing was installed" >&2; exit 1; } ;; esac`,
-    'system="$(command -p uname -s)-$(command -p uname -m)"',
-    `case "$system" in ${inits.join(" ")} *) echo "pdd-kit pins no rustup-init of rustup $version for this machine ($system), so nothing was installed: install rustup, then run this again" >&2; exit 1 ;; esac`,
+    systemLine,
+    `case "$system" in ${inits.join(" ")} *) echo "rustup $version has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(pin.init))}. Install rustup yourself, then run this again" >&2; exit 1 ;; esac`,
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
     `case "$system" in MINGW* | MSYS*) exe=.exe; curl="$(command -p cygpath -u -S)/curl.exe" ;; *) exe=; curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
     'work="$(command -p mktemp -d)"',
@@ -82,8 +70,12 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
   ];
 }
 
-/** {@link rustupInstallLines} as one command: rustup installed from the pinned `rustup-init` where `needs` isn't on PATH. */
-export const rustupInstall = (needs: "rustup" | "cargo", defaultToolchain: string): Command => ({ argv: ["sh", "-c", rustupInstallLines(needs, defaultToolchain).join("\n")] });
+/**
+ * {@link rustupInstallLines} as one command: rustup installed from the pinned `rustup-init` where `needs` isn't on PATH.
+ * `before` are lines it runs first, such as the guard of the tool rustup is installed for (see system.ts's
+ * buildGuardLine), which stops it on a machine that tool has no build for.
+ */
+export const rustupInstall = (needs: "rustup" | "cargo", defaultToolchain: string, before: readonly string[] = []): Command => ({ argv: ["sh", "-c", [...before, ...rustupInstallLines(needs, defaultToolchain)].join("\n")] });
 
 /**
  * Stops `tool`'s install before any of its commands runs where it would need `rustup-init` and pdd-kit pins none for this
@@ -91,5 +83,5 @@ export const rustupInstall = (needs: "rustup" | "cargo", defaultToolchain: strin
  */
 export function requirePinnedRustup(tool: string, version: string, needs: "rustup" | "cargo", env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, arch: string = process.arch, pin: RustupInitPin = rustupPin): void {
   if (pinnedRustupInit(platform, arch, pin) !== undefined || onPath(needs, env, platform) !== undefined) return;
-  throw new ToolInstallStop(tool, version, `${tool} ${version} needs ${needs}, which isn't on PATH, and pdd-kit pins no rustup-init of rustup ${pin.version} for ${platform}-${arch}, so nothing was installed: install rustup, then run this again.`);
+  throw new ToolInstallStop(tool, version, `${tool} ${version} needs ${needs}, which isn't on PATH, and pdd-kit pins no rustup-init of rustup ${pin.version} for ${platformOf(platform, arch as NodeJS.Architecture)}, so nothing was installed: install rustup, then run this again.`);
 }

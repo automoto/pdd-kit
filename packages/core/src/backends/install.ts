@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
+import { hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import type { Command } from "./types.ts";
 
@@ -53,11 +54,24 @@ async function isToolMark(file: string, tool: Pick<PinnedTool, "tool" | "version
   return bytes !== undefined && isMarkFor(bytes.toString("latin1"), tool.tool, tool.version);
 }
 
-/** A platform pdd-kit installs tools on, as Node names it: `process.platform` and `process.arch`, joined by a dash. */
-export type Platform = "linux-x64" | "linux-arm64" | "darwin-arm64" | "darwin-x64" | "win32-x64" | "win32-arm64";
+/**
+ * A platform pdd-kit installs tools on, as Node names it: `process.platform` and `process.arch`, joined by a dash, with
+ * `-musl` after a Linux one for a Linux whose C library is musl (see system.ts).
+ */
+export type Platform = "linux-x64" | "linux-arm64" | "linux-x64-musl" | "linux-arm64-musl" | "darwin-arm64" | "darwin-x64" | "win32-x64" | "win32-arm64";
 
 /** This machine's platform as a tool's archives name it (see Platform), whether or not any tool has one for it. */
-export const platformOf = (platform: NodeJS.Platform = process.platform, arch: NodeJS.Architecture = process.arch) => `${platform}-${arch}`;
+export const platformOf = (platform: NodeJS.Platform = process.platform, arch: NodeJS.Architecture = process.arch) => hostPlatform(platform, arch);
+
+/**
+ * Stops `tool`'s install before any of its commands runs on a platform `needs` (a tool it installs, such as F* for PAL)
+ * has no build for: `platforms` are those its pin has one for, as Platform names them.
+ */
+export function requireBuild(tool: Pick<PinnedTool, "tool" | "version">, needs: string, platforms: readonly string[]): void {
+  const here = platformOf();
+  if (platforms.includes(here)) return;
+  throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: it needs ${needs}, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs ${needs} on ${platformsText(platforms)}: check this unit on one of those platforms.`);
+}
 
 /**
  * A tool's archive for one platform: a zip, its file name under its table's `base`, its SHA-256, checked before anything
@@ -170,7 +184,7 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const row = Object.hasOwn(table.files, here) ? table.files[here as Platform] : undefined;
   if (row === undefined) {
     const there = Object.keys(table.files);
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${there.join(", ")}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${platformsText(there)}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
   }
   const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
   const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);

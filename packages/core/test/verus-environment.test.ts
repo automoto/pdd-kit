@@ -219,7 +219,10 @@ test("pdd-kit installs the Verus release's own bundle of the platform it runs on
     // Git for Windows on an ARM64 Windows runs as x86_64, and its uname -s ends in -ARM64, as a windows-11-arm runner prints it.
     ["MINGW64_NT-10.0-26200-ARM64-x86_64", "win32-arm64", "arm64-win"], ["MINGW64_NT-10.0-26200-aarch64", "win32-arm64", "arm64-win"],
   ] as const) assert.equal(pick(system), `${bundle} ${verusRelease.sha256[platform]}`, system);
-  assert.equal(pick("FreeBSD-amd64"), `exit 1: pdd-kit pins no bundle of Verus ${verusRelease.version} for this machine (FreeBSD-amd64), so nothing was installed\n`);
+  const platforms = "linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64";
+  assert.equal(pick("FreeBSD-amd64"), `exit 1: Verus ${verusRelease.version} has no build for this machine (FreeBSD-amd64), so nothing was installed: pdd-kit installs it on ${platforms}\n`);
+  // A Linux whose C library is musl, which uname names as it names a glibc one: the release has no bundle for it.
+  assert.equal(pick("Linux-x86_64-musl"), `exit 1: Verus ${verusRelease.version} has no build for this machine (Linux-x86_64-musl), so nothing was installed: pdd-kit installs it on ${platforms}\n`);
   // The fix the trust account prints installs the bundle it looks for, Node's platform's, whatever uname says: an x64 Node
   // on an ARM64 Windows looks for x86-win, where Git Bash's uname names ARM64.
   const named = (platform: string) => {
@@ -231,7 +234,8 @@ test("pdd-kit installs the Verus release's own bundle of the platform it runs on
     }
   };
   assert.equal(named("win32-x64"), `x86-win ${verusRelease.sha256["win32-x64"]}`);
-  assert.equal(named("freebsd-x64"), `exit 1: pdd-kit pins no bundle of Verus ${verusRelease.version} for freebsd-x64, so nothing was installed\n`);
+  assert.equal(named("freebsd-x64"), `exit 1: Verus ${verusRelease.version} has no build for freebsd-x64, so nothing was installed: pdd-kit installs it on ${platforms}\n`);
+  assert.equal(named("linux-x64-musl"), `exit 1: Verus ${verusRelease.version} has no build for linux-x64-musl, so nothing was installed: pdd-kit installs it on ${platforms}\n`);
 });
 
 /** A release zip of `version` as GitHub serves it, holding this machine's bundle folder with an executable verus and its version.json. */

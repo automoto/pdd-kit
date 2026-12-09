@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
+import { buildGuardLine, systemLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -11,7 +12,9 @@ export const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75
  * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
- * in tools/fstar/version.txt.
+ * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
+ * (its Linux builds need glibc), so pal-csharp can't be installed there.
  */
 export const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -19,6 +22,13 @@ export const palcsFStar = {
     head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
+    z3Builds: {
+        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
+    },
 } as const;
 
 /**
@@ -30,6 +40,12 @@ export const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "h
 
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+
+/**
+ * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
+ * (see palcsFStar), such as a Linux whose C library is musl.
+ */
+const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
@@ -57,9 +73,14 @@ export const pins: readonly ToolPin[] = [
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 
-/** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
+/**
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
+ * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
+ * palcsGuard).
+ */
 export const dotnetInstall: Command = {
     argv: [posixSh, "-c", [
+        ...palcsGuard,
         ...absolutePathLines,
         `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
         // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.

@@ -22,6 +22,7 @@ You need the following:
 - [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
+- On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
 - Optional: the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The installer then downloads with your sign-in and verifies the build provenance: a signed record that this repository built the release.
 
 ## Run the installer

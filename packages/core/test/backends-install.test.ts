@@ -101,7 +101,8 @@ test("a tool with no archive for this platform stops before any install command 
     await assert.rejects(pinnedToolHome(only, signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
         assert.deepEqual([error.tool, error.version], ["widget", "1.2.3"]);
-        assert.equal(error.message, `widget 1.2.3 isn't installed, and pdd-kit has no build of it for this platform, ${platformOf()}: it installs it on ${elsewhere}. Check this unit on that platform.`);
+        // A Linux build named without -musl is a glibc one, and the message says so.
+        assert.equal(error.message, `widget 1.2.3 isn't installed, and pdd-kit has no build of it for this platform, ${platformOf()}: it installs it on ${elsewhere === "linux-x64" ? "linux-x64 with glibc" : elsewhere}. Check this unit on that platform.`);
         return true;
     });
     assert.equal(await access(counter).then(() => true, () => false), false, "no install command ran");

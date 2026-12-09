@@ -462,6 +462,69 @@ const verdict = (problems) => problems ? `trust account: ${problems} problem(s):
 return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
+// backends/system.ts
+const module_backends_system = (() => {
+/**
+ * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
+ * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
+ * Alpine Linux (`linux-x64-musl`). A Linux build named without `-musl` is a glibc one, which doesn't run on musl. Node
+ * and the sh lines of an install tell musl apart by asking the C library, never by `uname`, which names a musl Linux as
+ * it names a glibc one. A pin lists its builds by these names, so a build it gains for musl is installed with no other
+ * change. This module is verus/system.ts as it is, kept there because trust-gate.mjs's Verus body is built from that
+ * folder's modules alone; verus-environment.test.ts holds the two the same.
+ */
+let muslHost;
+/** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
+function onMusl() {
+    if (process.platform !== "linux")
+        return false;
+    muslHost ??= !process.report.getReport().header?.glibcVersionRuntime;
+    return muslHost;
+}
+/**
+ * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
+ * process runs on a musl Linux and `platform` is Linux.
+ */
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+/**
+ * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
+ * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
+ * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
+ * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
+ * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
+ * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program from PATH.
+ */
+const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
+/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
+const systemLine = systemLineOf("command -p ");
+/**
+ * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
+ * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
+ * Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first. Each
+ * Linux platform is there twice: for glibc, and with `-musl` for musl.
+ */
+const systemPatterns = [
+    ["linux-x64", "Linux-x86_64"],
+    ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
+    ["darwin-arm64", "Darwin-arm64"],
+    ["darwin-x64", "Darwin-x86_64"],
+    ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
+    ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
+].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
+/** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
+const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+/**
+ * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
+ * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
+ * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
+ */
+const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
+/** {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. */
+const patternsOf = (platforms) => systemPatterns.filter(([platform]) => platforms.includes(platform));
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf };
+})();
+
 // backends/unzip.ts
 const module_backends_unzip = (() => {
 /**
@@ -537,38 +600,45 @@ return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
 
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
+const { buildGuardLine, systemLine } = module_backends_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 /**
- * Each target elan and Lean publish an archive for, with what `uname -s` and `uname -m` print, joined by a dash, on the
- * machines it runs on, as `case` patterns. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
- * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated.
+ * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
+ * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
+ * whose C library is musl. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
+ * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated. A
+ * pin's archives are tried in this order, those it has alone, so a musl build a release adds is taken with no other change.
  */
 const targets = [
     ["x86_64-unknown-linux-gnu", "Linux-x86_64"],
+    ["x86_64-unknown-linux-musl", "Linux-x86_64-musl"],
     ["aarch64-unknown-linux-gnu", "Linux-aarch64 | Linux-arm64"],
+    ["aarch64-unknown-linux-musl", "Linux-aarch64-musl | Linux-arm64-musl"],
     ["aarch64-apple-darwin", "Darwin-arm64"],
     ["x86_64-apple-darwin", "Darwin-x86_64"],
     ["x86_64-pc-windows-msvc", "MINGW* | MSYS*"],
 ];
+/** The rows of {@link targets} `archives` has an archive for. */
+const targetsOf = (archives) => targets.filter(([target]) => Object.hasOwn(archives, target));
 /**
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
- * the pinned one: they pick the archive from `uname` (a machine with none stops before anything is downloaded), fetch it
+ * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
+ * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
  * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
  * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
 function checkedDownload(what, release, archives) {
-    const rows = targets.map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
+    const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
     return [
-        `case "$system" in ${rows.join(" ")} *) echo "pdd-kit pins no archive of ${what} for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac`,
+        `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
         `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
         'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ];
 }
-const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 /**
  * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
  * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
@@ -634,11 +704,14 @@ const homeRefusals = {
  * `lake`. It is one command a line, so `.join("\n")` is the script.
  */
 function elanInstallLines() {
+    // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
+    // is musl, it stops first, before it downloads anything.
     return [
         "set -eu",
+        systemLine,
+        buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
         "if command -v elan >/dev/null; then exit 0; fi",
         ...elanHomeLines(),
-        system,
         'work="$(command -p mktemp -d)"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
         ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
@@ -673,7 +746,7 @@ function leanToolchainInstallLines() {
         'toolchains="$elan_dir/toolchains"',
         `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
         'if [ -e "$dest" ]; then exit 0; fi',
-        system,
+        systemLine,
         'command -p mkdir -p "$toolchains"',
         'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
@@ -3148,13 +3221,16 @@ return { posixSh, shProgram, shArgv };
 const module_backends_pulse_csharp_setup = (() => {
 const { absolutePathLines } = module_backends_path_program;
 const { posixSh } = module_backends_sh;
+const { buildGuardLine, systemLine } = module_backends_system;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
  * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
- * in tools/fstar/version.txt.
+ * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
+ * (its Linux builds need glibc), so pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -3162,6 +3238,13 @@ const palcsFStar = {
     head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
+    z3Builds: {
+        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
+    },
 };
 /**
  * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
@@ -3171,6 +3254,11 @@ const palcsFStar = {
 const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+/**
+ * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
+ * (see palcsFStar), such as a Linux whose C library is musl.
+ */
+const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 /** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
@@ -3193,9 +3281,14 @@ const pins = [
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
-/** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
+/**
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
+ * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
+ * palcsGuard).
+ */
 const dotnetInstall = {
     argv: [posixSh, "-c", [
+            ...palcsGuard,
             ...absolutePathLines,
             `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
             // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.

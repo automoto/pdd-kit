@@ -8,6 +8,7 @@ import { delimiter, dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
+import { systemLine } from "../src/backends/system.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/unzip.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
@@ -112,10 +113,11 @@ test("a machine the pin has no archive for stops before anything is downloaded, 
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
   try {
     const { folder, ran } = await fakeRelease(root);
-    const unknown = localScript(folder, { 'system="$(command -p uname -s)-$(command -p uname -m)"': 'system="Plan9-mips"' });
+    // elan is installed for the pinned Lean alone, so a machine Lean has no build for stops it first.
+    const unknown = localScript(folder, { [systemLine]: 'system="Plan9-mips"' });
     const failed = await run("sh", ["-c", unknown], { env: { PATH: "/usr/bin:/bin", HOME: root } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
     assert.equal(failed?.code, 1);
-    assert.equal(failed!.stderr.trim(), `pdd-kit pins no archive of elan ${elanPin.version} for this machine (Plan9-mips), so nothing was installed`);
+    assert.equal(failed!.stderr.trim(), `Lean ${leanToolchainPin.version} has no build for this machine (Plan9-mips), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc`);
     const bin = join(root, "bin");
     await mkdir(bin);
     await writeFile(join(bin, "elan"), "#!/bin/sh\n");

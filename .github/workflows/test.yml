@@ -182,6 +182,57 @@ jobs:
   # PDD Kit's proofs of itself: the LemmaScript proofs of core's and setup's rules, the Verus proofs of the natives
   # kernel, and the TLA+ model of pdd-kit mcp's roots exchange. Each job runs pdd-kit's own CI steps for its backend, as
   # `pdd-kit tool <backend> knowledge` prints them, with the trust gate committed in .github/pdd-kit.
+  # On a Linux whose C library is musl, in Alpine containers on x64 and arm64: each verifier whose pinned tools have no
+  # musl build stops at its first install step and in pdd-kit's own installs, with no network at all, naming the
+  # platforms it has; lsc and the TLA+ tools, which have none to need, still install with the network.
+  musl:
+    name: musl installs (Alpine, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
+      # the Node it got is still below package.json's engines floor.
+      - name: Check Node.js against engines
+        shell: bash
+        run: |
+          node -e '
+            const floor = require("./package.json").engines.node;
+            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
+            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
+            const have = process.versions.node.split(".").map(Number);
+            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
+            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
+            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+
+      # The dependencies are JavaScript alone, so the runner's install serves the container's Node.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Stop each verifier with no musl build before it downloads anything, with no network
+        run: docker run --rm --network none -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit packages/core/test/musl-installs.test.ts
+
+      - name: Install lsc and the TLA+ tools on musl, with the network
+        run: docker run --rm -e PDD_KIT_MUSL_NETWORK=1 -v "$PWD:/repo" -w /repo "$IMAGE" sh -c 'apk add --no-cache curl && node --test --test-force-exit --test-name-pattern "lsc and the TLA" packages/core/test/musl-installs.test.ts'
+
   proofs-lemmascript:
     name: proofs (LemmaScript)
     runs-on: ubuntu-latest
@@ -221,6 +272,8 @@ jobs:
       - name: 'Install the pinned elan'
         run: |
           /bin/sh -c 'set -eu
+          system="$(command -p uname -s)-$(command -p uname -m)"; case "$system" in Linux-*) case "$(command -p ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac
+          case "$system" in Linux-x86_64 | Linux-aarch64 | Linux-arm64 | Darwin-arm64 | Darwin-x86_64 | MINGW* | MSYS*) ;; *) echo "Lean 4.34.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           if command -v elan >/dev/null; then exit 0; fi
           case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac
           if [ -n "${ELAN_HOME+set}" ]; then elan_home="$ELAN_HOME"; named=ELAN_HOME; else elan_home="${HOME:-}"; named=HOME; fi
@@ -232,10 +285,9 @@ jobs:
           ELAN_HOME="$elan_home"
           export ELAN_HOME
           if [ -n "$windows" ]; then elan_dir="$(command -p cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
-          system="$(command -p uname -s)-$(command -p uname -m)"
           work="$(command -p mktemp -d)"
           trap '\''command -p rm -rf "$work"'\'' EXIT
-          case "$system" in Linux-x86_64) archive=elan-x86_64-unknown-linux-gnu.tar.gz pinned=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;; Linux-aarch64 | Linux-arm64) archive=elan-aarch64-unknown-linux-gnu.tar.gz pinned=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;; Darwin-arm64) archive=elan-aarch64-apple-darwin.tar.gz pinned=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;; Darwin-x86_64) archive=elan-x86_64-apple-darwin.tar.gz pinned=a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e ;; MINGW* | MSYS*) archive=elan-x86_64-pc-windows-msvc.zip pinned=63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75 ;; *) echo "pdd-kit pins no archive of elan 4.4.0 for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac
+          case "$system" in Linux-x86_64) archive=elan-x86_64-unknown-linux-gnu.tar.gz pinned=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;; Linux-aarch64 | Linux-arm64) archive=elan-aarch64-unknown-linux-gnu.tar.gz pinned=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;; Darwin-arm64) archive=elan-aarch64-apple-darwin.tar.gz pinned=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;; Darwin-x86_64) archive=elan-x86_64-apple-darwin.tar.gz pinned=a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e ;; MINGW* | MSYS*) archive=elan-x86_64-pc-windows-msvc.zip pinned=63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75 ;; *) echo "elan 4.4.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
           "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/elan/releases/download/v4.4.0/$archive"
           sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"
@@ -268,11 +320,11 @@ jobs:
           toolchains="$elan_dir/toolchains"
           dest="$toolchains/leanprover--lean4---v4.34.0"
           if [ -e "$dest" ]; then exit 0; fi
-          system="$(command -p uname -s)-$(command -p uname -m)"
+          system="$(command -p uname -s)-$(command -p uname -m)"; case "$system" in Linux-*) case "$(command -p ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac
           command -p mkdir -p "$toolchains"
           work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"
           trap '\''command -p rm -rf "$work"'\'' EXIT
-          case "$system" in Linux-x86_64) archive=lean-4.34.0-linux.zip pinned=5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4 ;; Linux-aarch64 | Linux-arm64) archive=lean-4.34.0-linux_aarch64.zip pinned=e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f ;; Darwin-arm64) archive=lean-4.34.0-darwin_aarch64.zip pinned=b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e ;; Darwin-x86_64) archive=lean-4.34.0-darwin.zip pinned=75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c ;; MINGW* | MSYS*) archive=lean-4.34.0-windows.zip pinned=d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0 ;; *) echo "pdd-kit pins no archive of Lean 4.34.0 for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac
+          case "$system" in Linux-x86_64) archive=lean-4.34.0-linux.zip pinned=5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4 ;; Linux-aarch64 | Linux-arm64) archive=lean-4.34.0-linux_aarch64.zip pinned=e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f ;; Darwin-arm64) archive=lean-4.34.0-darwin_aarch64.zip pinned=b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e ;; Darwin-x86_64) archive=lean-4.34.0-darwin.zip pinned=75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c ;; MINGW* | MSYS*) archive=lean-4.34.0-windows.zip pinned=d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0 ;; *) echo "Lean 4.34.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
           "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/lean4/releases/download/v4.34.0/$archive"
           sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"
@@ -556,7 +608,9 @@ jobs:
 
       - name: 'Install rustup'
         run: |
-          sh -c 'command -v rustup >/dev/null 2>&1 || (
+          sh -c 'system="$(command -p uname -s)-$(command -p uname -m)"; case "$system" in Linux-*) case "$(command -p ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac
+          case "$system" in Linux-x86_64 | Linux-aarch64 | Linux-arm64 | Darwin-arm64 | Darwin-x86_64 | MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64 | MINGW*-x86_64 | MSYS*-x86_64) ;; *) echo "Verus 0.2026.11.29.f823b28 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64" >&2; exit 1 ;; esac
+          command -v rustup >/dev/null 2>&1 || (
           set -eu
           version=1.29.3
           root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"
@@ -567,8 +621,8 @@ jobs:
           authority="${authority%%/*}"
           case "$authority" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac
           case "$root" in https://*) [ -n "$authority" ] || { echo "RUSTUP_UPDATE_ROOT names no host after https://, so nothing was installed" >&2; exit 1; } ;; esac
-          system="$(command -p uname -s)-$(command -p uname -m)"
-          case "$system" in Linux-x86_64) triple=x86_64-unknown-linux-gnu pinned=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; Linux-aarch64 | Linux-arm64) triple=aarch64-unknown-linux-gnu pinned=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; Darwin-arm64) triple=aarch64-apple-darwin pinned=63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f ;; Darwin-x86_64) triple=x86_64-apple-darwin pinned=bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429 ;; MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64) triple=aarch64-pc-windows-msvc pinned=407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9 ;; MINGW*-x86_64 | MSYS*-x86_64) triple=x86_64-pc-windows-msvc pinned=38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db ;; *) echo "pdd-kit pins no rustup-init of rustup $version for this machine ($system), so nothing was installed: install rustup, then run this again" >&2; exit 1 ;; esac
+          system="$(command -p uname -s)-$(command -p uname -m)"; case "$system" in Linux-*) case "$(command -p ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac
+          case "$system" in Linux-x86_64) triple=x86_64-unknown-linux-gnu pinned=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; Linux-aarch64 | Linux-arm64) triple=aarch64-unknown-linux-gnu pinned=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; Darwin-arm64) triple=aarch64-apple-darwin pinned=63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f ;; Darwin-x86_64) triple=x86_64-apple-darwin pinned=bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429 ;; MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64) triple=aarch64-pc-windows-msvc pinned=407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9 ;; MINGW*-x86_64 | MSYS*-x86_64) triple=x86_64-pc-windows-msvc pinned=38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db ;; *) echo "rustup $version has no build for this machine ($system), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Install rustup yourself, then run this again" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) exe=.exe; curl="$(command -p cygpath -u -S)/curl.exe" ;; *) exe=; curl="$(command -p -v curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
           work="$(command -p mktemp -d)"
           trap '\''command -p rm -rf "$work"'\'' EXIT
@@ -590,8 +644,8 @@ jobs:
         run: |
           sh -c 'set -eu
           version=0.2026.11.29.f823b28
-          system="$(command -p uname -s)-$(command -p uname -m)"
-          case "$system" in Linux-x86_64) bundle=x86-linux pinned=1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16 ;; Linux-aarch64 | Linux-arm64) bundle=arm64-linux pinned=04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09 ;; Darwin-arm64) bundle=arm64-macos pinned=ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d ;; Darwin-x86_64) bundle=x86-macos pinned=41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c ;; MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64) bundle=arm64-win pinned=8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e ;; MINGW*-x86_64 | MSYS*-x86_64) bundle=x86-win pinned=40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4 ;; *) echo "pdd-kit pins no bundle of Verus $version for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac
+          system="$(command -p uname -s)-$(command -p uname -m)"; case "$system" in Linux-*) case "$(command -p ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac
+          case "$system" in Linux-x86_64) bundle=x86-linux pinned=1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16 ;; Linux-aarch64 | Linux-arm64) bundle=arm64-linux pinned=04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09 ;; Darwin-arm64) bundle=arm64-macos pinned=ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d ;; Darwin-x86_64) bundle=x86-macos pinned=41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c ;; MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64) bundle=arm64-win pinned=8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e ;; MINGW*-x86_64 | MSYS*-x86_64) bundle=x86-win pinned=40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4 ;; *) echo "Verus $version has no build for this machine ($system), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64" >&2; exit 1 ;; esac
           work="$(command -p mktemp -d)"
           trap '\''command -p rm -rf "$work"'\'' EXIT
           zip="$work/verus.zip"

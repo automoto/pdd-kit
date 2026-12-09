@@ -13,12 +13,12 @@ import { verusGateBody } from "../src/backends/trust-kit/file.ts";
  * `pdd-kit tool verus trust` runs: TypeScript's own compiler emits account.ts and the modules it imports as JavaScript,
  * and this joins them, in the order they import each other, into one module with one import per Node module.
  *
- *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,trust,ascii,rusttext,derives,justify,expand,unzip}.ts
+ *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,trust,ascii,rusttext,derives,justify,expand,unzip,system}.ts
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it. */
-export const verusGateModules = ["unzip", "rusttext", "derives", "ascii", "vir", "trust", "justify", "expand", "account"];
+export const verusGateModules = ["system", "unzip", "rusttext", "derives", "ascii", "vir", "trust", "justify", "expand", "account"];
 
 /**
  * One module from the JavaScript the compiler emitted, keyed by file name: it stops unless the files are exactly

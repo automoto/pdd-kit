@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { fstarSkills } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
-import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts";
+import { isBuiltCheckout, pinnedCheckout, requireBuild, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
 import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
@@ -140,7 +140,11 @@ export const palcsTool: PinnedTool = {
     tool: "pal-csharp",
     version: palcsPin.version,
     installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcs),
-    install: () => [dotnetInstall, ocamlInstall, palcsInstall],
+    install: () => {
+        // pal-csharp's F* checks with its Z3: where that Z3 has no build, it stops before it downloads anything.
+        requireBuild({ tool: "pal-csharp", version: palcsPin.version }, `pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds));
+        return [dotnetInstall, ocamlInstall, palcsInstall];
+    },
     env: dir => ({ PDD_KIT_PALCS_HOME: dir }),
     hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org"],
     relocatable: false,

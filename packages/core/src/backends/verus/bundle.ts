@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { onPath, platformOf, toolsHome, type ArtifactTable, type PinnedTool } from "../install.ts";
 import { requirePinnedRustup, rustupInstallLines } from "../rustup.ts";
-import { nameVerusZ3, verusBundleName, verusInstallLines } from "./account.ts";
+import { nameVerusZ3, verusBundleName, verusInstallLines, verusPlatforms } from "./account.ts";
 import { checkoutsOf, pathEntries } from "./environment.ts";
 import type { Command } from "../types.ts";
 import { verusRelease } from "./release.ts";
@@ -31,9 +31,9 @@ export const verusBundleHere: Command = { argv: ["sh", "-c", verusInstallLines(v
  */
 export const verusArtifacts = (): ArtifactTable => ({
   base: `${process.env.VERUS_RELEASES_URL || "https://github.com/verus-lang/verus/releases/download"}/release/${verusRelease.version}/`,
-  files: Object.fromEntries(Object.entries(verusRelease.sha256).map(([platform, sha256]) => {
+  files: Object.fromEntries(verusPlatforms(verusRelease).map(platform => {
     const [system, arch] = platform.split("-");
-    return [platform, { file: `verus-${verusRelease.version}-${verusBundleName(system, arch)}.zip`, sha256, into: ".verus" }];
+    return [platform, { file: `verus-${verusRelease.version}-${verusBundleName(system, arch)}.zip`, sha256: (verusRelease.sha256 as Record<string, string>)[platform]!, into: ".verus" }];
   })),
 });
 

@@ -20,7 +20,7 @@ export const verusRelease = {
     "win32-x64": "40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4",
     "win32-arm64": "8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e",
   },
-} as const satisfies { version: string; commit: string; sha256: Record<Platform, string> };
+} as const satisfies { version: string; commit: string; sha256: Record<Exclude<Platform, `${string}-musl`>, string> & Partial<Record<Platform, string>> };
 
 /**
  * The Rust release the Verus release runs on, as its version.json names it, and the date of the folder of

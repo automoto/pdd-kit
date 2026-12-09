@@ -12,9 +12,9 @@ import { describeFStarOutput, fstarEnvironmentNotes, readFStarMessages, scanFSta
 import { cMarkers } from "../src/backends/pulse-c/markers.ts";
 import { extractionFolder, extractionModule, extractorCommand, karamelArguments } from "../src/backends/pulse-c/extraction.ts";
 import { palInstall, palSmoke, palTool, pulseC } from "../src/backends/pulse-c/index.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { includeFolders, palPin, survey } from "../src/backends/pulse-c/pal.ts";
-import { fstarInstallCommand, fstarPin, fstarChecksums, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
+import { fstarArchive, fstarBuilds, fstarInstallCommand, fstarPin, fstarChecksums, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
@@ -178,7 +178,9 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
     await writeFile(join(pal, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
     await assert.rejects(resolveBackend(unit("Inc", clean), {}, undefined, signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal ${palPin.version} isn't installed in `) && /this session is offline/.test(error.message), "a checkout at another commit is not the pinned PAL");
-    assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    // Where the pinned F* has a build, the install is pdd-setup's; elsewhere it stops before any command runs.
+    if (Object.hasOwn(fstarBuilds, platformOf())) assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message.includes(`it needs F* ${fstarPin.version}, which has no build for this platform, ${platformOf()}`));
     assert.deepEqual(palTool.env?.("/tools/pal"), { PDD_KIT_PAL_HOME: "/tools/pal" }, "and it installs where the commands then look");
     const none = await pulseC.supports({ name: "Header", language: "c", source: "h.h", files: ["h.h"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined, "a unit with no C needs no PAL");
@@ -367,7 +369,7 @@ test("the pinned F* release installs only from an archive with the pinned checks
         return { file: join(root, `${name}.tar.gz`), pins: { archive: await sha256(join(root, `${name}.tar.gz`)), "fstar.exe": await sha256(join(staging, "bin", "fstar.exe")), krml: await sha256(join(staging, "bin", "krml")), krmllib: sha256Tree(join(staging, "lib", "krml")), z3: await sha256(join(staging, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", "z3")) } };
     };
     const install = (pins: typeof fstarChecksums, served: string) => {
-        const command = fstarInstallCommand(pins);
+        const command = fstarInstallCommand({ ...fstarBuilds, "linux-x64": { archive: fstarArchive, checksums: pins } });
         return execFileSync(command.argv[0]!, command.argv.slice(1), { env: { ...process.env, HOME: home, PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`, FAKE_ARCHIVE: served }, stdio: "pipe", encoding: "utf8" });
     };
     const refused = (pins: typeof fstarChecksums, served: string) => {
@@ -425,7 +427,7 @@ test("in Git Bash on Windows, the pinned F* installs from the release's Windows 
     execFileSync("tar", ["czf", archive, "-C", staging, "fstar"]);
     const windows = { archive: await sha256(archive), "fstar.exe": await sha256(join(staging, "fstar", "bin", "fstar.exe")), krml: await sha256(join(staging, "fstar", "bin", "krml")), krmllib: sha256Tree(join(staging, "fstar", "lib", "krml")), z3: await sha256(join(staging, "fstar", "lib", "fstar", `z3-${fstarPin.z3}`, "bin", "z3.exe")) };
     const run = (pins: typeof windows) => {
-        const command = fstarInstallCommand(fstarChecksums, pins);
+        const command = fstarInstallCommand({ ...fstarBuilds, "win32-x64": { archive: fstarWindows.archive, checksums: pins } });
         return execFileSync(command.argv[0]!, command.argv.slice(1), { env: { ...process.env, HOME: home, SYSTEMROOT: systemRoot, PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`, FAKE_ARCHIVE: archive }, stdio: "pipe", encoding: "utf8" });
     };
     run(windows);

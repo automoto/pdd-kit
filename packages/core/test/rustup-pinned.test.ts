@@ -12,7 +12,8 @@ import { pulseC } from "../src/backends/pulse-c/index.ts";
 import { pinnedRustupInit, requirePinnedRustup, rustupInstall, rustupInstallLines, type RustupInitPin } from "../src/backends/rustup.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verus } from "../src/backends/verus/index.ts";
-import { rustupPin } from "../src/backends/verus/release.ts";
+import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
+import { buildGuardLine, systemLine } from "../src/backends/system.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 
 const posix = process.platform === "linux" || process.platform === "darwin";
@@ -86,9 +87,10 @@ test("a rustup-init with the pinned SHA-256 runs with the flags rustup's own ins
 });
 
 test("a machine the pin has no rustup-init for stops the install before anything is downloaded", { skip: !(posix && noRustupHere) && "needs a Linux or macOS machine with no rustup in /usr/bin or /bin" }, () => {
-  const run = spawnSync("sh", ["-c", rustupInstallLines("rustup", "none", { version: "9.9.9", init: {} }).join("\n")], { encoding: "utf8", env: { PATH: "/nonexistent:/usr/bin:/bin", RUSTUP_UPDATE_ROOT: "file:///nonexistent" } });
+  const elsewhere = { "win32-arm64": { triple: "aarch64-pc-windows-msvc", sha256: "0".repeat(64) } };
+  const run = spawnSync("sh", ["-c", rustupInstallLines("rustup", "none", { version: "9.9.9", init: elsewhere }).join("\n")], { encoding: "utf8", env: { PATH: "/nonexistent:/usr/bin:/bin", RUSTUP_UPDATE_ROOT: "file:///nonexistent" } });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /^pdd-kit pins no rustup-init of rustup 9\.9\.9 for this machine \([^)]+\), so nothing was installed: install rustup, then run this again$/m);
+  assert.match(run.stderr, /^rustup 9\.9\.9 has no build for this machine \([^)]+\), so nothing was installed: pdd-kit installs it on win32-arm64\. Install rustup yourself, then run this again$/m);
 });
 
 test("pdd-kit's own install stops with ToolInstallStop where it would need rustup-init and pins none, and goes ahead where rustup is on PATH", () => {
@@ -183,8 +185,10 @@ test("a mirror address with a quote or a backslash reaches curl quoted as its co
 
 test("Verus's CI installs rustup with the same checked bootstrap as setup, then the channel with the rustup it installed, even where PATH has none", { skip: skipInstall }, () => {
   const bootstrap = verus.ci.install.find(step => step.run.argv.join(" ").includes("rustup-init"));
-  assert.deepEqual(bootstrap?.run, rustupInstall("rustup", "none"), "the CI step is byte for byte the shared helper's output");
-  assert.deepEqual(verus.setup.install[0], rustupInstall("rustup", "none"), "setup runs the same command");
+  // First the Verus release's guard, so a machine it has no bundle for stops before rustup or Rust is downloaded.
+  const guarded = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, Object.keys(verusRelease.sha256))]);
+  assert.deepEqual(bootstrap?.run, guarded, "the CI step is byte for byte the shared helper's output");
+  assert.deepEqual(verus.setup.install[0], guarded, "setup runs the same command");
   const channel = verus.ci.install[verus.ci.install.indexOf(bootstrap!) + 1]!;
   assert.match(channel.name, /Rust channel/);
   const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-ci-"));
