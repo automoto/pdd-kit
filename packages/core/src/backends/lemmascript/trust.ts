@@ -27,6 +27,7 @@ import { basename, delimiter, dirname, extname, join, relative, resolve, sep } f
 import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -339,7 +340,9 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const base = file.replace(/\.[cm]?ts$/, "");
     const modules: string[] = [];
     for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
-    const audit = await run(["lake", "env", "lean", "--run", options.auditProgram, ...modules], pkg);
+    const lean = await pinnedLeanEnvironment(pkg, env);
+    if ("problem" in lean) { fail(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`); continue; }
+    const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) fail(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
     for (const problem of parsed.problems) fail(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);

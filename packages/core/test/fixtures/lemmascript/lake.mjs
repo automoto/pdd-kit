@@ -13,7 +13,7 @@ if (command === "--version") {
     process.exit(1);
   }
   process.stdout.write(rest.length ? `Built ${rest.join(", ")}\n` : "Build completed successfully.\n");
-} else if (command === "env" && rest[0] === "lean" && rest[1] === "--run" && rest[2]?.endsWith("PddKitAudit.lean")) {
+} else if (command === "env" && /(^|[\\/])lean(\.exe)?$/.test(rest[0] ?? "") && rest[1] === "--run" && rest[2]?.endsWith("PddKitAudit.lean")) {
   const modules = rest.slice(3).filter(argument => !argument.startsWith("--"));
   const constants = readFileSync(join(cwd, "fake-audit.jsonl"), "utf8").split("\n").filter(Boolean);
   const counted = constants.filter(line => !Object.hasOwn(JSON.parse(line), "states")).length;

@@ -88,9 +88,12 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   the one `//@ skip` the prove command takes; no file outside the tests may import its test file. No check runs it for
   you, unlike Verus's: remove the `//@ skip` in a scratch copy, run prove, and see it fail, before you call the contract
   strong enough. The check and prove commands generate and build the `<file>.test.ts` with its unit.
-- **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. The
-  lakefile requires LemmaScript from the project's `.pdd-kit/vendor/LemmaScript`, where setup checks it out beside Velvet,
-  with a `lean_lib` per folder of verified TypeScript (`srcDir` names the folder, `roots` each module):
+- **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. Its
+  `lean-toolchain` names the Lean toolchain LemmaScript pins, which `pdd-kit tool lemmascript knowledge` lists. Check,
+  prove and CI stop on any other toolchain, and on an `ELAN_HOME` that is set but isn't an absolute path, so elan never
+  downloads a toolchain nothing checked. The lakefile requires LemmaScript from the project's
+  `.pdd-kit/vendor/LemmaScript`, where setup checks it out beside Velvet, with a `lean_lib` per folder of verified
+  TypeScript (`srcDir` names the folder, `roots` each module):
 
   ```lean
   import Lake

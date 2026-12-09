@@ -19,6 +19,7 @@ import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
+import { fakeElanHome } from "./support/lemmascript-project.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -26,9 +27,15 @@ const execFileAsync = promisify(execFile);
 // the shell running the tests sets, as the stand-in for PAL's clang is.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
+// LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
+process.env.ELAN_HOME = await fakeElanHome();
+
+/** A scratch project of `files`; a Lake package among them names the pinned toolchain in its lean-toolchain unless it says otherwise. */
 async function project(t: TestContext, files: Record<string, string>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-"));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const toolchains = Object.keys(files).filter(path => path.endsWith("lakefile.lean")).map(path => join(dirname(path), "lean-toolchain"));
+  for (const path of toolchains) files = { [path]: "leanprover/lean4:v4.34.0\n", ...files };
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
@@ -551,6 +558,9 @@ const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin
 const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
 
 /** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
+/** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
+const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lake");
+
 function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[] }): Run {
   return async argv => {
     const [tool, command] = argv;
@@ -559,7 +569,8 @@ function fakeRun(answers: { extract: Record<string, object>; audit: Record<strin
       const report = answers.extract[name];
       return report === undefined ? { code: 1, stdout: "", stderr: `ERROR: no report for ${name}` } : { code: 0, stdout: JSON.stringify(report), stderr: "" };
     }
-    if (tool === "lake") {
+    // The pinned toolchain's own lake, by its absolute path: never a lake PATH names.
+    if (tool === pinnedLake()) {
       const modules = argv.slice(5);
       const stem = modules[0]!.replace(/^«|\.\w+»$/g, "");
       const constants = answers.audit[stem] ?? [];
@@ -660,6 +671,36 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
     /^LEAN {7}«a\.spec» def sneaky: @\[implemented_by plain\]/m,
   ]) assert.match(result.text, expected);
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
+});
+
+test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.30.0\n",
+    "src/a.ts": "//@ ensures \\result >= x\nexport function a(x: number): number {\n  return x + 1;\n}\n",
+    "src/a.def.lean": "", "src/a.proof.lean": "",
+  });
+  const lakeRuns: string[][] = [];
+  const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] } }, audit: { a: provedAudit("a", "a") } };
+  const counting: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun(answers)(argv, cwd, env); };
+  const gate = () => lemmascriptTrust({ files: [join(root, "src/a.ts")], root, auditProgram: "PddKitAudit.lean", run: counting });
+  const other = await gate();
+  assert.equal(other.ok, false);
+  assert.match(other.text, /^PROBLEM {4}Lean's audit of src\/a\.ts didn't run: .*lean-toolchain names leanprover\/lean4:v4\.30\.0, not leanprover\/lean4:v4\.34\.0, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing/m);
+  assert.deepEqual(lakeRuns, [], "lake never ran");
+  await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+  const home = process.env.ELAN_HOME;
+  process.env.ELAN_HOME = join(root, "no-elan");
+  try {
+    const missing = await gate();
+    assert.equal(missing.ok, false);
+    assert.match(missing.text, /^PROBLEM {4}Lean's audit of src\/a\.ts didn't run: Lean 4\.34\.0 isn't where elan finds it/m);
+    assert.deepEqual(lakeRuns, [], "lake never ran");
+  } finally {
+    process.env.ELAN_HOME = home;
+  }
+  const pinned = await gate();
+  assert.equal(pinned.ok, true, pinned.text);
+  assert.equal(lakeRuns.length, 1);
 });
 
 test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a *.test.ts, and fails once anything outside the tests imports its file, as TypeScript resolves .tsx, .js and re-exports", { skip: needsTypeScript }, async t => {

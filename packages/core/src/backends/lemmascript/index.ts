@@ -1,5 +1,7 @@
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
+import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscPin, pinnedLsc } from "./lsc.ts";
@@ -39,8 +41,8 @@ const legacyPackage = legacyRoot("lemmascript");
 const vendor = ".pdd-kit/vendor";
 
 const npmInstall: Command = { argv: ["npm", "install", "--global", `lemmascript@${lscPin.version}`] };
-const elan: Command = { argv: ["sh", "-c", "command -v elan >/dev/null || curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none"] };
-const toolchain: Command = { argv: ["elan", "toolchain", "install", lscPin.lean] };
+const elan: Command = { argv: ["sh", "-c", elanInstallLines().join("\n")] };
+const toolchain: Command = { argv: ["sh", "-c", leanToolchainInstallLines().join("\n")] };
 const checkouts: Command = {
   argv: ["sh", "-c", [
     "set -eu",
@@ -82,10 +84,10 @@ export const lakePackageFunction = [
   "}",
 ];
 
-/** `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
+/** The pinned lake's `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
 const buildModules = (strict: boolean) => {
-  const build = "lake build $mods";
-  return ['cd "$pkg"', ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
+  const build = '"$LAKE" build $mods';
+  return ['cd "$pkg"', ...pinnedLeanPackageLines(), ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
 };
 
 /**
@@ -97,7 +99,8 @@ const buildModules = (strict: boolean) => {
 const ready: Command = {
   argv: ["sh", "-c", [
     "set -eu",
-    "lake --version",
+    ...pinnedLeanLines(),
+    '"$LAKE" --version',
     'w="$(mktemp -d)"',
     "trap 'rm -rf \"$w\"' EXIT",
     `printf '%s' ${shellQuote(smoke)} > "$w/smoke.ts"`,
@@ -107,7 +110,7 @@ const ready: Command = {
     '  pkg="$(dirname "$lakefile")"',
     `  [ -e "$pkg/package.json" ] || [ "$pkg" = ${legacyPackage} ] || continue`,
     "  found=1",
-    '  (cd "$pkg" && lake build)',
+    `  (${['cd "$pkg"', ...pinnedLeanPackageLines(), '"$LAKE" build'].join("\n")}\n  )`,
     "done",
     `[ "$found" = 1 ] || { echo "no Lake package beside a package.json yet: setup writes lakefile.lean and lean-toolchain there" >&2; exit 1; }`,
   ].join("\n")],
@@ -127,6 +130,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
   return {
     argv: ["sh", "-c", [
       "set -eu",
+      ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
@@ -170,6 +174,7 @@ const regenerate: Command = {
 const buildStrict: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...pinnedLeanLines(),
     ...lakePackageFunction,
     "top=\"$(pwd)\"",
     "status=0",
@@ -181,7 +186,7 @@ const buildStrict: Command = {
     ...addModules.map(line => `    ${line}`),
     "  done",
     '  echo "== $pkg"',
-    `  ( ${["cd \"$pkg\"", ...lakeBuildWithoutSorry("lake build $mods").split("\n")].join("\n")}
+    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry('"$LAKE" build $mods').split("\n")].join("\n")}
   ) || status=1`,
     '  cd "$top"',
     "done",
@@ -193,8 +198,11 @@ const buildStrict: Command = {
 const trustGateStep: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...pinnedLeanLines(),
+    ...lakePackageFunction,
     "set --",
     "for g in $(git ls-files '*.def.lean'); do f=\"${g%.def.lean}.ts\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
   ].join("\n")],
 };
@@ -204,7 +212,8 @@ const pins: readonly ToolPin[] = [
   { tool: "LemmaScript", version: lscPin.commit, source: "https://github.com/midspiral/LemmaScript (tag v0.6.6)" },
   { tool: "velvet", version: lscPin.velvetCommit, source: "https://github.com/namin/velvet (branch lemma2)" },
   { tool: "mathlib", version: lscPin.mathlib, source: "LemmaScript's lake-manifest.json" },
-  { tool: "lean", version: lscPin.lean, source: "the lean-toolchain beside the package's lakefile" },
+  { tool: "lean", version: lscPin.lean, source: `https://github.com/leanprover/lean4 (tag v${leanToolchainPin.version}, commit ${leanToolchainPin.commit}), named by the lean-toolchain beside the package's lakefile` },
+  { tool: "elan", version: elanPin.version, source: `https://github.com/leanprover/elan (tag v${elanPin.version}, commit ${elanPin.commit})` },
 ];
 
 /** `lsc`, the translator: it writes `<name>.types.lean` and `<name>.def.lean` beside the source. */
@@ -233,7 +242,8 @@ export const lemmascript = {
   ci: {
     install: [
       { name: "Install the pinned lemmascript npm package", run: npmInstall, cacheKey: [lscPin.version] },
-      { name: "Install elan and the Lean toolchain the package pins", run: toolchain, cacheKey: [lscPin.lean] },
+      { name: "Install the pinned elan, checking its release archive's SHA-256 before it runs", run: elan, cacheKey: [elanPin.version] },
+      { name: "Install the Lean toolchain the package pins where elan finds it, checking its release archive's SHA-256 before it is unpacked", run: toolchain, cacheKey: [lscPin.lean] },
       { name: "Check out LemmaScript's tag and Velvet's lemma2 commit under .pdd-kit/vendor", run: checkouts, cacheKey: [lscPin.commit, lscPin.velvetCommit] },
     ],
     files: [

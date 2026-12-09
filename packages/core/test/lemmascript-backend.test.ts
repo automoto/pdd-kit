@@ -14,6 +14,7 @@ import { closureProblems, externContracts } from "../src/backends/lemmascript/cl
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
+import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { lakePackageFunction, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
@@ -420,16 +421,17 @@ test("a default parameter that isn't a literal is a problem, and a literal one i
 });
 
 test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
-    assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean"]);
+    assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean", "elan"]);
     assert.equal(lscPin.version, "0.6.6");
-    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "sh", "elan", "sh"]);
+    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "sh", "sh", "sh"]);
     assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.6"]);
-    assert.deepEqual(ls.setup.install[2]!.argv, ["elan", "toolchain", "install", "leanprover/lean4:v4.34.0"]);
+    assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
-    assert.match(ls.setup.ready.argv[2]!, /^set -eu\nlake --version\nw="\$\(mktemp -d\)"\n[\s\S]*lsc gen --backend=lean "\$w\/smoke\.ts"\n/, "lsc translates a smoke file in a scratch folder, never one in the project");
-    assert.match(ls.setup.ready.argv[2]!, /\[ -e "\$pkg\/package\.json" \] \|\| \[ "\$pkg" = verified\/lemmascript \] \|\| continue\n {2}found=1\n {2}\(cd "\$pkg" && lake build\)/, "then every Lake package beside a package.json builds");
+    assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
+    assert.match(ls.setup.ready.argv[2]!, /\nlsc gen --backend=lean "\$w\/smoke\.ts"\n/);
+    assert.match(ls.setup.ready.argv[2]!, /\[ -e "\$pkg\/package\.json" \] \|\| \[ "\$pkg" = verified\/lemmascript \] \|\| continue\n {2}found=1\n {2}\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\n"\$LAKE" build\n {2}\)/, "then every Lake package beside a package.json that names the pinned toolchain builds");
     assert.doesNotMatch(ls.setup.ready.argv[2]!, /lsc check/, "lsc check needs a proof file a set-up project doesn't have");
     assert.equal(ls.setup.layout.spec, unitSource, "the //@ contract sits on the function in the user's file");
     assert.equal(ls.setup.layout.specModule, undefined, "an import's //@ extern contract sits beside it, so no module of wrappers ships");
@@ -439,7 +441,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
         await withTools(() => inProject(cwd, async () => {
             const run = async (mode: "check" | "prove") => {
                 const command = ls.commands[mode](unit());
-                assert.match(command.argv[2]!, mode === "prove" ? /grep -Eq "declaration uses \.\?sorry"[\s\S]*\ncd "\$here"\npdd-kit tool lemmascript trust "\$@"\n/ : /\n\(cd "\$pkg"\nlake build \$mods\n\)$/);
+                assert.match(command.argv[2]!, mode === "prove" ? /grep -Eq "declaration uses \.\?sorry"[\s\S]*\ncd "\$here"\npdd-kit tool lemmascript trust "\$@"\n/ : /\n\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\n"\$LAKE" build \$mods\n\)$/);
                 assert.match(command.argv[2]!, /\npkg="\$\(lake_package src\/clamp\.ts\)"\n/, "the Lake package of the file's own TypeScript package, never a lakefile found elsewhere above it");
                 assert.ok(mode === "prove" || !command.argv[2]!.includes("declaration uses"), "a plain check doesn't read the output for sorry");
                 assert.ok(!command.argv[2]!.includes("--wfail"), "--wfail fails on the warnings a dependency logs");
@@ -464,6 +466,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             // A project of the earlier layout, its one Lake package in verified/lemmascript and none at the package root, still builds there.
             await mkdir(join(cwd, "verified", "lemmascript"), { recursive: true });
             await rename(join(cwd, "lakefile.lean"), join(cwd, "verified", "lemmascript", "lakefile.lean"));
+            await rename(join(cwd, "lean-toolchain"), join(cwd, "verified", "lemmascript", "lean-toolchain"));
             await writeFile(join(cwd, "verified", "lemmascript", "fake-lake-fail.txt"), "error: built in verified/lemmascript\n");
             await assert.rejects(run("check"), /built in verified\/lemmascript/);
         }));
@@ -471,7 +474,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\{g%\.def\.lean\}\.ts"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nout="\$\(lake build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\{g%\.def\.lean\}\.ts"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -527,7 +530,7 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             await writeFile(join(cwd, "fake-audit.jsonl"), `${JSON.stringify({ name: "clamp_correct", user_name: "clamp_correct", module: "«clamp.proof»", kind: "theorem", declared: true, levels: [], type: "True", value: null, type_uses: [], value_uses: [], extern: false, implemented_by: null, axioms: ["propext"] })}\n`);
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            assert.match(out.join(""), /\$ \S*lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
+            assert.match(out.join(""), /\$ \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
             assert.match(out.join(""), /Name one TypeScript file/);
@@ -584,7 +587,7 @@ test("pdd-kit tool lemmascript report never runs a lake the unit's package holds
                 assert.equal(await runTool("lemmascript", "report", ["clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
                 assert.doesNotMatch(out.join(""), /from the package folder/);
                 assert.match(out.join(""), /\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
-                assert.match(out.join(""), /\n\$ \/\S*\/lake env lean --run /, "the audit runs the lake PATH's absolute folders name too");
+                assert.match(out.join(""), /\n\$ \/\S*\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env \/\S*\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lean --run /, "the audit runs the pinned toolchain's own lake and lean, by their absolute paths");
                 assert.equal(existsSync(join(cwd, "src", "git-ran")), false, "the project's root comes from the git PATH's absolute folders name");
             } finally { process.env.PATH = fakes; }
         }));

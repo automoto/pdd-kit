@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
+import { pinnedLeanEnvironment, pinnedLeanInstalled } from "../lean-kit/elan.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
@@ -77,12 +78,14 @@ const report: BackendTool = {
     const version = await runLsc(["version"], cwd, signal, 60_000);
     if (!version.ok && version.why.includes("could not start")) throw new Error(`lsc isn't installed or isn't on PATH (${version.why}). Run pdd-setup, which installs LemmaScript's lsc at its pin.`);
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
-    // The lake on PATH, run in the unit's own Lake package as its build is: the package the build finds from the project's
-    // root, whose lean-toolchain picks the Lean.
+    // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
+    // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.
     const pkg = await lakePackage(file, await projectRoot(cwd, signal));
-    const lake = programOnPath("lake");
-    const lakeVersion = lake === undefined ? undefined : await runProcess([lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal });
-    lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
+    const lean = pkg === undefined ? await pinnedLeanInstalled() : await pinnedLeanEnvironment(pkg);
+    const lakeVersion = "problem" in lean ? undefined : await runProcess([lean.lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal, env: lean.env });
+    lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]!
+      : "problem" in lean ? `PROBLEM lake didn't run: ${lean.problem}`
+      : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
 
     const extracted = await lscExtract(file, cwd, signal);
     if ("problem" in extracted) lines.push(`PROBLEM ${extracted.problem}`);
@@ -129,8 +132,8 @@ const report: BackendTool = {
       const present = (await Promise.all(["types", "def", "spec", "proof"].map(async part => await read(`${base}.${part}.lean`) === undefined ? undefined : `«${stem}.${part}»`))).filter((module): module is string => module !== undefined);
       lines.push(...pkg === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
         : !present.length ? [`No Lean modules beside ${shown}, so no axiom audit.`]
-        : lake === undefined ? ["PROBLEM lake isn't on PATH, so no axiom audit."]
-        : await describeAxioms(pkg, present, signal, { lake }));
+        : "problem" in lean ? [`PROBLEM no axiom audit: ${lean.problem}`]
+        : await describeAxioms(pkg, present, signal));
     }
     return lines.join("\n");
   },

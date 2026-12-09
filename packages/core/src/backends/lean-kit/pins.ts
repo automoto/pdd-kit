@@ -1,27 +1,36 @@
 /**
- * The pinned Lean toolchain and the elan that runs it: the toolchain LemmaScript pins (`lscPin.lean`,
- * src/backends/lemmascript/lsc.ts), from the Lean release's own Linux x86_64 archive, and an elan release's Linux x86_64
- * archive, each with the SHA-256 checked before it is unpacked; and the same releases' Windows x86_64 archives
- * (`windows`), each with the digest the GitHub release lists. `commit` is the commit the release's tag names, where `pdd-kit tool lemmascript source` reads Lean's own source.
+ * The pinned Lean toolchain: the toolchain LemmaScript pins (`lscPin.lean`, src/backends/lemmascript/lsc.ts), with the
+ * commit its release's tag names, where `pdd-kit tool lemmascript source` reads Lean's own source, and each zip archive
+ * the release publishes, by the target it is built for, with the SHA-256 the GitHub release lists for it. Each archive
+ * holds one folder, `lean-<version>-<platform>`, the toolchain itself, with its `bin/lean`.
  */
 export const leanToolchainPin = {
   toolchain: "leanprover/lean4:v4.34.0",
+  version: "4.34.0",
   commit: "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b",
-  url: "https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst",
-  sha256: "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b",
-  windows: {
-    url: "https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-windows.zip",
-    sha256: "d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0",
+  archives: {
+    "x86_64-unknown-linux-gnu": { file: "lean-4.34.0-linux.zip", sha256: "5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4" },
+    "aarch64-unknown-linux-gnu": { file: "lean-4.34.0-linux_aarch64.zip", sha256: "e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f" },
+    "x86_64-apple-darwin": { file: "lean-4.34.0-darwin.zip", sha256: "75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c" },
+    "aarch64-apple-darwin": { file: "lean-4.34.0-darwin_aarch64.zip", sha256: "b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e" },
+    "x86_64-pc-windows-msvc": { file: "lean-4.34.0-windows.zip", sha256: "d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0" },
   },
 } as const;
 
+/**
+ * The elan that installs and runs that toolchain: elan's release `version`, whose tag names `commit`, and each archive the
+ * release publishes, by the target it is built for, with the SHA-256 the GitHub release lists for it. Each archive holds
+ * one file, `elan-init` (`elan-init.exe` on Windows), the installer elan's own elan-init.sh downloads and runs.
+ */
 export const elanPin = {
   version: "4.4.0",
-  url: "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz",
-  sha256: "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2",
-  windows: {
-    url: "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-pc-windows-msvc.zip",
-    sha256: "63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75",
+  commit: "3cc76985a1becb3c03cd65c1c5007e6f186ae474",
+  archives: {
+    "x86_64-unknown-linux-gnu": { file: "elan-x86_64-unknown-linux-gnu.tar.gz", sha256: "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2" },
+    "aarch64-unknown-linux-gnu": { file: "elan-aarch64-unknown-linux-gnu.tar.gz", sha256: "45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f" },
+    "x86_64-apple-darwin": { file: "elan-x86_64-apple-darwin.tar.gz", sha256: "a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e" },
+    "aarch64-apple-darwin": { file: "elan-aarch64-apple-darwin.tar.gz", sha256: "27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87" },
+    "x86_64-pc-windows-msvc": { file: "elan-x86_64-pc-windows-msvc.zip", sha256: "63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75" },
   },
 } as const;
 
