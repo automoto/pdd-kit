@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -826,7 +826,8 @@ function fakeRun(answers: { extract: Record<string, object>; audit: Record<strin
       const counted = constants.filter(line => !Object.hasOwn(JSON.parse(line) as object, "states")).length;
       return { code: 0, stdout: [...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: counted })].join("\n"), stderr: "" };
     }
-    if (tool === "git") return { code: 0, stdout: (answers.files ?? []).join("\0"), stderr: "" };
+    // git by the absolute path the gate finds on PATH, as it runs it: never by its name alone.
+    if (isAbsolute(tool ?? "") && /^git(\.exe)?$/i.test(basename(tool ?? ""))) return { code: 0, stdout: (answers.files ?? []).join("\0"), stderr: "" };
     return { code: null, stdout: "", stderr: `no fake for ${argv.join(" ")}` };
   };
 }
