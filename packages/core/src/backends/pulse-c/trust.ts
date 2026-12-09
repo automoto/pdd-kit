@@ -33,6 +33,8 @@
  *   too, so it is the one definition the link binds; the same holds for every function PAL proved a body for with
  *   external linkage, whose file's object must hold it as T, never only U, nothing or W; only one declared static is
  *   exempt;
+ * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
+ *   PAL keeps nothing;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
@@ -42,7 +44,7 @@
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
@@ -270,6 +272,24 @@ function outermost(tokens: readonly CToken[]): CToken[] {
   return kept;
 }
 
+/**
+ * A path spelled as PAL spells a file on Windows (src/vfs.rs at the pinned commit), `/` for each `\`, to be compared
+ * with the absolute path PAL makes of its input; as it is elsewhere. It names no repository path and keys nothing.
+ */
+const palSpelling = (path: string) => sep === "\\" ? path.replace(/\\/g, "/") : path;
+
+/**
+ * The path PAL makes of an input it is given (Rust's std::path::absolute, src/vfs.rs and src/main.rs at the pinned
+ * commit): on POSIX the current folder, as getcwd gives it, then the path's parts with `.` parts and repeated slashes
+ * dropped and `..` kept; on Windows the full path, with / for \.
+ */
+function palInput(path: string): string {
+  if (sep === "\\") return palSpelling(resolve(path));
+  const lead = path.startsWith("//") && !path.startsWith("///") ? "//" : "/";
+  const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
+  return `${lead}${parts.join("/")}`;
+}
+
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens: readonly CToken[]): Map<string, CToken[]> {
   const files = new Map<string, CToken[]>();
@@ -474,7 +494,33 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       continue;
     }
     for (const dir of buildIncludes(command)) includes.add(dir);
-    for (const file of run.files.map(entry => resolve(root, entry))) {
+    for (const entry of run.files) {
+      const file = resolve(root, entry);
+      const input = palInput(entry);
+      // PAL opens its input as the system reads it, where `..` after a link leads out of the link's target; the gate reads
+      // the file by its path with `..` folded. Unless both name one file, what PAL read can't be told. Only the system's own
+      // lookup tells: Node's JavaScript realpath folds `..` itself before it looks, so it is never the fallback here.
+      if (palInput(file) !== input) {
+        let same = false;
+        try {
+          same = realpathSync.native(input) === realpathSync.native(file);
+        } catch {
+          same = false;
+        }
+        if (!same) {
+          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+          continue;
+        }
+      }
+      // PAL keeps a declaration only when clang names its file exactly as the absolute path PAL makes of its input
+      // (std::path::absolute, with / for \ on Windows: src/vfs.rs and src/main.rs; src/pass/prune.rs), and clang names the
+      // file as the compilation database's command spells it, from the command's folder: spelled any other way, as a path
+      // relative to that folder is, PAL keeps none of the file.
+      if (!databases.has(file)) databases.set(file, databaseCommand(file));
+      const database = await databases.get(file)!;
+      if (typeof database === "object" && database.named !== undefined && (!database.named.length || database.named.some(name => palSpelling(name) !== input))) {
+        fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it ${database.named.length ? `names it ${database.named.join(" and ")}` : "doesn't name it"}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+      }
       const reading = await readBoth(file, command, cwd, expansions);
       if (typeof reading === "string") {
         fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);

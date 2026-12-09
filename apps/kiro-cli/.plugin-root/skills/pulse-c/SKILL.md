@@ -118,7 +118,10 @@ definition, or a second one, fails. Every function PAL proves a body for with ex
 object, that one strong definition (`T`): one the object holds only as a call, not at all, or weakly fails, as a C99
 `inline` without `extern`, an asm label or a weak attribute leaves it; only a function declared `static` is exempt. A line
 of `nm`'s listing or of a compiler's dependency file that the gate can't read fails, and so does a symbol whose `nm`
-letter doesn't say what the link binds (`i`, an indirect function; `u`, a unique global). A unit's own prove sees only its files, so a call
+letter doesn't say what the link binds (`i`, an indirect function; `u`, a unique global). PAL keeps nothing of a file
+whose compilation database command names it any other way than as the absolute path PAL is given, such as a path
+relative to the command's folder, so the gate refuses that database: write the command with the file's absolute path, as
+CMake and Bear do. A unit's own prove sees only its files, so a call
 into a file outside the unit needs a TRUSTED comment there.
 
 | Tool | What it prints |
@@ -193,7 +196,7 @@ at a time with `--report_assumes warn`, and read both tools' diagnostics. A goal
 at the F* file and carry the fix back into the `_ghost_stmt`.
 
 **Attack**, as a verifier or an adversary:
-1. Run `check` yourself and read `diagnostics.json` and F*'s lines. A `Verified module` line for every module PAL wrote, `TranslationErrors` included, is the evidence.
+1. Run `check` yourself and read `diagnostics.json` and F*'s lines. A `Verified module` line for every module PAL wrote, `TranslationErrors` included, is the evidence only with a `Func_` module for each function the C defines: the check passes when PAL keeps nothing of the C. The verdict is prove's trust account, never the check alone.
 2. Run `pdd-kit tool pulse-c report` on the unit. Read every `ASSUMPTION` beyond PAL's target facts and global addresses, and every `generated … admit`, `assume_` or `assume val` line: F* reports none of those.
 3. Run `pdd-kit tool pulse-c toolchain` and read each MATCH or DIFFERENT, and `diff` each committed `pal.h` with the PAL checkout's `test/pal.h`.
 4. Build the C twice, `gcc -E file.c > gcc.i` and `clang -E file.c > clang.i`, and diff them: PAL parses with clang, and what ships may not.

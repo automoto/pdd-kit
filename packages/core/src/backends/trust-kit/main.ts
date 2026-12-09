@@ -15,7 +15,7 @@
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
 import { programOnPath } from "../path-program.ts";
@@ -79,6 +79,11 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
   }
   if (backend === "pulse-c") {
     const runs: { files: string[]; specs: { file: string; out?: string }[]; out: string }[] = [];
+    // A file as PAL makes it absolute: on Windows the full path, as GetFullPathName gives it, which folds `..` and reads a
+    // drive-relative path; elsewhere the current folder, with one separator after it even at the root, and the word as
+    // given, `..` kept, for the gate compares it with the compilation database as PAL does.
+    const here = process.cwd().endsWith(sep) ? process.cwd() : `${process.cwd()}${sep}`;
+    const given = (word: string) => sep === "\\" ? resolve(word) : isAbsolute(word) ? word : `${here}${word}`;
     let whole = false;
     for (let index = 0; index < words.length; index++) {
       const word = words[index]!;
@@ -86,13 +91,13 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
       else if (word === "--run" && words[index + 1] !== undefined) runs.push({ files: [], specs: [], out: resolve(words[++index]!) });
       else if (word === "--spec" && words[index + 1] !== undefined && runs.length) runs.at(-1)!.specs.push({ file: resolve(words[++index]!) });
       else if (word === "--spec-out" && words[index + 1] !== undefined && runs.at(-1)?.specs.length) runs.at(-1)!.specs.at(-1)!.out = resolve(words[++index]!);
-      else if (!word.startsWith("--") && runs.length) runs.at(-1)!.files.push(resolve(word));
+      else if (!word.startsWith("--") && runs.length) runs.at(-1)!.files.push(given(word));
       else if (!runs.length && !word.startsWith("--")) return refused(backend, `trust-gate pulse-c reads ${word} only after a --run <out>, which names the folder PAL writes that run's modules into.`);
       else return refused(backend, ["--run", "--spec", "--spec-out"].includes(word) ? `${word} needs a value${word === "--run" ? "" : " after a --run with its files"}.` : `trust-gate pulse-c has no option ${word}.`);
     }
     if (!runs.length) return refused(backend, "trust-gate pulse-c needs a --run <out> and the .c files of that run.");
     if (runs.some(run => !run.files.length)) return refused(backend, `--run ${runs.find(run => !run.files.length)!.out} needs the .c files PAL translates in that run.`);
-    const owned = new Set(runs.flatMap(run => run.files));
+    const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
     const result = await palTrust({ runs: runs satisfies PalRun[], root: top, ...whole ? {} : { owned: (path: string) => owned.has(path) } });
     return { text: result.text, exitCode: result.ok ? 0 : 1 };
   }

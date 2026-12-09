@@ -2263,7 +2263,8 @@ async function databaseCommand(file) {
             const entry = mine[0];
             const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
             const directory = resolve(dir, entry.directory ?? ".");
-            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory) };
+            const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
+            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
         }
         const flags = join(dir, "compile_flags.txt");
         if (existsSync(flags))
@@ -3076,6 +3077,8 @@ const module_backends_pulse_c_trust = (() => {
  *   too, so it is the one definition the link binds; the same holds for every function PAL proved a body for with
  *   external linkage, whose file's object must hold it as T, never only U, nothing or W; only one declared static is
  *   exempt;
+ * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
+ *   PAL keeps nothing;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
@@ -3281,6 +3284,23 @@ function outermost(tokens) {
             kept.push(token);
     }
     return kept;
+}
+/**
+ * A path spelled as PAL spells a file on Windows (src/vfs.rs at the pinned commit), `/` for each `\`, to be compared
+ * with the absolute path PAL makes of its input; as it is elsewhere. It names no repository path and keys nothing.
+ */
+const palSpelling = (path) => sep === "\\" ? path.replace(/\\/g, "/") : path;
+/**
+ * The path PAL makes of an input it is given (Rust's std::path::absolute, src/vfs.rs and src/main.rs at the pinned
+ * commit): on POSIX the current folder, as getcwd gives it, then the path's parts with `.` parts and repeated slashes
+ * dropped and `..` kept; on Windows the full path, with / for \.
+ */
+function palInput(path) {
+    if (sep === "\\")
+        return palSpelling(resolve(path));
+    const lead = path.startsWith("//") && !path.startsWith("///") ? "//" : "/";
+    const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
+    return `${lead}${parts.join("/")}`;
 }
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens) {
@@ -3513,7 +3533,35 @@ async function palTrust(options) {
         }
         for (const dir of buildIncludes(command))
             includes.add(dir);
-        for (const file of run.files.map(entry => resolve(root, entry))) {
+        for (const entry of run.files) {
+            const file = resolve(root, entry);
+            const input = palInput(entry);
+            // PAL opens its input as the system reads it, where `..` after a link leads out of the link's target; the gate reads
+            // the file by its path with `..` folded. Unless both name one file, what PAL read can't be told. Only the system's own
+            // lookup tells: Node's JavaScript realpath folds `..` itself before it looks, so it is never the fallback here.
+            if (palInput(file) !== input) {
+                let same = false;
+                try {
+                    same = realpathSync.native(input) === realpathSync.native(file);
+                }
+                catch {
+                    same = false;
+                }
+                if (!same) {
+                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+                    continue;
+                }
+            }
+            // PAL keeps a declaration only when clang names its file exactly as the absolute path PAL makes of its input
+            // (std::path::absolute, with / for \ on Windows: src/vfs.rs and src/main.rs; src/pass/prune.rs), and clang names the
+            // file as the compilation database's command spells it, from the command's folder: spelled any other way, as a path
+            // relative to that folder is, PAL keeps none of the file.
+            if (!databases.has(file))
+                databases.set(file, databaseCommand(file));
+            const database = await databases.get(file);
+            if (typeof database === "object" && database.named !== undefined && (!database.named.length || database.named.some(name => palSpelling(name) !== input))) {
+                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it ${database.named.length ? `names it ${database.named.join(" and ")}` : "doesn't name it"}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+            }
             const reading = await readBoth(file, command, cwd, expansions);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
@@ -4575,6 +4623,11 @@ async function trustGate(args, auditProgram) {
     }
     if (backend === "pulse-c") {
         const runs = [];
+        // A file as PAL makes it absolute: on Windows the full path, as GetFullPathName gives it, which folds `..` and reads a
+        // drive-relative path; elsewhere the current folder, with one separator after it even at the root, and the word as
+        // given, `..` kept, for the gate compares it with the compilation database as PAL does.
+        const here = process.cwd().endsWith(sep) ? process.cwd() : `${process.cwd()}${sep}`;
+        const given = (word) => sep === "\\" ? resolve(word) : isAbsolute(word) ? word : `${here}${word}`;
         let whole = false;
         for (let index = 0; index < words.length; index++) {
             const word = words[index];
@@ -4587,7 +4640,7 @@ async function trustGate(args, auditProgram) {
             else if (word === "--spec-out" && words[index + 1] !== undefined && runs.at(-1)?.specs.length)
                 runs.at(-1).specs.at(-1).out = resolve(words[++index]);
             else if (!word.startsWith("--") && runs.length)
-                runs.at(-1).files.push(resolve(word));
+                runs.at(-1).files.push(given(word));
             else if (!runs.length && !word.startsWith("--"))
                 return refused(backend, `trust-gate pulse-c reads ${word} only after a --run <out>, which names the folder PAL writes that run's modules into.`);
             else
@@ -4597,7 +4650,7 @@ async function trustGate(args, auditProgram) {
             return refused(backend, "trust-gate pulse-c needs a --run <out> and the .c files of that run.");
         if (runs.some(run => !run.files.length))
             return refused(backend, `--run ${runs.find(run => !run.files.length).out} needs the .c files PAL translates in that run.`);
-        const owned = new Set(runs.flatMap(run => run.files));
+        const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
         const result = await palTrust({ runs: runs, root: top, ...whole ? {} : { owned: (path) => owned.has(path) } });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }

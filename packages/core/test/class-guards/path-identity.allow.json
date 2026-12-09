@@ -78,6 +78,13 @@
   },
   {
     "rule": "PI-1",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "palTrust",
+    "count": 2,
+    "reason": "Whether PAL's input with `..` and its folded path name one file needs the system's own lookup (realpathSync.native), which never folds `..` before it looks; realPathAsStored falls back to Node's JavaScript realpath, which does. It decides only that refusal, and names and keys nothing."
+  },
+  {
+    "rule": "PI-1",
     "file": "packages/core/src/backends/pulse-csharp/index.ts",
     "symbol": "projectSources",
     "count": 4,
@@ -460,6 +467,13 @@
     "symbol": "lemmascriptTrust.show",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "palSpelling",
+    "count": 1,
+    "reason": "PAL's own spelling of a file on Windows (src/vfs.rs at the pinned commit), compared with a compilation database's argument as PAL compares them: it names no repository path and keys nothing."
   },
   {
     "rule": "PI-4",

@@ -100,8 +100,12 @@ function shellWords(command: string): string[] {
   return words;
 }
 
-/** A compile command for one file from a compilation database: the folder it runs in, the compiler, and its flags with the file, `-c` and `-o` taken out. */
-export type DatabaseCommand = { database: string; directory: string; compiler: string | undefined; flags: string[] };
+/**
+ * A compile command for one file from a compilation database: the folder it runs in, the compiler, and its flags with the
+ * file, `-c` and `-o` taken out. `named` is how a compile_commands.json command's arguments spell the file, as written:
+ * clang names the file it compiles as those arguments do, never as the entry's "file".
+ */
+export type DatabaseCommand = { database: string; directory: string; compiler: string | undefined; flags: string[]; named?: string[] };
 
 /**
  * The command the nearest compilation database above `file` gives it, as clang's `autoDetectFromSource`, which PAL
@@ -122,7 +126,8 @@ export async function databaseCommand(file: string): Promise<DatabaseCommand | u
       const entry = mine[0]!;
       const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
       const directory = resolve(dir, entry.directory ?? ".");
-      return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory) };
+      const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
+      return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
     }
     const flags = join(dir, "compile_flags.txt");
     if (existsSync(flags)) return { database: flags, directory: dir, compiler: undefined, flags: (await readFile(flags, "utf8")).split(/\r?\n/).filter(Boolean) };
