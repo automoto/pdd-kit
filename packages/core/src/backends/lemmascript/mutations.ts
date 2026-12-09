@@ -39,7 +39,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import { programOnPath } from "../path-program.ts";
 import { externContracts } from "./closures.ts";
 import { lscPin } from "./lsc.ts";
-import { mutationProblems, type MutationProblem } from "./mutations.mjs";
+import { mutationProblems, type ExtractedFunction, type MutationProblem } from "./mutations.mjs";
 import { lscEntry } from "./union-fields.mjs";
 
 /** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
@@ -106,13 +106,14 @@ function detail(problem: MutationProblem): string {
 /**
  * The changes lsc's Lean doesn't follow, and the calls pdd-kit can't read, in `file`, with each line and the reason; one
  * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
- * can't be read). `unit` holds the unit's files, `file` among them, each with the lines of the functions lsc extracts from
- * it; a file whose lines are undefined counts every function at its top. A function lsc doesn't extract, in `file` or
- * another of the unit's files, isn't read, and a call to it is refused. `externs` are the names `lsc extract` reports as
- * `file`'s externs; a call to one is taken on trust only when an `//@ extern` line of `file` names it too, since lsc
- * reports an imported function it makes opaque the same way. The program is the one lsc reads `file` in.
+ * can't be read). `unit` holds the unit's files, `file` among them, each with the functions lsc extracts from it, by
+ * the name and line `lsc extract` reports; a file with none given counts every function at its top. A function lsc
+ * doesn't extract, in `file` or another of the unit's files, isn't read, even on the line of one it does, and a call to
+ * it is refused. `externs` are the names `lsc extract` reports as `file`'s externs; a call to one is taken on trust only
+ * when an `//@ extern` line of `file` names it too, since lsc reports an imported function it makes opaque the same
+ * way. The program is the one lsc reads `file` in.
  */
-export function changeProblems(file: string, unit: ReadonlyMap<string, ReadonlySet<number> | undefined>, externs: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
+export function changeProblems(file: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
   const morph = lscMorph(env);
   if (typeof morph === "string") return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
@@ -126,7 +127,7 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, ReadonlyS
   }
 }
 
-function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, ReadonlySet<number> | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
+function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
   // lsc's own project, as its runFile makes it (tools/src/lsc.ts): the nearest tsconfig.json with the files it names, or
   // strict ESNext with the ESNext library, then the file and what it imports.
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
@@ -139,12 +140,12 @@ function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, Readon
   const source = program.getSourceFile(path);
   if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
   const names = new Set<string>();
-  const extracted = new Map<string, ReadonlySet<number>>();
-  for (const [other, lines] of unit) {
+  const extracted = new Map<string, readonly ExtractedFunction[]>();
+  for (const [other, functions] of unit) {
     const name = program.getSourceFile(other)?.fileName;
     if (name === undefined) continue;
     names.add(name);
-    if (lines !== undefined) extracted.set(name, lines);
+    if (functions !== undefined) extracted.set(name, functions);
   }
   const declared = externContracts(readFileSync(path, "utf8"));
   return mutationProblems(morph.ts, program, source, names, extracted, new Set([...externs].filter(name => declared.has(name))))

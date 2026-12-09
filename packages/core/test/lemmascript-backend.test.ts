@@ -1949,10 +1949,10 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             assert.match(callbacks, /^src\/pddcallback\.ts line 6: `callFunc` hands `fn as any` to `xs\.map\(fn as any\)`, a value that may be a function pdd-kit can't read/m);
             // The module-state check refuses the namespace first; the change check refuses the call on its own too.
             assert.match(await reasons("main", ["src/pddnsmain.ts", "src/pddnshelper.ts"]), /^src\/pddnsmain\.ts line 4: `main` mentions `N`, imported on line 1 from `\.\/pddnshelper`, which src\/pddnshelper\.ts declares as a namespace/m);
-            const lines = async (file: string) => JSON.parse((await execFileAsync("lsc", ["extract", file], { cwd })).stdout) as { functions: { line: number }[]; externs: { qualified: string }[] };
+            const lines = async (file: string) => JSON.parse((await execFileAsync("lsc", ["extract", file], { cwd })).stdout) as { functions: { name: string; line: number }[]; externs: { qualified: string }[] };
             const [main, helper] = [await lines("src/pddnsmain.ts"), await lines("src/pddnshelper.ts")];
             assert.deepEqual(main.externs.map(entry => entry.qualified), ["N.sneak"], "lsc reports the namespace function it calls as an extern, with no //@ extern behind it");
-            const calls = changeProblems(join(cwd, "src", "pddnsmain.ts"), new Map([[join(cwd, "src", "pddnsmain.ts"), new Set(main.functions.map(entry => entry.line))], [join(cwd, "src", "pddnshelper.ts"), new Set(helper.functions.map(entry => entry.line))]]), new Set(main.externs.map(entry => entry.qualified)));
+            const calls = changeProblems(join(cwd, "src", "pddnsmain.ts"), new Map([[join(cwd, "src", "pddnsmain.ts"), main.functions], [join(cwd, "src", "pddnshelper.ts"), helper.functions]]), new Set(main.externs.map(entry => entry.qualified)));
             assert.match(calls.map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^6 `main` calls `N\.sneak\(xs\)`, which pdd-kit can't read/m);
             // lsc extracts nothing from the namespace and calls it as an opaque function, so main's Lean never sees the push.
             assert.deepEqual(helper.functions, []);
@@ -1962,6 +1962,36 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             const built = await execFileAsync("lake", ["build", "+«pddforinit.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
             assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
             assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { forInit } from \"./src/pddforinit.ts\"; console.log(forInit());"], { cwd, encoding: "utf8" }).trim(), "1");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// lsc extract reports a function by its name and the line it starts on, and leaves out a node:test callback even on the
+// line of a function it extracts; slice takes undefined as no start. Neither is a change, or a call the check can't read.
+test("real LemmaScript: a node:test callback on the line of a function lsc extracts, and undefined handed to slice, keep the unit in place, while a //@ verify callback on such a line that changes its parameter is still refused", { skip: real, timeout: 1_800_000 }, async () => {
+    const files = {
+        "pddsameline.test.ts": lines("import { test } from \"node:test\";", "test(\"smoke\", () => { console.log(\"ok\"); }); export function value(): number { return 1; }"),
+        "pddslice.ts": lines("//@ ensures \\result.length === 3", "export function head(): number[] {", "  const out: number[] = [1, 2, 3];", "  return out.slice(undefined);", "}"),
+        "pddhandler.ts": lines("declare const app: { get(route: string, f: (xs: number[]) => number): void };", "export function value(): number { return 1; } app.get(\"/x\", (xs: number[]): number => {", "  //@ verify", "  xs.push(1);", "  return xs.length;", "});"),
+    };
+    const cwd = await fixture([], files);
+    try {
+        await inProject(cwd, async () => {
+            for (const file of ["pddsameline.test.ts", "pddslice.ts"]) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+            const sameLine = await lemmascript.supports(unit({ name: "value", source: "src/pddsameline.test.ts::value", files: ["src/pddsameline.test.ts"] }), signal());
+            assert.ok(sameLine.ok, JSON.stringify(sameLine));
+            const slice = await lemmascript.supports(unit({ name: "head", source: "src/pddslice.ts::head", files: ["src/pddslice.ts"] }), signal());
+            assert.ok(slice.ok, JSON.stringify(slice));
+            // lsc names the //@ verify callback itself, so every function on its line is read, and the push is refused.
+            const handler = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddhandler.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            assert.deepEqual(handler.functions.map(entry => `${entry.name}@${entry.line}`), ["get_x@2"]);
+            const refused = changeProblems(join(cwd, "src", "pddhandler.ts"), new Map([[join(cwd, "src", "pddhandler.ts"), handler.functions]]), new Set());
+            assert.match(refused.map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^4 `a function` changes xs, a parameter, with `xs\.push\(1\)`/m);
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });

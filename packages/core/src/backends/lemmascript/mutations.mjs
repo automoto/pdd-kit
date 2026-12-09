@@ -42,10 +42,10 @@ const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node
 /**
  * The problems in `source`, a file of `program`, read with `ts`: each change to an array or object lsc's Lean doesn't
  * follow, and each call to a function the check can't read, as `{ line, function, rule, name?, kind?, detail, by? }`.
- * `files` holds the unit's files by the program's names for them; `extracted`, for each, the lines of the functions lsc
- * extracts from it (every outermost function when it has none), the ones the check reads, which leaves out a function lsc
- * doesn't translate, such as a node:test callback in a SPOT file or a function in a namespace; `externs`, the names this
- * file's `//@ extern` lines name.
+ * `files` holds the unit's files by the program's names for them; `extracted`, for each, the functions lsc extracts from
+ * it by the name and line `lsc extract` reports (every outermost function when it has none), the ones the check reads,
+ * which leaves out a function lsc doesn't translate, such as a node:test callback in a SPOT file, even one on the line of
+ * a function lsc extracts, or a function in a namespace; `externs`, the names this file's `//@ extern` lines name.
  *
  * - A change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or for-in/of
  *   target, each target on its own, a call of a method in `mutators`) is admitted only straight into a fresh name: one
@@ -73,18 +73,34 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   const report = (node, fn, rule, fields) => found.push({ line: lineOf(node), function: nameOf(ts, fn), rule, ...fields });
   const text = node => node.getText(source).replace(/\s+/g, " ");
 
-  // The functions lsc translates in a file of the unit, which the check reads there: each outermost function whose line,
-  // or its statement's, is one lsc extracts from that file (every outermost function when `extracted` has no lines for it).
+  // The functions lsc translates in a file of the unit, which the check reads there (every outermost function when
+  // `extracted` has nothing for it). `lsc extract` reports each by its name and the line it starts on. It names a function
+  // declaration at the file's top by its name (`<anonymous>` when it has none) and an arrow a variable statement there
+  // binds by its variable's, as ts-morph spells them; such a function is read when lsc reports its name at its line.
+  // lsc makes up the name of an arrow with a `//@ verify` line that a call at the top hands on, unlike any of theirs: a
+  // reported function none of them has the name and line of is one of these, and every outermost function on its line,
+  // or whose statement starts there, is read.
   const translated = new Map();
   const outermostOf = file => {
     if (translated.has(file)) return translated.get(file);
-    const lines = extracted.get(file.fileName);
+    const reported = extracted.get(file.fileName);
     const lineIn = node => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+    const named = new Map();
+    for (const statement of file.statements) {
+      if (ts.isFunctionDeclaration(statement)) named.set(statement, statement.name?.getText(file) ?? "<anonymous>");
+      if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) if (declaration.initializer && ts.isArrowFunction(declaration.initializer)) named.set(declaration.initializer, declaration.name.getText(file));
+      }
+    }
+    const key = (name, line) => `${line} ${name}`;
+    const claimed = new Set([...named].map(([fn, name]) => key(name, lineIn(fn))));
+    const byName = new Set((reported ?? []).map(entry => key(entry.name, entry.line)));
+    const madeUp = new Set((reported ?? []).filter(entry => !claimed.has(key(entry.name, entry.line))).map(entry => entry.line));
     const found = [];
     const visitTop = node => {
       if (ts.isFunctionLike(node) && node.body && !functionOf(ts, node)) {
         const statement = node.parent && ts.isVariableDeclaration(node.parent) ? node.parent.parent?.parent : undefined;
-        if (lines === undefined || lines.has(lineIn(node)) || (statement && lines.has(lineIn(statement)))) found.push(node);
+        if (reported === undefined || (named.has(node) && byName.has(key(named.get(node), lineIn(node)))) || madeUp.has(lineIn(node)) || (statement && madeUp.has(lineIn(statement)))) found.push(node);
         return;
       }
       ts.forEachChild(node, visitTop);
@@ -283,18 +299,21 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
     return (declared.objectFlags & ts.ObjectFlags.ClassOrInterface) === 0 || (checker.getBaseTypes(declared) ?? []).every(test);
   };
   /**
-   * Whether no value of `type` can be called: each member, undefined and null left out, is a primitive, or an object
-   * type with properties and no call or construct signature that isn't `Function` or `Object` and extends neither. `any`,
-   * `unknown`, a type parameter, `object`, `{}` and any type the check can't place may hold a function, so they can be
-   * called; `seen` holds the types on the way here, so a type that leads back to itself can be called too.
+   * Whether no value of `type` can be called: each member is undefined, null, void or a primitive, or an object type
+   * with properties and no call or construct signature that isn't `Function` or `Object` and extends neither. `any`,
+   * `unknown`, a type parameter, `object`, `{}`, `never` and any type the check can't place may hold a function, so they
+   * can be called; `seen` holds the types on the way here, so a type that leads back to itself can be called too.
    */
   const plainData = (type, seen = new Set()) => {
     if (seen.has(type) || (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return false;
+    // Read before nullability is stripped, which leaves `never` of `undefined`, `null` or a union of them.
+    if ((type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !== 0) return true;
     const inner = new Set([...seen, type]);
+    if (type.isUnion()) return type.types.every(member => plainData(member, inner));
     const members = checker.getNonNullableType(type);
     if (members !== type && inner.has(members)) return false;
     if (members.isUnion() || members.isIntersection()) return members.types.every(member => plainData(member, inner));
-    if (primitive(members) || (members.flags & (ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0) return true;
+    if (primitive(members) || (members.flags & (ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike)) !== 0) return true;
     if ((members.flags & ts.TypeFlags.Object) === 0) return false;
     if (members.getCallSignatures().length > 0 || members.getConstructSignatures().length > 0) return false;
     if (["Function", "CallableFunction", "NewableFunction", "Object"].includes(members.getSymbol()?.getName())) return false;

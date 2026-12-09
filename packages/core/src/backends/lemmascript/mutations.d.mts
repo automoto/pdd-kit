@@ -22,5 +22,11 @@ export const mutators: readonly string[];
 export const nonAliasing: readonly string[];
 export const sharing: readonly string[];
 
-/** The changes and calls in `source`, read with `ts`, the TypeScript compiler API lsc carries, and `program`'s checker; `files` the unit's files by the program's names, `extracted` the lines of the functions lsc extracts from each, `externs` the names its `//@ extern` lines name. */
-export function mutationProblems(ts: unknown, program: unknown, source: unknown, files: ReadonlySet<string>, extracted?: ReadonlyMap<string, ReadonlySet<number>>, externs?: ReadonlySet<string>): MutationProblem[];
+/** A function `lsc extract` reports: its name, and the line it starts on. */
+export interface ExtractedFunction {
+  name: string;
+  line: number;
+}
+
+/** The changes and calls in `source`, read with `ts`, the TypeScript compiler API lsc carries, and `program`'s checker; `files` the unit's files by the program's names, `extracted` the functions lsc extracts from each, `externs` the names its `//@ extern` lines name. */
+export function mutationProblems(ts: unknown, program: unknown, source: unknown, files: ReadonlySet<string>, extracted?: ReadonlyMap<string, readonly ExtractedFunction[]>, externs?: ReadonlySet<string>): MutationProblem[];

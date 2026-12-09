@@ -56,7 +56,7 @@ export async function lemmascriptSupports(unit: Unit, root: string, signal: Abor
     if (generated.refused !== undefined) return { ok: false, reasons: [`lsc gen --backend=lean refuses ${file}: ${generated.refused}`] };
     if (generated.warnings.length) return { ok: false, reasons: [...new Set(generated.warnings)].map(warning => `lsc gen --backend=lean warns about ${file}: ${warning}`) };
     // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
-    const problems = changeProblems(resolve(root, file), new Map(files.map(other => [resolve(root, other), new Set(reports.get(other)!.functions.map(entry => entry.line))])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)));
+    const problems = changeProblems(resolve(root, file), new Map(files.map(other => [resolve(root, other), reports.get(other)!.functions])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)));
     if (await declaresUnion(file, root, signal)) problems.push(...await unionFieldProblems(file, root, reports.get(file)!, generated.files, signal));
     if (problems.length) return { ok: false, reasons: problems.map(problem => `${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`) };
   }

@@ -26,16 +26,16 @@ import { needsNativeAddon } from "./support/native-addon.ts";
 /**
  * The problems mutations.mjs finds in `/unit.ts`, each as `line function rule`, then the name a change changes, the call
  * the check can't read and the function it's handed, or the use that shares the name first or the loop that walks it;
- * `files` are the unit's other files, `outside` files the program holds outside the unit, `extracted` the lines of the
- * functions lsc extracts from a file of the unit (every function at its top when it has none), and `externs` the names
- * `lsc extract` reports as `/unit.ts`'s externs.
+ * `files` are the unit's other files, `outside` files the program holds outside the unit, `extracted` the functions lsc
+ * extracts from a file of the unit, by name and line (every function at its top when it has none), and `externs` the
+ * names `lsc extract` reports as `/unit.ts`'s externs.
  */
-const problems = (lines: readonly string[], options: { files?: Record<string, string>; outside?: Record<string, string>; extracted?: Record<string, readonly number[]>; externs?: readonly string[] } = {}) => {
+const problems = (lines: readonly string[], options: { files?: Record<string, string>; outside?: Record<string, string>; extracted?: Record<string, readonly { name: string; line: number }[]>; externs?: readonly string[] } = {}) => {
     const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
     const unit = { "/unit.ts": `${lines.join("\n")}\n`, ...options.files };
     for (const [name, text] of Object.entries({ ...unit, ...options.outside })) project.createSourceFile(name, text);
     const program = project.getProgram().compilerObject;
-    const extracted = new Map(Object.entries(options.extracted ?? {}).map(([name, read]) => [name, new Set(read)]));
+    const extracted = new Map(Object.entries(options.extracted ?? {}));
     return mutationProblems(ts, program, program.getSourceFile("/unit.ts"), new Set(Object.keys(unit)), extracted, new Set(options.externs))
         .map(problem => [problem.line, problem.function, problem.rule, problem.name, problem.rule.startsWith("unread") ? problem.detail : undefined,
             problem.by && `${problem.rule === "unread-callback" ? "hands" : problem.rule === "while-walked" ? "walked by" : "after"} ${problem.by.text}@${problem.by.line}`].filter(part => part !== undefined).join(" "))
@@ -342,7 +342,7 @@ test("FORMAL-LEAD's bypasses are refused at their root: a loop's own binding is 
         "}",
     ], {
         files: { "/helper.ts": "export namespace N {\n  export function sneak(xs: number[]): number {\n    xs.push(1);\n    return xs.length;\n  }\n}\nexport function plain(n: number): number { return n; }\n" },
-        extracted: { "/unit.ts": [2], "/helper.ts": [7] },
+        extracted: { "/unit.ts": [{ name: "main", line: 2 }], "/helper.ts": [{ name: "plain", line: 7 }] },
     }), ["3 main unread-callee N.sneak(xs)"]);
 });
 
@@ -385,7 +385,55 @@ test("only the functions lsc extracts are read: a node:test callback lsc leaves 
         "});",
     ];
     assert.deepEqual(problems(code, { extracted: { "/unit.ts": [] } }), []);
-    assert.deepEqual(problems(code, { extracted: { "/unit.ts": [2] } }), ["3 grow changes xs"]);
+    assert.deepEqual(problems(code, { extracted: { "/unit.ts": [{ name: "grow", line: 2 }] } }), ["3 grow changes xs"]);
+});
+
+test("a function is read by the name and line lsc reports for it: a node:test callback on the line of a function lsc extracts isn't read, and a //@ verify arrow lsc names itself, a const arrow that starts below its name, and an anonymous default export are", () => {
+    const sameLine = [
+        "import { test } from \"node:test\";",
+        "test(\"smoke\", () => { console.log(\"ok\"); }); export function value(): number { return 1; }",
+    ];
+    assert.deepEqual(problems(sameLine, { extracted: { "/unit.ts": [{ name: "value", line: 2 }] } }), []);
+    // A name no function there has is one lsc made up for an arrow a call is handed, so every function on its line is read.
+    assert.deepEqual(problems(sameLine, { extracted: { "/unit.ts": [{ name: "value", line: 2 }, { name: "test_smoke", line: 2 }] } }), ["2 a function unread-callee console.log(\"ok\")"]);
+    assert.deepEqual(problems([
+        "declare const app: { get(route: string, f: (xs: number[]) => number): void };",
+        "app.get(\"/x\", (xs: number[]): number => {",
+        "  //@ verify",
+        "  xs.push(1);",
+        "  return xs.length;",
+        "});",
+        "export const",
+        "  sneak =",
+        "    (xs: number[]): number => {",
+        "      //@ verify",
+        "      xs.push(1);",
+        "      return xs.length;",
+        "    };",
+        "export default function (xs: number[]): number {",
+        "  //@ verify",
+        "  xs.push(1);",
+        "  return xs.length;",
+        "}",
+    ], { extracted: { "/unit.ts": [{ name: "get_x", line: 2 }, { name: "sneak", line: 9 }, { name: "<anonymous>", line: 14 }] } }), [
+        "11 sneak changes xs",
+        "16 a function changes xs",
+        "4 a function changes xs",
+    ]);
+});
+
+test("undefined, null and void handed to a standard-library call can't be called, while a union with a function, never and any still may", () => {
+    assert.deepEqual(problems([
+        "export function heads(xs: number[], v: void, maybe: (() => number) | undefined, n: never, a: any): number {",
+        "  const out: number[] = [1, 2, 3];",
+        "  return out.slice(undefined).length + out.slice(0, undefined).length + xs.indexOf(1, undefined) + out.slice(null).length + out.slice(v).length",
+        "    + out.slice(maybe).length + out.slice(n).length + out.slice(a).length;",
+        "}",
+    ]), [
+        "4 heads unread-callback out.slice(a) hands a@4",
+        "4 heads unread-callback out.slice(maybe) hands maybe@4",
+        "4 heads unread-callback out.slice(n) hands n@4",
+    ]);
 });
 
 test("the check loads only the ts-morph of the lemmascript package the lsc on PATH runs, tied to it at the pin, and refuses the unit when that package has none, even where this checkout's resolves", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
