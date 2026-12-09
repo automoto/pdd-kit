@@ -1,9 +1,9 @@
 import «route-rules.test.def»
 
 set_option velvet.semantics.termination "total"
-set_option linter.unusedTactic false
-set_option linter.unreachableTactic false
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotPlanWins by
   velvet_vcgen [spotPlanWins] with (expose_names)
   have h := firstRoute_spec true "verus" true "lemmascript" SubjectOrNone.protocol true "pulse-c" true "lemmascript"
@@ -12,6 +12,8 @@ prove_correct spotPlanWins by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotUnitSettingNext by
   velvet_vcgen [spotUnitSettingNext] with (expose_names)
   have h := firstRoute_spec false "" true "lemmascript" SubjectOrNone.protocol true "pulse-c" true "verus"
@@ -20,6 +22,8 @@ prove_correct spotUnitSettingNext by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotExplicitRefusalStops by
   velvet_vcgen [spotExplicitRefusalStops] with (expose_names)
   have h := afterAnswer_spec { backend := "lemmascript", via := Via.«unit-setting», model := "" } false true true "tla" #["lemmascript"]
@@ -28,6 +32,8 @@ prove_correct spotExplicitRefusalStops by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotProtocolGoesToTla by
   velvet_vcgen [spotProtocolGoesToTla] with (expose_names)
   have h := firstRoute_spec false "" false "" SubjectOrNone.protocol true "lemmascript" true "lemmascript"
@@ -36,6 +42,8 @@ prove_correct spotProtocolGoesToTla by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotStateMachineLanguageFirst by
   velvet_vcgen [spotStateMachineLanguageFirst] with (expose_names)
   have h := firstRoute_spec false "" false "" SubjectOrNone.«state-machine» false "" true "lemmascript"
@@ -44,6 +52,8 @@ prove_correct spotStateMachineLanguageFirst by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotStateMachineKeepsModel by
   velvet_vcgen [spotStateMachineKeepsModel] with (expose_names)
   have h := firstRoute_spec false "" false "" SubjectOrNone.«state-machine» false "" true "lemmascript"
@@ -52,6 +62,8 @@ prove_correct spotStateMachineKeepsModel by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRefusedStateMachineGoesToTla by
   velvet_vcgen [spotRefusedStateMachineGoesToTla] with (expose_names)
   have h := afterAnswer_spec { backend := "lemmascript", via := Via.«language-default», model := "tla" } false true false "" #["lemmascript"]
@@ -60,6 +72,8 @@ prove_correct spotRefusedStateMachineGoesToTla by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotStateMachineWithoutLanguage by
   velvet_vcgen [spotStateMachineWithoutLanguage] with (expose_names)
   have h := firstRoute_spec false "" false "" SubjectOrNone.«state-machine» false "" false ""
@@ -68,6 +82,8 @@ prove_correct spotStateMachineWithoutLanguage by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNoBackendStaysTrusted by
   velvet_vcgen [spotNoBackendStaysTrusted] with (expose_names)
   have h := firstRoute_spec false "" false "" SubjectOrNone.«stateful-or-async» false "" false ""
@@ -76,6 +92,8 @@ prove_correct spotNoBackendStaysTrusted by
   obtain ⟨b, v, m⟩ := r
   cases v <;> simp_all <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRefusalWithoutFallbackStaysTrusted by
   velvet_vcgen [spotRefusalWithoutFallbackStaysTrusted] with (expose_names)
   have h := afterAnswer_spec { backend := "lemmascript", via := Via.«language-default», model := "" } false true false "" #["lemmascript"]
@@ -84,6 +102,8 @@ prove_correct spotRefusalWithoutFallbackStaysTrusted by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotTriedFallbackRepeats by
   velvet_vcgen [spotTriedFallbackRepeats] with (expose_names)
   have h := afterAnswer_spec { backend := "verus", via := Via.«language-default», model := "" } false false true "verus" #["verus", "lemmascript"]
@@ -92,6 +112,8 @@ prove_correct spotTriedFallbackRepeats by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRepeatNamesTheFallback by
   velvet_vcgen [spotRepeatNamesTheFallback] with (expose_names)
   have h := afterAnswer_spec { backend := "verus", via := Via.«language-default», model := "tla" } false false true "lemmascript" #["verus", "tla", "lemmascript"]
@@ -100,6 +122,8 @@ prove_correct spotRepeatNamesTheFallback by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotTakenIsKept by
   velvet_vcgen [spotTakenIsKept] with (expose_names)
   have h := afterAnswer_spec { backend := "verus", via := Via.plan, model := "" } true true false "" #["verus"]
@@ -108,6 +132,8 @@ prove_correct spotTakenIsKept by
   obtain ⟨a, b⟩ := r
   cases a <;> simp_all (config := { decide := true }) <;> try grind
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript by
   velvet_vcgen [spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript] with (expose_names)
   all_goals (
@@ -118,6 +144,8 @@ prove_correct spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRouteStateMachine by
   velvet_vcgen [spotRouteStateMachine] with (expose_names)
   all_goals (
@@ -127,6 +155,8 @@ prove_correct spotRouteStateMachine by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla by
   velvet_vcgen [spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla] with (expose_names)
   all_goals (
@@ -137,6 +167,8 @@ prove_correct spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRouteStateMachineLanguageDefault by
   velvet_vcgen [spotRouteStateMachineLanguageDefault] with (expose_names)
   all_goals (
@@ -146,6 +178,8 @@ prove_correct spotRouteStateMachineLanguageDefault by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRoutePureFunction by
   velvet_vcgen [spotRoutePureFunction] with (expose_names)
   all_goals (
@@ -155,6 +189,8 @@ prove_correct spotRoutePureFunction by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelWithModelRefusedFirstTriedVerusTla by
   velvet_vcgen [spotNextSubjectModelWithModelRefusedFirstTriedVerusTla] with (expose_names)
   all_goals (
@@ -165,6 +201,8 @@ prove_correct spotNextSubjectModelWithModelRefusedFirstTriedVerusTla by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextPlanRefusedLaterTriedVerus by
   velvet_vcgen [spotNextPlanRefusedLaterTriedVerus] with (expose_names)
   all_goals (
@@ -175,6 +213,8 @@ prove_correct spotNextPlanRefusedLaterTriedVerus by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotModelPureFunction by
   velvet_vcgen [spotModelPureFunction] with (expose_names)
   all_goals (
@@ -183,6 +223,8 @@ prove_correct spotModelPureFunction by
     generalize subjectModel _ = r at *
     simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus by
   velvet_vcgen [spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus] with (expose_names)
   all_goals (
@@ -193,6 +235,8 @@ prove_correct spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRouteProtocolLanguageSetting by
   velvet_vcgen [spotRouteProtocolLanguageSetting] with (expose_names)
   all_goals (
@@ -202,6 +246,8 @@ prove_correct spotRouteProtocolLanguageSetting by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotLanguageAppliesStateMachine by
   velvet_vcgen [spotLanguageAppliesStateMachine] with (expose_names)
   all_goals (
@@ -210,6 +256,8 @@ prove_correct spotLanguageAppliesStateMachine by
     generalize languageApplies _ _ _ = r at *
     cases r <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRouteStateMachineLanguageSetting by
   velvet_vcgen [spotRouteStateMachineLanguageSetting] with (expose_names)
   all_goals (
@@ -219,6 +267,8 @@ prove_correct spotRouteStateMachineLanguageSetting by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelRefusedFirstTriedVerus by
   velvet_vcgen [spotNextSubjectModelRefusedFirstTriedVerus] with (expose_names)
   all_goals (
@@ -229,6 +279,8 @@ prove_correct spotNextSubjectModelRefusedFirstTriedVerus by
     simp (config := { decide := true }) at h ⊢
     cases a <;> simp_all (config := { decide := true }) <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotModelProtocol by
   velvet_vcgen [spotModelProtocol] with (expose_names)
   all_goals (
@@ -237,6 +289,8 @@ prove_correct spotModelProtocol by
     generalize subjectModel _ = r at *
     simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotLanguageAppliesPlanStateMachine by
   velvet_vcgen [spotLanguageAppliesPlanStateMachine] with (expose_names)
   all_goals (
@@ -245,6 +299,8 @@ prove_correct spotLanguageAppliesPlanStateMachine by
     generalize languageApplies _ _ _ = r at *
     cases r <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRouteUnitSettingProtocol by
   velvet_vcgen [spotRouteUnitSettingProtocol] with (expose_names)
   all_goals (
@@ -254,6 +310,8 @@ prove_correct spotRouteUnitSettingProtocol by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotModelStateMachine by
   velvet_vcgen [spotModelStateMachine] with (expose_names)
   all_goals (
@@ -262,6 +320,8 @@ prove_correct spotModelStateMachine by
     generalize subjectModel _ = r at *
     simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotInPlaceFirstProtocol by
   velvet_vcgen [spotInPlaceFirstProtocol] with (expose_names)
   all_goals (
@@ -270,6 +330,8 @@ prove_correct spotInPlaceFirstProtocol by
     generalize inPlaceFirst _ = r at *
     cases r <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotRoutePlanProtocol by
   velvet_vcgen [spotRoutePlanProtocol] with (expose_names)
   all_goals (
@@ -279,6 +341,8 @@ prove_correct spotRoutePlanProtocol by
     obtain ⟨b, v, m⟩ := r
     cases v <;> simp_all <;> try grind)
 
+set_option linter.unusedTactic false in
+set_option linter.unreachableTactic false in
 prove_correct spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript by
   velvet_vcgen [spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript] with (expose_names)
   all_goals (
