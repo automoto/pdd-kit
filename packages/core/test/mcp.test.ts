@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { astGrepTool, runAstGrep } from "../src/index.ts";
+import { protocolVersions } from "../src/mcp/server.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 
 const pddKit = resolve(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
@@ -404,6 +405,21 @@ describe("pdd-kit mcp", () => {
     assert.match((await repeated.reply(4)).result.content[0].text, /^1 match in 1 file/, "the roots the client listed still apply");
     assert.equal(await repeated.close(), 0);
     assert.equal(repeated.lines.filter(line => JSON.parse(line).method === "roots/list").length, 1, "no second roots/list request");
+  });
+
+  test("lists its protocol versions newest first, none of them empty, so the first is the newest", () => {
+    assert.ok(protocolVersions.length > 0, "the server speaks at least one version");
+    for (const version of protocolVersions) assert.match(version, /^\d{4}-\d{2}-\d{2}$/);
+    for (let index = 1; index < protocolVersions.length; index++) assert.ok(protocolVersions[index - 1]! > protocolVersions[index]!, `${protocolVersions[index - 1]} is newer than ${protocolVersions[index]}`);
+  });
+
+  test("answers an initialize whose protocol version isn't a string with its newest version", async () => {
+    for (const params of [{ protocolVersion: 20251125, capabilities: {} }, { capabilities: {} }]) {
+      const server = rawServer(project);
+      server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params });
+      assert.equal((await server.reply(1)).result.protocolVersion, protocolVersions[0], JSON.stringify(params));
+      assert.equal(await server.close(), 0);
+    }
   });
 
   test("a call waiting for one roots answer searches with the answer to the request that replaced it", { skip: needsNativeAddon }, async () => {

@@ -7,6 +7,7 @@ import { Value } from "typebox/value";
 
 import { resolveProjectRoot } from "../project-root.ts";
 import { astGrepParams, astGrepTool, globBase, runAstGrep, ToolError, type AstGrepParams } from "../tools/ast-grep.ts";
+import { insideFolder, negotiateVersion } from "./protocol-rules.ts";
 
 /**
  * `pdd-kit mcp`: a Model Context Protocol server on stdin and stdout that serves `ast_grep` to an agent that has no
@@ -45,7 +46,7 @@ const isId = (value: unknown): value is Id => typeof value === "string" || (type
 /** Whether `folder` is `parent` or inside it. */
 const isWithin = (folder: string, parent: string) => {
   const path = relative(parent, folder);
-  return path === "" || (!path.startsWith("..") && !isAbsolute(path));
+  return insideFolder(path, isAbsolute(path));
 };
 
 /**
@@ -282,7 +283,7 @@ export async function runMcpServer({
         fence = clientCapabilities.roots ? [] : undefined;
         const requested = message.params?.protocolVersion;
         return ok(id, {
-          protocolVersion: protocolVersions.includes(requested) ? requested : protocolVersions[0],
+          protocolVersion: typeof requested === "string" ? negotiateVersion(protocolVersions, requested) : protocolVersions[0],
           capabilities: { tools: {} },
           serverInfo: { name: "pdd-kit", title: "PDD Kit", version: serverVersion },
           instructions: [astGrepTool.promptSnippet, ...astGrepTool.promptGuidelines].join("\n"),
