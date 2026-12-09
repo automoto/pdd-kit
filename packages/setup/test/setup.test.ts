@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { addMarketplace, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
 import { AgentProgram, machineFor } from "../src/machine.ts";
+import { trustedEnv } from "../src/programs.ts";
 import { app, apps, pluginRoot, skip, world } from "./world.ts";
 
 test("sets up PDD Kit for every agent on PATH with each agent's own commands", { skip }, async () => {
@@ -316,4 +317,10 @@ test("starts each agent with only the absolute folders of PATH", { skip }, async
   w.env.PATH = `tools:.::${w.bin}:/usr/bin:/bin`;
   await w.setup();
   assert.equal(readFileSync(join(w.state, "path"), "utf8").trim(), `${w.bin}:/usr/bin:/bin`);
+});
+
+test("on Windows each program setup starts gets PATH's absolute folders and one NoDefaultCurrentDirectoryInExePath, so cmd.exe never looks in the folder setup runs in first; elsewhere only the absolute folders", () => {
+  assert.deepEqual(trustedEnv({ Path: "C:\\agents;tools;.;;D:\\node", nodefaultcurrentdirectoryinexepath: "0", Other: "kept" }, "win32"), { Path: "C:\\agents;D:\\node", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" });
+  assert.deepEqual(trustedEnv({ PATH: "/usr/bin:tools:.::/bin", Other: "kept" }, "linux"), { PATH: "/usr/bin:/bin", Other: "kept" });
+  assert.deepEqual(trustedEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.;\"E:\\a;b\"", Other: "kept" }, "win32"), { PATH: "C:\\new;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), a folder with ; still quoted");
 });

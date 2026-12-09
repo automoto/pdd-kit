@@ -2,6 +2,8 @@
 import "./load-typescript.mjs";
 import { constants } from "node:os";
 
+const { searchPathOnly } = await import("../src/program-launch.ts");
+searchPathOnly();
 const { parseCommandLine, runCli } = await import("../src/cli.ts");
 
 const request = parseCommandLine(process.argv.slice(2));

@@ -244,7 +244,8 @@ test("every command the account runs, from the tool and from the committed scrip
     const sources = await Promise.all(["ascii", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
-    assert.match(code, /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n {2}const child = spawn\(/m);
+    const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
+    assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");
     assert.deepEqual(code.match(/\bspawnCommand\b.{0,1}/g), ["spawnCommand:", "spawnCommand,", "spawnCommand,"]);
     assert.deepEqual(code.match(/\bspawner\(/g), ["spawner("], "accountRunner calls what it is handed once, with its environment");
 });
@@ -758,7 +759,9 @@ test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and
     const bin = env.PATH!.split(delimiter)[0]!;
     for (const program of new Set(["cargo", programFile("cargo")])) await rm(join(bin, program));
     const run = await tool({ ...env, PATH: [bin, dirname(process.execPath)].join(delimiter) }, "trust", ["--crate", crate]);
-    assert.match(run.out, /cargo couldn't start in \S+ \(.*ENOENT.*\): install Rust with rustup \(the pdd-setup skill installs the toolchain Verus pins\), then run this again/, run.out);
+    // On Windows a launch looks a bare name up on PATH itself, and says it found none; elsewhere the system's search says ENOENT.
+    const why = process.platform === "win32" ? "cargo isn't in any folder PATH names by its drive or share, so it wasn't started" : ".*ENOENT.*";
+    assert.match(run.out, new RegExp(`cargo couldn't start in \\S+ \\(${why}\\): install Rust with rustup \\(the pdd-setup skill installs the toolchain Verus pins\\), then run this again`), run.out);
     assert.doesNotMatch(run.out, /cargo metadata failed in \S+: $/m, "never an empty reason");
 });
 

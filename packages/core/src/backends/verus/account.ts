@@ -2674,7 +2674,26 @@ export async function trustAccount(opened: string, expectFile: string | undefine
 
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
-  const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: options.clean ? { ...options.env } : { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
+  const env: Record<string, string | undefined> = options.clean ? { ...options.env } : { ...process.env, ...options.env };
+  // On Windows Node looks for a program named by its bare name in the folder it runs in before PATH, and so does what that
+  // program starts by name unless NoDefaultCurrentDirectoryInExePath is set: there the program is found here, in the
+  // command's own PATH folders that name their drive or share (never an empty or relative entry, which names the folder
+  // the runner is in), and the variable is set.
+  const windows = process.platform === "win32";
+  const pathName = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+  const folders = (pathName === undefined ? "" : env[pathName] ?? "").split(";").filter(folder => /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder));
+  // The extensions as onPath reads them from the whole environment: PATHEXT by whichever spelling comes first.
+  const extensions = Object.keys(env).find(name => name.toUpperCase() === "PATHEXT");
+  const program = !windows || /[\\/:]/.test(argv[0]!) ? argv[0]! : folders.length ? onPath(argv[0]!, { PATH: folders.join(";"), PATHEXT: extensions === undefined ? undefined : env[extensions] }, "win32") : undefined;
+  if (program === undefined) {
+    const missing = `${argv[0]} isn't on the command's PATH, so it wasn't started`;
+    return done({ exit_code: null, stdout: "", stderr: missing, timed_out: false, error: missing });
+  }
+  if (windows) {
+    for (const name of Object.keys(env)) if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH") delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+  }
+  const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;

@@ -4,12 +4,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
+import { childEnv, launchFile } from "../src/program-launch.ts";
+import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
+const searchesFolderFirst = process.platform === "win32" ? false : "Windows' search for a program by its bare name looks in the folder it runs in first";
 const planted = "#!/bin/sh\ntouch \"$(dirname \"$0\")/planted-ran\"\nexit 1\n";
 
 test("a program comes only from PATH's absolute folders: never a relative or empty entry, a file that can't run, or a folder of its name", { skip: posixOnly }, async () => {
@@ -29,6 +33,43 @@ test("a program comes only from PATH's absolute folders: never a relative or emp
       assert.equal(programOnPath("tool", { PATH: ".:rel:" }, "linux"), undefined);
       assert.equal(programOnPath("tool", {}, "linux"), undefined);
     } finally { process.chdir(before); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a launch starts a program as its argv names it, except a bare name on Windows, which only PATH's drive or share folders can supply", () => {
+  assert.equal(launchFile("cc", { PATH: ".:/usr/bin" }, "linux"), "cc", "elsewhere the system's own search is kept");
+  assert.equal(launchFile("C:\\tools\\cc.exe", {}, "win32"), "C:\\tools\\cc.exe");
+  assert.equal(launchFile("tools\\cc.exe", {}, "win32"), "tools\\cc.exe", "a path names its own folder");
+  assert.equal(launchFile("cc", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+});
+
+test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {
+  const env = { PATH: "C:\\bin", Other: "kept" };
+  assert.deepEqual(childEnv(env, "win32"), { PATH: "C:\\bin", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" });
+  assert.deepEqual(env, { PATH: "C:\\bin", Other: "kept" }, "the given environment is left as it was");
+  assert.equal(childEnv(env, "linux"), env);
+  assert.deepEqual(childEnv({ PATH: "C:\\bin", nodefaultcurrentdirectoryinexepath: "0" }, "win32"), { PATH: "C:\\bin", NoDefaultCurrentDirectoryInExePath: "1" }, "one spelling of the variable, whatever case another had");
+  assert.deepEqual(childEnv({ Path: "C:\\bin;tools;.;;\\rooted;D:relative;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept" }, "win32"), { Path: "C:\\bin;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "on Windows only PATH's drive and share folders reach the child, by PATH's own name, a folder with ; still quoted");
+  const both = childEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.", Other: "kept" }, "win32");
+  assert.deepEqual(both, { PATH: "C:\\new", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), with only its drive and share folders");
+});
+
+test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-search-path-only-"));
+  try {
+    for (const folder of ["project", "bin"]) await mkdir(join(root, folder));
+    writeStandIn(join(root, "project", "probe"), "#!/bin/sh\necho planted\n");
+    writeStandIn(join(root, "bin", "probe"), "#!/bin/sh\necho from-path\n");
+    const programLaunch = pathToFileURL(join(import.meta.dirname, "..", "src", "program-launch.ts")).href;
+    const run = (setFirst: boolean) => {
+      const script = `${setFirst ? `const { searchPathOnly } = await import(${JSON.stringify(programLaunch)}); searchPathOnly(); ` : ""}const { spawnSync } = await import("node:child_process"); process.stdout.write(spawnSync("probe", { encoding: "utf8" }).stdout ?? "");`;
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase())));
+      return spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: join(root, "project"), env: { ...env, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) }, encoding: "utf8" });
+    };
+    const unset = run(false);
+    assert.equal(unset.stdout.trim(), "planted", `without it, Windows looks in the folder first (that is what this guards against): ${unset.stderr}`);
+    const set = run(true);
+    assert.equal(set.stdout.trim(), "from-path", set.stderr);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

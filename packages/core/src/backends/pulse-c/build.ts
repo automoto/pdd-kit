@@ -5,7 +5,8 @@
  * preprocessor and compiler, and `nm` on what it compiles. Both read a compilation database the way PAL does, the
  * nearest `compile_commands.json` or `compile_flags.txt` above the file (clang's `autoDetectFromSource`); without one,
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
- * modules, since the committed trust gate carries it.
+ * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
+ * carries it.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
@@ -24,7 +26,10 @@ export type Ran = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
   return new Promise(done => {
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env);
+    const file = launchFile(argv[0]!, childEnvironment);
+    if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", chunk => stdout.push(chunk));

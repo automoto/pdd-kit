@@ -1037,6 +1037,55 @@ const absolutePathLines = [
 return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
+// program-launch.ts
+const module_program_launch = (() => {
+const { absolutePathFolders, programOnPath } = module_backends_path_program;
+/**
+ * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
+ * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
+ * in the process that starts the program, looks in the folder the program runs in first. Undefined when PATH's drive or
+ * share folders hold none.
+ */
+function launchFile(program, env = process.env, platform = process.platform) {
+    if (platform !== "win32" || /[\\/:]/.test(program))
+        return program;
+    return programOnPath(program.replace(/\.exe$/i, ""), env, platform);
+}
+/** Why a launch started nothing, when `launchFile` found no file for `program`. */
+const notOnPath = (program) => `${program} isn't in any folder PATH names by its drive or share, so it wasn't started`;
+/**
+ * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
+ * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
+ * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
+ * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
+ * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
+ * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
+ * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ */
+function childEnv(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return env;
+    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
+    const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+    return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
+ * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
+ * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
+ */
+function searchPathOnly(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return;
+    for (const name of Object.keys(env))
+        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+            delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+return { launchFile, notOnPath, childEnv, searchPathOnly };
+})();
+
 // backends/lemmascript/trust.ts
 const module_backends_lemmascript_trust = (() => {
 /**
@@ -1064,10 +1113,15 @@ const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_ki
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env ?? process.env);
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -2098,15 +2152,21 @@ const module_backends_pulse_c_build = (() => {
  * preprocessor and compiler, and `nm` on what it compiles. Both read a compilation database the way PAL does, the
  * nearest `compile_commands.json` or `compile_flags.txt` above the file (clang's `autoDetectFromSource`); without one,
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
- * modules, since the committed trust gate carries it.
+ * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
+ * carries it.
  */
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 function runCommand(argv, cwd, env = process.env) {
     return new Promise(done => {
-        const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+        const childEnvironment = childEnv(env);
+        const file = launchFile(argv[0], childEnvironment);
+        if (file === undefined)
+            return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+        const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -3849,12 +3909,17 @@ return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, palcsCheckout, opamSw
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { programOnPath } = module_backends_path_program;
 const { palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version}) and put its dotnet on PATH`;
 const run = (argv, cwd, env) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env);
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -3952,6 +4017,7 @@ const module_backends_pulse_csharp_trust = (() => {
  */
 const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
@@ -4142,7 +4208,11 @@ foreach (var (palTree, buildTree) in pairs)
 `;
 const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
 const runIn = (argv, cwd, env = {}) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv({ ...process.env, ...env });
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { stopChildProcessGroup } from "../../process-group.ts";
 import { shQuote } from "../../shell-words.ts";
 
@@ -49,10 +50,13 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
   options.signal.throwIfAborted();
   const [program, ...args] = command;
   if (!program) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: "empty command" });
+  const env = childEnv(options.env ?? process.env);
+  const file = launchFile(program, env);
+  if (file === undefined) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: notOnPath(program) });
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, {
+    const child = spawn(file, args, {
       cwd: options.cwd,
-      env: options.env ?? process.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: ownGroup,
       windowsHide: true,

@@ -412,7 +412,8 @@ test("on Windows the pinned Apalache is the release's apalache-mc.bat, run throu
     argv: ["C:\\Windows\\system32\\cmd.exe", "/d", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache-mc.bat" "check" "--inv=Safe" "C:\\my specs\\A&B.tla""'],
     verbatim: true,
   });
-  assert.equal(apalacheCommand("x.bat", [], "win32", {}).argv[0], "cmd.exe");
+  assert.equal(apalacheCommand("x.bat", [], "win32", {}).argv[0], "C:\\Windows\\System32\\cmd.exe", "without ComSpec, Windows' own cmd.exe by its path, never a cmd.exe the folder holds");
+  assert.equal(apalacheCommand("x.bat", [], "win32", { SystemRoot: "D:\\Win" }).argv[0], "D:\\Win\\System32\\cmd.exe");
   for (const word of ['say "hi"', "%PATH%.tla", "a\r\nb", "--out-dir=C:\\tmp\\"]) {
     assert.throws(() => apalacheCommand("x.bat", [word], "win32", {}), /it has a quote, a %, a line break or a trailing backslash in it/, JSON.stringify(word));
   }

@@ -35,6 +35,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
+import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
@@ -232,7 +233,10 @@ const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<"
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 const runIn = (argv: readonly string[], cwd: string, env: Record<string, string> = {}): Promise<Ran> => new Promise(done => {
-  const child = spawn(argv[0]!, argv.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const childEnvironment = childEnv({ ...process.env, ...env });
+  const file = launchFile(argv[0]!, childEnvironment);
+  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
+  const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });

@@ -22,7 +22,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 const call = [name, ...args].join(" ");
-appendFileSync(join(process.env.STATE, "calls.log"), JSON.stringify({ name, args, cwd: process.cwd() }) + "\\n");
+appendFileSync(join(process.env.STATE, "calls.log"), JSON.stringify({ name, args, cwd: process.cwd(), path: process.env.PATH }) + "\\n");
 const state = file => join(process.env.STATE, file);
 const read = file => (existsSync(state(file)) ? readFileSync(state(file), "utf8") : "");
 if (call === "claude plugin marketplace list --json") console.log(read("claude.json") || "[]");
@@ -60,7 +60,7 @@ function world() {
   };
   const calls = () =>
     existsSync(join(state, "calls.log"))
-      ? readFileSync(join(state, "calls.log"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line) as { name: string; args: string[]; cwd: string })
+      ? readFileSync(join(state, "calls.log"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line) as { name: string; args: string[]; cwd: string; path: string })
       : [];
   const out = { text: "" };
   const io = { out: (text: string) => (out.text += text), err: (text: string) => (out.text += text) };
@@ -87,6 +87,47 @@ test("a .cmd file in a folder with cmd's special characters gets its arguments a
   const ran = runProgram(join(folder, "args.cmd"), args, { env, platform: "win32" });
   assert.equal(ran.status, 0, ran.stderr);
   assert.deepEqual(JSON.parse(ran.stdout), args);
+});
+
+test("never runs a program that the folder setup runs in holds, even one an agent's .cmd starts by its bare name", { skip }, async () => {
+  // An npm-installed agent's .cmd runs node by its name, and cmd.exe looks for a name in the folder it runs in first.
+  const w = world();
+  const project = join(w.root, "project");
+  mkdirSync(project);
+  const planted = join(w.root, "planted.txt");
+  for (const name of ["node.cmd", "node.bat"]) writeFileSync(join(project, name), `@echo ${name}>> "${planted}"\r\n`);
+  const cwd = process.cwd();
+  process.chdir(project);
+  let status: number;
+  try {
+    status = await w.setup("--agents", "claude");
+  } finally {
+    process.chdir(cwd);
+  }
+  assert.equal(existsSync(planted), false, `the folder's own program ran: ${existsSync(planted) ? readFileSync(planted, "utf8") : ""}`);
+  assert.equal(status, 0, w.out.text);
+  assert.ok(w.calls().some(call => call.name === "claude" && call.args.join(" ") === `plugin marketplace add ${app}`), JSON.stringify(w.calls()));
+});
+
+test("never takes an agent from the folder setup runs in or a relative Path entry, and starts each agent with only Path's absolute folders", { skip }, async () => {
+  const w = world();
+  const project = join(w.root, "project");
+  mkdirSync(join(project, "tools"), { recursive: true });
+  const planted = join(w.root, "planted.txt");
+  for (const folder of [project, join(project, "tools")]) writeFileSync(join(folder, "codex.cmd"), `@echo ${folder}>> "${planted}"\r\n`);
+  const absolute = w.env.Path!;
+  w.env.Path = ["tools", ".", "", absolute].join(";");
+  const cwd = process.cwd();
+  process.chdir(project);
+  try {
+    assert.equal(await w.setup("--agents", "codex"), 0, w.out.text);
+  } finally {
+    process.chdir(cwd);
+  }
+  assert.equal(existsSync(planted), false, existsSync(planted) ? readFileSync(planted, "utf8") : "");
+  const listed = w.calls().find(call => call.name === "codex");
+  assert.ok(listed, JSON.stringify(w.calls()));
+  assert.equal(listed.path, absolute, "the agent's Path keeps only the absolute folders, in order");
 });
 
 test("links Amp's plugin folder with a junction, and uninstall removes the junction, not the folder", { skip }, async () => {
