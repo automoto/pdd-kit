@@ -1114,7 +1114,13 @@ const releaseLine = '{"version":"0.2026.11.29.f823b28","sha256":"1cb9ec46bb68674
  * The advice for a trust-check.mjs that looks like an earlier pdd-kit's, in a project at `dir`, as a pattern: with the step
  * that adds Verus to the gate when it doesn't serve Verus yet.
  */
-const retiredAdvice = (dir: string, servesVerus: boolean) => new RegExp(`${join(dir, ".github", "pdd-kit", "trust-check.mjs").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} looks like the trust check an earlier pdd-kit wrote for Verus\\. pdd-kit doesn't remove it, since it may hold checks of your own\\. To retire it: ${servesVerus ? "" : "add Verus to the gate with `pdd-kit tool verus trust-gate`; "}change your CI's Verus step from \`node \\.github/pdd-kit/trust-check\\.mjs --crate CRATE\` to \`node \\.github/pdd-kit/trust-gate\\.mjs verus --crate CRATE\` and check that it passes; move any checks of your own from it into your CI; remove it with \`git rm \\S+trust-check\\.mjs\`\\. While it is there, the trust gate's --check fails\\.`);
+const retiredAdvice = (dir: string, servesVerus: boolean) => {
+  const retired = join(dir, ".github", "pdd-kit", "trust-check.mjs");
+  // The file as one shell word: on Windows its path, with backslashes and a drive's colon, is in single quotes.
+  const word = process.platform === "win32" ? `'${retired}'` : retired;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escape(retired)} looks like the trust check an earlier pdd-kit wrote for Verus\\. pdd-kit doesn't remove it, since it may hold checks of your own\\. To retire it: ${servesVerus ? "" : "add Verus to the gate with `pdd-kit tool verus trust-gate`; "}change your CI's Verus step from \`node \\.github/pdd-kit/trust-check\\.mjs --crate CRATE\` to \`node \\.github/pdd-kit/trust-gate\\.mjs verus --crate CRATE\` and check that it passes; move any checks of your own from it into your CI; remove it with \`git rm ${escape(word)}\`\\. While it is there, the trust gate's --check fails\\.`);
+};
 
 test("pdd-kit never removes a trust-check.mjs that looks like an earlier pdd-kit's, edited in the middle or not, nor adds Verus for it: writing the gate names it, with the call that replaces it and the command that removes it, and --check fails until it's gone", async t => {
   const edited = retiredCheck().replace("async function checkTrust() { return 0; }", "async function checkTrust() { await ourOwnLicenseCheck(); return 0; }");
