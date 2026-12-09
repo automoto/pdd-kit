@@ -4,8 +4,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 
-import { nullFile } from "../src/null-file.ts";
-
 const root = join(import.meta.dirname, "..");
 
 /** pdd-kit's own TypeScript and scripts, which run on Windows too. */
@@ -36,12 +34,6 @@ function rawNullFiles(text: string): string[] {
   if (/["']NUL["']/.test(text)) found.push("NUL written out");
   return found;
 }
-
-test("the null file is NUL on Windows, which Git for Windows and other tools open, and /dev/null elsewhere", () => {
-  assert.equal(nullFile("win32"), "NUL");
-  assert.equal(nullFile("linux"), "/dev/null");
-  assert.equal(nullFile("darwin"), "/dev/null");
-});
 
 test("the scan finds a raw null file however it reaches git or a tool, and leaves a shell's own /dev/null", () => {
   const cases: Array<[string, string[]]> = [

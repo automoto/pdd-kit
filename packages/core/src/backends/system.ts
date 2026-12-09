@@ -8,6 +8,8 @@
  * folder's modules alone; verus-environment.test.ts holds the two the same.
  */
 
+import { buildFor, platformLabel, platformName, rowFor } from "./verus/platform-rules.ts";
+
 let muslHost: boolean | undefined;
 
 /** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
@@ -22,7 +24,7 @@ function onMusl(): boolean {
  * process runs on a musl Linux and `platform` is Linux.
  */
 export const hostPlatform = (platform: string = process.platform, arch: string = process.arch, musl: boolean = platform === "linux" && onMusl()) =>
-  `${platform}-${arch}${musl ? "-musl" : ""}`;
+  platformName(platform, arch, musl);
 
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
@@ -56,7 +58,7 @@ export const systemPatterns: readonly (readonly [string, string])[] = ([
   platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
 
 /** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
-export const platformsText = (platforms: readonly string[]) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+export const platformsText = (platforms: readonly string[]) => platforms.map(platform => platformLabel(platform)).join(", ");
 
 /**
  * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
@@ -72,14 +74,15 @@ export const buildGuardLine = (what: string, builds: readonly string[], rows: re
  * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
  */
 export const patternsOf = (platforms: readonly string[]): (readonly [string, string])[] => systemPatterns.flatMap(([platform, patterns]): (readonly [string, string])[] => {
-  if (!platforms.includes(platform)) return [];
-  const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")![1];
-  return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+  const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")![1], [...platforms]);
+  return row.listed ? [[platform, row.patterns]] : [];
 });
 
 /**
  * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
  * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
  */
-export const buildHere = (platforms: readonly string[], here: string = hostPlatform()) =>
-  platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+export const buildHere = (platforms: readonly string[], here: string = hostPlatform()) => {
+  const pick = buildFor([...platforms], here);
+  return pick.found ? pick.build : undefined;
+};

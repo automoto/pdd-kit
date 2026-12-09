@@ -116,7 +116,7 @@ export function sourceCheckout(source: ToolSource): PinnedTool {
     env: () => ({
       GIT_TERMINAL_PROMPT: "0",
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: nullFile(),
+      GIT_CONFIG_GLOBAL: nullFile(process.platform),
       ...source.merge ? { GIT_AUTHOR_DATE: source.merge.date, GIT_COMMITTER_DATE: source.merge.date } : {},
     }),
     hosts: [repositoryHost(source.repository)],
