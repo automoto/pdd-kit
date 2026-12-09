@@ -170,6 +170,16 @@ async function standard(command: (file: string, dependencies: string) => FileCom
   return probe.code === 0 && at >= 0 ? tokens[at + 1]?.text ?? "?" : "?";
 }
 
+/** The year in the names of the C standards a `__STDC_VERSION__` stands for, as `-std` and CMake's `CMAKE_C_STANDARD` spell them. */
+const standardYears = new Map([["199901L", "99"], ["201112L", "11"], ["201710L", "17"], ["202311L", "23"]]);
+
+/** How to make the build read the C standard PAL reads, `__STDC_VERSION__ pal`: the flag to set, where to set it, and its name in CMake. */
+function standardFix(pal: string): string {
+  const year = standardYears.get(pal);
+  if (year === undefined) return "pin the build to the standard PAL reads with -std in $CFLAGS, or give both a compilation database that names one";
+  return `build it as C${year}, the standard PAL reads: put -std=c${year} in $CFLAGS (CFLAGS=-std=c${year}; -std=gnu${year} keeps GNU extensions), or, when a compilation database gives the flags, set C${year} in the build that writes it (CMake: CMAKE_C_STANDARD ${year})`;
+}
+
 /** A function the proof takes from another file's body, which the link must bind to that body: its name and the file PAL proved it in. */
 type Link = { name: string; binder: string };
 
@@ -499,7 +509,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
         }
       }
       if (reading.standards.pal !== reading.standards.build) {
-        fail(`DRIFT      ${show(reading.file)}  PAL reads it as C of __STDC_VERSION__ ${reading.standards.pal} and the build as ${reading.standards.build}: pin the build to the standard PAL reads with -std in $CFLAGS, or give both a compilation database that names one`);
+        fail(`DRIFT      ${show(reading.file)}  PAL reads it as C of __STDC_VERSION__ ${reading.standards.pal} and the build as ${reading.standards.build}: ${standardFix(reading.standards.pal)}`);
       }
       const palFiles = byFile(reading.read);
       const buildFiles = byFile(reading.build);

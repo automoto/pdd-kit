@@ -107,8 +107,9 @@ reads it: the gate reads each C file as PAL's clang reads it, with C2PULSE, and 
 compiler opens, by its own dependency output, must read token for token the same in both, pal.h's annotations taken out and the two asserts and each number's
 spelling read alike, so code behind `#ifdef C2PULSE`, `__clang__` or any other test that differs fails, whatever it
 declares; on a `#line` directive or a GNU line marker in a file of the repository, since the comparison goes by the
-file each line comes from; on a build that reads another C standard than PAL (its line says which each reads: pin the
-build to PAL's with `-std` in `$CFLAGS`, or give both a compilation database that names one); and unless each outside function PAL assumes, each module PAL writes beyond its own kinds
+file each line comes from; on a build that reads another C standard than PAL, since the build must read the one PAL reads (its line
+says which each reads and names the `-std` flag to put in `$CFLAGS`, or the standard to set in the build that writes the
+compilation database); and unless each outside function PAL assumes, each module PAL writes beyond its own kinds
 (`_include_pulse` text, however it got into the translation) and each `_inline_pulse` its IR shows carries its own
 TRUSTED comment, with no TRUSTED comment anywhere else. A function whose body another C file's run proves against the
 same contract, as a SPOT's call into its library is in CI, needs none when the build's objects (`nm`) show that file

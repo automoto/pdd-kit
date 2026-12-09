@@ -376,9 +376,11 @@ test("pulse-c: the build is $CC with $CPPFLAGS and $CFLAGS, and a build that rea
   process.env.CFLAGS = "-std=gnu11";
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.match(result.text, /^compared {3}a\.c {2}as PAL reads it and as the build compiles it: cc -std=gnu11 -I /m);
-  assert.match(result.text, /^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ \d+L and the build as 201112L: pin the build to the standard PAL reads with -std in \$CFLAGS/m);
+  const drift = /^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ (\d+)L and the build as 201112L: build it as C(\d\d), the standard PAL reads: put (-std=c\d\d) in \$CFLAGS \(CFLAGS=-std=c\d\d; -std=gnu\d\d keeps GNU extensions\), or, when a compilation database gives the flags, set C\d\d in the build that writes it \(CMake: CMAKE_C_STANDARD \d\d\)$/m.exec(result.text);
+  assert.ok(drift, result.text);
+  assert.equal(drift[1]!.slice(2, 4), drift[2], "the standard the line names is the one PAL's __STDC_VERSION__ is the year of");
   assert.match(result.text, /^DRIFT {6}a\.c:2 {2}in version: PAL reads `return \d+L ;` where the build compiles `return 201112L ;`$/m);
-  process.env.CFLAGS = "";
+  process.env.CFLAGS = drift[3]!;
   const pinned = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.equal(pinned.ok, true, pinned.text);
 });

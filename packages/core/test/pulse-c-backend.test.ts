@@ -784,7 +784,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
         name: "a build that reads another C standard than PAL",
         files: { "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t id(int32_t x) _ensures(return == x) { return x; }\n" },
         env: { CFLAGS: "-std=gnu11" },
-        expect: [/^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ 201710L and the build as 201112L: pin the build to the standard PAL reads/m],
+        expect: [/^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ 201710L and the build as 201112L: build it as C17, the standard PAL reads: put -std=c17 in \$CFLAGS \(CFLAGS=-std=c17; -std=gnu17 keeps GNU extensions\), or, when a compilation database gives the flags, set C17 in the build that writes it \(CMake: CMAKE_C_STANDARD 17\)$/m],
     },
     {
         name: "a #line directive on the first line of a C file, before it has a token of its own",
