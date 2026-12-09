@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { onPath, toolsHome, type PinnedTool } from "../install.ts";
+import { requirePinnedRustup, rustupInstallLines } from "../rustup.ts";
 import { nameVerusZ3, verusInstallLines } from "./account.ts";
 import { checkoutsOf, pathEntries } from "./environment.ts";
 import type { Command } from "../types.ts";
@@ -39,7 +40,7 @@ export const verusBundleToolchain: Command = { argv: ["sh", "-c", [
   "set -eu",
   `t="$(sed -n 's/.*"toolchain": *"\\([^ "]*\\).*/\\1/p' .verus/verus-${bundlePlatform()}/version.json)"`,
   '[ -n "$t" ] || exit 0',
-  "command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none",
+  ...rustupInstallLines("rustup", "none"),
   '"$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" toolchain install "$t" --profile minimal',
 ].join("\n")] };
 
@@ -115,7 +116,10 @@ export const verusTool: PinnedTool = {
   tool: "verus",
   version: verusRelease.version,
   installed: async dir => isPinnedVerus(bundledVerus(dir)),
-  install: () => [verusBundleHere(), verusBundleToolchain],
-  hosts: ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "sh.rustup.rs", "static.rust-lang.org"],
+  install: () => {
+    requirePinnedRustup("verus", verusRelease.version, "rustup");
+    return [verusBundleHere(), verusBundleToolchain];
+  },
+  hosts: ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "static.rust-lang.org"],
   relocatable: true,
 };

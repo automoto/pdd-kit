@@ -5,6 +5,7 @@ import { fstarSkills, pulseLibraries } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
 import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
+import { requirePinnedRustup, rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, ToolPin, Unit } from "../types.ts";
 import { extractionFolder, extractionModule, extractorCommand, referenceCommand } from "./extraction.ts";
 import { cFiles, palCheckout, palHome, palPaths, palPin, survey } from "./pal.ts";
@@ -138,7 +139,7 @@ export const llvmInstall: Command = {
         `fail "installing them with apt.llvm.org's llvm.sh 20 failed (exit $s), so the apt sources and key it added are removed"`,
     ].join("\n")],
 };
-const rustup: Command = { argv: ["sh", "-c", "command -v cargo >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable"] };
+const rustup: Command = rustupInstall("cargo", "stable");
 
 /** Where the commands find PAL: PDD_KIT_PAL_HOME when set, else the checkout pdd-setup makes in the project, as `palHome` resolves it. */
 const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
@@ -157,7 +158,7 @@ export const palInstall: Command = {
         `git -C "$d" checkout --quiet --detach ${palPin.version}`,
         `mkdir -p "$d/target/llvm-20-bin"`,
         `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-20")" "$d/target/llvm-20-bin/$tool"; done`,
-        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH" make -C "$d" rust lib`,
+        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
     ].join("\n")],
 };
 
@@ -255,9 +256,12 @@ export const palTool: PinnedTool = {
     tool: "pal",
     version: palPin.version,
     installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
-    install: () => [fstarInstall, llvmInstall, rustup, palInstall],
+    install: () => {
+        requirePinnedRustup("pal", palPin.version, "cargo");
+        return [fstarInstall, llvmInstall, rustup, palInstall];
+    },
     env: dir => ({ PDD_KIT_PAL_HOME: dir }),
-    hosts: ["github.com", "release-assets.githubusercontent.com", "apt.llvm.org", "sh.rustup.rs", "static.rust-lang.org", "index.crates.io", "static.crates.io"],
+    hosts: ["github.com", "release-assets.githubusercontent.com", "apt.llvm.org", "static.rust-lang.org", "index.crates.io", "static.crates.io"],
     relocatable: false,
 };
 
@@ -329,7 +333,7 @@ export const pulseC = {
         install: [
             { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
             { name: "Install Clang 20 with libclang's development packages, which PAL links", run: llvmInstall, cacheKey: ["llvm-20"] },
-            { name: "Install Rust, which builds PAL", run: rustup },
+            { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
             { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
         ],
         files: [{

@@ -2044,7 +2044,7 @@ function programsIn(folder: string, env: Readonly<Record<string, string | undefi
  * name, as the filesystem finds it; on Windows the first `<name>.exe`, or `name` itself when it has an extension, its case
  * ignored.
  */
-function onPath(name: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): string | undefined {
+export function onPath(name: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): string | undefined {
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
   const wanted = platform !== "win32" || windowsExtensions(env).some(extension => name.toLowerCase().endsWith(extension)) ? name : `${name}.exe`;
   for (const dir of path.split(delimiter)) {

@@ -2,6 +2,7 @@ import { relative, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { unitSource } from "../layout.ts";
+import { rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle } from "./bundle.ts";
 import { verusToolsBundle } from "./account.ts";
@@ -165,13 +166,14 @@ const verusReady: Command = { argv: ["sh", "-c", [
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
 ].join("\n")] };
 
-const rustup: Command = { argv: ["sh", "-c", "command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none"] };
+const rustup: Command = rustupInstall("rustup", "none");
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a
- * bound. Nothing in the crate names it, so the crate's own build keeps its toolchain.
+ * bound. Nothing in the crate names it, so the crate's own build keeps its toolchain. It runs the rustup on PATH, else the
+ * one {@link rustup} just installed, which `--no-modify-path` leaves off PATH.
  */
-const rustChannel: Command = { argv: ["sh", "-c", `rustup toolchain install ${verusChannel} && rustup component add rust-src --toolchain ${verusChannel} && { rustup default >/dev/null 2>&1 || rustup default ${verusChannel}; }`], timeoutMs: 30 * 60_000 };
+const rustChannel: Command = { argv: ["sh", "-c", `r="$(command -v rustup || echo "\${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install ${verusChannel} && "$r" component add rust-src --toolchain ${verusChannel} && { "$r" default >/dev/null 2>&1 || "$r" default ${verusChannel}; }`], timeoutMs: 30 * 60_000 };
 
 const pins: readonly ToolPin[] = [
   { tool: "verus", version: verusRelease.version, source: "https://github.com/verus-lang/verus/releases" },
@@ -203,7 +205,8 @@ export const verus = {
   commands: { check: unit => inCrate(verusCheck, unit), prove: unit => inCrate(verusProveFor(unitFiles(unit)), unit) },
   ci: {
     install: [
-      { name: "Install rustup and the Rust channel the Verus release names", run: rustChannel, cacheKey: [verusChannel] },
+      { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
+      { name: "Install the Rust channel the Verus release names, with rustup", run: rustChannel, cacheKey: [verusChannel] },
       { name: "Install the pinned Verus release bundle, its SHA-256 checked first, into pdd-kit's tools folder, ${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>, outside the checkout, where the trust gate finds and trusts it", run: verusBundle, cacheKey: [verusRelease.version] },
     ],
     files: [{

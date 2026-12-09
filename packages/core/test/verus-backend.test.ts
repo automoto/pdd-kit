@@ -213,7 +213,7 @@ test("real Verus: a file that opens with inner doc comments or inner attributes 
 test("setup installs the pinned Verus and the Rust channel it names, which nothing in the crate pins, and is ready when every crate set up for Verus verifies", () => {
     assert.deepEqual(verus.setup.pins.map(pin => [pin.tool, pin.version]), [["verus", "0.2026.11.29.f823b28"], ["vstd", "f823b28ad5034dfc7cd88674241558cf543682e0"], ["rust", "1.100.0"]]);
     assert.deepEqual(verus.setup.install.map(command => command.argv[0]), ["sh", "sh", "sh"]);
-    assert.match(verus.setup.install[1]!.argv[2]!, /^rustup toolchain install 1\.100\.0 && rustup component add rust-src --toolchain 1\.100\.0 && \{ rustup default >\/dev\/null 2>&1 \|\| rustup default 1\.100\.0; \}$/, "installed with its rust-src, and made the default only where there is none, so the crate's own build keeps its toolchain");
+    assert.match(verus.setup.install[1]!.argv[2]!, /^r="\$\(command -v rustup \|\| echo "\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/bin\/rustup"\)" && "\$r" toolchain install 1\.100\.0 && "\$r" component add rust-src --toolchain 1\.100\.0 && \{ "\$r" default >\/dev\/null 2>&1 \|\| "\$r" default 1\.100\.0; \}$/, "installed with its rust-src, by the rustup on PATH or the one setup's bootstrap just installed, and made the default only where there is none, so the crate's own build keeps its toolchain");
     assert.equal(verus.setup.install[1]!.cwd, undefined, "and no rust-toolchain.toml is written anywhere");
     assert.match(verusBundle.argv[2]!, /"\$\{VERUS_RELEASES_URL:-https:\/\/github\.com\/verus-lang\/verus\/releases\/download\}\/release\/\$version\/verus-\$version-x86-linux\.zip"/);
     assert.match(verusBundle.argv[2]!, /^version=0\.2026\.11\.29\.f823b28$/m, "the pinned release");
@@ -256,7 +256,7 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
     assert.match(prove[2]!, /pdd-kit tool verus trust-gate --check --dir "\$top\/\.github\/pdd-kit"/, "under CI, the committed gate must be current and serve Verus");
     assert.doesNotMatch(prove[2]!, /--no-cheating/, "the account runs every time: no fallback skips it");
     assert.equal(verus.commands.extract, undefined, "Verus ships the source it verifies, so it extracts nothing");
-    assert.deepEqual(verus.ci.install.map(step => step.run.argv[0]), ["sh", "sh"]);
+    assert.deepEqual(verus.ci.install.map(step => step.run.argv[0]), ["sh", "sh", "sh"], "rustup's checked bootstrap, the Rust channel and the Verus bundle");
 });
 
 test("CI runs the same check for every crate with [package.metadata.verus], from the project root, with Verus and the committed .github/pdd-kit/trust-gate.mjs verus, never a file in a crate", () => {

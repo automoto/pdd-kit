@@ -73,14 +73,26 @@ export const verusRustToolsPin = {
 /**
  * The rustup Verus runs its toolchain through: a rustup release's standalone `rustup-init` for Linux x86_64, which is
  * rustup itself when it runs by the name `rustup`, and its SHA-256 from the release's `rustup-init.sha256`; and the same
- * release's `rustup-init.exe` for Windows x86_64 (`windows`), which is rustup, cargo and rustc by those names.
+ * release's `rustup-init.exe` for Windows x86_64 (`windows`), which is rustup, cargo and rustc by those names. `commit`
+ * is the commit its tag names. `init` is the release's `rustup-init` for each platform pdd-kit installs rustup on, as Node
+ * names it (`<platform>-<arch>`), by its target triple, with the SHA-256 its `rustup-init.sha256` (`rustup-init.exe.sha256`
+ * on Windows) lists: what pdd-kit downloads, checks and runs where a machine has no rustup.
  */
 export const rustupPin = {
   version: "1.29.3",
+  commit: "edbc831cec44dc2858a4a4dce768c74361d027dc",
   url: "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init",
   sha256: "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
   windows: {
     url: "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-msvc/rustup-init.exe",
     sha256: "38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db",
+  },
+  init: {
+    "linux-x64": { triple: "x86_64-unknown-linux-gnu", sha256: "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55" },
+    "linux-arm64": { triple: "aarch64-unknown-linux-gnu", sha256: "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282" },
+    "darwin-arm64": { triple: "aarch64-apple-darwin", sha256: "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f" },
+    "darwin-x64": { triple: "x86_64-apple-darwin", sha256: "bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429" },
+    "win32-x64": { triple: "x86_64-pc-windows-msvc", sha256: "38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db" },
+    "win32-arm64": { triple: "aarch64-pc-windows-msvc", sha256: "407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9" },
   },
 } as const;
