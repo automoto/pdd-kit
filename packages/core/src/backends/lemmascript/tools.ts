@@ -11,6 +11,7 @@ import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
+import { changeProblems } from "./mutations.ts";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
@@ -100,6 +101,11 @@ const report: BackendTool = {
     const codeBesideSpots = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
     const unit = codeBesideSpots !== file && await read(codeBesideSpots) !== undefined ? [file, codeBesideSpots] : [file];
     for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
+    // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
+    const besideLines = unit.length > 1 ? await lscExtract(codeBesideSpots, cwd, signal) : undefined;
+    const translated = new Map<string, ReadonlySet<number>>([[file, new Set("problem" in extracted ? [] : extracted.report.functions.map(entry => entry.line))]]);
+    if (besideLines !== undefined) translated.set(codeBesideSpots, new Set("problem" in besideLines ? [] : besideLines.report.functions.map(entry => entry.line)));
+    for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
 
     const base = join(dirname(file), basename(file, extname(file)));
     const proof = await read(`${base}.proof.lean`);

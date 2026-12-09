@@ -6,6 +6,7 @@ import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { isTypeScript, sourcePath, unitFiles } from "./unit.ts";
 import { generateLean, lscExtract, pinnedLsc, type LscReport } from "./lsc.ts";
+import { changeProblems } from "./mutations.ts";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 
 /** What each JavaScript-family extension is, for the reason a refused unit gives. */
@@ -20,8 +21,9 @@ const notTypeScript = (file: string) => extname(file) === ".tsx"
  * must accept each, since the subset is whatever lsc's Lean path accepts and, for closures and module-scope state, less
  * than that: lsc generates Lean for them that either doesn't build or proves what the TypeScript falsifies, a function with a default parameter that
  * isn't a literal (lsc drops the default, and with it whatever its evaluation does), and a unit lsc warns about (it exits 0 and
- * generates Lean that proves what the code doesn't do, as when `===` compares arrays) is refused too, and so is a union read or
- * binding outside the allowlist union-fields.ts keeps (lsc's own narrowing of a union has holes). A refusal names the closure or function or lsc's own message, and names no fallback: the unit
+ * generates Lean that proves what the code doesn't do, as when `===` compares arrays) is refused too, and so is a change to an
+ * array or object that lsc's Lean doesn't follow, or a call it can't read (mutations.ts: lsc gives objects value semantics),
+ * and a union read or binding outside the allowlist union-fields.ts keeps (lsc's own narrowing of a union has holes). A refusal names the closure or function or lsc's own message, and names no fallback: the unit
  * goes to the model its subject names, or stays a trusted boundary with tests; the resolver's plan line carries it. The TypeScript grammar decides about
  * closures and module-scope state before lsc runs. `lsc` writes beside the source, so the probe puts the tree back as it found it. A unit
  * takes the in-place relation, because the `//@` lines are comments and the stock TypeScript build ignores them. A file
@@ -53,9 +55,10 @@ export async function lemmascriptSupports(unit: Unit, root: string, signal: Abor
     const generated = await generateLean(resolve(root, file), root, signal);
     if (generated.refused !== undefined) return { ok: false, reasons: [`lsc gen --backend=lean refuses ${file}: ${generated.refused}`] };
     if (generated.warnings.length) return { ok: false, reasons: [...new Set(generated.warnings)].map(warning => `lsc gen --backend=lean warns about ${file}: ${warning}`) };
-    if (!await declaresUnion(file, root, signal)) continue;
-    const unions = await unionFieldProblems(file, root, reports.get(file)!, generated.files, signal);
-    if (unions.length) return { ok: false, reasons: unions.map(problem => `${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`) };
+    // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
+    const problems = changeProblems(resolve(root, file), new Map(files.map(other => [resolve(root, other), new Set(reports.get(other)!.functions.map(entry => entry.line))])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)));
+    if (await declaresUnion(file, root, signal)) problems.push(...await unionFieldProblems(file, root, reports.get(file)!, generated.files, signal));
+    if (problems.length) return { ok: false, reasons: problems.map(problem => `${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`) };
   }
   return { ok: true, relation: { kind: "in-place", erasure: { argv: ["tsc", "--noEmit", ...unitFiles(unit)], cwd: root } } };
 }

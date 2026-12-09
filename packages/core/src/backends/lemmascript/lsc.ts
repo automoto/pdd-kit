@@ -6,12 +6,13 @@
  */
 import { constants } from "node:fs";
 import { access, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Check, Errors } from "typebox/value";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { onPath, pinnedToolHome, type PinnedTool } from "../install.ts";
+import { absolutePathFolders, programOnPath } from "../path-program.ts";
 
 /** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
 export const lscPin = {
@@ -23,8 +24,24 @@ export const lscPin = {
   lean: "leanprover/lean4:v4.34.0",
 } as const;
 
-/** `lsc` appends a Dafny run log under .lemmascript/ unless told not to; pdd-kit never reads one. */
-const lscEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LSC_RUN_LOG: "false" });
+/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
+export const lscTsMorph = "25.0.1";
+
+/**
+ * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, and a PATH of only its absolute
+ * folders, so the `node` its `#!/usr/bin/env node` line looks up, and anything it runs, never comes from a relative or
+ * empty entry, which names the folder it runs in.
+ */
+const lscEnv = (): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, LSC_RUN_LOG: "false" };
+  const folders = absolutePathFolders(env).join(delimiter);
+  // Windows reads PATH in any case, so it keeps the spelling it has; elsewhere PATH is the one by that exact name. Either
+  // way, every other spelling goes, so the child sees one PATH alone.
+  const key = process.platform === "win32" ? Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH" : "PATH";
+  for (const name of Object.keys(env)) if (name !== key && name.toUpperCase() === "PATH") delete env[name];
+  env[key] = folders;
+  return env;
+};
 
 export type LscRun = {
   command: string;
@@ -50,11 +67,15 @@ export function lscWarnings(stderr: string, stdout: string): string[] {
 
 /**
  * Runs `lsc <args>` in `cwd`, bounded by `timeoutMs` only when given: a translation or a check has no wall-clock limit.
- * A missing `lsc` is a failed run that says so, never a throw, so a caller can report it.
+ * The `lsc` is the one in PATH's absolute folders (`programOnPath`), run by its path, the one the soundness checks read
+ * with: a relative or empty PATH entry names a folder the command runs in, and is never searched. A missing `lsc` is a
+ * failed run that says so, never a throw, so a caller can report it.
  */
 export async function runLsc(args: readonly string[], cwd: string, signal: AbortSignal, timeoutMs?: number): Promise<LscRun> {
   const command = ["lsc", ...args];
-  const result = await runProcess(command, { cwd, timeoutMs, signal, env: lscEnv() });
+  const lsc = programOnPath("lsc");
+  if (lsc === undefined) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: "could not start: no lsc is in PATH's absolute folders", warnings: [] };
+  const result = await runProcess([lsc, ...args], { cwd, timeoutMs, signal, env: lscEnv() });
   const failure = processFailure(result, timeoutMs);
   return {
     command: command.join(" "),

@@ -1,8 +1,10 @@
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { lscPin } from "../../src/backends/lemmascript/lsc.ts";
 import { writeTrustGate } from "../../src/backends/trust-kit/file.ts";
 
 const fixtures = fileURLToPath(new URL("../fixtures/lemmascript/", import.meta.url));
@@ -11,10 +13,18 @@ const pddKit = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.url));
 /** Puts a fake `lsc` and a fake `lake` on PATH, with this checkout's `pdd-kit`, and returns what restores PATH. */
 export async function fakeTools(): Promise<() => void> {
   const bin = await mkdtemp(join(tmpdir(), "pdd-kit-fake-lemmascript-"));
-  for (const tool of ["lsc", "lake"] as const) {
-    await writeFile(join(bin, tool), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, `${tool}.mjs`))} "$@"\n`);
-    await chmod(join(bin, tool), 0o755);
-  }
+  await writeFile(join(bin, "lake"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`);
+  await chmod(join(bin, "lake"), 0o755);
+  // The fake lsc as npm installs the real one: the bin of a lemmascript package at the pin, linked from bin/lsc, with
+  // ts-morph beside the package in its node_modules, where the checks load it from. This checkout's devDependency is
+  // the version the pinned lsc carries (see the test that compares them).
+  const pkg = join(bin, "node_modules", "lemmascript");
+  await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+  await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(join(fixtures, "lsc.mjs")).href)});\n`, { mode: 0o755 });
+  await symlink(join(pkg, "tools", "dist", "lsc.js"), join(bin, "lsc"));
+  await mkdir(join(bin, "node_modules", "ts-morph"), { recursive: true });
+  await writeFile(join(bin, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
   await writeFile(join(bin, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(pddKit)} "$@"\n`);
   await chmod(join(bin, "pdd-kit"), 0o755);
   const path = process.env.PATH;

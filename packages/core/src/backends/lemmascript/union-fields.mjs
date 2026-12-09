@@ -4,7 +4,7 @@
 // `{ "problem": "..." }`. union-fields.ts says why the allowlist is what it is.
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Each rule a read or a binding breaks, as union-fields.ts words it. */
@@ -675,16 +675,16 @@ function runnable(path) {
 }
 
 /**
- * The pinned lemmascript package behind the `lsc` that `lsc gen` runs: the first runnable `lsc` on `env.PATH`, as an
- * exec search finds it from the current folder (an empty entry is that folder), which must resolve, links followed, to
- * exactly the `bin` entry of a lemmascript package at `version`. So `ts-morph` comes from its own tree. A wrapper, a
+ * The pinned lemmascript package behind the `lsc` that `lsc gen` runs: the first runnable `lsc` in the absolute folders
+ * of `env.PATH`, as `runLsc` finds it (a relative or empty entry names a folder the command runs in, and is never
+ * searched), which must resolve, links followed, to exactly the `bin` entry of a lemmascript package at `version`. So `ts-morph` comes from its own tree. A wrapper, a
  * shim or a copy that can't be tied to its package is refused, and so is any `lsc` on Windows, where no link ties the
  * command to its package.
  */
 export function lscEntry(version, env = process.env, platform = process.platform) {
   if (platform === "win32") throw new Error("on Windows the lsc command can't be tied to the lemmascript package it runs");
-  for (const folder of (env.PATH ?? "").split(delimiter)) {
-    const lsc = resolve(folder || ".", "lsc");
+  for (const folder of (env.PATH ?? "").split(delimiter).filter(entry => isAbsolute(entry))) {
+    const lsc = join(folder, "lsc");
     if (!runnable(lsc)) continue;
     const entry = realpathSync(lsc);
     const root = dirname(dirname(dirname(entry)));
