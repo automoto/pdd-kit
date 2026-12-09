@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 
 import { palSource } from "../src/backends/pulse-c/sources.ts";
@@ -760,8 +760,9 @@ test("a plan written from create-plan-artifact's template passes plan check", { 
 /** Each example plan or invariant the skills and docs show, as the Markdown inside its fence, with where it is. */
 async function examplePlans(): Promise<{ at: string; text: string }[]> {
   const files = [
-    ...(await readdir(join(repoRoot, "apps/skills"), { recursive: true })).filter(file => file.endsWith(".md")).map(file => `apps/skills/${file}`),
-    ...(await readdir(join(repoRoot, "docs"), { recursive: true })).filter(file => file.endsWith(".md")).map(file => `docs/${file}`),
+    // A recursive listing names files with the platform's separator, \ on Windows; every path here uses /.
+    ...(await readdir(join(repoRoot, "apps/skills"), { recursive: true })).filter(file => file.endsWith(".md")).map(file => `apps/skills/${file.split(sep).join("/")}`),
+    ...(await readdir(join(repoRoot, "docs"), { recursive: true })).filter(file => file.endsWith(".md")).map(file => `docs/${file.split(sep).join("/")}`),
     "README.md",
   ];
   const examples: { at: string; text: string }[] = [];
