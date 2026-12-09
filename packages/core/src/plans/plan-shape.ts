@@ -111,6 +111,9 @@ export { glossaryFoldTitle };
  * - `annotation-other`: a promise comment in an invariant's fold other than its own sentence, which its fold leaves out;
  * - `annotation-view`: an invariant's fold whose code isn't its entrypoint's fold's code with every other invariant's
  *   comment taken out;
+ * - `annotation-ambiguous`: a block of an invariant's fold that declares a name several blocks of its entrypoint's fold
+ *   declare, such as `Sorted` in a spec and in its model, when its link doesn't name the file and lines of exactly one
+ *   of them, so the check can't tell which code it shows;
  * - `description`: a paragraph in a formal spec or model other than a link to the lines whose code follows;
  * - `opening`: a formal spec or model that doesn't open with a link to its lines followed by its code;
  * - `elided`: an entrypoint's contract cut with `...`;
@@ -152,7 +155,7 @@ export const shapeProblemKinds = [
   "missing", "older-shape", "caption", "summary-prose", "summary-list", "summary-label", "summary-entrypoint",
   "summary-other-entrypoint", "summary-description", "entrypoint-description", "diagram",
   "section", "entrypoint-number", "subsection", "invariant-title", "fold", "nested-fold", "scenario-fold", "scenario-summary", "evidence-line", "group",
-  "entrypoint-fold", "annotation-missing", "annotation-unknown", "annotation-other", "annotation-view",
+  "entrypoint-fold", "annotation-missing", "annotation-unknown", "annotation-other", "annotation-view", "annotation-ambiguous",
   "description", "opening", "elided", "other-function", "no-contract", "external-body", "prose", "code", "evidence",
   "status", "formal", "test-in-spec", "test-name", "test-unknown", "test-missing", "storyboard", "link-ref",
   "glossary", "title", "glossary-opening", "glossary-preamble", "glossary-code", "glossary-section", "glossary-entry",
@@ -262,6 +265,51 @@ const linkTargets = (text: string) => [...text.matchAll(/\]\(([^)\s]+)\)/g)].map
 const paragraphs = (text: string) =>
   text.split(/\n\s*\n/).map(paragraph => paragraph.split("\n").map(line => line.trim()).join(" ").trim())
     .filter(paragraph => paragraph);
+
+/**
+ * Where a link to code points, its commit left out and the rest kept: the host and repository, the file and its lines.
+ * Only a known host's shape says where its commit is. GitHub's `/<owner>/<repo>/blob|tree|raw/<ref>/` and Bitbucket's
+ * `/<owner>/<repo>/src/<ref>/`, read by their host first, then on any other host a GitLab path's ref after
+ * `/-/blob|tree|raw/`, and an Azure DevOps link's `version` (`GC<commit>`) are left out. Any other link is kept whole, its commit too, and a relative link loses only a leading
+ * `./`.
+ */
+function codePlace(target: string): string {
+  if (!URL.canParse(target)) return target.replace(/^\.\//, "");
+  const url = new URL(target);
+  const host = url.hostname.toLowerCase();
+  const parts = url.pathname.split("/");
+  const gitlab = parts.indexOf("-");
+  if (host === "github.com") {
+    if (/^(?:blob|tree|raw)$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
+  } else if (host === "bitbucket.org") {
+    if (/^src$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
+  } else if (gitlab > 2 && /^(?:blob|tree|raw)$/i.test(parts[gitlab + 1] ?? "") && parts.length > gitlab + 3) parts[gitlab + 2] = "@";
+  url.pathname = parts.join("/");
+  const azure = (host === "dev.azure.com" || host.endsWith(".visualstudio.com")) && url.pathname.includes("/_git/");
+  if (azure) url.searchParams.delete("version");
+  url.searchParams.sort();
+  return url.href;
+}
+
+/** A link to code as a message names it: the file's path and its lines, such as `models/tla/Sorted.tla#L3-L5`. */
+function shownPlace(target: string): string {
+  const [path = "", range = ""] = target.split("#", 2);
+  const azure = URL.canParse(target) ? new URL(target).searchParams.get("path")?.replace(/^\//, "") : undefined;
+  const file = azure ?? /\/(?:-\/)?(?:blob|src|tree|raw)\/[^/]+\/(.+)$/i.exec(path)?.[1] ?? path.replace(/^\.\//, "");
+  return range ? `${file}#${range}` : file;
+}
+
+/** The targets of the links right before each code block of `contents`: the links-only paragraph that ends the prose just before it. */
+function linkedPlaces(contents: readonly Block[]): Map<Block, string[]> {
+  const places = new Map<Block, string[]>();
+  for (const [index, block] of contents.entries()) {
+    if (block.kind !== "code") continue;
+    const before = contents[index - 1];
+    const last = before?.kind === "text" ? paragraphs(before.text).at(-1) : undefined;
+    places.set(block, last !== undefined && linksOnly.test(last) ? linkTargets(last) : []);
+  }
+  return places;
+}
 
 /** A caption: a paragraph that opens with its bold label, `**Caption:**` (or `**Caption**:`), then what it says. */
 const caption = /^\*\*Caption(?::\*\*|\*\*:)\s*\S/;
@@ -1161,13 +1209,24 @@ export async function planShapeProblems(
           // Each invariant's fold shows the same code with its own sentence alone: every block it shares with the
           // entrypoint's fold, matched by the item it declares, and the entrypoint's own contract always.
           const declaring = await Promise.all(code.map(block => declaredIn(block)));
+          const places = linkedPlaces(contents);
           for (const invariant of checked) {
             const group = invariant.groups.find(candidate => candidate.kind === kind && writtenGroup(candidate.contents));
             if (!group) continue;
+            const own = linkedPlaces(group.contents);
             for (const [index, block] of group.contents.filter((inner): inner is CodeBlock => inner.kind === "code").entries()) {
               const shown = await declaredIn(block);
+              // Two files may declare the same name, such as `Sorted` in a spec and its model: then the block's own link
+              // picks the one whose file and lines it names, and when it names none of them, or several, nothing is picked.
+              const named = code.filter((_, at) => declaring[at]!.some(name => shown.includes(name)));
+              const mine = own.get(block)!.map(codePlace);
+              const linked = named.length > 1 ? named.filter(candidate => places.get(candidate)!.some(target => mine.includes(codePlace(target)))) : named;
+              if (named.length > 1 && linked.length !== 1) {
+                report(invariant.title, "annotation-ambiguous", { found: quoted(codeLine(block)), expected: [...new Set(named.flatMap(candidate => places.get(candidate)!.map(shownPlace)))].join(", ") });
+                break;
+              }
               const source = shown.length
-                ? code.find((_, at) => declaring[at]!.some(name => shown.includes(name)))
+                ? linked[0]
                 : code.find(candidate => uncommented(candidate) === uncommented(block)) ?? code.find(candidate => codeLine(candidate) === codeLine(block));
               // A callee's contract or a spec function the entrypoint's fold doesn't show is the invariant's own to quote.
               if (!source && !(kind === "spec" && await ownContract(block, index === 0))) continue;
@@ -1404,6 +1463,8 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
         return `take the comment "${found}" out of this invariant's fold, which shows its own sentence, "${expected}", alone; the entrypoint's own fold shows every invariant's comment`;
       case "annotation-view":
         return `show the code "${found}" as "${expected}" shows it, with every comment of another invariant taken out and this invariant's sentence kept`;
+      case "annotation-ambiguous":
+        return `link the code "${found}" to the file and lines it comes from, as its entrypoint's fold links them: several of that fold's blocks declare its name${expected ? ` (${expected})` : ""}, and its link names none of them, or more than one`;
       case "annotation-missing":
         return `write the invariant's sentence, "${expected}", word for word as the comment above the clause that states it in its formal spec or model${found ? `; the closest comment there reads "${found}"` : "; it has no comment"}`;
       case "annotation-unknown":
