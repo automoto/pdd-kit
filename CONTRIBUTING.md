@@ -117,6 +117,7 @@ A pull request runs these checks:
 | Check | What it runs | Run it locally |
 | --- | --- | --- |
 | `test (ubuntu-latest)` | `npm ci`, the native build, the type check, ShellCheck and `npm test`, then an install of the newest release | The commands in [Run the tests](#run-the-tests) |
+| `test (ubuntu-latest, newest Node)` | The same build, type check and `npm test` on the newest Node release, since `engines` in `package.json` lets people run any later Node. A pull request can merge while it fails, for now | The commands in [Run the tests](#run-the-tests), with the newest Node |
 | `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
 | `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
 | `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
@@ -125,6 +126,8 @@ A pull request runs these checks:
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
 
 The install of the newest release downloads the latest published release, and installs it with this checkout's installer.
+
+Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `macos-latest` and `windows-latest`. A pull request doesn't run those two until the suite passes on them.
 
 The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
 

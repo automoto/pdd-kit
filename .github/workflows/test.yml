@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Every night, and when run by hand, the suite runs on macOS and Windows too. A pull request runs it on Linux only
+  # until it passes on those.
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -19,13 +23,18 @@ permissions:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-    timeout-minutes: 30
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        node: ["24"]
+        # package.json's engines lets people run any later Node, so the suite runs on the newest release too.
+        include:
+          - os: ubuntu-latest
+            node: current
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
     defaults:
       run:
         shell: bash
@@ -37,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
 
       # rustup comes preinstalled on GitHub-hosted runners; using it directly needs no third-party action.
       - name: Install Rust
@@ -72,6 +81,7 @@ jobs:
           if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
 
       - name: Lint shell scripts
+        if: runner.os == 'Linux' && matrix.node == '24'
         run: |
           shopt -s nullglob
           scripts=(scripts/*.sh)
@@ -80,7 +90,9 @@ jobs:
       - name: Test
         run: npm test
 
+      # The install jobs install the newest release on macOS and Windows.
       - name: Install the newest release with this checkout's installer
+        if: runner.os == 'Linux' && matrix.node == '24'
         env:
           PDD_KIT_RELEASE_TEST: "1"
           GH_TOKEN: ${{ github.token }}
