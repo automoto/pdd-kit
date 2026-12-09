@@ -38,31 +38,19 @@ export const toolsHome = (env: NodeJS.ProcessEnv = process.env) => env.PDD_KIT_T
  */
 const toolMark = ".pdd-kit-tool.json";
 
-/** Whether `tool`'s name and version are ones tool-mark.ts proves the mark for: printable ASCII without `"` or `\`, as every pin's are. */
+/** Whether `tool`'s name and version are ones tool-mark.ts proves the mark for, the only ones pdd-kit installs: printable ASCII without `"` or `\`, as every pin's are. */
 const plainTool = (tool: Pick<PinnedTool, "tool" | "version">) => isPlainName(tool.tool) && isPlainName(tool.version);
 
 /**
- * The mark an install of `tool` leaves under `id`: one line, its keys in this order, and a newline. It is tool-mark.ts's
- * `markLine` for a plain name and version, the same bytes `JSON.stringify` writes for them, and `JSON.stringify`'s own
- * record for any other.
- */
-const markText = (tool: Pick<PinnedTool, "tool" | "version">, id: string) =>
-  plainTool(tool) ? markLine(tool.tool, tool.version, id) : `${JSON.stringify({ tool: tool.tool, version: tool.version, id })}\n`;
-
-/**
  * Whether `file` is, byte for byte, the mark an install of `tool` leaves, under an id of lowercase hex and dashes. Only
- * that makes a folder PDD Kit's: never the same record laid out otherwise, with more in it, or inside other text. For a
- * plain name and version that is tool-mark.ts's `isMarkFor` on the bytes read as latin1, where each byte is one character
- * of the same code, so the text is the mark exactly when the bytes are its ASCII bytes. The Verus install script and
- * `pdd-kit uninstall --purge` read a mark the same way.
+ * that makes a folder PDD Kit's: never the same record laid out otherwise, with more in it, or inside other text. It is
+ * tool-mark.ts's `isMarkFor` on the bytes read as latin1, where each byte is one character of the same code, so the text
+ * is the mark exactly when the bytes are its ASCII bytes; a tool that isn't plain has none (see pinnedToolHome). The
+ * Verus install script and `pdd-kit uninstall --purge` read a mark the same way.
  */
 async function isToolMark(file: string, tool: Pick<PinnedTool, "tool" | "version">): Promise<boolean> {
   const bytes = await lstat(file).then(stat => (stat.isFile() ? readFile(file) : undefined), () => undefined);
-  if (bytes === undefined) return false;
-  const text = bytes.toString("latin1");
-  if (plainTool(tool)) return isMarkFor(text, tool.tool, tool.version);
-  const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(text)?.[1];
-  return id !== undefined && bytes.equals(Buffer.from(markText(tool, id)));
+  return bytes !== undefined && isMarkFor(bytes.toString("latin1"), tool.tool, tool.version);
 }
 
 /** A platform pdd-kit installs tools on, as Node names it: `process.platform` and `process.arch`, joined by a dash. */
@@ -198,11 +186,15 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
- * previous run installed is reused. A platform the tool has no archive for, and an offline session (ATOMIC_OFFLINE or
- * PI_OFFLINE set), install nothing. An install that fails, or that finishes without the tool, throws ToolInstallStop.
- * It leaves no empty folder it made behind, which would hide a copy installed later.
+ * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), a platform the tool has no
+ * archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set) install nothing. An install that fails, or
+ * that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which would hide a
+ * copy installed later.
  */
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
+  if (!plainTool(tool)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed.`);
+  }
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await tool.installed(dir, signal)) return dir;
   const table = tool.artifacts?.();
@@ -234,7 +226,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     }
     if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${dir} finished without it. ${how}`);
     // `pdd-kit uninstall --purge` removes a tool's folder whole by this mark.
-    if (owned) await writeFile(mark, markText(tool, randomUUID()));
+    if (owned) await writeFile(mark, markLine(tool.tool, tool.version, randomUUID()));
     if (tool.relocatable) await moveInto(tool, target, dir, signal);
     installed = true;
     return dir;

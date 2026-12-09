@@ -148,19 +148,24 @@ test("--purge keeps a toolchain folder whose mark is a link, even to a mark PDD 
   assert.match(out, new RegExp(`^  ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 });
 
-test("--purge removes a toolchain whose name the mark rule does not cover when its mark is the line an install wrote, and keeps one whose mark is laid out otherwise", { skip }, async () => {
+test("--purge keeps a toolchain whose name or version is outside the mark rule's names, whatever its mark says, since PDD Kit never installs one", { skip }, async () => {
   const w = await installed();
-  const named = join(w.tools, "vérus", "1.0");
-  mkdirSync(named, { recursive: true });
-  writeFileSync(join(named, ".pdd-kit-tool.json"), `${JSON.stringify({ tool: "vérus", version: "1.0", id: "0a1b2c3f" })}\n`);
-  const spaced = join(w.tools, "a\\b", "1.0");
-  mkdirSync(spaced, { recursive: true });
-  writeFileSync(join(spaced, ".pdd-kit-tool.json"), `${JSON.stringify({ tool: "a\\b", version: "1.0", id: "0a1b2c40" }, null, 1)}\n`);
+  const outside: [string, string][] = [["vérus", "1.0"], ["ve\trus", "1.0"], ["ve\"rus", "1.0"], ["a\\b", "1.0"], ["verus", "1.0\t2"]];
+  for (const [tool, version] of outside) {
+    mkdirSync(join(w.tools, tool, version), { recursive: true });
+    writeFileSync(join(w.tools, tool, version, ".pdd-kit-tool.json"), `${JSON.stringify({ tool, version, id: "0a1b2c3f" })}\n`);
+  }
+  const listed = await w.uninstall(["--purge", "--dry-run"]);
+  assert.equal(listed.status, 0, listed.out);
+  const [removes, keeps] = listed.out.split("It keeps what PDD Kit didn't put there");
+  for (const [tool, version] of outside) {
+    assert.ok(!removes!.includes(join(w.tools, tool, version)), `${JSON.stringify(tool)} ${JSON.stringify(version)} isn't among what it removes:\n${listed.out}`);
+    assert.ok(keeps!.includes(join(w.tools, tool, version)), `${JSON.stringify(tool)} ${JSON.stringify(version)} is among what it keeps`);
+  }
   const { status, out } = await w.uninstall(["--purge", "--yes"]);
   assert.equal(status, 0, out);
   assert.ok(!existsSync(w.verus));
-  assert.ok(!existsSync(named));
-  assert.ok(existsSync(join(spaced, ".pdd-kit-tool.json")));
+  for (const [tool, version] of outside) assert.ok(existsSync(join(w.tools, tool, version, ".pdd-kit-tool.json")), `${JSON.stringify(tool)} ${JSON.stringify(version)} stays`);
 });
 
 test("--purge keeps a toolchain whose tool folder became a link while it asked, and names the link", { skip }, async () => {

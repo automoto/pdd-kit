@@ -7,7 +7,7 @@ import { agents, type Outcome } from "./agents.ts";
 import { copyPlan, keptLines, recordFile, removeCopy, sizeOf } from "./installed-copy.ts";
 import { AgentProgram, machineFor, readState, writeState, type Machine } from "./machine.ts";
 import { findProgram, present, readRegularFile, realPathAsStored, runProgram } from "./programs.ts";
-import { foldersBetween, isMarkFor, isPlainName, safeFolder } from "./removal-rules.ts";
+import { foldersBetween, isMarkFor, safeFolder } from "./removal-rules.ts";
 
 /** Where a command prints, and how it asks the person a question: undefined when no one is there to answer. */
 export interface UninstallIo {
@@ -95,9 +95,9 @@ const separator = (machine: Machine) => (machine.platform === "win32" ? "\\" : "
  * Whether `folder` is a proof toolchain's folder that PDD Kit marked as its own install of `tool` at `version`: its
  * `.pdd-kit-tool.json` is, byte for byte, the one line an install writes, `{"tool":…,"version":…,"id":…}` and a newline,
  * under an id of lowercase hex and dashes. The same record laid out otherwise, with more in it, or inside other text
- * isn't PDD Kit's, as the installs that repair a folder under its mark read it too. For a tool and version of printable
- * ASCII without `"` or `\`, the proved rule decides on the mark read as latin1, one character per byte, so the text is
- * the line exactly when the bytes are; any other name keeps the check JSON.stringify's line is compared with.
+ * isn't PDD Kit's, as the installs that repair a folder under its mark read it too. The proved rule decides on the mark
+ * read as latin1, one character per byte, so the text is the line exactly when the bytes are. A tool or version that
+ * isn't printable ASCII without `"` or `\` is never PDD Kit's: its installs refuse such a tool, so none has a mark.
  */
 function markedTool(folder: string, tool: string, version: string): boolean {
   const file = join(folder, ".pdd-kit-tool.json");
@@ -105,9 +105,7 @@ function markedTool(folder: string, tool: string, version: string): boolean {
     if (!lstatSync(folder).isDirectory()) return false;
     const bytes = readRegularFile(file);
     if (bytes === undefined) return false;
-    if (isPlainName(tool) && isPlainName(version)) return isMarkFor(bytes.toString("latin1"), tool, version);
-    const id = /^\{"tool":"[^"]*","version":"[^"]*","id":"([0-9a-f-]+)"\}\n$/.exec(bytes.toString("latin1"))?.[1];
-    return id !== undefined && bytes.equals(Buffer.from(`${JSON.stringify({ tool, version, id })}\n`));
+    return isMarkFor(bytes.toString("latin1"), tool, version);
   } catch {
     return false;
   }

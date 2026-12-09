@@ -2,11 +2,12 @@ import "./support/setup.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { pinnedToolHome, type PinnedTool } from "../src/backends/install.ts";
+import { pinnedToolHome, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
 
 import { lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptSources } from "../src/backends/lemmascript/sources.ts";
@@ -134,9 +135,9 @@ const widget = (version: string): PinnedTool => ({
   relocatable: false,
 });
 
-test("an install marks its folder with the JSON line for a plain version and for one outside the proved names, and repairs a folder under either mark", async t => {
+test("an install marks its folder with the JSON line for a plain version, and repairs a folder under that mark", async t => {
   const tools = await online(t);
-  for (const version of ["1.2.3", "1.2.3-\u00e9\u{1F600}"]) {
+  for (const version of ["1.2.3"]) {
     const dir = join(tools, "widget", version);
     assert.equal(await pinnedToolHome(widget(version), AbortSignal.timeout(60_000)), dir);
     const first = await readFile(join(dir, ".pdd-kit-tool.json"), "utf8");
@@ -151,9 +152,26 @@ test("an install marks its folder with the JSON line for a plain version and for
   }
 });
 
+test("a tool whose version is outside the proved names gets no install and no mark, even with a folder of its own JSON line there", async t => {
+  const tools = await online(t);
+  for (const version of ["1.2.3-\u00e9\u{1F600}", "1.2.3\t4", "1.2.3\"4", "1.2.3\\4"]) {
+    const dir = join(tools, "widget", version);
+    await assert.rejects(pinnedToolHome(widget(version), AbortSignal.timeout(60_000)), (error: Error) => error instanceof ToolInstallStop && /marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed/.test(error.message), JSON.stringify(version));
+    assert.equal(existsSync(dir), false, `${JSON.stringify(version)}: no folder`);
+    // Windows can't name a folder with a tab, a quote or a backslash, so there only the non-ASCII one gets one.
+    if (process.platform === "win32" && /[\t"\\]/.test(version)) continue;
+    await mkdir(dir, { recursive: true });
+    const line = `${JSON.stringify({ tool: "widget", version, id: "4e5f" })}\n`;
+    await writeFile(join(dir, ".pdd-kit-tool.json"), line);
+    await assert.rejects(pinnedToolHome(widget(version), AbortSignal.timeout(60_000)), ToolInstallStop);
+    assert.equal(await readFile(join(dir, ".pdd-kit-tool.json"), "utf8"), line, `${JSON.stringify(version)}: the folder and its mark stay as they were`);
+    assert.equal(existsSync(join(dir, "tool")), false);
+  }
+});
+
 test("a folder that was there before, with a mark laid out otherwise, stays unmarked after an install into it", async t => {
   const tools = await online(t);
-  for (const version of ["1.2.3", "1.2.3-\u00e9"]) {
+  for (const version of ["1.2.3"]) {
     const dir = join(tools, "widget", version);
     await mkdir(dir, { recursive: true });
     const foreign = `{"tool": "widget","version":${JSON.stringify(version)},"id":"4e5f"}\n`;

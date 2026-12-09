@@ -83,13 +83,13 @@ function scriptOwns(mark: string): boolean {
   return readFileSync(file, "utf8") !== mark;
 }
 
-/** Whether the core's install of a tool in place took the folder as PDD Kit's: it repaired it under a new mark. */
-async function coreOwns(mark: string): Promise<boolean> {
+/** Whether the core's install of `name` at `at` in place took the folder as PDD Kit's: it repaired it under a new mark. */
+async function coreOwns(mark: string, name = "verus", at = version): Promise<boolean> {
   const tools = fresh("core-tools");
-  const file = placeFolder(join(tools, "verus", version), mark);
+  const file = placeFolder(join(tools, name, at), mark);
   const tool: PinnedTool = {
-    tool: "verus",
-    version,
+    tool: name,
+    version: at,
     installed: async dir => existsSync(join(dir, "tool")) && readFileSync(join(dir, "tool"), "utf8") === version,
     install: () => [{ argv: ["sh", "-c", `printf %s ${version} > tool`] }],
     hosts: ["example.org"],
@@ -110,10 +110,10 @@ async function coreOwns(mark: string): Promise<boolean> {
   return readFileSync(file, "utf8") !== mark;
 }
 
-/** Whether `pdd-kit uninstall --purge` lists the folder among what it removes. */
-async function purgeOwns(mark: string): Promise<boolean> {
+/** Whether `pdd-kit uninstall --purge` lists the folder of `name` at `at` among what it removes. */
+async function purgeOwns(mark: string, name = "verus", at = version): Promise<boolean> {
   const w = world([]);
-  const folder = join(w.home, ".pdd-kit", "tools", "verus", version);
+  const folder = join(w.home, ".pdd-kit", "tools", name, at);
   placeFolder(folder, mark);
   const { status, out } = await w.uninstall(["--purge", "--dry-run"]);
   assert.equal(status, 0, out);
@@ -123,6 +123,17 @@ async function purgeOwns(mark: string): Promise<boolean> {
 test("the install script, the core's install in place, and uninstall --purge take the same marks as PDD Kit's, and only the record an install writes", { skip }, async () => {
   for (const [what, mark, owned] of marks) {
     assert.deepEqual({ script: scriptOwns(mark), core: await coreOwns(mark), purge: await purgeOwns(mark) }, { script: owned, core: owned, purge: owned }, what);
+  }
+});
+
+// A name or version outside printable ASCII without `"` or `\` gets no mark: JSON.stringify would write a tab as `\t`,
+// which a reader of the raw record took, and a quote as `\"`, which none did. So the core's install refuses such a tool
+// before it writes anything, and no reader takes its folder as PDD Kit's, whatever record its mark holds.
+test("a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder", { skip }, async () => {
+  for (const [name, at] of [["ve\trus", version], ["ve\"rus", version], ["verus", "0.1\t2"]] as const) {
+    const mark = record({ tool: name, version: at, id: "0123abcd" });
+    await assert.rejects(coreOwns(mark, name, at), (error: Error) => error.name === "ToolInstallStop" && /marks the folders it installs only for a tool name and version of printable ASCII without/.test(error.message), JSON.stringify(name + at));
+    assert.equal(await purgeOwns(mark, name, at), false, JSON.stringify(name + at));
   }
 });
 

@@ -15,7 +15,7 @@ Setup's steps for each agent are in [`packages/setup/src/agents.ts`](../../packa
 | A proof toolchain | `~/.pdd-kit/tools/<tool>/<version>` | `.pdd-kit-tool.json` |
 | An agent's integration | The agent's settings | The agent's own record, read with its commands (`packages/setup/src/agents.ts`) |
 
-An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or repairs a folder that had the mark. The mark is one line, `{"tool":…,"version":…,"id":…}`, with an ID of that install. A mark that differs by one byte, such as the same record indented, is not PDD Kit's.
+An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or repairs a folder that had the mark. The mark is one line, `{"tool":…,"version":…,"id":…}`, with an ID of that install. A mark that differs by one byte, such as the same record indented, is not PDD Kit's. PDD Kit installs and marks a tool only when its name and version are printable ASCII without `"` or `\`, as every pinned tool's are. `tool-mark.ts` proves the mark check for those names, and a folder of any other name is never PDD Kit's.
 
 ## What an update and uninstall do
 
