@@ -1140,7 +1140,9 @@ ${name} is refused with no file that isn't trusted`);
         const found = own.map(folder => join(folder, "verus")).find(file => existsSync(file) && statSync(file).isFile() && executable(file));
         const verus = windows ? windowsLookup("verus", own, [".exe"])?.program : found === undefined ? undefined : realpathSync(found);
         const z3 = verus === undefined ? undefined : join(dirname(verus), windows ? "z3.exe" : "z3");
-        assert.equal(environment.env.VERUS_Z3_PATH, z3 !== undefined && existsSync(z3) ? realpathSync(z3) : undefined, where);
+        // Its Z3, named as the account names every file, as the filesystem stores it: on APFS as it comes, the z3 that
+        // Verus opens beside itself may be stored as Z3.
+        assert.equal(environment.env.VERUS_Z3_PATH, z3 !== undefined && existsSync(z3) ? realpathSync.native(z3) : undefined, where);
     }
     assert.ok(honest >= 40, `the layouts include honest ones too (${honest})`);
     assert.ok(caught.posix >= 20 && caught.windowsOnlyOthers >= 10 && caught.caseless >= 10, `the layouts refuse programs on POSIX, on Windows files only some starters take, and on macOS names only a lookup without case finds (${JSON.stringify(caught)})`);
