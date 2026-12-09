@@ -15,10 +15,14 @@ import { fileURLToPath } from "node:url";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const windows = process.platform === "win32";
 
-/** The newest published release's tag. Where these tests run, gh not answering with one is a failure, never a skip. */
-function newest(): string {
+/**
+ * The newest published release's tag, or undefined when gh answers that there is none, as in a repository not yet
+ * released. Where these tests run, gh failing or answering with anything else is a failure, never a skip.
+ */
+function newest(): string | undefined {
   const listed = spawnSync("gh", ["release", "list", "-R", "githubnext/pdd-kit", "--exclude-drafts", "--limit", "1", "--json", "tagName", "--jq", ".[0].tagName"], { encoding: "utf8" });
   const found = (listed.stdout ?? "").trim();
+  if (listed.status === 0 && found === "") return undefined;
   if (listed.status !== 0 || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(found)) {
     throw new Error(`gh release list found no release tag (exit ${listed.status}): ${listed.stdout ?? ""}${listed.stderr ?? ""}${listed.error?.message ?? ""}`);
   }
@@ -31,8 +35,9 @@ function built(): string {
   return named;
 }
 const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
-const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest();
-const skip = process.env.PDD_KIT_RELEASE_TEST ? false : "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in";
+const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest() ?? "";
+const skip = !process.env.PDD_KIT_RELEASE_TEST ? "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in"
+  : tag ? false : "githubnext/pdd-kit has no published release yet, so there is none to install";
 
 const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-release-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));

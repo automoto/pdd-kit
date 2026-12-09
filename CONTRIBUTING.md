@@ -126,7 +126,7 @@ A pull request runs these checks:
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
 
-The install of the newest release downloads the latest published release, and installs it with this checkout's installer.
+The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` can't list the releases, it fails.
 
 Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request doesn't run it there until the suite passes on Windows.
 
