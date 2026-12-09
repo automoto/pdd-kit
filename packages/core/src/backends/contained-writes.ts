@@ -5,7 +5,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { repositoryTop } from "./contained.ts";
 
-/** Writes for the files pdd-kit makes or edits in one folder the user named. */
+/** Writes for the files pdd-kit makes or edits in one folder the user named, and the lookups that decide them. */
 export type ContainedWrites = {
   /** Creates `path` with `text`, with any missing folder on the way, unless something is already there, even a link: false then. */
   writeNew(path: string, text: string): Promise<boolean>;
@@ -15,7 +15,17 @@ export type ContainedWrites = {
    * system's code (`EACCES`, `EPERM` or `EROFS`) on the error.
    */
   edit(path: string, edit: (text: string) => string | undefined): Promise<string | undefined>;
-  /** Lets the bound folder's handle go; a write after this fails. */
+  /**
+   * The text of the regular file `path`, read through the same handles a write walks, or undefined when it, or a folder
+   * on the way, isn't there. A link on the way, or at `path`, is refused.
+   */
+  read(path: string): Promise<string | undefined>;
+  /**
+   * What is at `path`, looked up through the same handles a write walks: `missing` when it, or a folder on the way, isn't
+   * there. A link on the way, or at `path`, is refused.
+   */
+  kind(path: string): Promise<"missing" | "file" | "folder" | "other">;
+  /** Lets the bound folder's handle go; a write or lookup after this fails. */
   close(): void;
 };
 
@@ -64,6 +74,8 @@ export async function containedWrites(start: string): Promise<ContainedWrites> {
       if (done.refused) throw Object.assign(new Error(done.refused.message), { code: done.refused.code });
       return done.text ?? undefined;
     },
+    read: async path => native.containedRead(folder, parts(path)) ?? undefined,
+    kind: async path => native.containedKind(folder, parts(path)) as "missing" | "file" | "folder" | "other",
     close: () => native.containedClose(folder),
   };
 }

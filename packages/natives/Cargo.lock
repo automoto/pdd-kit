@@ -554,6 +554,7 @@ dependencies = [
  "dunce",
  "globset",
  "ignore",
+ "libc",
  "napi",
  "napi-build",
  "napi-derive",

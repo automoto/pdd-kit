@@ -134,15 +134,6 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     const linked = await linkOnTheWay(crate, path);
     if (linked !== undefined) throw new Error(`${linked.link} is a symbolic link. scaffold never writes a crate's files through a link, since a link in a repository can point anywhere: replace it with a real ${linked.folder ? "folder" : "file"}, then run this again. Nothing was written.`);
   }
-  const existing = await readFile(manifest, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
-    throw error;
-  });
-  const fresh = existing === undefined;
-  if (fresh && input.name === undefined) throw new UsageError(`${manifest} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
-  const name = input.name ?? basename(crate);
-  if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
-  if (existing !== undefined && !/^\s*\[package\]\s*$/m.test(existing)) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
   let files: ContainedWrites;
   try {
     files = await containedWrites(crate);
@@ -154,6 +145,14 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   const env = process.env;
   const out: string[] = [];
   try {
+    // What scaffold decides from, read through the folder handles it writes through, so a decision and its write see the same folder.
+    const existing = await files.read(manifest);
+    const fresh = existing === undefined;
+    if (fresh && input.name === undefined) throw new UsageError(`${manifest} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
+    const name = input.name ?? basename(crate);
+    if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
+    if (existing !== undefined && !/^\s*\[package\]\s*$/m.test(existing)) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
+
     // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
     let bundle: string;
     try {
@@ -195,11 +194,13 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     out.push(...edited.notes.map(note => `note: ${note}.`));
 
     // The crate root: the library's when there is one, since the package's binaries see its specs through their import.
-    const root = [join(crate, "src", "lib.rs"), join(crate, "src", "main.rs")].find(path => existsSync(path));
+    const library = join(crate, "src", "lib.rs");
+    const binary = join(crate, "src", "main.rs");
+    const root = await files.kind(library) !== "missing" ? library : await files.kind(binary) !== "missing" ? binary : undefined;
     if (root === undefined) throw new Error([...out, `${crate} has neither src/lib.rs nor src/main.rs, so no spec module was added.`].join("\n"));
     const declared = await files.edit(root, rootWithSpecModule);
     if (declared !== undefined) out.push(`${root}: declared #[cfg(verus_only)] mod ${specModuleName};`);
-    if (!existsSync(join(dirname(root), specModuleName, "mod.rs"))) await create(files, join(dirname(root), `${specModuleName}.rs`), [
+    if (await files.kind(join(dirname(root), specModuleName, "mod.rs")) === "missing") await create(files, join(dirname(root), `${specModuleName}.rs`), [
       "//! The crate's one spec module, compiled only by the verifier: the specs of outside types and functions, and the spec",
       "//! functions and lemmas several files share. Nothing here runs, and it defines no macro. Each spec here is an",
       "//! assumption: give it a `// TRUSTED: <why>` comment directly above it. A plan reuses a spec declared here and never",

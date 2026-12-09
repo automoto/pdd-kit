@@ -95,10 +95,23 @@ export interface ContainedEdit {
 }
 
 /**
+ * What is at `parts` below bound folder `folder`, looked up through the same handles a write walks: `missing` when it, or
+ * a folder on the way, isn't there, else `file`, `folder` or `other`. A link on the way, or at the name itself, is
+ * refused, so what a decision sees is what a write below the same folder would reach.
+ */
+export declare function containedKind(folder: number, parts: Array<string>): string
+
+/**
  * Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
  * writes below it name it by.
  */
 export declare function containedOpen(from: string): number
+
+/**
+ * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
+ * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused.
+ */
+export declare function containedRead(folder: number, parts: Array<string>): string | null
 
 /**
  * Creates the file `parts` names below bound folder `folder`, with every missing folder on the way, and writes `text`

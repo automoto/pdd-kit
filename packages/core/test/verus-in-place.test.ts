@@ -800,6 +800,31 @@ test("a new crate scaffold makes keeps the files a folder already has, and write
     assert.match(out, new RegExp(`^Wrote ${join(crate, "Cargo.toml").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, ${join(crate, "src", "verus_specs.rs").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.$`, "m"));
 });
 
+test("scaffold decides through the folder handles it writes through: a spec module folder planted as a link while it runs is refused, never taken for the spec module", { skip: needsNativeAddon }, async t => {
+    const { root } = await scaffoldProject(t);
+    const crate = join(root, "backend");
+    await mkdir(join(crate, "src"), { recursive: true });
+    await writeFile(join(crate, "Cargo.toml"), "[package]\nname = \"backend\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    await writeFile(join(crate, "src", "lib.rs"), "pub fn f() {}\n");
+    const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
+    t.after(() => rm(outside, { recursive: true, force: true }));
+    await mkdir(join(outside, "verus_specs"));
+    await writeFile(join(outside, "verus_specs", "mod.rs"), "// elsewhere\n");
+    // `cargo verus new` runs after scaffold bound the crate's repository: it plants src/verus_specs as a link to the outside folder.
+    const plant = `require("node:fs").symlinkSync(${JSON.stringify(join(outside, "verus_specs"))}, ${JSON.stringify(join(crate, "src", "verus_specs"))}, "junction")`;
+    writeStandIn(join(root, ".bin", "cargo"), [
+        "#!/bin/sh",
+        "if [ \"$1 $2\" = \"verus new\" ]; then",
+        "  mkdir -p \"$4/src\"",
+        `  printf '[package]\\nname = "%s"\\nversion = "0.1.0"\\nedition = "2021"\\n\\n[dependencies]\\n${vstd}\\n' "$4" > "$4/Cargo.toml"`,
+        `  ${JSON.stringify(process.execPath)} -e ${JSON.stringify(plant)}`,
+        "fi",
+    ].join("\n"));
+    await assert.rejects(scaffoldCrate({ crate }, signal()), /verus_specs.mod\.rs is reached through the symbolic link .*verus_specs, so nothing was read from it/);
+    assert.deepEqual(await readdir(join(outside, "verus_specs")), ["mod.rs"], "nothing was written where the link points");
+    assert.equal(await readFile(join(outside, "verus_specs", "mod.rs"), "utf8"), "// elsewhere\n");
+});
+
 test("the spec module scaffold writes passes the trust check's spec-module rule: expanded as the verifier compiles it, nothing in it runs", { skip: needsNativeAddon }, async t => {
     const { root } = await scaffoldProject(t);
     await mkdir(join(root, "backend", "src"), { recursive: true });

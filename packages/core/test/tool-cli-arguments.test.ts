@@ -11,6 +11,7 @@ import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 
 async function folder(t: TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pdd-kit-tool-args-"));
@@ -392,7 +393,7 @@ test("tla tlc with a spec goes on to run TLC, so without Java or the tools it sa
   assert.ok(unnamed.err.startsWith("Name the spec: pdd-kit tool tla tlc <Spec.tla>"), unnamed.err);
 });
 
-test("verus scaffold's refusals exit non-zero, each before anything is written: a usage mistake 2, with the help pointer on stderr", async t => {
+test("verus scaffold's refusals exit non-zero, each before anything is written: a usage mistake 2, with the help pointer on stderr", { skip: needsNativeAddon }, async t => {
   const dir = await folder(t);
   await mkdir(join(dir, "workspace"));
   await writeFile(join(dir, "workspace", "Cargo.toml"), "[workspace]\nmembers = [\"a\"]\n");

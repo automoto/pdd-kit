@@ -21,6 +21,8 @@ use std::sync::{Mutex, PoisonError};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
+#[cfg(unix)]
+use cap_std::fs::OpenOptionsExt;
 use napi::bindgen_prelude::Function;
 use napi::{Error, Result};
 use napi_derive::napi;
@@ -78,13 +80,22 @@ impl Walk<'_> {
 
     /// Why `part` in the last folder couldn't be opened: a link on the way to `target`, or the system's own error.
     fn refusal(&self, part: &Path, target: &Path, error: io::Error) -> Error {
+        self.refusal_saying(part, target, error, "nothing was written to it")
+    }
+
+    /// [`Walk::refusal`], with `outcome` saying what didn't happen.
+    fn refusal_saying(&self, part: &Path, target: &Path, error: io::Error, outcome: &str) -> Error {
         let at = self.at.join(part);
         if self.last().symlink_metadata(part).is_ok_and(|found| found.file_type().is_symlink()) {
-            Error::from_reason(format!("{} is reached through the symbolic link {}, so nothing was written to it.", target.display(), at.display()))
+            link_refusal(target, &at, outcome)
         } else {
             failure(&at, error)
         }
     }
+}
+
+fn link_refusal(target: &Path, link: &Path, outcome: &str) -> Error {
+    Error::from_reason(format!("{} is reached through the symbolic link {}, so {outcome}.", target.display(), link.display()))
 }
 
 fn failure(path: &Path, error: io::Error) -> Error {
@@ -149,6 +160,85 @@ fn walk_to<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], create: bool
         walk.enter(Path::new(part), create, &target)?;
     }
     Ok((walk, Path::new(file), target))
+}
+
+/// What a lookup says when it doesn't read through a link.
+const NOT_READ: &str = "nothing was read from it";
+
+/// The walk to `parts` for a lookup: the folders before the last, entered without making any, or nothing when one of them
+/// isn't there, or names a file where a folder would be. A link on the way is refused, as a write refuses it.
+fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String]) -> Result<Option<(Walk<'r>, &'p Path, PathBuf)>> {
+    let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
+    if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
+        return Err(Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[at])));
+    }
+    let target = parts.iter().fold(path.to_path_buf(), |path, part| path.join(part));
+    let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
+    for part in folders {
+        let part = Path::new(part);
+        match walk.last().open_dir_nofollow(part) {
+            Ok(folder) => {
+                walk.folders.push(folder);
+                walk.at.push(part);
+            }
+            Err(error) => match walk.last().symlink_metadata(part) {
+                Err(found) if found.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &walk.at.join(part), NOT_READ)),
+                Ok(found) if !found.is_dir() => return Ok(None),
+                _ => return Err(failure(&walk.at.join(part), error)),
+            },
+        }
+    }
+    Ok(Some((walk, Path::new(file), target)))
+}
+
+/// What is at `parts` below bound folder `folder`, looked up through the same handles a write walks: `missing` when it, or
+/// a folder on the way, isn't there, else `file`, `folder` or `other`. A link on the way, or at the name itself, is
+/// refused, so what a decision sees is what a write below the same folder would reach.
+#[napi(js_name = "containedKind")]
+pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
+    let (root, path) = bound(folder)?;
+    let Some((walk, file, target)) = walk_existing(&root, &path, &parts)? else { return Ok("missing".to_owned()) };
+    let kind = match walk.last().symlink_metadata(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing",
+        Err(error) => return Err(failure(&target, error)),
+        Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &target, NOT_READ)),
+        Ok(found) if found.is_dir() => "folder",
+        Ok(found) if found.is_file() => "file",
+        Ok(_) => "other",
+    };
+    Ok(kind.to_owned())
+}
+
+/// The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
+/// walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused.
+#[napi(js_name = "containedRead")]
+pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>> {
+    let (root, path) = bound(folder)?;
+    let Some((walk, file, target)) = walk_existing(&root, &path, &parts)? else { return Ok(None) };
+    match walk.last().symlink_metadata(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failure(&target, error)),
+        Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &target, NOT_READ)),
+        Ok(found) if !found.is_file() => return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display()))),
+        Ok(_) => {}
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    // A file swapped for a pipe after the check above must not hold the read open: on Unix the open doesn't wait.
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let mut opened = match walk.last().open_with(file, &options) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(walk.refusal_saying(file, &target, error, NOT_READ)),
+    };
+    if !opened.metadata().map_err(|error| failure(&target, error))?.is_file() {
+        return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display())));
+    }
+    let mut bytes = Vec::new();
+    opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
+    String::from_utf8(bytes).map(Some).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))
 }
 
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the

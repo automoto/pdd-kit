@@ -108,6 +108,56 @@ test("a missing folder planted as a link between the bind and the write is refus
   }
 });
 
+test("a lookup reads and names what is there through the same handles: a missing file or folder on the way is missing, a file where a folder would be too", native, async t => {
+  const root = await folder(t);
+  await mkdir(join(root, "crate", "src"), { recursive: true });
+  await writeFile(join(root, "crate", "Cargo.toml"), "[package]\n");
+  await writeFile(join(root, "crate", "plain"), "a file\n");
+  const files = await bind(t, join(root, "crate"));
+  assert.equal(await files.read(join(root, "crate", "Cargo.toml")), "[package]\n");
+  assert.equal(await files.read(join(root, "crate", "missing.toml")), undefined);
+  assert.equal(await files.read(join(root, "crate", "gone", "Cargo.toml")), undefined);
+  assert.equal(await files.kind(join(root, "crate", "Cargo.toml")), "file");
+  assert.equal(await files.kind(join(root, "crate", "src")), "folder");
+  assert.equal(await files.kind(join(root, "crate", "src", "lib.rs")), "missing");
+  assert.equal(await files.kind(join(root, "crate", "gone", "mod.rs")), "missing");
+  assert.equal(await files.kind(join(root, "crate", "plain", "mod.rs")), "missing", "a file where a folder would be");
+  await assert.rejects(files.read(join(root, "crate", "src")), /src isn't a file, so nothing was read from it/);
+});
+
+test("a lookup refuses a link on the way, or at the name it looks up, and reads nothing where it points", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(join(outside, "verus_specs"), { recursive: true });
+  await writeFile(join(outside, "verus_specs", "mod.rs"), "// elsewhere\n");
+  const crate = join(root, "crate");
+  await mkdir(join(crate, "src"), { recursive: true });
+  const files = await bind(t, crate);
+  await folderLink(join(outside, "verus_specs"), join(crate, "src", "verus_specs"));
+  await assert.rejects(files.kind(join(crate, "src", "verus_specs", "mod.rs")), /mod\.rs is reached through the symbolic link .*verus_specs, so nothing was read from it/);
+  await assert.rejects(files.read(join(crate, "src", "verus_specs", "mod.rs")), /mod\.rs is reached through the symbolic link .*verus_specs, so nothing was read from it/);
+  await assert.rejects(files.kind(join(crate, "src", "verus_specs")), /verus_specs is reached through the symbolic link .*verus_specs, so nothing was read from it/);
+});
+
+test("a lookup refuses a file that is a link", fileLinks, async t => {
+  const root = await folder(t);
+  await writeFile(join(root, "outside.toml"), "[workspace]\n");
+  const crate = join(root, "crate");
+  await mkdir(crate);
+  await symlink(join(root, "outside.toml"), join(crate, "Cargo.toml"));
+  const files = await bind(t, crate);
+  await assert.rejects(files.read(join(crate, "Cargo.toml")), /Cargo\.toml is reached through the symbolic link .*Cargo\.toml, so nothing was read from it/);
+  await assert.rejects(files.kind(join(crate, "Cargo.toml")), /Cargo\.toml is reached through the symbolic link/);
+});
+
+test("a read of a pipe is refused at once, without waiting for a writer", { skip: needsNativeAddon || (windows ? "Windows has no pipes in a folder" : false) }, async t => {
+  const root = await folder(t);
+  const pipe = join(root, "Cargo.toml");
+  spawnSync("mkfifo", [pipe]);
+  const files = await bind(t, root);
+  await assert.rejects(files.read(pipe), /Cargo\.toml isn't a file, so nothing was read from it/);
+});
+
 test("an edit changes the file in place, and leaves it as it is when the edit returns nothing", native, async t => {
   const root = await folder(t);
   const files = await bind(t, root);
