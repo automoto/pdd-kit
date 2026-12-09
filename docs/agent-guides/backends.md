@@ -211,7 +211,7 @@ Each backend's own checks, beside routing and the trust gate:
 
 LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
 
-- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`).
+- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`).
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
 - **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`.
 

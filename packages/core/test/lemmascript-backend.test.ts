@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -579,26 +580,9 @@ test("a unit whose types hold a discriminated union is refused when the pinned l
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-/** One closure that captures what it may not, in the smallest function that does it. */
-const lines = (...source: string[]) => `${source.join("\n")}\n`;
-const refused: Record<string, string> = {
-    "a let nothing reassigns": lines("export function f(): number {", "  let n = 1;", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
-    "a var": lines("export function f(): number {", "  var n = 1;", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
-    "a let reassigned after the closure reads it": lines("export function f(): number {", "  let n = 1;", "  const g = (x: number): number => x + n;", "  n = 5;", "  return g(1);", "}"),
-    "a const that holds an array pushed to through a call": lines("function push1(a: number[]): void { a.push(1); }", "export function f(): number {", "  const arr: number[] = [];", "  const g = (k: number): number => arr.length + k;", "  push1(arr);", "  return g(0);", "}"),
-    "a const that is a call result": lines("export function f(x: number): number {", "  const n = Math.abs(x);", "  const g = (y: number): number => y + n;", "  return g(1);", "}"),
-    "a module-level const": lines("const base = 10;", "export function f(): number {", "  const g = (y: number): number => y + base;", "  return g(1);", "}"),
-    "an array parameter": lines("export function f(xs: number[]): number {", "  const g = (y: number): number => y + xs.length;", "  return g(1);", "}"),
-    "a parameter with no annotation": lines("export function f(n): number {", "  const g = (y: number): number => y + n;", "  return g(1);", "}"),
-};
-const accepted: Record<string, string> = {
-    "a const bound to a number literal": lines("export function f(): number {", "  const k = 3;", "  const g = (x: number): number => x + k;", "  return g(1);", "}"),
-    "a primitive parameter of the enclosing function": lines("export function f(n: number): number {", "  const g = (x: number): number => x + n;", "  return g(1);", "}"),
-    "its own parameters and variables": lines("export function f(): number {", "  const g = (x: number): number => { let t = x; t = t + 1; return t; };", "  return g(1);", "}"),
-    "no closure at all": lines("export function f(a: number[]): number {", "  let n = 0;", "  n = n + a.length;", "  return n;", "}"),
-};
-
-test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", { skip: needsNativeAddon }, async t => {
+test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", async t => {
+    // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
+    t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-closures-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
@@ -616,33 +600,14 @@ test("a closure may capture only primitive const literals and primitive paramete
     assert.match((await problems(refused["a module-level const"]!))[0]!.detail, /a closure captures `base`, a binding of the module's own scope, declared on line 1/);
     for (const [name, source] of Object.entries(accepted)) assert.deepEqual(await problems(source), [], name);
     assert.deepEqual((await problems("export function f( {\n")).map(problem => problem.kind), ["unreadable"], "a file the grammar can't read whole can't be vouched for");
-    const [broken] = await problems("export function ok(): number {\n  return 1;\n}\nexport function f( {\n");
+    const [broken] = await problems("export function ok(): number {\n  return 1;\n}\nexport function f(: number): number { return 1; }\nexport function g(): number {\n  return 2;\n}\n");
     assert.equal(broken!.line, 4, "the problem points at the first line the grammar couldn't read");
-    assert.equal(broken!.detail, "can't be read whole by the TypeScript grammar (syntax tree contains error or missing nodes, from line 4), so what its closures capture and its functions use can't be checked");
+    assert.equal(broken!.detail, "can't be read whole by the TypeScript grammar (Parameter declaration expected, from line 4), so what its closures capture and its functions use can't be checked", "the reason is the first syntax error the compiler lsc carries reports");
 });
 
-const spotFile = lines(
-    "import { describe, it, test } from \"node:test\";",
-    "import * as runner from \"node:test\";",
-    "import assert from \"node:assert/strict\";",
-    "import { double } from \"./double.ts\";",
-    "",
-    "// pdd_spot: 2 doubles to 4.",
-    "//@ ensures \\result === 4",
-    "export function spotDouble(): number {",
-    "  return double(2);",
-    "}",
-    "test(\"spotDouble\", () => assert.equal(spotDouble(), 4));",
-    "test.skip(\"later\", async () => { assert.equal(spotDouble(), 4); });",
-    "describe(\"group\", () => { it(\"inner\", function () { assert.equal(spotDouble(), 4); }); });",
-    "runner.test.skip(\"through the namespace\", () => assert.equal(spotDouble(), 4));",
-);
-/** A callback lsc 0.6.6 reads too: the `//@ verify` opens the arrow's full text, its leading comments, though in the statement it follows the comma. */
-const leadingVerify = lines("test(\"z\",//@ verify", "() => {", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
-/** A callback lsc 0.6.6 does read: an arrow argument of a module-scope call that carries a `//@ verify` line. */
-const verifiedCallback = lines("test(\"x\", () => {", "  //@ verify", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
-
-test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", { skip: needsNativeAddon }, async t => {
+test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", async t => {
+    // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
+    t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-test-callbacks-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
@@ -651,76 +616,15 @@ test("the functions a test file hands to node:test are no closures lsc reads, an
         return closureProblems(join(dir, name), signal(), { root: dir, unit: [join(dir, "double.ts")] });
     };
     assert.deepEqual(await problems("spots.test.ts", spotFile), [], "test, test.skip, describe with an it inside, and a namespace's test.skip: lsc reads none of these callbacks");
-    const flagged: Record<string, [string, string]> = {
-        "a closure inside an exported function of a test file": ["capture.test.ts", spotFile + lines("export function spotCount(): number {", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  return g(0);", "}")],
-        "a module-scope arrow no node:test call is handed": ["helper.test.ts", spotFile + lines("const check = (): void => assert.equal(spotDouble(), 4);", "check();")],
-        "a node:test call inside an exported function": ["inner.test.ts", spotFile + lines("export function spotRun(): number {", "  test(\"x\", () => assert.equal(spotDouble(), 4));", "  return 1;", "}")],
-        "a test function of the file's own, not node:test's": ["own.test.ts", lines("import assert from \"node:assert/strict\";", "function test(name: string, run: () => void): void { run(); }", "test(\"x\", () => assert.equal(1, 1));")],
-        "node:test callbacks in a file that isn't a test file": ["code.ts", spotFile],
-        "a callback with a //@ verify line, which lsc extracts as a function": ["verified.test.ts", spotFile + verifiedCallback],
-        "a node:test call that isn't a statement of its own": ["bound.test.ts", spotFile + lines("const run = test(\"y\", () => assert.equal(spotDouble(), 4));")],
-        "a //@ verify in the leading comments of the callback, after the comma on the call's line": ["trivia.test.ts", spotFile + leadingVerify],
-    };
-    for (const [name, [file, source]] of Object.entries(flagged)) {
+    for (const [name, [file, source]] of Object.entries(spotFlagged)) {
         const found = await problems(file, source);
         assert.ok(found.some(problem => problem.kind === "closure"), `${name}: ${JSON.stringify(found)}`);
     }
 });
 
-/** A function that uses module-scope state, which lsc translates as a binding that never changes. */
-const recordProbe = lines("const log: number[] = [];", "//@ ensures \\result === 0", "export function record(n: number): number { log.push(n); return log.length - 1; }");
-const routesProbe = lines(
-    "const prepared = new Map<string, \"prepared\" | \"committed\" | \"aborted\">();",
-    "export function prepare(txId: string, canCommit: boolean): \"yes\" | \"no\" { if (!canCommit) { prepared.set(txId, \"aborted\"); return \"no\"; } prepared.set(txId, \"prepared\"); return \"yes\"; }",
-    "export function commit(txId: string): \"ok\" { if (prepared.get(txId) === \"prepared\") prepared.set(txId, \"committed\"); return \"ok\"; }",
-    "export function abort(txId: string): \"ok\" { if (prepared.get(txId) !== \"committed\") prepared.set(txId, \"aborted\"); return \"ok\"; }",
-);
-const moduleStateRefused: Record<string, [string, RegExp]> = {
-    "a const array pushed to": [recordProbe, /`record` mentions `log`, a module-scope `const` declared on line 1 whose value isn't a primitive literal or a function/],
-    "a let counter": [lines("let count = 0;", "export function next(): number { count = count + 1; return count; }"), /`next` mentions `count`, a module-scope `let` declared on line 1/],
-    "a let bound to a function and reassigned": [lines("let pick = (x: number): number => x;", "pick = (x: number): number => x + 1;", "export function choose(x: number): number { return pick(x); }"), /`choose` mentions `pick`, a module-scope `let` declared on line 1/],
-    "an import no file of the repository answers": [lines("import { items } from \"./store\";", "export function size(): number { return items.length; }"), /`size` mentions `items`, imported on line 1 from `\.\/store`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/],
-    "a binding a nested block shadows only in that block": [lines("const cache = new Map<number, number>();", "export function f(x: number): number {", "  if (x > 0) { const cache = 1; return cache; }", "  return cache.size;", "}"), /`f` mentions `cache`, a module-scope `const`/],
-};
-const checkoutReducer = lines(
-    "export type Mode = \"editing\" | \"submitting\" | \"error\" | \"done\";",
-    "export interface CheckoutState { mode: Mode; requestId: number; lastSent: number; error: string | null; charges: number }",
-    "export type CheckoutEvent =",
-    "  | { kind: \"submit\" }",
-    "  | { kind: \"reply-ok\"; requestId: number }",
-    "  | { kind: \"reply-fail\"; requestId: number; message: string }",
-    "  | { kind: \"timeout\"; requestId: number }",
-    "  | { kind: \"edit\" };",
-    "",
-    "export const initial: CheckoutState = { mode: \"editing\", requestId: 0, lastSent: 0, error: null, charges: 0 };",
-    "",
-    "export function checkoutReducer(s: CheckoutState, e: CheckoutEvent): CheckoutState {",
-    "  switch (e.kind) {",
-    "    case \"submit\":",
-    "      if (s.mode === \"submitting\" || s.mode === \"done\") return s;",
-    "      return { ...s, mode: \"submitting\", requestId: s.requestId + 1, lastSent: s.requestId + 1, error: null };",
-    "    case \"reply-ok\":",
-    "      if (s.mode !== \"submitting\" || e.requestId !== s.lastSent) return s;",
-    "      return { ...s, mode: \"done\", charges: s.charges + 1 };",
-    "    case \"reply-fail\":",
-    "    case \"timeout\":",
-    "      if (s.mode !== \"submitting\" || e.requestId !== s.lastSent) return s;",
-    "      return { ...s, mode: \"error\", error: e.kind === \"timeout\" ? \"The payment service didn't answer.\" : e.message };",
-    "    case \"edit\":",
-    "      return s.mode === \"submitting\" ? s : { ...s, mode: \"editing\", error: null };",
-    "  }",
-    "}",
-);
-const moduleStateAccepted: Record<string, string> = {
-    "a const bound to a primitive literal": lines("const LIMIT = 10;", "export function cap(x: number): number { let r = x; if (r > LIMIT) { r = LIMIT; } return r; }"),
-    "a call to a module function": lines("function double(x: number): number { return x * 2; }", "export function quad(x: number): number { return double(double(x)); }"),
-    "a call to a module const bound to an arrow function": lines("const double = (x: number): number => x * 2;", "export function quad(x: number): number { return double(double(x)); }"),
-    "a class used only as a type": lines("class Box { v: number = 0; }", "export function value(b: Box): number { const c: Box = b; return (c as Box).v; }"),
-    "a reducer that uses only its parameters, beside a module const it doesn't mention": checkoutReducer,
-    "a parameter or a local named like the module's state": lines("const state = new Map<string, number>();", "export function add(state: number, by: number): number { return state + by; }", "export function size(): number { const state = [1]; return state.length; }"),
-};
-
-test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", { skip: needsNativeAddon }, async t => {
+test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", async t => {
+    // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
+    t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-module-state-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
@@ -741,45 +645,9 @@ test("a function may use only the module's functions, types and primitive const 
     for (const [name, source] of Object.entries(moduleStateAccepted)) assert.deepEqual(await problems(source), [], name);
 });
 
-/** A repository whose src/lib holds helpers of every kind an import can name, with a tsconfig alias `@lib/*` for src/lib. */
-const helperRepository: Record<string, string> = {
-    "tsconfig.json": "{\n  // the alias the imports below use\n  \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@lib/*\": [\"src/lib/*\"] }, },\n}\n",
-    "src/lib/helpers.ts": lines(
-        "export function clampCount(n: number): number { return n < 0 ? 0 : n; }",
-        "export const twice = (x: number): number => x * 2;",
-        "export const LIMIT = 3;",
-        "export let total = 0;",
-        "export const items: number[] = [];",
-        "let counter = 0;",
-        "export function next(): number { counter = counter + 1; return counter; }",
-        "//@ ensures \\result >= 0",
-        "export function dec(n: number): number { return n - 1; }",
-        "export class Box { v: number = 0; }",
-    ),
-    "src/lib/index.ts": lines("export { clampCount, next as tick } from \"./helpers\";", "export * from \"./more\";"),
-    "src/lib/more.ts": lines("export function more(x: number): number { return x + 1; }"),
-    "src/lib/broken.ts": lines("export { gone } from \"./nowhere\";"),
-};
-const importsAllowed: Record<string, string> = {
-    "a reducer that calls a helper through a relative import": lines("import { clampCount } from \"./lib/helpers\";", "export type State = { count: number };", "export function step(s: State): State { return { count: clampCount(s.count + 1) }; }"),
-    "a const arrow function through a tsconfig alias": lines("import { twice } from \"@lib/helpers\";", "export function quad(x: number): number { return twice(twice(x)); }"),
-    "a primitive constant, named as the compiled .js": lines("import { LIMIT } from \"./lib/helpers.js\";", "export function cap(x: number): number { return x > LIMIT ? LIMIT : x; }"),
-    "functions handed on by an index's re-export and export *": lines("import { clampCount, more } from \"./lib\";", "export function f(x: number): number { return more(clampCount(x)); }"),
-    "a type-only import, and a class used only as a type, in a closure too": lines("import type { Box } from \"./lib/helpers\";", "import { Box as Crate } from \"@lib/helpers\";", "export function weigh(b: Box, c: Crate, n: number): number {", "  const g = (x: Box): number => x.v + n;", "  return g(b) + c.v;", "}"),
-};
-const importsRefused: Record<string, [string, RegExp]> = {
-    "an export let": [lines("import { total } from \"./lib/helpers\";", "export function read(): number { return total; }"), /`read` mentions `total`, imported on line 1 from `\.\/lib\/helpers`, which src\/lib\/helpers\.ts declares as a `let` on line 4, so that module may reassign it/],
-    "an exported const array": [lines("import { items } from \"@lib/helpers\";", "export function size(): number { return items.length; }"), /`size` mentions `items`, imported on line 1 from `@lib\/helpers`, which src\/lib\/helpers\.ts declares on line 5 as a `const` whose value isn't a primitive literal or a function/],
-    "a helper with state of its own": [lines("import { next } from \"./lib/helpers\";", "export function diff(): number { const a = next(); const b = next(); return a - b; }"), /`diff` mentions `next`, imported on line 1 from `\.\/lib\/helpers`, whose `next` in src\/lib\/helpers\.ts isn't a function of its arguments alone \(line 7: `next` mentions `counter`/],
-    "a helper with state, renamed by a re-export": [lines("import { tick } from \"./lib\";", "export function diff(): number { return tick() - tick(); }"), /`diff` mentions `tick`, imported on line 1 from `\.\/lib`, whose `next` in src\/lib\/helpers\.ts isn't a function of its arguments alone/],
-    "a helper whose contract the unit doesn't prove": [lines("import { dec } from \"./lib/helpers\";", "export function use(n: number): number { return dec(n); }"), /`use` mentions `dec`, imported on line 1 from `\.\/lib\/helpers`, whose `dec` in src\/lib\/helpers\.ts carries a `\/\/@` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add src\/lib\/helpers\.ts to the unit/],
-    "a package": [lines("import { clamp } from \"lodash\";", "export function f(x: number): number { return clamp(x, 0, 1); }"), /`f` mentions `clamp`, imported on line 1 from `lodash`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/],
-    "a re-export that leads nowhere": [lines("import { gone } from \"./lib/broken\";", "export function f(): number { return gone(); }"), /`f` mentions `gone`, imported on line 1 from `\.\/lib\/broken`, which src\/lib\/broken\.ts re-exports from `\.\/nowhere`, which doesn't lead to a TypeScript file of the repository/],
-    "a namespace import": [lines("import * as helpers from \"./lib/helpers\";", "export function f(x: number): number { return helpers.clampCount(x); }"), /`f` mentions `helpers`, imported on line 1 from `\.\/lib\/helpers` as a whole module, whose members the check doesn't follow/],
-    "a class used as a value": [lines("import { Box } from \"./lib/helpers\";", "export function f(): number { return new Box().v; }"), /`f` mentions `Box`, imported on line 1 from `\.\/lib\/helpers`, which src\/lib\/helpers\.ts declares as a class on line 10, used here as a value/],
-};
-
-test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", { skip: needsNativeAddon }, async t => {
+test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", async t => {
+    // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
+    t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     for (const [path, content] of Object.entries(helperRepository)) {
@@ -802,26 +670,37 @@ test("an import is allowed when a file of the repository exports it as a statele
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
 });
 
-/** An import from a package whose contract the file states beside it, as the lemmascript-typescript skill shows: an `//@ extern` on a type-only declaration. */
-const contracted = lines(
-    "import roundHalfEven from \"round-half-even\";",
-    "",
-    "// The package's rounding, which the proof takes on trust: a type-only declaration, so nothing of it ships.",
-    "//@ extern roundHalfEven",
-    "//@ requires x >= 0",
-    "//@ ensures \\result >= 0",
-    "declare function roundHalfEvenContract(x: number): number;",
-    "",
-    "//@ requires priceCents >= 0",
-    "//@ ensures \\result >= 0",
-    "export function applyDiscount(priceCents: number, percent: number): number {",
-    "  const p = percent < 0 ? 0 : percent > 90 ? 90 : percent;",
-    "  const discounted = priceCents - p;",
-    "  return roundHalfEven(discounted < 0 ? 0 : discounted);",
-    "}",
-);
+test("the closure check refuses the file, and throws nothing, when the pinned lsc's TypeScript compiler doesn't load or fails on the file", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-closures-compiler-")));
+    const path = process.env.PATH;
+    t.after(async () => {
+        process.env.PATH = path;
+        await rm(root, { recursive: true, force: true });
+    });
+    const file = join(root, "unit.ts");
+    await writeFile(file, refused["a let nothing reassigns"]!);
+    /** The lsc at the pin installed as npm installs it, in `folder`, with `morph` as the ts-morph beside it. */
+    const install = async (folder: string, morph: string) => {
+        const pkg = join(root, folder, "node_modules", "lemmascript");
+        await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+        await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+        await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+        await mkdir(join(root, folder, "node_modules", "ts-morph"), { recursive: true });
+        await writeFile(join(root, folder, "node_modules", "ts-morph", "index.js"), morph);
+        await mkdir(join(root, folder, "bin"));
+        await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, folder, "bin", "lsc"));
+        process.env.PATH = join(root, folder, "bin");
+    };
+    await install("broken", "throw new Error(\"compiler could not load\");\n");
+    assert.deepEqual(await closureProblems(file, signal()), [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: the ts-morph of the lsc on PATH, ${join(root, "broken", "node_modules", "ts-morph", "index.js")}, doesn't load: compiler could not load` }], "a compiler that throws as it loads");
+    const checkout = createRequire(import.meta.url).resolve("ts-morph");
+    await install("failing", `const morph = require(${JSON.stringify(checkout)});\nmodule.exports = { ...morph, ts: { ...morph.ts, createSourceFile() { throw new Error("the parser broke"); } } };\n`);
+    assert.deepEqual(await closureProblems(file, signal()), [{ kind: "unreadable", line: 1, detail: "can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc failed on it: the parser broke" }], "a compiler that throws on the file");
+});
 
-test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", { skip: needsNativeAddon }, async t => {
+test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", async t => {
+    // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
+    t.after(await fakeTools());
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
@@ -831,15 +710,14 @@ test("an import from a package is taken when the file states its contract beside
         return closureProblems(file, signal(), { root: dir, unit: [file] });
     };
     assert.deepEqual(await problems(contracted), [], "a default import with its contract");
-    assert.deepEqual(await problems(lines("import { v4 } from \"uuid\";", "//@ extern v4", "//@ ensures \\result.length > 0", "declare function v4Contract(): string;", "export function newId(): string { return v4(); }")), [], "a named import");
-    const namespace = (call: string) => lines("import * as m from \"mathlib\";", "//@ extern m.clampTo", "//@ requires hi >= 0", "//@ ensures \\result <= hi", "declare function clampToContract(x: number, hi: number): number;", `export function top(x: number): number { return ${call}; }`);
-    assert.deepEqual(await problems(namespace("m.clampTo(x, 10)")), [], "a namespace import's member that has its contract");
-    const other = await problems(namespace("m.clampTo(x, 10) + m.other(x)"));
+    assert.deepEqual(await problems(externNamed), [], "a named import");
+    assert.deepEqual(await problems(externMember("m.clampTo(x, 10)")), [], "a namespace import's member that has its contract");
+    const other = await problems(externMember("m.clampTo(x, 10) + m.other(x)"));
     assert.equal(other.length, 1);
     assert.match(other[0]!.detail, /`top` mentions `m`, imported on line 1 from `mathlib` as a whole module/, "another member, which no contract names");
     const uncontracted = await problems(contracted.replace(/\/\/@ extern roundHalfEven\n/, ""));
     assert.match(uncontracted[0]?.detail ?? "", /`applyDiscount` mentions `roundHalfEven`, imported on line 1 from `round-half-even`, which no relative path or tsconfig `paths` alias leads to a TypeScript file of the repository/);
-    const stray = await problems(lines("//@ extern roundHalfEven", "import roundHalfEven from \"round-half-even\";", "export function f(x: number): number { return roundHalfEven(x); }"));
+    const stray = await problems(externStray);
     assert.equal(stray.length, 1, "an //@ extern that no function declaration carries states nothing lsc reads");
     assert.deepEqual([...externContracts(contracted)], ["roundHalfEven"]);
     assert.deepEqual([...externContracts(lines("//@ extern", "function f(): number { return 1; }", "//@ extern lib.triple", "// a note", "", "export declare function tripleContract(x: number): number;"))], ["lib.triple"]);
