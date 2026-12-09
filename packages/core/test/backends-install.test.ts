@@ -174,6 +174,80 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
     assert.deepEqual(await readdir(outside), [], "and nothing landed where it leads");
 });
 
+// A Linux build of a tool needs at least the glibc its binaries were linked against: on an older Linux it would fail to
+// start, after a download of up to gigabytes.
+test("on Linux, a tool's archive that needs a newer glibc than this machine's stops before anything is downloaded, naming the tool, its pin, the glibc it needs and this machine's", { skip: process.platform === "linux" ? false : "glibc is Linux's" }, async t => {
+    const tools = await online(t);
+    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    t.after(() => rm(served, { recursive: true, force: true }));
+    const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
+    await writeFile(join(served, "widget.zip"), archive);
+    const counter = join(tools, "installs.log");
+    const floored: PinnedTool = {
+        ...tool(counter),
+        relocatable: true,
+        installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [{ argv: ["sh", "-c", 'echo x >> "$1"', "sh", counter] }],
+        artifacts: () => ({ base: `${pathToFileURL(served).href}/`, files: { [platformOf()]: { file: "widget.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: ".", glibc: "2.38" } } }),
+    };
+    // This machine's glibc, as Node's own report gives it.
+    const report = process.report.getReport;
+    t.after(() => { process.report.getReport = report; });
+    const glibc = (version: string) => { process.report.getReport = (() => ({ header: { glibcVersionRuntime: version } })) as typeof report; };
+    glibc("2.35");
+    await assert.rejects(pinnedToolHome(floored, signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.equal(error.message, `widget 1.2.3 isn't installed, and its build for ${platformOf()} needs glibc 2.38 or later, and this machine has glibc 2.35: check this unit on a Linux with glibc 2.38 or later.`);
+        return true;
+    });
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "nothing ran");
+    glibc("2.38");
+    assert.equal(await readFile(join(await pinnedToolHome(floored, signal()), "VERSION"), "utf8"), "1.2.3\n", "the glibc it needs, or later, installs it");
+});
+
+// A tool can come as several archives, each under the size a release file may have: every part goes into the same folder,
+// a folder two parts both hold made of both, before the tool moves into place.
+test("a tool in several parts installs every part into the one folder, merging the folders they share; a file two parts both hold stops it", async t => {
+    const tools = await online(t);
+    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    t.after(() => rm(served, { recursive: true, force: true }));
+    const parts = {
+        "lake.part1.zip": zip([{ name: "LemmaScript/", mode: 0o40755 }, { name: "LemmaScript/A.olean", content: "a" }]),
+        "lake.part2.zip": zip([{ name: "LemmaScript/B.olean", content: "b" }, { name: "VERSION", content: "1.2.3\n" }]),
+        "again.zip": zip([{ name: "LemmaScript/A.olean", content: "other" }]),
+    };
+    for (const [file, bytes] of Object.entries(parts)) await writeFile(join(served, file), bytes);
+    const row = (files: (keyof typeof parts)[]) => files.map(file => ({ file, sha256: createHash("sha256").update(parts[file]).digest("hex"), into: "." }));
+    const parted = (files: (keyof typeof parts)[], version: string): PinnedTool => ({
+        ...tool(join(tools, "installs.log")),
+        version,
+        relocatable: true,
+        installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [],
+        artifacts: () => ({ base: `${pathToFileURL(served).href}/`, files: { [platformOf()]: row(files) } }),
+    });
+    const dir = await pinnedToolHome(parted(["lake.part1.zip", "lake.part2.zip"], "1.2.3"), signal());
+    assert.deepEqual([await readFile(join(dir, "LemmaScript", "A.olean"), "utf8"), await readFile(join(dir, "LemmaScript", "B.olean"), "utf8")], ["a", "b"]);
+    await assert.rejects(pinnedToolHome(parted(["lake.part1.zip", "again.zip", "lake.part2.zip"], "1.2.4"), signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.match(error.message, /exited 1: \S+A\.olean is in two of the tool's archives, so nothing was installed/);
+        return true;
+    });
+});
+
+// On a fresh machine, neither pdd-kit's tools folder nor the folder it is in is there yet.
+test("a first install makes the tools folder and the folders on the way to it, the person's own, and installs there", async t => {
+    const tools = await online(t);
+    const home = join(tools, "fresh", "home", ".pdd-kit", "tools");
+    process.env.PDD_KIT_TOOLS_HOME = home;
+    const dir = await pinnedToolHome(tool(join(tools, "installs.log")), signal());
+    assert.equal(dir, join(home, "widget", "1.2.3"));
+    assert.equal((await readFile(join(dir, "tool"), "utf8")).trim(), "1.2.3");
+    if (process.platform !== "win32") {
+        for (const folder of [join(tools, "fresh"), home, join(home, "widget")]) assert.equal((await stat(folder)).mode & 0o777, 0o700, folder);
+    }
+});
+
 test("an offline session installs nothing and says what is missing", async t => {
     await online(t);
     process.env.ATOMIC_OFFLINE = "1";

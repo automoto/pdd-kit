@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { constants, existsSync } from "node:fs";
 import { access, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -59,11 +60,14 @@ export const platformOf = (platform: NodeJS.Platform = process.platform, arch: N
 /**
  * A tool's archive for one platform: a zip, its file name under its table's `base`, its SHA-256, checked before anything
  * in it is unpacked, and the folder of the tool's folder that what it holds is unpacked into (`.` for the tool's folder).
+ * A Linux build names the oldest glibc its programs run on (`glibc`, such as `2.38`): on an older Linux it installs
+ * nothing.
  */
 export interface Artifact {
   readonly file: string;
   readonly sha256: string;
   readonly into: string;
+  readonly glibc?: string;
 }
 
 /**
@@ -72,7 +76,8 @@ export interface Artifact {
  */
 export interface ArtifactTable {
   readonly base: string;
-  readonly files: Readonly<Partial<Record<Platform, Artifact>>>;
+  /** Each platform's archive, or its parts, every one of them installed into the tool's one folder. */
+  readonly files: Readonly<Partial<Record<Platform, Artifact | readonly Artifact[]>>>;
 }
 
 /** One backend tool at the version pdd-kit pins, and how to put it in a folder. */
@@ -128,17 +133,49 @@ function sessionOffline(env: NodeJS.ProcessEnv): boolean {
 const artifactInstaller = fileURLToPath(new URL("../../scripts/artifact-install.mjs", import.meta.url));
 
 /**
- * The archive of `tool` for this platform, from its table, and the command that downloads it, checks its SHA-256 and
- * unpacks it into the folder the command runs in. A platform the table has no archive for throws ToolInstallStop.
+ * The glibc this Linux machine runs, such as `2.39`: Node's own report of it, else what the system's `ldd --version`
+ * says of GNU libc; undefined where there is none, as on a Linux built on musl.
  */
-function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command {
+function hostGlibc(): string | undefined {
+  const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
+  if (header?.glibcVersionRuntime) return header.glibcVersionRuntime;
+  const ldd = ["/usr/bin/ldd", "/bin/ldd"].find(path => existsSync(path));
+  const first = ldd === undefined ? "" : spawnSync(ldd, ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
+  return /GLIBC|GNU libc/.test(first) ? /(\d+\.\d+)\s*$/.exec(first)?.[1] : undefined;
+}
+
+/** Whether glibc `version` is at least `floor`, each compared a number at a time. */
+function glibcAtLeast(version: string, floor: string): boolean {
+  const [have, need] = [version, floor].map(text => text.split(".").map(Number));
+  for (let index = 0; index < Math.max(have!.length, need!.length); index++) {
+    const [a, b] = [have![index] ?? 0, need![index] ?? 0];
+    if (a !== b) return a > b;
+  }
+  return true;
+}
+
+/**
+ * The archives of `tool` for this platform, from its table, and the commands that download each, check its SHA-256 and
+ * unpack it into the folder the command runs in. A platform the table has no archive for, and a Linux older than the
+ * glibc an archive needs, throw ToolInstallStop.
+ */
+function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const here = platformOf();
-  const artifact = Object.hasOwn(table.files, here) ? table.files[here as Platform] : undefined;
-  if (artifact === undefined) {
+  const row = Object.hasOwn(table.files, here) ? table.files[here as Platform] : undefined;
+  if (row === undefined) {
     const there = Object.keys(table.files);
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${there.join(", ")}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
   }
-  return { argv: ["node", artifactInstaller, `${table.base}${artifact.file}`, artifact.sha256, artifact.into, "."] };
+  const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
+  const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);
+  if (process.platform === "linux" && floors.length > 0) {
+    const floor = floors.reduce((a, b) => glibcAtLeast(a, b) ? a : b);
+    const host = hostGlibc();
+    if (host === undefined || !glibcAtLeast(host, floor)) {
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
+    }
+  }
+  return parts.map(part => ({ argv: ["node", artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, "."] }));
 }
 
 /**
@@ -151,12 +188,13 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await tool.installed(dir, signal)) return dir;
   const table = tool.artifacts?.();
-  const unpack = table === undefined ? [] : [artifactInstall(tool, table)];
+  const unpack = table === undefined ? [] : artifactInstall(tool, table);
   if (sessionOffline(process.env)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${dir}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
   }
   const made = await missingFolders(dirname(dir));
-  await mkdir(dirname(dir), { recursive: true });
+  // The folders a first install makes on the way to the tool's are the person's own: no one else reads or writes them.
+  await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
   const target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
   const fresh = (await mkdir(target, { recursive: true })) !== undefined;
   // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool. A repair of it in

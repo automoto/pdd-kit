@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { dirname, join, posix, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { crc32, createZstdDecompress, inflateRawSync } from "node:zlib";
+import { crc32, createInflateRaw, createZstdDecompress, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
 /**
  * Unpacks toolchain archives with Node alone (tar and gzip, but no zstd and no unzip). Each archive is checked against
@@ -95,15 +97,42 @@ function linkProblem(folder, relative) {
 	return real === root || real.startsWith(`${root}${sep}`) ? undefined : "links outside the folder";
 }
 
+/** The size, in bytes, up to which an entry is read and unpacked whole; a bigger one streams to its file. */
+const wholeEntry = 16 * 1024 * 1024;
+
+/** The most an archive's central directory may take: 64 MiB, far past what a tool set's largest archive needs. */
+const maxDirectory = 64 * 1024 * 1024;
+
+/** The longest a central directory header can be: 46 bytes, then a name, an extra field and a comment of 65,535 each. */
+const maxHeader = 46 + 3 * 0xffff;
+
+/** The size, in bytes, of each read of a big entry as it streams. */
+const streamChunk = 1024 * 1024;
+
+/** The ZIP64 values an entry's central record leaves to its extra field, read from it in the order the format sets. */
+function zip64Values(name, extra, wanted) {
+	for (let at = 0; at + 4 <= extra.length;) {
+		const id = extra.readUInt16LE(at);
+		const length = extra.readUInt16LE(at + 2);
+		if (id === 1) {
+			if (length < 8 * wanted.length) throw new Error(`the zip entry ${name} has a short ZIP64 field`);
+			return wanted.map((_, index) => Number(extra.readBigUInt64LE(at + 4 + 8 * index)));
+		}
+		at += 4 + length;
+	}
+	throw new Error(`the zip entry ${name} has no ZIP64 field`);
+}
+
 /**
- * Unpacks a whole zip archive into `folder`, reading one entry at a time: folders, files with the Unix mode the archive
- * records (so executables stay executable) and symbolic links. Each file's size and CRC-32 must be what the archive's
- * directory says. Only stored and deflated entries are read, and no ZIP64 archive, which nothing pdd-kit unpacks is.
- * Nothing is unpacked through a link the archive made, and each link must lead, once every entry is unpacked, to a file
- * or folder inside `folder` without leaving it on the way: an archive that breaks either rule stops it.
+ * Unpacks a whole zip archive into `folder`, one entry at a time, each streamed from the archive to its file, so no file
+ * is ever held in memory whole: folders, files with the Unix mode the archive records (so executables stay executable)
+ * and symbolic links. Each file's size and CRC-32 must be what the archive's directory says. An entry is stored,
+ * deflated or zstd's, and the archive may be written the ZIP64 way, as one with more than 65,535 entries or over 4 GiB
+ * is. Nothing is unpacked through a link the archive made, and each link must lead, once every entry is unpacked, to a
+ * file or folder inside `folder` without leaving it on the way: an archive that breaks either rule stops it.
  */
-export function unzip(archive, folder) {
-	const fd = openSync(archive, "r");
+export async function unzip(archive, folder) {
+	const file = await open(archive, "r");
 	// The folders inside `folder` known to be folders and not links, and each link the archive made, by its entry.
 	const folders = new Set([""]);
 	const links = [];
@@ -119,29 +148,55 @@ export function unzip(archive, folder) {
 		}
 	};
 	try {
-		const read = (offset, length) => {
+		const size = (await file.stat()).size;
+		/** Stops unless the bytes from `offset`, `length` of them, are inside the archive: never past its end. */
+		const within = (offset, length) => {
+			if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > size) throw new Error(`${archive} names bytes past its end`);
+		};
+		const read = async (offset, length) => {
+			within(offset, length);
 			const bytes = Buffer.alloc(length);
 			let done = 0;
 			while (done < length) {
-				const got = readSync(fd, bytes, done, length - done, offset + done);
-				if (got === 0) throw new Error(`${archive} ends early`);
-				done += got;
+				const { bytesRead } = await file.read(bytes, done, length - done, offset + done);
+				if (bytesRead === 0) throw new Error(`${archive} ends early`);
+				done += bytesRead;
 			}
 			return bytes;
 		};
-		const size = fstatSync(fd).size;
+		/** The bytes from `offset`, `length` of them, a chunk at a time, read from the archive already open. */
+		const chunks = async function* (offset, length) {
+			within(offset, length);
+			for (let at = 0; at < length; at += streamChunk) yield await read(offset + at, Math.min(streamChunk, length - at));
+		};
 		const tailLength = Math.min(size, 22 + 0xffff);
-		const tail = read(size - tailLength, tailLength);
+		const tailStart = size - tailLength;
+		const tail = await read(tailStart, tailLength);
 		let end = -1;
 		for (let at = tail.length - 22; at >= 0; at--) {
 			if (tail.readUInt32LE(at) === 0x06054b50) { end = at; break; }
 		}
 		if (end === -1) throw new Error(`${archive} is not a zip file`);
-		const count = tail.readUInt16LE(end + 10);
-		const directorySize = tail.readUInt32LE(end + 12);
-		const directoryOffset = tail.readUInt32LE(end + 16);
-		if (count === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) throw new Error(`${archive} is a ZIP64 archive`);
-		const directory = read(directoryOffset, directorySize);
+		let count = tail.readUInt16LE(end + 10);
+		let directorySize = tail.readUInt32LE(end + 12);
+		let directoryOffset = tail.readUInt32LE(end + 16);
+		// A ZIP64 archive puts its counts in the ZIP64 end record, which the locator just before the end record names.
+		const locator = tailStart + end - 20;
+		const located = locator >= 0 ? await read(locator, 20) : undefined;
+		if (located?.readUInt32LE(0) === 0x07064b50) {
+			const record = await read(Number(located.readBigUInt64LE(8)), 56);
+			if (record.readUInt32LE(0) !== 0x06064b50) throw new Error(`the ZIP64 end record of ${archive} is damaged`);
+			count = Number(record.readBigUInt64LE(32));
+			directorySize = Number(record.readBigUInt64LE(40));
+			directoryOffset = Number(record.readBigUInt64LE(48));
+		} else if (count === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+			throw new Error(`${archive} says it is a ZIP64 archive, but has no ZIP64 end record`);
+		}
+		// The central directory is read whole, so it is capped before anything is allocated for it: 64 MiB, or what `count`
+		// headers at their longest can take, whichever is smaller.
+		const directoryCap = Math.min(maxDirectory, count * maxHeader);
+		if (!Number.isSafeInteger(directorySize) || directorySize > directoryCap) throw new Error(`the central directory of ${archive} is ${directorySize} bytes, over the ${directoryCap} bytes pdd-kit reads`);
+		const directory = await read(directoryOffset, directorySize);
 		mkdirSync(folder, { recursive: true });
 		let entry = 0;
 		for (let index = 0; index < count; index++) {
@@ -149,15 +204,24 @@ export function unzip(archive, folder) {
 			const madeBy = directory.readUInt16LE(entry + 4) >> 8;
 			const method = directory.readUInt16LE(entry + 10);
 			const crc = directory.readUInt32LE(entry + 16);
-			const compressedSize = directory.readUInt32LE(entry + 20);
-			const fileSize = directory.readUInt32LE(entry + 24);
+			let compressedSize = directory.readUInt32LE(entry + 20);
+			let fileSize = directory.readUInt32LE(entry + 24);
 			const nameLength = directory.readUInt16LE(entry + 28);
 			const extraLength = directory.readUInt16LE(entry + 30);
 			const commentLength = directory.readUInt16LE(entry + 32);
 			const attributes = directory.readUInt32LE(entry + 38);
-			const local = directory.readUInt32LE(entry + 42);
+			let local = directory.readUInt32LE(entry + 42);
 			const name = directory.toString("utf8", entry + 46, entry + 46 + nameLength);
+			const extra = directory.subarray(entry + 46 + nameLength, entry + 46 + nameLength + extraLength);
 			entry += 46 + nameLength + extraLength + commentLength;
+			// Each value too big for its field is 0xffffffff there, and in the ZIP64 field in this order.
+			const wanted = [fileSize, compressedSize, local].map(value => value === 0xffffffff);
+			if (wanted.some(Boolean)) {
+				const values = zip64Values(name, extra, wanted.filter(Boolean));
+				if (wanted[0]) fileSize = values.shift();
+				if (wanted[1]) compressedSize = values.shift();
+				if (wanted[2]) local = values.shift();
+			}
 			const relative = safeName(name);
 			if (!relative) continue;
 			noLinkAbove(name, relative);
@@ -170,28 +234,53 @@ export function unzip(archive, folder) {
 				mkdirSync(path, { recursive: true });
 				continue;
 			}
-			if (compressedSize === 0xffffffff || fileSize === 0xffffffff || local === 0xffffffff) throw new Error(`the zip entry ${name} is a ZIP64 entry`);
-			const header = read(local, 30);
+			if (method !== 0 && method !== 8 && method !== 93) throw new Error(`the zip entry ${name} uses compression method ${method}`);
+			const header = await read(local, 30);
 			if (header.readUInt32LE(0) !== 0x04034b50) throw new Error(`the zip entry ${name} is damaged`);
-			const stored = read(local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28), compressedSize);
-			const content = method === 0 ? stored : method === 8 ? inflateRawSync(stored) : undefined;
-			if (!content) throw new Error(`the zip entry ${name} uses compression method ${method}`);
-			if (content.length !== fileSize || crc32(content) !== crc) throw new Error(`the zip entry ${name} doesn't unpack to what the archive says`);
+			const start = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
 			const mode = madeBy === 3 ? attributes >>> 16 : 0;
 			mkdirSync(dirname(path), { recursive: true });
-			if ((mode & 0o170000) === 0o120000) {
-				const target = content.toString("utf8");
-				if (!posixRelative(target) || posix.normalize(posix.join(posix.dirname(relative), target)).startsWith("..")) throw new Error(`the zip entry ${name} links outside the folder`);
-				symlinkSync(target, path);
-				links.push({ name, relative });
-				continue;
-			}
+			const link = (mode & 0o170000) === 0o120000;
+			// A link's target is short: it is always read whole, and checked, never streamed to a file.
+			if (link && (fileSize > 0xffff || compressedSize > wholeEntry)) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
 			// A file is only ever made, never written over: a link of its name, made by an earlier entry, would be followed.
-			try {
-				writeFileSync(path, content, { flag: "wx" });
-			} catch (error) {
-				if (error?.code === "EEXIST") throw new Error(`the zip entry ${name} would be written over what the archive already unpacked there`);
-				throw error;
+			const made = error => error?.code === "EEXIST" ? new Error(`the zip entry ${name} would be written over what the archive already unpacked there`) : error;
+			if (link || Math.max(fileSize, compressedSize) <= wholeEntry) {
+				// Most entries are small: each is read and unpacked whole, which is quicker than a stream of its own. What it
+				// unpacks to is never let past the size its archive records, whatever the compressed bytes say.
+				const stored = await read(start, compressedSize);
+				const limit = { maxOutputLength: fileSize + 1 };
+				const content = method === 0 ? stored : method === 8 ? inflateRawSync(stored, limit) : zstdDecompressSync(stored, limit);
+				if (content.length !== fileSize || crc32(content) !== crc) throw new Error(`the zip entry ${name} doesn't unpack to what the archive says`);
+				if (link) {
+					const target = content.toString("utf8");
+					if (!posixRelative(target) || posix.normalize(posix.join(posix.dirname(relative), target)).startsWith("..")) throw new Error(`the zip entry ${name} links outside the folder`);
+					symlinkSync(target, path);
+					links.push({ name, relative });
+					continue;
+				}
+				try {
+					writeFileSync(path, content, { flag: "wx" });
+				} catch (error) {
+					throw made(error);
+				}
+			} else {
+				// A big entry streams from the archive to its file, counted and checked as it goes by.
+				let unpacked = 0;
+				let sum = 0;
+				const check = new Transform({
+					transform(chunk, _encoding, done) {
+						unpacked += chunk.length;
+						sum = crc32(chunk, sum);
+						done(unpacked > fileSize ? new Error(`the zip entry ${name} doesn't unpack to what the archive says`) : null, chunk);
+					},
+				});
+				try {
+					await pipeline([Readable.from(chunks(start, compressedSize)), ...method === 0 ? [] : [method === 8 ? createInflateRaw() : createZstdDecompress()], check, createWriteStream(path, { flags: "wx" })]);
+				} catch (error) {
+					throw made(error);
+				}
+				if (unpacked !== fileSize || sum !== crc) throw new Error(`the zip entry ${name} doesn't unpack to what the archive says`);
 			}
 			chmodSync(path, mode & 0o777 || 0o644);
 		}
@@ -203,7 +292,7 @@ export function unzip(archive, folder) {
 			if (problem !== undefined) throw new Error(`the zip entry ${name} ${problem}`);
 		}
 	} finally {
-		closeSync(fd);
+		await file.close();
 	}
 }
 
@@ -212,7 +301,7 @@ const [command, archive, folder, strip] = process.argv.slice(2);
 if (run && command === "untar-zstd" && archive && folder) {
 	await untarZstd(archive, folder, Number(strip ?? 0));
 } else if (run && command === "unzip" && archive && folder) {
-	unzip(archive, folder);
+	await unzip(archive, folder);
 } else if (run) {
 	process.stderr.write("usage: node image-unpack.mjs untar-zstd <archive.tar.zst> <folder> [<strip>] | unzip <archive.zip> <folder>\n");
 	process.exitCode = 2;

@@ -69,7 +69,9 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
 
-A relocatable tool can list one archive for each platform in its `artifacts` table (`PinnedTool` in `src/backends/install.ts`). Verus does. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. The table's `base` URL names the host once. On a platform with no row, the install stops before it runs anything and names the platforms the tool has.
+A relocatable tool can list one archive for each platform in its `artifacts` table (`PinnedTool` in `src/backends/install.ts`). Verus does. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. A row can list several parts, which all unpack into the one folder. The table's `base` URL names the host once.
+
+PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. On a platform with no row, the install stops before it runs anything and names the platforms the tool has. A Linux row can name the oldest glibc its programs need; on an older Linux, the install stops before it downloads anything.
 
 `pdd-kit tool BACKEND source` gets a tool's source at its pinned commit. Never read the source from `main` or a README.
 

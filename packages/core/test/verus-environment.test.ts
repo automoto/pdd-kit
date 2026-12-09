@@ -12,7 +12,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
-import { platformOf } from "../src/backends/install.ts";
+import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { zip } from "./support/zip.ts";
 import { verusRust, verusRustPin, verusRustSrcPin, verusRustToolsPin } from "../src/backends/verus/release.ts";
 import { manifestHashes, rustArchives, rustPinProblems } from "../scripts/rust-pins.ts";
@@ -184,7 +184,7 @@ test("scaffold sets the host's own crate up in place from what the installed car
 });
 
 test("pdd-kit installs the Verus release's own bundle of the platform it runs on, by the release's own names: macOS gets its macOS bundle, never Linux's", () => {
-  assert.deepEqual(Object.fromEntries(Object.entries(verusArtifacts().files).map(([platform, artifact]) => [platform, [artifact.file, artifact.into]])), {
+  assert.deepEqual(Object.fromEntries(Object.entries(verusArtifacts().files).map(([platform, artifact]) => [platform, [(artifact as Artifact).file, (artifact as Artifact).into]])), {
     "linux-x64": ["verus-0.2026.11.29.f823b28-x86-linux.zip", ".verus"],
     "linux-arm64": ["verus-0.2026.11.29.f823b28-arm64-linux.zip", ".verus"],
     "darwin-arm64": ["verus-0.2026.11.29.f823b28-arm64-macos.zip", ".verus"],
