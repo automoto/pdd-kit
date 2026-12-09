@@ -1,44 +1,46 @@
 import { accessSync, constants, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { onPath, toolsHome, type PinnedTool } from "../install.ts";
+import { onPath, platformOf, toolsHome, type ArtifactTable, type PinnedTool } from "../install.ts";
 import { requirePinnedRustup, rustupInstallLines } from "../rustup.ts";
-import { nameVerusZ3, verusInstallLines } from "./account.ts";
+import { nameVerusZ3, verusBundleName, verusInstallLines } from "./account.ts";
 import { checkoutsOf, pathEntries } from "./environment.ts";
 import type { Command } from "../types.ts";
 import { verusRelease } from "./release.ts";
 
 /**
- * The release bundle of the platform pdd-kit runs on, as Verus names it: `x86-win` on Windows, `x86-linux` everywhere
- * else, the one platform pdd-kit pinned before Windows, which a CI runner and pdd-setup's Linux machine install.
+ * The release bundle of the pinned Verus release for the machine the command runs on, as CI and pdd-setup install it:
+ * into pdd-kit's tools folder (`${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>/.verus/verus-<bundle>`, such
+ * as `verus-x86-linux`), outside the checkout, where {@link verusTool} installs it and the trust account trusts it; never
+ * into the project, whose programs the account never runs. The zip's SHA-256 is checked against the pin before anything
+ * is unpacked, in a folder of its own (see verusInstallLines). VERUS_RELEASES_URL names a mirror in GitHub's layout.
  */
-export const bundlePlatform = (platform: NodeJS.Platform = process.platform) => platform === "win32" ? "x86-win" : "x86-linux";
+export const verusBundle: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease).join("\n")] };
 
 /**
- * The Linux x86 release bundle of the pinned Verus release, as CI and pdd-setup's Linux machine install it: into
- * pdd-kit's tools folder (`${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>/.verus/verus-x86-linux`), outside
- * the checkout, where {@link verusTool} installs it and the trust account trusts it; never into the project, whose
- * programs the account never runs. The zip's SHA-256 is checked against the pin before anything is unpacked, in a folder
- * of its own (see verusInstallLines). VERUS_RELEASES_URL names a mirror in GitHub's layout.
+ * The same install, as setup runs it on the machine pdd-kit runs on: the bundle of Node's own platform, which the ready
+ * check and the trust account look for, even where Node runs emulated (x64 on an ARM64 machine) and uname names another.
  */
-export const verusBundle: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease, "linux").join("\n")] };
-
-/** pdd-kit's own installer of a Verus release bundle (scripts/verus-install.mjs), which needs only Node and curl. */
-const installer = fileURLToPath(new URL("../../../scripts/verus-install.mjs", import.meta.url));
+export const verusBundleHere: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease, platformOf()).join("\n")] };
 
 /**
- * The bundle of the platform pdd-kit runs on, as pdd-kit installs it for itself, into the folder pdd-kit's tools folder
- * then takes (see pinnedToolHome): with Node and curl alone, checked against the SHA-256
- * the pin names before anything is unpacked, in a folder of its own outside every trusted one.
+ * The Verus release's bundle for each platform it is pinned on, as pdd-kit installs it for itself (see pinnedToolHome):
+ * each zip from the release's own downloads, or the mirror VERUS_RELEASES_URL names in GitHub's layout, its SHA-256
+ * checked before it is unpacked into `.verus`.
  */
-const verusBundleHere = (): Command => ({ argv: ["node", installer, verusRelease.version, `${bundlePlatform()}`, bundlePlatform() === "x86-win" ? verusRelease.windows.sha256 : verusRelease.sha256, "."] });
+export const verusArtifacts = (): ArtifactTable => ({
+  base: `${process.env.VERUS_RELEASES_URL || "https://github.com/verus-lang/verus/releases/download"}/release/${verusRelease.version}/`,
+  files: Object.fromEntries(Object.entries(verusRelease.sha256).map(([platform, sha256]) => {
+    const [system, arch] = platform.split("-");
+    return [platform, { file: `verus-${verusRelease.version}-${verusBundleName(system, arch)}.zip`, sha256, into: ".verus" }];
+  })),
+});
 
 /** The Rust toolchain the unpacked bundle's version.json names, installed with rustup (and rustup first when it is missing); nothing when it names none. */
 export const verusBundleToolchain: Command = { argv: ["sh", "-c", [
   "set -eu",
-  `t="$(sed -n 's/.*"toolchain": *"\\([^ "]*\\).*/\\1/p' .verus/verus-${bundlePlatform()}/version.json)"`,
+  `t="$(sed -n 's/.*"toolchain": *"\\([^ "]*\\).*/\\1/p' .verus/verus-${verusBundleName()}/version.json)"`,
   '[ -n "$t" ] || exit 0',
   ...rustupInstallLines("rustup", "none"),
   '"$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" toolchain install "$t" --profile minimal',
@@ -57,7 +59,7 @@ export function useVerus(folder: string): void {
 export const verusProgram = (folder: string) => join(folder, process.platform === "win32" ? "verus.exe" : "verus");
 
 /** The verus binary of a bundle unpacked in `dir`. */
-export const bundledVerus = (dir: string) => verusProgram(join(dir, ".verus", `verus-${bundlePlatform()}`));
+export const bundledVerus = (dir: string) => verusProgram(join(dir, ".verus", `verus-${verusBundleName()}`));
 
 /** Whether `binary` is an executable Verus whose version.json beside it names the pinned commit; it reads the disk synchronously. */
 export function isPinnedVerusSync(binary: string): boolean {
@@ -75,13 +77,13 @@ export async function isPinnedVerus(binary: string): Promise<boolean> {
 }
 
 /** The folder the release bundle of the platform pdd-kit runs on unpacks to, under a `.verus` folder. */
-const bundleFolder = `verus-${bundlePlatform()}`;
+const bundleFolder = `verus-${verusBundleName()}`;
 
 /**
  * Every folder the pinned Verus may already be unpacked in, in the order pdd-kit takes them: the copy pdd-kit installs in
- * its tools folder (see `verusTool`); the project's own `.verus/verus-x86-linux` (`verus-x86-win` on Windows), where
+ * its tools folder (see `verusTool`); the project's own `.verus/verus-<bundle>` (such as `verus-x86-linux`), where
  * pdd-setup puts it, then the main checkout's, since a linked worktree has none of the
- * project's ignored files; then `~/.local/verus/verus-x86-linux`, a bundle unpacked for the whole machine; then the
+ * project's ignored files; then `~/.local/verus/verus-<bundle>`, a bundle unpacked for the whole machine; then the
  * folders on PATH.
  */
 export function verusBundleFolders(project: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
@@ -116,9 +118,10 @@ export const verusTool: PinnedTool = {
   tool: "verus",
   version: verusRelease.version,
   installed: async dir => isPinnedVerus(bundledVerus(dir)),
+  artifacts: () => verusArtifacts(),
   install: () => {
     requirePinnedRustup("verus", verusRelease.version, "rustup");
-    return [verusBundleHere(), verusBundleToolchain];
+    return [verusBundleToolchain];
   },
   hosts: ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "static.rust-lang.org"],
   relocatable: true,

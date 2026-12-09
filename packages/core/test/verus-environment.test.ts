@@ -10,13 +10,17 @@ import { test } from "node:test";
 import { sessionEnvironment } from "../src/session.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
-import { bundlePlatform, verusBundle } from "../src/backends/verus/bundle.ts";
-import { verusInstallLines } from "../src/backends/verus/account.ts";
+import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
+import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
+import { platformOf } from "../src/backends/install.ts";
 import { zip } from "./support/zip.ts";
 import { verusRust, verusRustPin, verusRustSrcPin, verusRustToolsPin } from "../src/backends/verus/release.ts";
 import { manifestHashes, rustArchives, rustPinProblems } from "../scripts/rust-pins.ts";
 
 /** The PATH entries that hold no cargo-verus, so a test sees what a sandbox without Verus on its PATH sees. */
+/** The folder this machine's Verus bundle unpacks to, such as `verus-x86-linux`. */
+const here = `verus-${verusBundleName()}`;
+
 const pathWithoutVerus = () => (process.env.PATH ?? "").split(delimiter).filter(entry => entry && !existsSync(join(entry, "cargo-verus"))).join(delimiter);
 
 /**
@@ -85,7 +89,7 @@ test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools fol
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
     const tools = join(root, "tools");
-    fakeBundle(join(home, ".local", "verus", "verus-x86-linux"), otherCommit);
+    fakeBundle(join(home, ".local", "verus", here), otherCommit);
     mkdirSync(join(worktree, "verified", "verus", "src"), { recursive: true });
     writeFileSync(join(worktree, "verified", "verus", "Cargo.toml"), "[package]\nname = \"v\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.verus]\nverify = true\n\n[workspace]\n");
     writeFileSync(join(worktree, "verified", "verus", "src", "lib.rs"), "");
@@ -96,18 +100,18 @@ test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools fol
     });
 
     assert.match(await report(), /no such command: `verus`/, "a bundle of another release is not the pinned Verus");
-    fakeBundle(join(home, ".local", "verus", "verus-x86-linux"));
+    fakeBundle(join(home, ".local", "verus", here));
     const found = await report();
     assert.match(found, /\nexit 0\n/, "the machine's pinned bundle");
     assert.doesNotMatch(found, /no such command/);
 
     rmSync(join(home, ".local"), { recursive: true });
-    fakeBundle(join(main, ".verus", "verus-x86-linux"));
+    fakeBundle(join(main, ".verus", here));
     assert.ok(!existsSync(join(worktree, ".verus")), "the worktree has none of the ignored files");
     assert.doesNotMatch(await report(), /no such command/, "the main checkout's bundle, found from its linked worktree");
 
     rmSync(join(main, ".verus"), { recursive: true });
-    fakeBundle(join(tools, "verus", verusRelease.version, ".verus", "verus-x86-linux"));
+    fakeBundle(join(tools, "verus", verusRelease.version, ".verus", here));
     assert.doesNotMatch(await report(), /no such command/, "the copy pdd-kit installed in its tools folder");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -131,17 +135,17 @@ test("every session puts the pinned Verus first on PATH from pdd-kit's tools fol
     assert.deepEqual(await start(plain), [], "with no pinned Verus anywhere, no Verus folder goes on PATH");
 
     // A repository can hold a .verus whose version.json names the pinned commit: its programs never go on PATH.
-    fakeBundle(join(main, ".verus", "verus-x86-linux"));
-    fakeBundle(join(worktree, ".verus", "verus-x86-linux"));
+    fakeBundle(join(main, ".verus", here));
+    fakeBundle(join(worktree, ".verus", here));
     assert.deepEqual(await start(plain), [], "a project's own .verus, or its main checkout's, never goes on PATH");
-    const listed = join(root, "listed", "verus-x86-linux");
+    const listed = join(root, "listed", here);
     fakeBundle(listed);
     assert.deepEqual(await start(`${listed}${delimiter}${plain}`), [], "nor one PATH already names, which stays where it is");
 
-    const machine = join(home, ".local", "verus", "verus-x86-linux");
+    const machine = join(home, ".local", "verus", here);
     fakeBundle(machine);
     assert.deepEqual(await start(plain), [machine], "the machine's bundle goes ahead of another release on PATH");
-    const installed = join(tools, "verus", verusRelease.version, ".verus", "verus-x86-linux");
+    const installed = join(tools, "verus", verusRelease.version, ".verus", here);
     fakeBundle(installed);
     assert.deepEqual(await start(plain), [installed], "and pdd-kit's own install before it");
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -154,7 +158,7 @@ test("scaffold sets the host's own crate up in place from what the installed car
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
-    fakeBundle(join(home, ".local", "verus", "verus-x86-linux"));
+    fakeBundle(join(home, ".local", "verus", here));
     const scaffold = () => withEnv({ HOME: home, PATH: pathWithoutVerus(), PDD_KIT_TOOLS_HOME: join(root, "tools"), CARGO_TARGET_DIR: join(root, "target") }, async () => {
       const out: string[] = [];
       const code = await runTool("verus", "scaffold", ["--crate", join(worktree, "app")], { out: text => out.push(text), err: text => out.push(text) }, signal());
@@ -179,18 +183,54 @@ test("scaffold sets the host's own crate up in place from what the installed car
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("pdd-kit installs the Verus release bundle of the platform it runs on: Windows' x86-win, unpacked to verus-x86-win with verus.exe, and x86-linux everywhere else", () => {
-  assert.equal(bundlePlatform("win32"), "x86-win");
-  assert.equal(bundlePlatform("linux"), "x86-linux");
-  assert.equal(bundlePlatform("darwin"), "x86-linux", "the one platform pdd-kit pinned before Windows");
-  assert.match(verusBundle.argv[2]!, /verus-\$version-x86-linux\.zip/, "a CI runner and pdd-setup's Linux machine get the Linux bundle");
+test("pdd-kit installs the Verus release's own bundle of the platform it runs on, by the release's own names: macOS gets its macOS bundle, never Linux's", () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(verusArtifacts().files).map(([platform, artifact]) => [platform, [artifact.file, artifact.into]])), {
+    "linux-x64": ["verus-0.2026.11.29.f823b28-x86-linux.zip", ".verus"],
+    "linux-arm64": ["verus-0.2026.11.29.f823b28-arm64-linux.zip", ".verus"],
+    "darwin-arm64": ["verus-0.2026.11.29.f823b28-arm64-macos.zip", ".verus"],
+    "darwin-x64": ["verus-0.2026.11.29.f823b28-x86-macos.zip", ".verus"],
+    "win32-x64": ["verus-0.2026.11.29.f823b28-x86-win.zip", ".verus"],
+    "win32-arm64": ["verus-0.2026.11.29.f823b28-arm64-win.zip", ".verus"],
+  });
+  assert.deepEqual([verusBundleName("darwin", "arm64"), verusBundleName("darwin", "x64"), verusBundleName("linux", "arm64"), verusBundleName("win32", "x64")], ["arm64-macos", "x86-macos", "arm64-linux", "x86-win"], "the folder each zip unpacks to");
+  // The documented install, which a CI runner and a person's machine run alike, picks the bundle by what uname prints.
+  const lines = verusInstallLines(verusRelease);
+  const probe = lines.findIndex(line => line.startsWith("system="));
+  assert.ok(probe > 0 && lines[probe + 1]!.startsWith("case \"$system\" in "), "the machine is read once, before anything is downloaded");
+  const pick = (system: string) => {
+    try {
+      return execFileSync("sh", ["-c", [...lines.slice(0, probe), `system='${system}'`, lines[probe + 1]!, 'printf "%s %s" "$bundle" "$pinned"'].join("\n")], { encoding: "utf8", stdio: "pipe" });
+    } catch (error) {
+      return `exit ${(error as { status: number }).status}: ${String((error as { stderr: Buffer }).stderr)}`;
+    }
+  };
+  for (const [system, platform, bundle] of [
+    ["Linux-x86_64", "linux-x64", "x86-linux"], ["Linux-aarch64", "linux-arm64", "arm64-linux"],
+    ["Darwin-arm64", "darwin-arm64", "arm64-macos"], ["Darwin-x86_64", "darwin-x64", "x86-macos"],
+    ["MINGW64_NT-10.0-26100-x86_64", "win32-x64", "x86-win"], ["MSYS_NT-10.0-26100-x86_64", "win32-x64", "x86-win"],
+    // Git for Windows on an ARM64 Windows runs as x86_64, and its uname -s ends in -ARM64, as a windows-11-arm runner prints it.
+    ["MINGW64_NT-10.0-26200-ARM64-x86_64", "win32-arm64", "arm64-win"], ["MINGW64_NT-10.0-26200-aarch64", "win32-arm64", "arm64-win"],
+  ] as const) assert.equal(pick(system), `${bundle} ${verusRelease.sha256[platform]}`, system);
+  assert.equal(pick("FreeBSD-amd64"), `exit 1: pdd-kit pins no bundle of Verus ${verusRelease.version} for this machine (FreeBSD-amd64), so nothing was installed\n`);
+  // The fix the trust account prints installs the bundle it looks for, Node's platform's, whatever uname says: an x64 Node
+  // on an ARM64 Windows looks for x86-win, where Git Bash's uname names ARM64.
+  const named = (platform: string) => {
+    const fix = verusInstallLines(verusRelease, platform);
+    try {
+      return execFileSync("sh", ["-c", [...fix.slice(0, probe), "system='MINGW64_NT-10.0-26200-ARM64-x86_64'", fix[probe + 1]!, 'printf "%s %s" "$bundle" "$pinned"'].join("\n")], { encoding: "utf8", stdio: "pipe" });
+    } catch (error) {
+      return `exit ${(error as { status: number }).status}: ${String((error as { stderr: Buffer }).stderr)}`;
+    }
+  };
+  assert.equal(named("win32-x64"), `x86-win ${verusRelease.sha256["win32-x64"]}`);
+  assert.equal(named("freebsd-x64"), `exit 1: pdd-kit pins no bundle of Verus ${verusRelease.version} for freebsd-x64, so nothing was installed\n`);
 });
 
-/** A release zip of `version` as GitHub serves it, holding verus-x86-linux/ with an executable verus and its version.json. */
+/** A release zip of `version` as GitHub serves it, holding this machine's bundle folder with an executable verus and its version.json. */
 const releaseZip = (version: string) => zip([
-  { name: "verus-x86-linux/", mode: 0o40755 },
-  { name: "verus-x86-linux/verus", content: "#!/bin/sh\necho verus\n", mode: 0o100755 },
-  { name: "verus-x86-linux/version.json", content: JSON.stringify({ verus: { version, commit: verusRelease.commit } }) },
+  { name: `${here}/`, mode: 0o40755 },
+  { name: `${here}/verus`, content: "#!/bin/sh\necho verus\n", mode: 0o100755 },
+  { name: `${here}/version.json`, content: JSON.stringify({ verus: { version, commit: verusRelease.commit } }) },
 ]);
 
 test("the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's install", () => {
@@ -199,9 +239,9 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     const version = "0.2099.01.01.0000000";
     const archive = releaseZip(version);
     mkdirSync(join(root, "releases", "release", version), { recursive: true });
-    writeFileSync(join(root, "releases", "release", version, `verus-${version}-x86-linux.zip`), archive);
+    writeFileSync(join(root, "releases", "release", version, `verus-${version}-${verusBundleName()}.zip`), archive);
     mkdirSync(join(root, "releases", "release", verusRelease.version), { recursive: true });
-    writeFileSync(join(root, "releases", "release", verusRelease.version, `verus-${verusRelease.version}-x86-linux.zip`), archive);
+    writeFileSync(join(root, "releases", "release", verusRelease.version, `verus-${verusRelease.version}-${verusBundleName()}.zip`), archive);
     const project = join(root, "project");
     mkdirSync(project);
     const tools = join(root, "tools");
@@ -221,15 +261,15 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     // The pinned release's own install, against a zip that isn't the one pdd-kit pins: refused before anything is unpacked.
     const refused = run(verusBundle.argv);
     assert.equal(refused.code, 1, refused.err);
-    assert.match(refused.err, new RegExp(`verus-${verusRelease.version.replaceAll(".", "\\.")}-x86-linux\\.zip has SHA-256 ${createHash("sha256").update(archive).digest("hex")}, not the ${verusRelease.sha256} pdd-kit pins, so nothing was installed`));
+    assert.match(refused.err, new RegExp(`verus-${verusRelease.version.replaceAll(".", "\\.")}-${verusBundleName()}\\.zip has SHA-256 ${createHash("sha256").update(archive).digest("hex")}, not the ${(verusRelease.sha256 as Record<string, string>)[platformOf()]} pdd-kit pins, so nothing was installed`));
     assert.ok(!existsSync(tools), "nothing in pdd-kit's tools folder");
     assert.deepEqual(readdirSync(project), [], "nothing in the checkout");
     assert.deepEqual(readdirSync(work), [], "and its own folder removed");
     // The same script for a release whose pin is this zip's: unpacked, then moved into the tools folder.
-    const release = { version, sha256: createHash("sha256").update(archive).digest("hex"), windows: { sha256: "" } };
-    const installed = run(verusInstallLines(release, "linux").join("\n"));
+    const release = { version, sha256: { [platformOf()]: createHash("sha256").update(archive).digest("hex") } };
+    const installed = run(verusInstallLines(release).join("\n"));
     assert.equal(installed.code, 0, installed.err);
-    assert.ok(statSync(join(tools, "verus", version, ".verus", "verus-x86-linux", "verus")).isFile());
+    assert.ok(statSync(join(tools, "verus", version, ".verus", here, "verus")).isFile());
     // The mark `pdd-kit uninstall --purge` removes a tool's folder by, as every install of PDD Kit's leaves one, with an
     // id of its own.
     const mark = JSON.parse(readFileSync(join(tools, "verus", version, ".pdd-kit-tool.json"), "utf8")) as { id: string };
@@ -239,36 +279,36 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     assert.deepEqual(readdirSync(work), []);
     // A tools folder that can't be made stops the install, and nothing lands in the checkout.
     writeFileSync(join(root, "a-file"), "");
-    const blocked = run(verusInstallLines(release, "linux").join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "a-file") });
+    const blocked = run(verusInstallLines(release).join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "a-file") });
     assert.notEqual(blocked.code, 0);
     // A folder that was there before, such as a Verus someone put there by hand, gets the release and stays unmarked.
     const before = join(root, "tools-3", "verus", version);
     mkdirSync(join(before, ".verus"), { recursive: true });
-    const over = run(verusInstallLines(release, "linux").join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-3") });
+    const over = run(verusInstallLines(release).join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-3") });
     assert.equal(over.code, 0, over.err);
-    assert.ok(statSync(join(before, ".verus", "verus-x86-linux", "verus")).isFile());
+    assert.ok(statSync(join(before, ".verus", here, "verus")).isFile());
     assert.deepEqual(readdirSync(before), [".verus"], "no mark on a folder the install didn't make");
     assert.deepEqual(readdirSync(project), [], "nothing in the checkout when the tools folder can't be made");
     // The one line the account names as the fix is the same script.
-    const oneLine = run(verusInstallLines(release, "linux").join("; "), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") });
+    const oneLine = run(verusInstallLines(release).join("; "), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") });
     assert.equal(oneLine.code, 0, oneLine.err);
-    assert.ok(statSync(join(root, "tools-2", "verus", version, ".verus", "verus-x86-linux", "verus")).isFile());
+    assert.ok(statSync(join(root, "tools-2", "verus", version, ".verus", here, "verus")).isFile());
     const second = JSON.parse(readFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), "utf8")) as { id: string };
     assert.deepEqual({ ...second, id: "" }, { tool: "verus", version, id: "" });
     assert.notEqual(second.id, mark.id, "each install's mark has an id of its own");
     // Installing again over PDD Kit's own folder repairs it under a new id, so an uninstall that listed the old one
     // while the repair ran keeps the repaired bundle. A mark that names another version isn't PDD Kit's, and stays.
-    writeFileSync(join(tools, "verus", version, ".verus", "verus-x86-linux", "verus"), "broken\n");
-    const repaired = run(verusInstallLines(release, "linux").join("\n"));
+    writeFileSync(join(tools, "verus", version, ".verus", here, "verus"), "broken\n");
+    const repaired = run(verusInstallLines(release).join("\n"));
     assert.equal(repaired.code, 0, repaired.err);
-    assert.notEqual(readFileSync(join(tools, "verus", version, ".verus", "verus-x86-linux", "verus"), "utf8"), "broken\n");
+    assert.notEqual(readFileSync(join(tools, "verus", version, ".verus", here, "verus"), "utf8"), "broken\n");
     const again = JSON.parse(readFileSync(join(tools, "verus", version, ".pdd-kit-tool.json"), "utf8")) as { id: string };
     assert.deepEqual({ ...again, id: "" }, { tool: "verus", version, id: "" });
     assert.notEqual(again.id, mark.id, "a repair gets an id of its own");
     // The mark pdd-kit's own install of the tool writes (pinnedToolHome) is PDD Kit's record too.
     const core = `${JSON.stringify({ tool: "verus", version, id: randomUUID() })}\n`;
     writeFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), core);
-    assert.equal(run(verusInstallLines(release, "linux").join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") }).code, 0);
+    assert.equal(run(verusInstallLines(release).join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") }).code, 0);
     assert.notEqual(readFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), "utf8"), core, "repaired under a new id");
     // Only a mark that is PDD Kit's whole record for this version, as an install writes it, makes the folder PDD Kit's.
     const record = (more: string) => `{"tool":"verus","version":"${version}","id":"0123abcd"${more}}`;
@@ -279,7 +319,7 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
       `${record("")}\n{"note":"a second line"}\n`,
     ]) {
       writeFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), foreign);
-      assert.equal(run(verusInstallLines(release, "linux").join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") }).code, 0);
+      assert.equal(run(verusInstallLines(release).join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") }).code, 0);
       assert.equal(readFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), "utf8"), foreign, foreign);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -297,7 +337,7 @@ test("the CI step and prove run no Verus or cargo of the shell's own, and the se
     mkdirSync(checkout);
     execFileSync("git", ["init", "-q", checkout]);
     const tools = join(root, "tools");
-    const bundle = join(tools, "verus", verusRelease.version, ".verus", "verus-x86-linux");
+    const bundle = join(tools, "verus", verusRelease.version, ".verus", here);
     // The release's verus leaves a mark when anything runs it, which the ready check never does.
     const marker = join(root, "ran");
     const place = (commit: string) => {

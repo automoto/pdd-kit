@@ -4,7 +4,7 @@ import { shellQuote } from "../../workflows/lib/processes.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
-import { verusBundle } from "./bundle.ts";
+import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { crateFolder, pinnedVerus, verusSupports } from "./support.ts";
@@ -151,15 +151,20 @@ export const verusCiProve: Command = { argv: ["sh", "-c", [
  * Ready when the pinned Verus release is in pdd-kit's tools folder, where the install step puts it and the trust account
  * finds it, and a crate is set up for it; none set up yet is not ready, since scaffold comes first. It runs no program of
  * the release or the project: it reads the release's files and its version.json, with the system's own git and grep
- * (`command -p`). The verifying is prove's, which the trust account does through its own environment.
+ * (`command -p`; on Windows, the git of the Git for Windows whose sh runs it). The verifying is prove's, which the trust
+ * account does through its own environment.
  */
 const verusReady: Command = { argv: ["sh", "-c", [
   "set -eu",
   `v="${verusToolsBundle(verusRelease.version)}"`,
   `{ [ -f "$v/verus" ] && [ -x "$v/verus" ]; } || { echo "Verus ${verusRelease.version} isn't in pdd-kit's tools folder ($v): install it with the Verus install step that pdd-kit tool verus knowledge prints" >&2; exit 1; }`,
   `command -p grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
+  // Git for Windows' default PATH, which command -p searches, holds no git: its own git is in the folder of the system it
+  // runs as (UCRT64 on x64, CLANGARM64 on ARM64, MINGW64 or MINGW32 before), and its launcher in its cmd folder.
+  'case "$(command -p uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(command -p -v git)" || git= ;; esac',
+  `[ -n "$git" ] || { echo "there is no git in the system's folders, so no crate set up for Verus could be listed" >&2; exit 1; }`,
   "found=0",
-  "for manifest in $(command -p git ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
+  "for manifest in $(\"$git\" ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
   "  command -p grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
   "  found=1",
   "done",
@@ -200,7 +205,7 @@ export const verus = {
   languages: ["rust"],
   supports: (unit, signal, cwd?: string) => verusSupports(unit, cwd ?? process.cwd(), signal),
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
-  setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundle], ready: verusReady },
+  setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
   commands: { check: unit => inCrate(verusCheck, unit), prove: unit => inCrate(verusProveFor(unitFiles(unit)), unit) },
   ci: {

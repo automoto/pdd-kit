@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
-import { pinnedToolHome, type PinnedTool } from "../packages/core/src/backends/install.ts";
-import { verusInstallLines } from "../packages/core/src/backends/verus/account.ts";
+import { pinnedToolHome, platformOf, type PinnedTool } from "../packages/core/src/backends/install.ts";
+import { verusBundleName, verusInstallLines } from "../packages/core/src/backends/verus/account.ts";
 import { zip } from "../packages/core/test/support/zip.ts";
 import { skip, world } from "../packages/setup/test/world.ts";
 
@@ -46,10 +46,13 @@ const marks: [string, string, boolean][] = [
   ["the record without its newline", canonical.replace(/\n$/, ""), false],
 ];
 
+/** The folder this machine's Verus bundle unpacks to, such as `verus-x86-linux`. */
+const bundle = `verus-${verusBundleName()}`;
+
 /** A folder at `dir` holding a broken tool and `mark` as its mark. */
 function placeFolder(dir: string, mark: string): string {
-  mkdirSync(join(dir, ".verus", "verus-x86-linux"), { recursive: true });
-  writeFileSync(join(dir, ".verus", "verus-x86-linux", "verus"), "broken\n");
+  mkdirSync(join(dir, ".verus", bundle), { recursive: true });
+  writeFileSync(join(dir, ".verus", bundle, "verus"), "broken\n");
   writeFileSync(join(dir, ".pdd-kit-tool.json"), mark);
   return join(dir, ".pdd-kit-tool.json");
 }
@@ -60,15 +63,15 @@ const fresh = (name: string) => join(scratch, `${name}-${folders++}`);
 // The Verus install script, against a release whose pin is a local zip.
 const releases = join(scratch, "releases");
 mkdirSync(join(releases, "release", version), { recursive: true });
-const archive = zip([{ name: "verus-x86-linux/verus", content: "#!/bin/sh\nexit 0\n", mode: 0o100755 }]);
-writeFileSync(join(releases, "release", version, `verus-${version}-x86-linux.zip`), archive);
-const release = { version, sha256: createHash("sha256").update(archive).digest("hex"), windows: { sha256: "" } };
+const archive = zip([{ name: `${bundle}/verus`, content: "#!/bin/sh\nexit 0\n", mode: 0o100755 }]);
+writeFileSync(join(releases, "release", version, `verus-${version}-${verusBundleName()}.zip`), archive);
+const release = { version, sha256: { [platformOf()]: createHash("sha256").update(archive).digest("hex") } };
 
 /** Runs the Verus install script with pdd-kit's tools folder at `tools`. */
 function installVerus(tools: string, home = fresh("home")) {
   mkdirSync(home, { recursive: true });
   const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir(), PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(releases).href };
-  const ran = spawnSync("/bin/sh", ["-c", verusInstallLines(release, "linux").join("\n")], { env, encoding: "utf8" });
+  const ran = spawnSync("/bin/sh", ["-c", verusInstallLines(release).join("\n")], { env, encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
 }
 
@@ -135,5 +138,5 @@ test("a repair of PDD Kit's folder while uninstall --purge asks keeps the repair
     return "purge";
   });
   assert.equal(status, 0, out);
-  assert.equal(readFileSync(join(folder, ".verus", "verus-x86-linux", "verus"), "utf8"), "#!/bin/sh\nexit 0\n");
+  assert.equal(readFileSync(join(folder, ".verus", bundle, "verus"), "utf8"), "#!/bin/sh\nexit 0\n");
 });

@@ -4385,7 +4385,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     // a shell has to put it on PATH, and nothing from it runs before that is known.
     if (onPath("verus", { PATH: kept.join(delimiter), PATHEXT: cleanPathExtensions }, platform) === undefined) {
         const tools = env.PDD_KIT_TOOLS_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".pdd-kit", "tools");
-        const release = realPath(join(tools, "verus", verusVersion, ".verus", `verus-${windows ? "x86-win" : "x86-linux"}`));
+        const release = realPath(join(tools, "verus", verusVersion, ".verus", `verus-${verusBundleName(platform)}`));
         if (existsSync(release) && statSync(release).isDirectory() && isTrusted(release) && !runsUntrusted(release, new Set()))
             kept.unshift(release);
     }
@@ -4442,35 +4442,66 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     return { env: clean, untrusted, trusted, problems, lines };
 }
 /**
- * The shell script that installs `release`'s Verus bundle for `platform` (its Windows bundle on Windows, its Linux x86
- * bundle elsewhere), one command a line, so `.join("; ")` is the same script on one line. Nothing of it lands where a
- * program runs from before it is checked: it downloads the zip into a folder mktemp makes, outside every folder the
- * account trusts; stops unless the zip's SHA-256 is the one `release` pins; unpacks it there; and only then moves that
- * `.verus` into pdd-kit's tools folder, `${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>`, where the account
- * finds and trusts it. The folder is PDD Kit's when this script makes it (one `mkdir`, which fails when it is there) or
- * when its mark is, byte for byte, the one line an install writes for this version (the same test `pdd-kit uninstall
- * --purge` and pdd-kit's own installs apply). Then the script last leaves that mark, `.pdd-kit-tool.json` naming the
- * tool, its version and a random id of this install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's
- * to remove. A repair takes the old mark away before it touches the bundle, so an uninstall that listed the folder while
- * the repair ran keeps what the repair put there. A folder that was there before without the mark stays unmarked, and so
- * does one whose id couldn't be read from /dev/urandom. Every program it runs is the system's own (`command -p`), never
- * one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
+ * The name Verus gives its release bundle for a platform, as Node names the platform: the processor (`x86` for x64),
+ * then the system (`macos` for darwin, `win` for win32), as in the release's `verus-<version>-arm64-macos.zip`, which
+ * unpacks to `verus-arm64-macos`. A platform Verus ships no bundle for gets a name the same way, which no release has.
  */
-function verusInstallLines(release, platform) {
-    const bundle = platform === "win32" ? "x86-win" : "x86-linux";
-    const sha256 = platform === "win32" ? release.windows.sha256 : release.sha256;
+const verusBundleName = (platform = process.platform, arch = process.arch) => `${arch === "x64" ? "x86" : arch}-${platform === "darwin" ? "macos" : platform === "win32" ? "win" : platform}`;
+/**
+ * What `uname -s` and `uname -m` print, joined by a dash, on each platform, as `case` patterns, in the order they are
+ * tried. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an
+ * ARM64 Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first.
+ */
+const unamePatterns = [
+    ["linux-x64", "Linux-x86_64"],
+    ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
+    ["darwin-arm64", "Darwin-arm64"],
+    ["darwin-x64", "Darwin-x86_64"],
+    ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
+    ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
+];
+/**
+ * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname`, so
+ * the same script serves a CI runner and a person's machine, whichever wrote it; or, given `platform` (as Node names it,
+ * such as `win32-arm64`), that platform's bundle, as the account names the one it looks for: a Node that runs emulated,
+ * x64 on an ARM64 machine, looks for another bundle than `uname` names. It is one command a line, so
+ * `.join("; ")` is the same script on one line. A machine `release` has no bundle for stops it before anything is
+ * downloaded. Nothing of the bundle lands where a program runs from before it is checked: it downloads the zip into a
+ * folder mktemp makes, outside every folder the account trusts; stops unless the zip's SHA-256 is the one `release` pins
+ * for that bundle; unpacks it there; and only then moves that `.verus` into pdd-kit's tools folder,
+ * `${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>`, where the account finds and trusts it. The folder is PDD
+ * Kit's when this script makes it (one `mkdir`, which fails when it is there) or when its mark is, byte for byte, the one
+ * line an install writes for this version (the same test `pdd-kit uninstall --purge` and pdd-kit's own installs apply).
+ * Then the script last leaves that mark, `.pdd-kit-tool.json` naming the tool, its version and a random id of this
+ * install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's to remove. A repair takes the old mark away
+ * before it touches the bundle, so an uninstall that listed the folder while the repair ran keeps what the repair put
+ * there. A folder that was there before without the mark stays unmarked, and so does one whose id couldn't be read from
+ * /dev/urandom. Every program it runs is the system's own (`command -p`, and Windows' own curl under Git for Windows),
+ * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
+ */
+function verusInstallLines(release, only) {
+    const rows = only === undefined ? unamePatterns : [[only, "*"]];
+    const bundles = rows.flatMap(([platform, patterns]) => {
+        const sha256 = Object.hasOwn(release.sha256, platform) ? release.sha256[platform] : undefined;
+        const [system, arch] = platform.split("-");
+        return sha256 === undefined ? [] : [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${sha256} ;;`];
+    });
     // The id of the mark an install leaves, `{"tool":"verus","version":"<version>","id":"<id>"}`, as sed reads it from that
     // one line; the mark is PDD Kit's only when that record under that id is the whole file, byte for byte.
     const markId = `s/^{"tool":"verus","version":"${release.version.replace(/[.[\]*^$\\/]/g, "\\$&")}","id":"\\([0-9a-f-]\\{1,\\}\\)"}$/\\1/p`;
     return [
         "set -eu",
         `version=${release.version}`,
+        'system="$(command -p uname -s)-$(command -p uname -m)"',
+        `case "$system" in ${bundles.join(" ")} *) echo "pdd-kit pins no bundle of Verus $version for ${only ?? "this machine ($system)"}, so nothing was installed" >&2; exit 1 ;; esac`,
         'work="$(command -p mktemp -d)"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
         'zip="$work/verus.zip"',
-        `command -p curl --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-${bundle}.zip"`,
+        // Git for Windows' own folders hold no curl: Windows' is the system's own there.
+        `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
         'sum="$(command -p sha256sum "$zip" 2>/dev/null || command -p shasum -a 256 "$zip")"',
-        `[ "\${sum%% *}" = ${sha256} ] || { echo "verus-$version-${bundle}.zip has SHA-256 \${sum%% *}, not the ${sha256} pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
+        `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
         'command -p unzip -oq "$zip" -d "$work/.verus"',
         'dest="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/$version"',
         'mark="$dest/.pdd-kit-tool.json"',
@@ -4481,8 +4512,8 @@ function verusInstallLines(release, platform) {
         `if [ "$own" = yes ] && id="$(command -p od -An -N16 -tx1 /dev/urandom | command -p tr -d ' \\n')" && [ -n "$id" ]; then command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
     ];
 }
-/** The folder of pdd-kit's tools folder that holds `version`'s bundle for `platform`, as a shell word. */
-const verusToolsBundle = (version, platform = process.platform) => `\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/${version}/.verus/verus-${platform === "win32" ? "x86-win" : "x86-linux"}`;
+/** The folder of pdd-kit's tools folder that holds `version`'s bundle for a platform, as a shell word. */
+const verusToolsBundle = (version, platform = process.platform, arch = process.arch) => `\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/${version}/.verus/verus-${verusBundleName(platform, arch)}`;
 /**
  * Why the account can't run Verus `version`, with the fix, when the PATH it runs every command with (`environment`'s, of
  * trusted folders only) has no verus: the verus the caller's PATH has, where it really is and why the account doesn't
@@ -4498,7 +4529,7 @@ function missingVerus(environment, release, platform = process.platform) {
             : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
     // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
     const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1])} off PATH, and i`;
-    return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, platform).join("; ")}` };
+    return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, `${platform}-${process.arch}`).join("; ")}` };
 }
 /** The verus the account runs: the first on the PATH of `environment`, as Rust's Command finds it. */
 function accountVerus(environment, platform = process.platform) {
@@ -5340,7 +5371,7 @@ async function checkTrust(args, release) {
     if ("problem" in verus || verus.version !== verusVersion) {
         const program = accountVerus(environment);
         const found = "problem" in verus ? verus.problem : `the Verus on PATH${program === undefined ? "" : `, ${program},`} is ${verus.version}`;
-        process.stderr.write(`trust-gate.mjs verus reads the VIR log of Verus ${verusVersion}, and ${found}, so it compared nothing. Install Verus ${verusVersion} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus. Or write trust-gate.mjs again with \`pdd-kit tool verus trust-gate\` from the pdd-kit whose Verus is the one CI installs, and commit it. To install:\n  ${verusInstallLines(release, process.platform).join("; ")}\n`);
+        process.stderr.write(`trust-gate.mjs verus reads the VIR log of Verus ${verusVersion}, and ${found}, so it compared nothing. Install Verus ${verusVersion} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus. Or write trust-gate.mjs again with \`pdd-kit tool verus trust-gate\` from the pdd-kit whose Verus is the one CI installs, and commit it. To install:\n  ${verusInstallLines(release, `${process.platform}-${process.arch}`).join("; ")}\n`);
         return 1;
     }
     const account = await trustAccount(crate, options.expect, spawnCommand, release, options.files);

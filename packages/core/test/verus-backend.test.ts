@@ -18,11 +18,11 @@ import type { ProofBackend, Unit } from "../src/backends/types.ts";
 import { verus as verusBackend, verusBundle, verusCheck, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { useVerus } from "../src/backends/verus/bundle.ts";
 import { unitSource } from "../src/backends/layout.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, logDrift, missingVerus, spawnCommand, trustAccount, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, logDrift, missingVerus, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
@@ -33,6 +33,9 @@ import { otherSpellings } from "./support/spellings.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/verus-backend/", import.meta.url));
 const repository = fileURLToPath(new URL("..", import.meta.url));
+/** The folder this machine's Verus bundle unpacks to, such as `verus-x86-linux`. */
+const here = `verus-${verusBundleName()}`;
+
 const signal = () => new AbortController().signal;
 // The account's PATH checks below build their layouts from POSIX programs and links on this host, and model Windows' own
 // lookups on them (see the invariant test), so they run where those exist.
@@ -119,7 +122,7 @@ test("a Verus that is missing or another build than the pin is installed at the 
     await writeFile(join(dir, "serve.rs"), "pub fn serve() { let _ = async { 1 }; } // fake-verus: Verus does not currently support coroutine types\n");
     const ask = () => verusSupports(rustUnit({ source: "serve.rs::serve", files: ["serve.rs"] }), dir, signal());
     const refusal = { ok: false, reasons: ['serve.rs:1: Verus says "Verus does not currently support coroutine types"'] };
-    const installed = (tools: string) => join(tools, "verus", verusRelease.version, ".verus", "verus-x86-linux", "verus");
+    const installed = (tools: string) => join(tools, "verus", verusRelease.version, ".verus", here, "verus");
 
     await t.test("missing: installed, then asked, and a second run reuses the copy", async t => {
         const { tools, releases, log } = await fakeVerus(t, { onPath: false, serveRelease: true, online: true });
@@ -151,7 +154,7 @@ test("a Verus that is missing or another build than the pin is installed at the 
             assert.ok(error instanceof ToolInstallStop, String(error));
             assert.ok(error.message.startsWith(`verus ${verusRelease.version} isn't installed, and installing it into `), error.message);
             assert.ok(error.message.includes(`/verus/${verusRelease.version} failed: `), error.message);
-            assert.match(error.message, / failed: `node \S+verus-install\.mjs \S+ x86-linux [0-9a-f]{64} \.` exited 1: curl: \(\d+\) [^\n]*\ncurl couldn't download \S+ \(exit \d+\), so nothing was installed/);
+            assert.match(error.message, / failed: `node \S+artifact-install\.mjs \S+\/verus-\S+\.zip [0-9a-f]{64} \.verus \.` exited 1: curl: \(\d+\) [^\n]*\ncurl couldn't download \S+ \(exit \d+\), so nothing was installed/);
             assert.match(error.message, /Its install downloads from github\.com, release-assets\.githubusercontent\.com, .*: when a network or sandbox blocks them, allow them/);
             return true;
         });
@@ -216,12 +219,14 @@ test("setup installs the pinned Verus and the Rust channel it names, which nothi
     assert.deepEqual(verus.setup.install.map(command => command.argv[0]), ["sh", "sh", "sh"]);
     assert.match(verus.setup.install[1]!.argv[2]!, /^r="\$\(command -v rustup \|\| echo "\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/bin\/rustup"\)" && "\$r" toolchain install 1\.100\.0 && "\$r" component add rust-src --toolchain 1\.100\.0 && \{ "\$r" default >\/dev\/null 2>&1 \|\| "\$r" default 1\.100\.0; \}$/, "installed with its rust-src, by the rustup on PATH or the one setup's bootstrap just installed, and made the default only where there is none, so the crate's own build keeps its toolchain");
     assert.equal(verus.setup.install[1]!.cwd, undefined, "and no rust-toolchain.toml is written anywhere");
-    assert.match(verusBundle.argv[2]!, /"\$\{VERUS_RELEASES_URL:-https:\/\/github\.com\/verus-lang\/verus\/releases\/download\}\/release\/\$version\/verus-\$version-x86-linux\.zip"/);
+    assert.match(verus.setup.install[2]!.argv[2]!, new RegExp(`^case "\\$system" in \\*\\) bundle=${verusBundleName()} pinned=${(verusRelease.sha256 as Record<string, string>)[platformOf()]} ;;`, "m"), "setup installs the bundle of Node's own platform, the one the ready check looks for, where CI's step reads uname");
+    assert.match(verusBundle.argv[2]!, /"\$\{VERUS_RELEASES_URL:-https:\/\/github\.com\/verus-lang\/verus\/releases\/download\}\/release\/\$version\/verus-\$version-\$bundle\.zip"/, "the bundle of the machine it runs on");
     assert.match(verusBundle.argv[2]!, /^version=0\.2026\.11\.29\.f823b28$/m, "the pinned release");
-    assert.match(verusBundle.argv[2]!, new RegExp(`^\\[ "\\$\\{sum%% \\*\\}" = ${verusRelease.sha256} \\] \\|\\|`, "m"), "checked against the SHA-256 the pin names before it is unpacked");
+    assert.match(verusBundle.argv[2]!, /^\[ "\$\{sum%% \*\}" = "\$pinned" \] \|\|/m, "checked against the SHA-256 the pin names for that bundle before it is unpacked");
+    assert.match(verusBundle.argv[2]!, new RegExp(`^case "\\$system" in .*Linux-x86_64\\) bundle=x86-linux pinned=${verusRelease.sha256["linux-x64"]} ;;`, "m"));
     const ready = verus.setup.ready;
     assert.equal(ready.cwd, undefined, "from the project root, wherever its crates are");
-    assert.match(ready.argv[2]!, /for manifest in \$\(command -p git ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}command -p grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
+    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}command -p grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
     assert.match(ready.argv[2]!, /no crate sets \[package\.metadata\.verus\] yet: run pdd-kit tool verus scaffold --crate <dir>/);
 });
 
@@ -721,7 +726,7 @@ test("the account's own PATH names each folder where it really is, never as a re
     assert.ok(!relative.env.PATH!.split(delimiter).includes("../cargo-home/bin"), "never the relative entry");
     // The pinned release in pdd-kit's tools folder, with no verus on PATH: found by the account itself.
     const tools = join(dir, "tools");
-    const release = join(tools, "verus", verusRelease.version, ".verus", "verus-x86-linux");
+    const release = join(tools, "verus", verusRelease.version, ".verus", here);
     await mkdir(release, { recursive: true });
     await writeFile(join(release, "verus"), "#!/bin/sh\n", { mode: 0o755 });
     await writeFile(join(release, "z3"), "#!/bin/sh\n", { mode: 0o755 });
@@ -750,8 +755,8 @@ test("the account's own PATH names each folder where it really is, never as a re
     await rm(join(release, "cvc5"));
     // A tools folder inside the project is never taken, whatever PDD_KIT_TOOLS_HOME says.
     const inside = join(crate, "tools");
-    await mkdir(join(inside, "verus", verusRelease.version, ".verus", "verus-x86-linux"), { recursive: true });
-    await writeFile(join(inside, "verus", verusRelease.version, ".verus", "verus-x86-linux", "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await mkdir(join(inside, "verus", verusRelease.version, ".verus", here), { recursive: true });
+    await writeFile(join(inside, "verus", verusRelease.version, ".verus", here, "verus"), "#!/bin/sh\n", { mode: 0o755 });
     const refused = buildEnvironment(crate, verusRelease.version, { ...base, PDD_KIT_TOOLS_HOME: inside, PATH: [cargoBin, "/usr/bin", "/bin"].join(delimiter) });
     assert.ok(!refused.env.PATH!.split(delimiter).some(folder => folder.startsWith(crate)), refused.env.PATH ?? "");
 });
@@ -803,7 +808,7 @@ test("the trust account refuses a build configuration that can make rustc compil
 
     // A Verus release PDD Kit installed, first on PATH, with its Z3 beside it.
     const tools = join(dir, "pdd-kit-tools");
-    const bundle = join(tools, "verus", "0.1.0", ".verus", "verus-x86-linux");
+    const bundle = join(tools, "verus", "0.1.0", ".verus", here);
     for (const name of ["verus", "z3", "rust_verify"]) await program(bundle, name);
     const installed = { PDD_KIT_TOOLS_HOME: tools, PATH: [bundle, "/usr/bin", "/bin"].join(delimiter) };
     const variables = await account("", { ...installed, RUSTFLAGS: "--extern vstd=/tmp/evil/libvstd.rlib -D warnings", RUSTC_WRAPPER: "/tmp/evil/rustc", VERUS_Z3_PATH: "/tmp/evil/z3", LD_PRELOAD: "/tmp/evil.so", COMPILER_PATH: "/tmp/evil", CARGO_PROFILE_DEV_OVERFLOW_CHECKS: "false", VERUS_EXTRA_ARGS: "--no-verify" });
@@ -1258,7 +1263,7 @@ test("real Verus: the setup readiness command and the check command verify the f
         await execFileAsync("git", ["init", "-q", dir]);
         await execFileAsync("git", ["add", "verified"], { cwd: dir });
         // The ready check reads the release in pdd-kit's tools folder: here, the one PDD_VERUS_BIN is in, when it is there.
-        if (dirname(process.env.PDD_VERUS_BIN!).endsWith(join("verus", verusRelease.version, ".verus", "verus-x86-linux"))) {
+        if (dirname(process.env.PDD_VERUS_BIN!).endsWith(join("verus", verusRelease.version, ".verus", here))) {
             const tools = dirname(dirname(dirname(dirname(dirname(process.env.PDD_VERUS_BIN!)))));
             await execFileAsync(verus.setup.ready.argv[0]!, verus.setup.ready.argv.slice(1), { cwd: dir, env: { ...env, PDD_KIT_TOOLS_HOME: tools }, timeout: 60_000 });
         }

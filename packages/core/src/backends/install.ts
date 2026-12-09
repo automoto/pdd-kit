@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
 import type { Command } from "./types.ts";
@@ -49,8 +50,33 @@ async function isToolMark(file: string, tool: Pick<PinnedTool, "tool" | "version
   return id !== undefined && bytes.equals(Buffer.from(markText(tool, id)));
 }
 
+/** A platform pdd-kit installs tools on, as Node names it: `process.platform` and `process.arch`, joined by a dash. */
+export type Platform = "linux-x64" | "linux-arm64" | "darwin-arm64" | "darwin-x64" | "win32-x64" | "win32-arm64";
+
+/** This machine's platform as a tool's archives name it (see Platform), whether or not any tool has one for it. */
+export const platformOf = (platform: NodeJS.Platform = process.platform, arch: NodeJS.Architecture = process.arch) => `${platform}-${arch}`;
+
+/**
+ * A tool's archive for one platform: a zip, its file name under its table's `base`, its SHA-256, checked before anything
+ * in it is unpacked, and the folder of the tool's folder that what it holds is unpacked into (`.` for the tool's folder).
+ */
+export interface Artifact {
+  readonly file: string;
+  readonly sha256: string;
+  readonly into: string;
+}
+
+/**
+ * Where a tool's archives are downloaded from, `base` (a URL that ends in `/`), and its archive for each platform pdd-kit
+ * installs it on. The rows never name the host, so a mirror changes `base` alone.
+ */
+export interface ArtifactTable {
+  readonly base: string;
+  readonly files: Readonly<Partial<Record<Platform, Artifact>>>;
+}
+
 /** One backend tool at the version pdd-kit pins, and how to put it in a folder. */
-export interface PinnedTool {
+export type PinnedTool = {
   tool: string;
   version: string;
   /** Whether `dir` holds this tool at this version, ready to run. */
@@ -61,12 +87,23 @@ export interface PinnedTool {
   env?(dir: string): NodeJS.ProcessEnv;
   /** The hosts the install downloads from, named in the message when it fails. */
   hosts: readonly string[];
-  /** Whether the installed folder can be moved: then it is installed beside its place and moved in whole, so a failed or concurrent install never leaves a half-made one there. */
-  relocatable: boolean;
   timeoutMs?: number;
   /** What to do when the install can't run or fails, when it isn't pdd-setup's to install: the end of the stop message. */
   remedy?: string;
-}
+} & ({
+  /** The installed folder can be moved: it is installed beside its place and moved in whole, so a failed or concurrent install never leaves a half-made one there. */
+  relocatable: true;
+  /**
+   * The tool's archives, read when an install starts. The archive for this platform is unpacked before the `install`
+   * commands run, and a platform it has none for installs nothing. Only a relocatable tool has archives: it is unpacked
+   * in a folder of its own beside its place, so nothing it holds lands through a link already there.
+   */
+  artifacts?(): ArtifactTable;
+} | {
+  /** The installed folder can't be moved, so it is installed in place. */
+  relocatable: false;
+  artifacts?: undefined;
+});
 
 const defaultInstallTimeoutMs = 60 * 60_000;
 
@@ -87,19 +124,39 @@ function sessionOffline(env: NodeJS.ProcessEnv): boolean {
   return value !== undefined && !["", "0", "false", "no", "off"].includes(value);
 }
 
+/** pdd-kit's own installer of a tool's archive (scripts/artifact-install.mjs), which needs only Node and curl. */
+const artifactInstaller = fileURLToPath(new URL("../../scripts/artifact-install.mjs", import.meta.url));
+
+/**
+ * The archive of `tool` for this platform, from its table, and the command that downloads it, checks its SHA-256 and
+ * unpacks it into the folder the command runs in. A platform the table has no archive for throws ToolInstallStop.
+ */
+function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command {
+  const here = platformOf();
+  const artifact = Object.hasOwn(table.files, here) ? table.files[here as Platform] : undefined;
+  if (artifact === undefined) {
+    const there = Object.keys(table.files);
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${there.join(", ")}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
+  }
+  return { argv: ["node", artifactInstaller, `${table.base}${artifact.file}`, artifact.sha256, artifact.into, "."] };
+}
+
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
- * previous run installed is reused. An offline session (ATOMIC_OFFLINE or PI_OFFLINE set) installs nothing. An install
- * that fails, or that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which
- * would hide a copy installed later.
+ * previous run installed is reused. A platform the tool has no archive for, and an offline session (ATOMIC_OFFLINE or
+ * PI_OFFLINE set), install nothing. An install that fails, or that finishes without the tool, throws ToolInstallStop.
+ * It leaves no empty folder it made behind, which would hide a copy installed later.
  */
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await tool.installed(dir, signal)) return dir;
+  const table = tool.artifacts?.();
+  const unpack = table === undefined ? [] : [artifactInstall(tool, table)];
   if (sessionOffline(process.env)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${dir}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
   }
-  const made = await mkdir(dirname(dir), { recursive: true });
+  const made = await missingFolders(dirname(dir));
+  await mkdir(dirname(dir), { recursive: true });
   const target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
   const fresh = (await mkdir(target, { recursive: true })) !== undefined;
   // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool. A repair of it in
@@ -112,7 +169,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   const how = installRemedy(tool, process.platform);
   let installed = false;
   try {
-    for (const command of tool.install(target)) {
+    for (const command of [...unpack, ...tool.install(target)]) {
       const run = await runProcess(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
       const failure = processFailure(run, timeoutMs);
       if (failure !== undefined) {
@@ -126,13 +183,22 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     installed = true;
     return dir;
   } finally {
-    if (tool.relocatable) await rm(target, { recursive: true, force: true });
-    if (!installed && made !== undefined) {
-      for (let folder = dirname(dir); folder.startsWith(made); folder = dirname(folder)) {
-        if (!await rmdir(folder).then(() => true, () => false) || folder === made) break;
-      }
+    if (tool.relocatable) await rm(target, { recursive: true, force: true, maxRetries: 5 });
+    if (!installed) {
+      for (const folder of made) if (!await rmdir(folder).then(() => true, () => false)) break;
     }
   }
+}
+
+/**
+ * The folders from `folder` up that aren't there yet, `folder` first: the ones an install makes, and removes again when
+ * it fails. They are named as `folder` is: Windows can name a folder otherwise, by its short name, so a folder `mkdir`
+ * names may not begin with `folder`'s own spelling.
+ */
+async function missingFolders(folder: string): Promise<string[]> {
+  const missing: string[] = [];
+  for (let at = folder; dirname(at) !== at && !await lstat(at).then(() => true, () => false); at = dirname(at)) missing.push(at);
+  return missing;
 }
 
 /**

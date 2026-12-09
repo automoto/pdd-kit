@@ -6,6 +6,8 @@ import { delimiter, dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { platformOf } from "../../src/backends/install.ts";
+import { verusBundleName } from "../../src/backends/verus/account.ts";
 import { verusRelease } from "../../src/backends/verus/release.ts";
 
 const fake = fileURLToPath(new URL("../fixtures/verus-backend/fake-verus.mjs", import.meta.url));
@@ -57,15 +59,16 @@ export async function fakeVerus(t: TestContext, options: FakeVerusOptions = {}):
   if (onPath !== false) await writeFake(bin, onPath.commit ?? verusRelease.commit);
   if (options.serveRelease) {
     const bundle = join(root, "bundle");
-    await writeFake(join(bundle, "verus-x86-linux"), verusRelease.commit);
-    const zip = join(releases, "release", verusRelease.version, `verus-${verusRelease.version}-x86-linux.zip`);
+    const name = `verus-${verusBundleName()}`;
+    await writeFake(join(bundle, name), verusRelease.commit);
+    const zip = join(releases, "release", verusRelease.version, `verus-${verusRelease.version}-${verusBundleName()}.zip`);
     await mkdir(dirname(zip), { recursive: true });
-    execFileSync("zip", ["-qr", zip, "verus-x86-linux"], { cwd: bundle });
-    // The install checks the zip against the SHA-256 the pin names, so for this test the pin names this zip's.
-    const pin = verusRelease as { sha256: string };
-    const pinned = pin.sha256;
-    pin.sha256 = createHash("sha256").update(await readFile(zip)).digest("hex");
-    t.after(() => { pin.sha256 = pinned; });
+    execFileSync("zip", ["-qr", zip, name], { cwd: bundle });
+    // The install checks the zip against the SHA-256 the pin names for this platform, so for this test the pin names this zip's.
+    const pin = verusRelease.sha256 as Record<string, string>;
+    const pinned = pin[platformOf()]!;
+    pin[platformOf()] = createHash("sha256").update(await readFile(zip)).digest("hex");
+    t.after(() => { pin[platformOf()] = pinned; });
   }
   const log = join(root, "verus.log");
   let system = [dirname(process.execPath), "/usr/bin", "/bin"];

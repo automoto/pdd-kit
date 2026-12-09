@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { bundlePlatform } from "../src/backends/verus/bundle.ts";
+import { verusBundleName } from "../src/backends/verus/account.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { pddKitBinDirectory } from "../src/session.ts";
 
@@ -29,7 +29,7 @@ function scratch(t: TestContext) {
 
 /** The pinned Verus release bundle, as pdd-setup installs it into the tools folder. */
 function installPinnedVerus(tools: string): string {
-  const folder = join(tools, "verus", verusRelease.version, ".verus", `verus-${bundlePlatform()}`);
+  const folder = join(tools, "verus", verusRelease.version, ".verus", `verus-${verusBundleName()}`);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "version.json"), JSON.stringify({ verus: { version: verusRelease.version, commit: verusRelease.commit } }));
   for (const program of ["verus", "cargo-verus", "z3"]) writeFileSync(join(folder, `${program}${exe}`), "#!/bin/sh\n", { mode: 0o755 });

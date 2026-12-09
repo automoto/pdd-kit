@@ -19,7 +19,7 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 | [`src/workflows/lib/`](../../packages/core/src/workflows/lib/) | Mutation testing, differential probes, verdicts and the spec-quality gate |
 | [`src/tools/`](../../packages/core/src/tools/), [`src/mcp/`](../../packages/core/src/mcp/) | `ast_grep` and `pdd-kit mcp` ([ast-grep.md](ast-grep.md)) |
 | [`docs/`](../../packages/core/docs/) | The installed user guides that help text points to: `readable-plan.md`, `proof-backends.md`, `spec-quality.md`, `ast-grep.md` |
-| [`scripts/`](../../packages/core/scripts/) | Files the backends run: the Verus bundle installer, archive unpacking, tree hashing, the trust-gate body generators, and the Rust pin check |
+| [`scripts/`](../../packages/core/scripts/) | Files the backends run: the tool archive installer, archive unpacking, tree hashing, the trust-gate body generators, and the Rust pin check |
 | [`node.mjs`](../../packages/core/node.mjs) | The Node.js entry. Node.js does not strip types under `node_modules`, so it loads `register-typescript.mjs` first. Bun and TypeScript-loading agents take `src/index.ts`. |
 
 </details>
@@ -68,6 +68,8 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | pal-csharp | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
+
+A relocatable tool can list one archive for each platform in its `artifacts` table (`PinnedTool` in `src/backends/install.ts`). Verus does. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. The table's `base` URL names the host once. On a platform with no row, the install stops before it runs anything and names the platforms the tool has.
 
 `pdd-kit tool BACKEND source` gets a tool's source at its pinned commit. Never read the source from `main` or a README.
 

@@ -1,17 +1,26 @@
+import type { Platform } from "../install.ts";
+
 /** The git source of Verus, which provides vstd: the one dependency source the backend's pin names. */
 export const verusSource = "https://github.com/verus-lang/verus.git";
 
 /**
  * The Verus release this backend was built and checked against, the vstd commit that release was built from, as its
- * version.json records it, and the SHA-256 of its Linux x86_64 bundle (`verus-<version>-x86-linux.zip`) and of its
- * Windows x86_64 bundle (`verus-<version>-x86-win.zip`). Each is the digest the GitHub release lists for that asset.
+ * version.json records it and its tag names, and the SHA-256 of its bundle for each platform it ships, by the platform's
+ * name in Node (`verus-<version>-arm64-macos.zip` is `darwin-arm64`'s; see verusBundleName). Each is the digest the
+ * GitHub release lists for that asset.
  */
 export const verusRelease = {
   version: "0.2026.11.29.f823b28",
   commit: "f823b28ad5034dfc7cd88674241558cf543682e0",
-  sha256: "1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16",
-  windows: { sha256: "40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4" },
-} as const;
+  sha256: {
+    "linux-x64": "1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16",
+    "linux-arm64": "04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09",
+    "darwin-arm64": "ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d",
+    "darwin-x64": "41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c",
+    "win32-x64": "40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4",
+    "win32-arm64": "8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e",
+  },
+} as const satisfies { version: string; commit: string; sha256: Record<Platform, string> };
 
 /**
  * The Rust release the Verus release runs on, as its version.json names it, and the date of the folder of

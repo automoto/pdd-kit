@@ -162,7 +162,7 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     "  console.error(`${backend} asks for the usage alone: give it by itself, or right after the backend, never in a call that checks something.\\nusage: ${usage.replaceAll(\"\\n\", \"\\n       \")}`);",
     "  process.exitCode = 2;",
     "}",
-    ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256, windows: { sha256: verusRelease.windows.sha256 } })});`] : [],
+    ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256 })});`] : [],
     `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
     ...kit ? [
       `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,

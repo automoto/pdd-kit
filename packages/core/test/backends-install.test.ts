@@ -1,12 +1,17 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
-import { installRemedy, onPath, pinnedToolHome, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
+import { installRemedy, onPath, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
+import { zip } from "./support/zip.ts";
 
 const signal = () => AbortSignal.timeout(60_000);
 
@@ -67,10 +72,106 @@ test("an install that fails stops with the tool, its version, the command and it
     await assert.rejects(pinnedToolHome(tool(join(tools, "installs"), { fail: true }), signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
         assert.deepEqual([error.tool, error.version], ["widget", "1.2.3"]);
-        assert.match(error.message, /^widget 1\.2\.3 isn't installed, and installing it into .*widget[\\/]1\.2\.3 failed: `sh -c .*` exited 3: no route to host\. (?:This is Windows, .* such as in WSL\. )?Its install downloads from widgets\.example\.org: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup\. Then run this again\.$/);
+        assert.match(error.message, /^widget 1\.2\.3 isn't installed, and installing it into .*widget[\\/]1\.2\.3 failed: `sh -c .*` exited 3: no route to host\. (?:This is Windows, .*? )?Its install downloads from widgets\.example\.org: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup\. Then run this again\.$/);
         return true;
     });
     await assert.rejects(access(join(tools, "widget", "1.2.3")), { code: "ENOENT" });
+});
+
+test("a tool with no archive for this platform stops before any install command runs, naming the tool, its pin, this platform and the platforms it has; a copy already there is used", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    const elsewhere = platformOf() === "linux-x64" ? "darwin-arm64" : "linux-x64";
+    const only: PinnedTool = { ...tool(counter), relocatable: true, artifacts: () => ({ base: "https://widgets.example.org/", files: { [elsewhere]: { file: "widget.zip", sha256: "0".repeat(64), into: "." } } }) };
+    await assert.rejects(pinnedToolHome(only, signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.deepEqual([error.tool, error.version], ["widget", "1.2.3"]);
+        assert.equal(error.message, `widget 1.2.3 isn't installed, and pdd-kit has no build of it for this platform, ${platformOf()}: it installs it on ${elsewhere}. Check this unit on that platform.`);
+        return true;
+    });
+    assert.equal(await access(counter).then(() => true, () => false), false, "no install command ran");
+    await mkdir(join(tools, "widget", "1.2.3"), { recursive: true });
+    await writeFile(join(tools, "widget", "1.2.3", "tool"), "1.2.3\n");
+    assert.equal(await pinnedToolHome(only, signal()), join(tools, "widget", "1.2.3"), "a copy someone built is used as it is");
+});
+
+test("a tool's archive for this platform is checked against its SHA-256 and unpacked into the tool's folder before its install commands run; another SHA-256 unpacks nothing", async t => {
+    const tools = await online(t);
+    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    t.after(() => rm(served, { recursive: true, force: true }));
+    const archive = zip([{ name: "widget-1.2.3/bin/widget", content: "#!/bin/sh\necho 1.2.3\n", mode: 0o100755, deflate: true }, { name: "widget-1.2.3/VERSION", content: "1.2.3\n", mode: 0o100644 }]);
+    await writeFile(join(served, "widget-1.2.3-here.zip"), archive);
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    const counter = join(tools, "installs.log");
+    const unpacked: PinnedTool = {
+        ...tool(counter),
+        relocatable: true,
+        installed: async dir => (await readFile(join(dir, "opt", "widget-1.2.3", "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [{ argv: ["sh", "-c", 'test -x opt/widget-1.2.3/bin/widget && echo x >> "$1"', "sh", counter] }],
+        artifacts: () => ({ base: `${pathToFileURL(served).href}/`, files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256, into: "opt" } } }),
+    };
+    const wrong: PinnedTool = { ...unpacked, relocatable: true, artifacts: () => ({ ...unpacked.artifacts!(), files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256: "f".repeat(64), into: "opt" } } }) };
+    await assert.rejects(pinnedToolHome(wrong, signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.match(error.message, new RegExp(`widget-1\\.2\\.3-here\\.zip has SHA-256 ${sha256}, not the ${"f".repeat(64)} pdd-kit pins, so nothing was installed`));
+        return true;
+    });
+    await assert.rejects(access(join(tools, "widget")), { code: "ENOENT" }, "nothing of it is left in the tools folder, not even the tool's empty folder");
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran after the archive was refused");
+
+    const dir = await pinnedToolHome(unpacked, signal());
+    assert.equal(dir, join(tools, "widget", "1.2.3"));
+    assert.equal(await readFile(join(dir, "opt", "widget-1.2.3", "VERSION"), "utf8"), "1.2.3\n");
+    if (process.platform !== "win32") assert.equal((await stat(join(dir, "opt", "widget-1.2.3", "bin", "widget"))).mode & 0o777, 0o755, "an executable keeps its mode");
+    assert.equal((await readFile(counter, "utf8")).trim(), "x", "the install command ran once, after the archive was unpacked");
+});
+
+// A tool's folder could hold a link where its archive unpacks, and the archive's files would have landed where the link
+// leads.
+test("a tool's archive never lands through a link: it is unpacked in a folder of its own beside the tool's place, and the installer refuses a link where it unpacks", async t => {
+    const tools = await online(t);
+    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const outside = await mkdtemp(join(tmpdir(), "pdd-kit-outside-"));
+    t.after(() => Promise.all([rm(served, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })]));
+    const archive = zip([{ name: "widget-1.2.3/VERSION", content: "1.2.3\n" }]);
+    await writeFile(join(served, "widget.zip"), archive);
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    const linked: PinnedTool = {
+        ...tool(join(tools, "installs.log")),
+        relocatable: true,
+        installed: async dir => (await readFile(join(dir, "opt", "widget-1.2.3", "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [],
+        artifacts: () => ({ base: `${pathToFileURL(served).href}/`, files: { [platformOf()]: { file: "widget.zip", sha256, into: "opt" } } }),
+    };
+    const dir = join(tools, "widget", "1.2.3");
+    await mkdir(dir, { recursive: true });
+    // A junction on Windows, which needs no privilege to make and which Windows follows as a link.
+    const linkTo = (target: string, path: string) => symlink(target, path, process.platform === "win32" ? "junction" : "dir");
+    await linkTo(outside, join(dir, "opt"));
+    assert.equal(await pinnedToolHome(linked, signal()), dir);
+    assert.deepEqual(await readdir(outside), [], "nothing landed where the link led");
+    assert.ok((await lstat(join(dir, "opt"))).isDirectory(), "the tool's folder holds what the archive does");
+
+    const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
+    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-linked-"));
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    await linkTo(outside, join(folder, "opt"));
+    for (const into of ["opt", "opt/deeper"]) {
+        await assert.rejects(promisify(execFile)("node", [installer, `${pathToFileURL(served).href}/widget.zip`, sha256, into, folder]), (error: { code?: number; stderr?: string }) => {
+            assert.equal(error.code, 1);
+            assert.equal(error.stderr, `${join(folder, "opt")} is a link, so nothing was unpacked through it and nothing was installed\n`);
+            return true;
+        }, into);
+    }
+    // The folder it unpacks into, itself a link: refused too, even where it unpacks into that folder as it is.
+    const linkedFolder = join(folder, "linked");
+    await linkTo(outside, linkedFolder);
+    await assert.rejects(promisify(execFile)("node", [installer, `${pathToFileURL(served).href}/widget.zip`, sha256, ".", linkedFolder]), (error: { code?: number; stderr?: string }) => {
+        assert.equal(error.code, 1);
+        assert.equal(error.stderr, `${linkedFolder} is a link, so nothing was unpacked through it and nothing was installed\n`);
+        return true;
+    });
+    assert.deepEqual(await readdir(outside), [], "and nothing landed where it leads");
 });
 
 test("an offline session installs nothing and says what is missing", async t => {
