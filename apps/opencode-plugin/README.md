@@ -1,98 +1,178 @@
 # PDD Kit for OpenCode
 
-The OpenCode plugin `@githubnext/pdd-kit-opencode` adds PDD Kit's skills and tools to OpenCode. It works with OpenCode 1 (the `opencode-ai` package) and OpenCode 2 (the `@opencode/cli` package). This guide shows you how to install the plugin, check it, and use it.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The plugin `@githubnext/pdd-kit-opencode` brings it into OpenCode 1 (`opencode-ai`) and OpenCode 2 (`@opencode/cli`).
 
 ## What you get
 
-- **`ast_grep`.** A native tool for structural code search in the proof languages (Verus, Lean, F\*, TLA+, Dafny) and in common programming languages. It searches the folder where you run OpenCode.
-- **The PDD Kit skills.** Ask OpenCode to verify, plan, or prove code. OpenCode loads `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, and the skill for the proof backend.
-- **`pldb`.** A read-only MCP server that searches programming-language research papers. The plugin adds it unless your config already has a server named `pldb`.
-- **PDD Kit's session environment in the shell.** The plugin puts this checkout's `pdd-kit` ahead on the `PATH` of every shell command that OpenCode runs. When the pinned Verus is installed, it puts that folder ahead too. The skills run `pdd-kit tool …` commands and the proof tools.
+- **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that OpenCode loads when your request needs them. Describe what you want, and OpenCode picks the skill.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. OpenCode uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as a tool that OpenCode calls directly. It searches the folder where you run OpenCode.
+- **`pldb`**: an [MCP server](../../docs/reference/glossary.md#mcp-server), a helper program that gives OpenCode tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The plugin adds it unless your settings already have a server named `pldb`.
+- **The `pdd-kit` command in OpenCode's shell**, with PDD Kit's proof tools such as Verus, for the commands that the skills run.
+
+<details>
+<summary>What each skill does</summary>
+
+| Skill | What it does |
+| --- | --- |
+| `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
+| `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-ship` | Adds the proof to your build and CI. |
+| `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
+| `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
+| `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
+
+</details>
 
 ## Requirements
 
-- OpenCode 1 or OpenCode 2.
-- PDD Kit, installed with the [installer](../../README.md#install). The installer puts a copy of PDD Kit in `~/.pdd-kit/app`, with its dependencies and the native module that `ast_grep` uses. The plugin loads the PDD Kit core and the native module from that folder.
-- In your own checkout instead, run `npm install`. Then build the native module with `npm run build:native`. The build needs Rust and a C compiler, as [Build it from source](../../packages/natives/README.md#build-it-from-source) describes.
+- OpenCode 1 or 2.
+- Node.js 24.20 or later, for the installer. To check, run `node --version`.
 
 ## Install
 
-1. Run the [PDD Kit installer](../../README.md#install). When `opencode` is on your `PATH`, setup adds the plugin to the `plugin` list in `~/.config/opencode/opencode.json`.
-2. Restart OpenCode.
+1. Run the PDD Kit installer. On macOS and Linux, run:
 
-Setup keeps your config's other keys and entries. It does not edit an `opencode.jsonc`. If you install OpenCode later, run `pdd-kit setup`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
+   ```
+
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
+   The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for OpenCode, with the command that checks it:
+
+   ```text
+   OpenCode     installed  the plugin list in ~/.config/opencode/opencode.json
+   ```
+
+   If the row says `not found`, install OpenCode, then run `pdd-kit setup`. A later run says `already in the plugin list`. Setup keeps your other settings, and does not edit an `opencode.jsonc`.
+
+2. Restart OpenCode: quit it, then run `opencode` again.
 
 <details>
 <summary>Install by hand</summary>
 
-OpenCode loads the plugin from the folder itself, through a `file://` URL in the `plugin` list of your global config. In these steps, replace `PDD_KIT_DIR` with the absolute path of your PDD Kit checkout, for example `/home/you/.pdd-kit/app`.
+1. Run the installer with `--minimal`, which adds PDD Kit to no agent:
 
-- **OpenCode 1.** Run this command:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+   ```
 
-  ```sh
-  opencode plugin "file://PDD_KIT_DIR/apps/opencode-plugin" -g
-  ```
+   On Windows, run in PowerShell:
 
-- **OpenCode 2.** `opencode plugin add` accepts only npm and Git packages. So add the entry to `~/.config/opencode/opencode.json` yourself, and keep the other keys and entries of your config:
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Minimal
+   ```
 
-  ```json
-  {
-    "$schema": "https://opencode.ai/config.json",
-    "plugin": ["file://PDD_KIT_DIR/apps/opencode-plugin"]
-  }
-  ```
+2. Add the plugin to OpenCode's settings by its folder's `file://` address. Replace `PDD_KIT_DIR` with the full path of PDD Kit's folder, such as `/home/you/.pdd-kit/app`.
 
-  On Windows, the URL has the form `file:///C:/path/to/pdd-kit/apps/opencode-plugin`.
+   - **OpenCode 1:**
 
-The URL names the folder, not a file. OpenCode 1 loads the package's `main` (`index.ts`), and OpenCode 2 loads its `exports["."]` (`server.ts`).
+     ```sh
+     opencode plugin "file://PDD_KIT_DIR/apps/opencode-plugin" -g
+     ```
+
+   - **OpenCode 2:** add the entry to `~/.config/opencode/opencode.json` yourself, and keep your other settings:
+
+     ```json
+     {
+       "plugin": ["file://PDD_KIT_DIR/apps/opencode-plugin"]
+     }
+     ```
+
+     On Windows, the address has the form `file:///C:/path/to/pdd-kit/apps/opencode-plugin`.
 
 </details>
 
+To install from a Git clone of PDD Kit instead, see [Install from a checkout](../../docs/getting-started/installation.md#install-from-a-checkout).
+
 ## Check that it works
 
-Start OpenCode in your project, and ask: "Use ast_grep to list every function in src/."
+In your project folder, run the check for your OpenCode:
 
-With OpenCode 2, you can also list the skills without a model. This command starts OpenCode's background service when it is not running:
-
-```sh
-opencode api GET /api/skill
-```
-
-After the background service loads the plugin, the list includes `pdd-kit-manual`, `pdd-plan`, and the other PDD Kit skills. If the first call after the service starts returns an empty list, run the command again a few seconds later. If you started the service only for this check, stop it with `opencode service stop`.
+- **OpenCode 1:** run `opencode debug agent build`. Its `tools` list includes `"ast_grep": true`.
+- **OpenCode 2:** run `opencode api GET /api/skill`. The list includes `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `pdd-setup` and the other PDD Kit skills. The command starts OpenCode's background service if needed. If the first call returns an empty list, run it again a few seconds later. Then stop the service with `opencode service stop`.
 
 ## Try it
 
-Start OpenCode in your project, and ask for a proof:
+In your project folder, start OpenCode with `opencode`, and ask:
 
-> Prove that src/cache.rs::insert keeps the capacity bound.
+```text
+Prove that src/cache.rs::insert keeps the capacity bound.
+```
 
-Replace the path and the property with your own. OpenCode loads the `pdd-kit-manual` skill.
+Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+
+<details>
+<summary>What happens after you ask</summary>
+
+PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+
+These words are in the plan and the report:
+
+- **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
+- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
+
+For your request, PDD Kit does these steps:
+
+1. It asks what the code and tests do not settle. Answer in the chat.
+2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
+3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
+5. Two adversaries try to break the proof.
+6. It adds the proof check to your build and CI. The report says how they now check the proof.
+
+For one small, pure function, it skips the plan.
+
+The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+
+</details>
 
 ## Update
 
-The plugin reads PDD Kit's folder directly. Run the PDD Kit installer again, and the plugin updates at your next session. In a checkout, run `git pull`, then run the installer from the checkout.
+The plugin reads PDD Kit's folder. Run the installer again, then start a new session.
 
-## Uninstall
+Then the check for your OpenCode in [Check that it works](#check-that-it-works) still passes.
 
-`pdd-kit uninstall` removes PDD Kit, and the plugin's entry with it.
+To keep a removed OpenCode out, see [Remove PDD Kit from OpenCode](#remove-pdd-kit-from-opencode).
 
-To remove only the plugin, remove the `file://…/apps/opencode-plugin` entry from the `plugin` list in `~/.config/opencode/opencode.json`.
+## Remove PDD Kit from OpenCode
+
+To remove the plugin, open `~/.config/opencode/opencode.json`, and remove the `plugin` entry that ends in `/apps/opencode-plugin`. Then restart OpenCode.
+
+Then the check for your OpenCode in [Check that it works](#check-that-it-works) no longer shows `ast_grep` or the PDD Kit skills.
+
+PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to OpenCode again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
+
+```bash
+pdd-kit setup --agents claude,codex
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,codex
+```
+
+On Windows, run the installer in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
+```
+
+To remove PDD Kit everywhere, run `pdd-kit uninstall`.
 
 ## Fix common problems
 
 | Problem | Fix |
 | --- | --- |
-| `pldb` does not come from this plugin. | Your config already has a server named `pldb`, so the plugin keeps it. Remove that entry to use the plugin's server. |
+| OpenCode does not use PDD Kit's `pldb`. | Your settings already have a server named `pldb`, so the plugin keeps yours. To use PDD Kit's, remove `pldb` from the `mcp` settings in `~/.config/opencode/opencode.json`, then restart OpenCode. |
 
-## How it works
+## For contributors
 
-These notes are for contributors who change the plugin.
-
-<details>
-<summary>How the files fit together</summary>
-
-- **`index.ts`** is the OpenCode 1 plugin. It has a `tool` entry for `ast_grep` and a `shell.env` hook for the session environment. Its `config` hook adds the skills folder (`skills.paths`) and `pldb`.
-- **`server.ts`** is the OpenCode 2 plugin. It has the same parts, through the `tool`, `skill`, and `mcp` transforms and the shell's `create.before` hook.
-- **`shared.ts`** finds the skills and reads their frontmatter. It also converts the core's `ast_grep` parameters to the zod shape that OpenCode 1's `tool()` takes. So the parameters are written once, in `packages/core`.
-
-</details>
+See [OpenCode](../../docs/agent-guides/agent-integrations.md#opencode) in How each agent integration works.

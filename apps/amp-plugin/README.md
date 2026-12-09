@@ -1,98 +1,174 @@
 # PDD Kit for Amp
 
-The `pdd-kit` plugin adds PDD Kit's skills and tools to the Amp CLI. This guide shows you how to install the plugin, check it, and use it.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The `pdd-kit` plugin brings it into the Amp CLI.
 
 ## What you get
 
-- **`ast_grep`.** A plugin tool for structural code search in the proof languages (Verus, Lean, F\*, TLA+, Dafny) and in common programming languages. It searches the workspace that you have open in Amp.
-- **The PDD Kit skills.** Amp lists them as `pdd-kit:pdd-kit-manual`, `pdd-kit:pdd-plan`, and so on. The plugin registers them from its own `skills/` folder.
-- **`pldb`.** A read-only MCP server that searches programming-language research papers. A plugin cannot add MCP servers, so `pldb` goes into Amp's settings with `amp mcp add`.
+- **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that Amp loads when your request needs them. Describe what you want, and Amp picks the skill.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. Amp uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as Amp's own tool. It searches the folder where you run Amp.
+- **`pldb`**: an [MCP server](../../docs/reference/glossary.md#mcp-server), a helper program that gives Amp tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+
+<details>
+<summary>What each skill does</summary>
+
+| Skill | What it does |
+| --- | --- |
+| `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
+| `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-ship` | Adds the proof to your build and CI. |
+| `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
+| `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
+| `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
+
+</details>
 
 ## Requirements
 
-- The Amp CLI.
-- PDD Kit, installed with the [installer](../../README.md#install). The installer puts the `pdd-kit` command, and a copy of PDD Kit with its dependencies and native module, in `~/.pdd-kit/app`. The plugin loads the PDD Kit core and the native module from that folder.
-- In your own checkout instead, run `npm install`, then build the native module with `npm run build:native`. The build needs Rust and a C compiler.
+- The Amp CLI, signed in.
+- Node.js 24.20 or later, for the installer. To check, run `node --version`.
 
 ## Install
 
-1. Run the [PDD Kit installer](../../README.md#install). When `amp` is on your `PATH`, setup links the plugin into Amp. It adds `pldb` only when Amp's settings have no server named `pldb`.
-2. In Amp, run **thread: reload configuration**, or restart Amp.
+1. Run the PDD Kit installer. On macOS and Linux, run:
 
-If you install Amp later, run `pdd-kit setup`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
+   ```
+
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
+   The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for Amp, with the command that checks it:
+
+   ```text
+   Amp          installed  amp plugins list
+   ```
+
+   If the row says `not found`, install Amp, then run `pdd-kit setup`.
+
+2. In Amp, run **thread: reload configuration** from the command palette.
 
 <details>
 <summary>Install by hand</summary>
 
-1. Link the plugin folder into Amp's plugins folder:
+1. Run the installer with `--minimal`, which adds PDD Kit to no agent:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Minimal
+   ```
+
+2. Link the plugin folder into Amp's plugins folder. Replace `PDD_KIT_DIR` with the full path of PDD Kit's folder, such as `/home/you/.pdd-kit/app`:
 
    ```sh
    mkdir -p ~/.config/amp/plugins
    ln -s PDD_KIT_DIR/apps/amp-plugin/.plugin-root ~/.config/amp/plugins/pdd-kit
    ```
 
-   Replace `PDD_KIT_DIR` with the absolute path of PDD Kit's folder or of your checkout, such as `/home/you/.pdd-kit/app`.
-   - If you set `XDG_CONFIG_HOME`, use `$XDG_CONFIG_HOME/amp/plugins` instead of `~/.config/amp/plugins`.
-   - On Windows, create a directory junction at `%USERPROFILE%\.config\amp\plugins\pdd-kit` instead.
+   With `XDG_CONFIG_HOME` set, use `$XDG_CONFIG_HOME/amp/plugins`. On Windows, create a directory junction at `%USERPROFILE%\.config\amp\plugins\pdd-kit`.
 
-2. Add the `pldb` MCP server:
-
-   ```sh
-   amp mcp add pldb https://pldb.kirancodes.me/mcp
-   ```
-
-3. In a running Amp session, run **thread: reload configuration** from the command palette, or restart Amp.
+3. Add `pldb`: `amp mcp add pldb https://pldb.kirancodes.me/mcp`.
+4. In Amp, run **thread: reload configuration**.
 
 </details>
 
+To install from a Git clone of PDD Kit instead, see [Install from a checkout](../../docs/getting-started/installation.md#install-from-a-checkout).
+
 ## Check that it works
 
-List the plugins:
-
-```sh
-amp plugins list
-```
-
-The list shows `pdd-kit` with the tool `ast_grep`. Amp lists plugins only when you are signed in.
+Run `amp plugins list`. It shows `pdd-kit` with the tool `ast_grep`.
 
 ## Try it
 
-Start Amp in your project, and ask for a structural search:
+In your project folder, start Amp with `amp`, and ask:
 
-> Use ast_grep to list every function in src/.
+```text
+Prove that src/cache.rs::insert keeps the capacity bound.
+```
 
-Then ask for a proof, for example: "Prove that src/cache.rs::insert keeps the capacity bound." Replace the path and the property with your own.
+Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+
+<details>
+<summary>What happens after you ask</summary>
+
+PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+
+These words are in the plan and the report:
+
+- **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
+- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
+
+For your request, PDD Kit does these steps:
+
+1. It asks what the code and tests do not settle. Answer in the chat.
+2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
+3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
+5. Two adversaries try to break the proof.
+6. It adds the proof check to your build and CI. The report says how they now check the proof.
+
+For one small, pure function, it skips the plan.
+
+The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+
+</details>
 
 ## Update
 
-The link points at PDD Kit's folder. To update, run the PDD Kit installer again. In a checkout, run `git pull`, then run the installer from the checkout. Then, in Amp, run **thread: reload configuration**, or restart Amp.
+The plugin is a link to PDD Kit's folder. Run the installer again, then run **thread: reload configuration** in Amp.
 
-## Uninstall
+Then `amp plugins list` still shows `pdd-kit`.
 
-`pdd-kit uninstall` removes PDD Kit and the link. It also removes `pldb` when setup added it.
+To keep a removed Amp out, see [Remove PDD Kit from Amp](#remove-pdd-kit-from-amp).
 
-To remove PDD Kit from Amp only, remove the link. This command removes the link, not the checkout:
+## Remove PDD Kit from Amp
+
+To remove the plugin, remove its link, which keeps PDD Kit's folder. Then run **thread: reload configuration** in Amp:
 
 ```sh
 rm ~/.config/amp/plugins/pdd-kit
 ```
 
-If you added `pldb` only for PDD Kit, remove it too:
+If you added `pldb` only for PDD Kit, also run `amp mcp remove pldb`.
 
-```sh
-amp mcp remove pldb
+Then `amp plugins list` no longer shows `pdd-kit`.
+
+PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to Amp again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
+
+```bash
+pdd-kit setup --agents claude,codex
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,codex
 ```
 
-## How it works
+On Windows, run the installer in PowerShell:
 
-These notes are for contributors who change the plugin.
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
+```
 
-<details>
-<summary>How the files fit together</summary>
+To remove PDD Kit everywhere, run `pdd-kit uninstall`.
 
-- **`.plugin-root/`** is the folder that Amp loads. It is hidden so that tools that collect skills from `skills/` folders, such as `gh skill install`, find each skill once, in `apps/skills/core`.
-- **`.plugin-root/index.ts`** is the plugin's entry. It registers `ast_grep` with the core's description and parameters, and registers each skill in `.plugin-root/skills/`.
-- **`.plugin-root/skills/`** holds a copy of `apps/skills/core`. Amp registers a plugin's skills only from inside the plugin's folder (or its cache folder). Do not edit the copy. After you change a skill, run `npm run sync:skill-copies` from the repository root.
-- **`package.json` and `test/`** are for development. Amp does not load them.
+## Fix common problems
 
-</details>
+| Problem | Fix |
+| --- | --- |
+| `amp plugins list` does not show `pdd-kit`. | Sign in to Amp. If `~/.config/amp/plugins/pdd-kit` is missing, run `pdd-kit setup`. Then run **thread: reload configuration**. |
+
+## For contributors
+
+See [Amp](../../docs/agent-guides/agent-integrations.md#amp) in How each agent integration works.

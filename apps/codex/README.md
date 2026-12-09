@@ -1,105 +1,147 @@
 # PDD Kit for Codex
 
-PDD Kit adds its skills and tools to the Codex CLI in two parts: a plugin, and an MCP server. This guide shows you how to install them, check them, and use them.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Codex. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). It comes in two parts: the `pdd-kit` plugin adds the skills and `pldb`, and setup adds the `pdd-kit` MCP server to Codex. Codex itself has none of them.
 
 ## What you get
 
-- **The `pdd-kit` plugin.** It adds the PDD Kit skills and `pldb`, a read-only MCP server that searches programming-language research papers. The plugin uses the [Agent Plugins](https://agent-plugins.org) format: `plugin.json`, `mcp.json`, and `skills/`.
-- **The `pdd-kit` MCP server.** It serves `ast_grep`, structural code search in the proof languages (Verus, Lean, F\*, TLA+, Dafny) and in common programming languages.
+- **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that Codex loads when your request needs them. Describe what you want, and Codex picks the skill.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. Codex uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` [MCP server](../../docs/reference/glossary.md#mcp-server) serves it, in the folder where you run Codex. An MCP server is a helper program that gives Codex tools.
+- **`pldb`**: an MCP server in the plugin that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 
-The plugin does not hold the `pdd-kit` server. `ast_grep` searches the folder its server starts in. Codex starts a plugin's local server in the plugin's cache folder, but a server added with `codex mcp add` starts in the folder where you run Codex.
+<details>
+<summary>What each skill does</summary>
+
+| Skill | What it does |
+| --- | --- |
+| `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
+| `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-ship` | Adds the proof to your build and CI. |
+| `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
+| `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
+| `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
+
+</details>
 
 ## Requirements
 
 - The Codex CLI.
-- PDD Kit, installed with the [installer](../../README.md#install). For where it puts the `pdd-kit` command, see [What the installer changes](../../docs/getting-started/installation.md#what-the-installer-changes).
-- A `pdd-kit` that serves MCP. To check, run this command:
-
-  ```sh
-  pdd-kit help mcp
-  ```
-
-  The command prints the help of `pdd-kit mcp`. If it reports that `pdd-kit` has no command `mcp`, run the installer again.
+- Node.js 24.20 or later on your `PATH`. To check, run `node --version`.
 
 ## Install
 
-1. Run the [PDD Kit installer](../../README.md#install). When `codex` is on your `PATH`, setup adds the marketplace, the plugin, and the MCP server.
-2. Restart Codex.
+1. Run the PDD Kit installer. On macOS and Linux, run:
 
-Setup adds the marketplace from `~/.pdd-kit/app` or from your checkout. If you install Codex later, run `pdd-kit setup`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
+   ```
+
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
+   The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for Codex, with the command that checks it:
+
+   ```text
+   Codex        installed  codex mcp list
+   ```
+
+   If the row says `not found`, install Codex, then run `pdd-kit setup`.
+
+2. Restart Codex: quit it, then run `codex` again.
 
 <details>
 <summary>Install by hand</summary>
 
-1. Run the installer with `--minimal` (`-Minimal` on Windows), so that setup adds no marketplace of the same name.
-2. Add the PDD Kit marketplace. To install from GitHub, run this command:
+1. Run the installer with `--minimal`, which adds PDD Kit to no agent:
 
-   ```sh
-   codex plugin marketplace add githubnext/pdd-kit
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
    ```
 
-   To install from a checkout instead, run this command, and replace `PDD_KIT_DIR` with the path of the checkout:
+   On Windows, run in PowerShell:
 
-   ```sh
-   codex plugin marketplace add PDD_KIT_DIR
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Minimal
    ```
 
-3. Install the plugin:
-
-   ```sh
-   codex plugin add pdd-kit@pdd-kit
-   ```
-
-4. From your home folder, not from a project, add the `pdd-kit` MCP server:
+2. Add the marketplace, a source of plugins. From GitHub, run `codex plugin marketplace add githubnext/pdd-kit`. From a checkout, run `codex plugin marketplace add PDD_KIT_DIR`, with the checkout's path.
+3. Install the plugin: `codex plugin add pdd-kit@pdd-kit`.
+4. From your home folder, add the `pdd-kit` MCP server:
 
    ```sh
    codex mcp add pdd-kit -- "$HOME/.local/bin/pdd-kit" mcp
    ```
 
-   On Windows, use the absolute path of `pdd-kit.cmd` that the installer reports. With an absolute path, Codex never runs a `pdd-kit` that a project puts on a relative `PATH` entry, such as `.` or `node_modules/.bin`. The installed command takes Node.js only from an absolute `PATH` folder.
-
-You can run each command again. Running `codex plugin add` again also refreshes Codex's copy of the plugin after the marketplace changes.
+   On Windows, use the full path of `pdd-kit.cmd` that the installer reports. A full path keeps Codex from running a `pdd-kit` that a project supplies.
 
 </details>
 
+To install from a Git clone of PDD Kit instead, see [Install from a checkout](../../docs/getting-started/installation.md#install-from-a-checkout).
+
 ## Check that it works
 
-1. List the MCP servers:
-
-   ```sh
-   codex mcp list
-   ```
-
-   The list shows `pdd-kit`, with the absolute path of the installed command and the argument `mcp`. It also shows `pldb` (`https://pldb.kirancodes.me/mcp`).
-
-2. Start Codex in your project, and ask: "Use ast_grep to list every function in src/." The answer comes from the `pdd-kit` MCP server.
+Run `codex mcp list`. It shows `pdd-kit`, with the full path of the `pdd-kit` command and the argument `mcp`, and `pldb`.
 
 ## Try it
 
-Start Codex in your project, and ask for a proof:
+In your project folder, start Codex with `codex`, and ask:
 
-> Prove that src/cache.rs::insert keeps the capacity bound.
+```text
+Prove that src/cache.rs::insert keeps the capacity bound.
+```
 
-Replace the path and the property with your own. Codex loads the `pdd-kit:pdd-kit-manual` skill.
+Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+
+<details>
+<summary>What happens after you ask</summary>
+
+PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+
+These words are in the plan and the report:
+
+- **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
+- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
+
+For your request, PDD Kit does these steps:
+
+1. It asks what the code and tests do not settle. Answer in the chat.
+2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
+3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
+5. Two adversaries try to break the proof.
+6. It adds the proof check to your build and CI. The report says how they now check the proof.
+
+For one small, pure function, it skips the plan.
+
+The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+
+</details>
 
 ## Update
 
-Run the PDD Kit installer again. Setup installs the plugin again, which refreshes Codex's copy. In a checkout, run `git pull`, then run the installer from the checkout.
-
-To update by hand, run these commands:
+Run the installer again, then start a new session. If you added the marketplace by hand from GitHub, run these commands instead:
 
 ```sh
 codex plugin marketplace upgrade pdd-kit
 codex plugin add pdd-kit@pdd-kit
 ```
 
-A marketplace that you added from a checkout reads the checkout directly. So for a checkout, run `git pull` in it, and then run `codex plugin add pdd-kit@pdd-kit`.
+Then `codex mcp list` still shows `pdd-kit`.
 
-## Uninstall
+To keep a removed Codex out, see [Remove PDD Kit from Codex](#remove-pdd-kit-from-codex).
 
-`pdd-kit uninstall` removes PDD Kit from Codex and from every other agent.
+## Remove PDD Kit from Codex
 
-To remove PDD Kit from Codex only, run these commands:
+To remove PDD Kit from Codex, run these commands, then restart Codex:
 
 ```sh
 codex mcp remove pdd-kit
@@ -107,24 +149,52 @@ codex plugin remove pdd-kit@pdd-kit
 codex plugin marketplace remove pdd-kit
 ```
 
+Then `codex mcp list` no longer shows `pdd-kit`.
+
+PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to Codex again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
+
+```bash
+pdd-kit setup --agents claude,copilot
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,copilot
+```
+
+On Windows, run the installer in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,copilot
+```
+
+To remove PDD Kit everywhere, run `pdd-kit uninstall`.
+
 ## Fix common problems
 
 | Problem | Fix |
 | --- | --- |
-| Setup says that Codex already has an MCP server named `pdd-kit` that runs another command. Or `codex mcp list` shows a `pdd-kit` command that is not an absolute path. | Run `codex mcp remove pdd-kit`. Then run `pdd-kit setup` again. |
-| `pdd-kit help mcp` reports that `pdd-kit` has no command `mcp`. | Run the PDD Kit installer again. |
+| Setup says that Codex already has an MCP server named `pdd-kit` that runs another command. | Run `codex mcp remove pdd-kit`, then `pdd-kit setup`. |
+| `pdd-kit help mcp` says that `pdd-kit` has no command `mcp`. | Your PDD Kit is too old. Run the installer again. |
+| `codex mcp list` does not show `pdd-kit`. | Run `pdd-kit setup`. It adds the server with the full path of the `pdd-kit` command. |
+| The `pdd-kit` server does not start. | See [Fix a server that does not start](#fix-a-server-that-does-not-start). |
 
-## How it works
-
-These notes are for contributors who change the plugin.
+### Fix a server that does not start
 
 <details>
-<summary>How the files fit together</summary>
+<summary>Steps</summary>
 
-- **`.agents/plugins/marketplace.json`**, at the repository root, is the marketplace. It offers one plugin, `pdd-kit`, from `apps/codex/.plugin-root`.
-- **`.plugin-root/`** is hidden so that tools that collect skills from `skills/` folders, such as `gh skill install`, find each skill once, in `apps/skills/core`.
-- **`.plugin-root/plugin.json`** names the plugin. Codex reads its display name and category from `extensions.com.openai.interface`.
-- **`.plugin-root/mcp.json`** declares `pldb`, but not `pdd-kit`. Codex starts a plugin's local server in the plugin's cache folder, where `ast_grep` would search the plugin and not your project.
-- **`.plugin-root/skills/`** holds a copy of `apps/skills/core`. Do not edit the copy. After you change a skill, run `npm run sync:skill-copies` from the repository root.
+1. In the shell where you start Codex, run `pdd-kit --version`. If it is not found, add `~/.local/bin` to your `PATH`. Run the command for your shell, then open a new terminal:
+
+   ```bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc    # zsh
+   fish_add_path ~/.local/bin                                 # fish
+   ```
+
+   On Windows, the installer adds `%LOCALAPPDATA%\pdd-kit\bin` to your `PATH`. Open a new terminal.
+2. Run `node --version`. You need 24.20 or later. Your `PATH` must name Node.js's folder from the root, such as `/usr/local/bin`. A relative entry such as `.` does not count. On Windows, write the entry without quotes.
+3. Restart Codex, and run `codex mcp list` again.
+4. If both commands work and the server still fails, open an issue with their output. See [Support](../../SUPPORT.md).
 
 </details>
+
+## For contributors
+
+See [Codex](../../docs/agent-guides/agent-integrations.md#codex) in How each agent integration works.

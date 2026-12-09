@@ -1,101 +1,170 @@
 # PDD Kit for Kiro CLI
 
-The `pdd-kit` power adds PDD Kit's skills and tools to Kiro CLI. This guide shows you how to install the power, check it, and use it.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The `pdd-kit` power (Kiro's word for a plugin) brings it into Kiro CLI. Kiro turns it on when you use a word such as "prove" or "verify".
 
 ## What you get
 
-- **The PDD Kit skills.** Ask Kiro to verify, plan, or prove code. Kiro loads `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, and the skill for the proof backend.
-- **`ast_grep`.** Structural code search in the proof languages (Verus, Lean, F\*, TLA+, Dafny) and in common programming languages. The `pdd-kit` MCP server (`pdd-kit mcp`) serves it.
-- **`pldb`.** A read-only MCP server that searches programming-language research papers.
+- **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that Kiro loads when your request needs them. Describe what you want, and Kiro picks the skill.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. Kiro uses it to find code. Ask for it, for example: "Use ast_grep to list every function in /home/you/project/src." The `pdd-kit` [MCP server](../../docs/reference/glossary.md#mcp-server) serves it. An MCP server is a helper program that gives Kiro tools. Give `ast_grep` full paths, such as `/home/you/project/src`, because Kiro does not tell it your project folder.
+- **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 
-The power uses the [Agent Plugins](https://agent-plugins.org) format. Kiro activates it when a conversation uses a keyword from `plugin.json`, such as "prove", "verify", "spec", "invariant", "Verus", or "LemmaScript".
+<details>
+<summary>What each skill does</summary>
+
+| Skill | What it does |
+| --- | --- |
+| `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
+| `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-ship` | Adds the proof to your build and CI. |
+| `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
+| `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
+| `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
+
+</details>
 
 ## Requirements
 
-- Kiro CLI. Setup installs the power on macOS and Linux only.
-- Node.js 24.20 or later on your `PATH`, in a folder named by its absolute path. The power starts `pdd-kit mcp` through a Node.js launcher, which takes Node.js only from such a folder.
-- PDD Kit, installed with the [installer](../../README.md#install). For where it puts the `pdd-kit` command, see [What the installer changes](../../docs/getting-started/installation.md#what-the-installer-changes).
-- A `pdd-kit` that serves MCP. To check, run this command:
-
-  ```sh
-  pdd-kit help mcp
-  ```
-
-  The command prints the help of `pdd-kit mcp`. If it reports that `pdd-kit` has no command `mcp`, run the installer again.
+- Kiro CLI, on macOS or Linux. Setup does not install the power on Windows.
+- Node.js 24.20 or later, in a `PATH` folder given as an absolute path, such as `/usr/local/bin`. To check, run `node --version`.
 
 ## Install
 
-1. Run the [PDD Kit installer](../../README.md#install). On macOS and Linux, when `kiro-cli` is on your `PATH`, setup installs the power.
-2. Start a new Kiro CLI chat.
+1. Run the PDD Kit installer. On macOS and Linux, run:
 
-If you install Kiro CLI later, run `pdd-kit setup`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+   ```
+
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
+   The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for Kiro CLI, with the command that checks it:
+
+   ```text
+   Kiro CLI     installed  ls ~/.kiro/powers/installed/pdd-kit
+   ```
+
+   If the row says `not found`, install Kiro CLI, then run `pdd-kit setup`.
+
+2. Start a new Kiro CLI chat.
 
 <details>
 <summary>Install by hand</summary>
 
-Run this command:
+1. Run the installer with `--minimal`, which adds PDD Kit to no agent:
 
-```sh
-kiro-cli powers install PDD_KIT_DIR/apps/kiro-cli/.plugin-root
-```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+   ```
 
-Replace `PDD_KIT_DIR` with the folder of your PDD Kit checkout, for example `~/.pdd-kit/app`.
+2. Install the power. Replace `PDD_KIT_DIR` with PDD Kit's folder, such as `~/.pdd-kit/app`:
+
+   ```sh
+   kiro-cli powers install PDD_KIT_DIR/apps/kiro-cli/.plugin-root
+   ```
 
 </details>
 
+To install from a Git clone of PDD Kit instead, see [Install from a checkout](../../docs/getting-started/installation.md#install-from-a-checkout).
+
 ## Check that it works
 
-Start `kiro-cli chat` and run `/powers`. The list shows `pdd-kit`.
+Start `kiro-cli chat`, and run `/powers`. The list shows `pdd-kit`.
 
 ## Try it
 
-In a Kiro chat, ask for a proof:
+In your project folder, start Kiro CLI with `kiro-cli chat`, and ask:
 
-> Prove that src/cache.rs::insert keeps the capacity bound.
+```text
+Prove that /home/you/project/src/cache.rs::insert keeps the capacity bound.
+```
 
-Replace the path and the property with your own. Kiro activates the power and loads the `pdd-kit-manual` skill. Give `ast_grep` absolute paths, as [Fix common problems](#fix-common-problems) explains.
+Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+
+<details>
+<summary>What happens after you ask</summary>
+
+PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+
+These words are in the plan and the report:
+
+- **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
+- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
+
+For your request, PDD Kit does these steps:
+
+1. It asks what the code and tests do not settle. Answer in the chat.
+2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
+3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
+5. Two adversaries try to break the proof.
+6. It adds the proof check to your build and CI. The report says how they now check the proof.
+
+For one small, pure function, it skips the plan.
+
+The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+
+</details>
 
 ## Update
 
-Kiro keeps its own copy of the power. Setup installs the power again each time it runs. So to update, run the PDD Kit installer again. In a checkout, run `git pull`, then run the installer from the checkout.
+Run the installer again, then start a new chat. After a hand install, run the same `kiro-cli powers install` command again.
 
-To update the power by hand, install it again:
+Then `/powers` in a new chat still shows `pdd-kit`.
 
-```sh
-kiro-cli powers install PDD_KIT_DIR/apps/kiro-cli/.plugin-root
-```
+To keep a removed Kiro CLI out, see [Remove PDD Kit from Kiro CLI](#remove-pdd-kit-from-kiro-cli).
 
-When the power was already installed, the command reports `Updated power "pdd-kit"`.
+## Remove PDD Kit from Kiro CLI
 
-## Uninstall
-
-`pdd-kit uninstall` removes PDD Kit, and the power that setup installed.
-
-To remove only the power, run this command:
+To remove the power, run this command, then start a new chat:
 
 ```sh
 kiro-cli powers uninstall pdd-kit
 ```
 
+Then `/powers` in a new chat no longer shows `pdd-kit`.
+
+PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to Kiro CLI again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
+
+```bash
+pdd-kit setup --agents claude,codex
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,codex
+```
+
+To remove PDD Kit everywhere, run `pdd-kit uninstall`.
+
 ## Fix common problems
 
 | Problem | Fix |
 | --- | --- |
-| `ast_grep` cannot find a file that you named with a relative path. | Give `ast_grep` absolute paths, such as `/home/you/project/src`. Kiro starts a power's MCP servers in the power's folder, and its MCP client names no project folder. The power's overview, `.plugin-root/dev.kiro/INSTRUCTIONS.md`, tells the agent this. |
+| `ast_grep` cannot find a file that you named. | Give a full path, such as `/home/you/project/src`. |
+| Kiro does not use PDD Kit. | Use a word such as "prove" or "verify" in your request. Run `/powers` to check that `pdd-kit` is installed. |
+| The `pdd-kit` server does not start. | See [Fix a server that does not start](#fix-a-server-that-does-not-start). |
 
-## How it works
-
-These notes are for contributors who change the power.
+### Fix a server that does not start
 
 <details>
-<summary>How the files fit together</summary>
+<summary>Steps</summary>
 
-- **`.plugin-root/`** is the power's folder. It is hidden so that tools that collect skills from `skills/` folders, such as `gh skill install`, find each skill once, in `apps/skills/core`.
-- **`.plugin-root/plugin.json`** names the power, and lists the keywords that activate it.
-- **`.plugin-root/mcp.json`** declares the `pdd-kit` and `pldb` MCP servers. Kiro adds a prefix to their names when it installs the power.
-- **`.plugin-root/scripts/pdd-kit-mcp.mjs`** is the launcher that finds and starts `pdd-kit mcp`. It runs a `pdd-kit` from an absolute `PATH` folder only, never one that a relative entry such as `.` names. It is a copy of `apps/claude-code-plugin/.plugin-root/scripts/pdd-kit-mcp.mjs`.
-- **`.plugin-root/scripts/pdd-kit-mcp`** (for `sh`) and **`pdd-kit-mcp.cmd`** start the launcher. `mcp.json` names `./scripts/pdd-kit-mcp`, which Kiro resolves in the power's folder, never a bare `node`. The scripts take Node.js from the first absolute folder on your `PATH` that has it, and skip relative entries such as `.`. They are copies of the scripts in `apps/claude-code-plugin/.plugin-root/scripts/`.
-- **`.plugin-root/dev.kiro/INSTRUCTIONS.md`** is the power's overview. Kiro gives it to the agent when the power activates.
-- **`.plugin-root/skills/`** holds a copy of `apps/skills/core`. Do not edit the copies in this folder. `npm run sync:skill-copies`, run from the repository root, keeps the skills and the scripts equal to their sources.
+1. In the shell where you start Kiro CLI, run `pdd-kit --version`. If it is not found, add `~/.local/bin` to your `PATH`. Run the command for your shell, then open a new terminal:
+
+   ```bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc    # zsh
+   fish_add_path ~/.local/bin                                 # fish
+   ```
+
+   On Windows, the installer adds `%LOCALAPPDATA%\pdd-kit\bin` to your `PATH`. Open a new terminal.
+2. Run `node --version`. You need 24.20 or later. Your `PATH` must name Node.js's folder from the root, such as `/usr/local/bin`. A relative entry such as `.` does not count. On Windows, write the entry without quotes.
+3. Start a new Kiro CLI chat, and run `/powers` again.
+4. If both commands work and the server still fails, open an issue with their output. See [Support](../../SUPPORT.md).
 
 </details>
+
+## For contributors
+
+See [Kiro CLI](../../docs/agent-guides/agent-integrations.md#kiro-cli) in How each agent integration works.

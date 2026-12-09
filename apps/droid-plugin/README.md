@@ -1,122 +1,203 @@
 # PDD Kit for Droid
 
-The `pdd-kit` plugin adds PDD Kit's skills and tools to Factory's Droid CLI. This guide shows you how to install the plugin, check it, and use it.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Droid. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The `pdd-kit` plugin brings it into Factory's Droid CLI.
 
 ## What you get
 
-- **The PDD Kit skills.** Ask Droid to verify, plan, or prove code. Droid loads `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, and the skill for the proof backend.
-- **`ast_grep`.** Structural code search in the proof languages (Verus, Lean, F\*, TLA+, Dafny) and in common programming languages. The `pdd-kit` MCP server serves it.
-- **`pldb`.** A read-only MCP server that searches programming-language research papers.
-- **The proof tools on `PATH`.** On macOS and Linux, a session-start hook adds the folders that `pdd-kit tool env` names, such as the pinned Verus. On Windows, the skills tell Droid how to set the `PATH`.
+- **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that Droid loads when your request needs them. Describe what you want, and Droid picks the skill.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. Droid uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` [MCP server](../../docs/reference/glossary.md#mcp-server) serves it. An MCP server is a helper program that gives Droid tools.
+- **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+
+<details>
+<summary>What each skill does</summary>
+
+| Skill | What it does |
+| --- | --- |
+| `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
+| `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-ship` | Adds the proof to your build and CI. |
+| `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
+| `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
+| `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
+
+</details>
 
 ## Requirements
 
 - Droid.
-- Node.js 24.20 or later on your `PATH`.
-- PDD Kit, installed with the [installer](../../README.md#install). For where it puts the `pdd-kit` command, see [What the installer changes](../../docs/getting-started/installation.md#what-the-installer-changes). Without the command, the skills still load, but the `pdd-kit` MCP server reports that `pdd-kit` is missing.
+- Node.js 24.20 or later on your `PATH`. To check, run `node --version`.
 
 ## Install
 
-1. Run the [PDD Kit installer](../../README.md#install). When `droid` is on your `PATH`, setup installs the plugin for your user.
-2. Restart Droid.
+1. Run the PDD Kit installer. On macOS and Linux, run:
 
-Setup adds PDD Kit's folder, `~/.pdd-kit/app` or your checkout, as a marketplace, and installs the plugin from it. Droid names a local marketplace after its folder, so the plugin is `pdd-kit@app` for `~/.pdd-kit/app`. If you install Droid later, run `pdd-kit setup`.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
+   ```
+
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
+   The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for Droid, with the command that checks it:
+
+   ```text
+   Droid        installed  droid plugin list
+   ```
+
+   If the row says `not found`, install Droid, then run `pdd-kit setup`. A later run says `updated`.
+
+2. Restart Droid: quit it, then run `droid` again.
 
 <details>
 <summary>Install by hand</summary>
 
-1. Run the installer with `--minimal` (`-Minimal` on Windows), so that setup adds no marketplace.
-2. Install the plugin from one of these two sources.
+1. Run the installer with `--minimal`, which adds PDD Kit to no agent:
 
-   - **From GitHub.** Run these commands:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+   ```
+
+   On Windows, run in PowerShell:
+
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Minimal
+   ```
+
+2. Install the plugin from one of these sources. A marketplace is a source of plugins.
+
+   - **From GitHub:**
 
      ```sh
      droid plugin marketplace add githubnext/pdd-kit
      droid plugin install pdd-kit@pdd-kit --scope user
      ```
 
-     If the clone fails because GitHub needs your sign-in, run `gh auth login` and `gh auth setup-git`, then try again.
-
-   - **From PDD Kit's folder or a checkout.** Add the marketplace, and list the marketplaces. Replace `PDD_KIT_DIR` with the path of that folder:
+   - **From PDD Kit's folder**, `~/.pdd-kit/app`, or a checkout. Replace `PDD_KIT_DIR` with its path. Droid names the marketplace after the folder, such as `app`, and `droid plugin marketplace list` shows the name. Replace `MARKETPLACE_NAME` with it:
 
      ```sh
      droid plugin marketplace add PDD_KIT_DIR
-     droid plugin marketplace list
-     ```
-
-     Droid registers the marketplace under the name of its folder, which the `MARKETPLACE` column shows. For example, a checkout in a folder named `pdd-kit` registers as `pdd-kit`. Install the plugin from that marketplace, and replace `MARKETPLACE_NAME` with its name:
-
-     ```sh
      droid plugin install pdd-kit@MARKETPLACE_NAME --scope user
      ```
 
 </details>
 
+To install from a Git clone of PDD Kit instead, see [Install from a checkout](../../docs/getting-started/installation.md#install-from-a-checkout).
+
 ## Check that it works
 
-In your project folder, run these commands:
-
-```sh
-droid plugin list
-droid mcp list
-```
-
-`droid plugin list` shows the plugin as `Enabled`. `droid mcp list` connects to each MCP server. It shows `pldb` as `connected`, and `pdd-kit` as `connected` when the `pdd-kit` command is installed.
+In your project folder, run `droid plugin list` and `droid mcp list`. The plugin shows as `Enabled`, and `pldb` and `pdd-kit` show as `connected`.
 
 ## Try it
 
-Start Droid in your project, and ask for a proof:
+In your project folder, start Droid with `droid`, and ask:
 
-> Prove that src/cache.rs::insert keeps the capacity bound.
+```text
+Prove that src/cache.rs::insert keeps the capacity bound.
+```
 
-Replace the path and the property with your own. Droid loads the `pdd-kit-manual` skill. To try `ast_grep` alone, ask: "Use ast_grep to list every function in src/."
+Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+
+<details>
+<summary>What happens after you ask</summary>
+
+PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+
+These words are in the plan and the report:
+
+- **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
+- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
+
+For your request, PDD Kit does these steps:
+
+1. It asks what the code and tests do not settle. Answer in the chat.
+2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
+3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
+5. Two adversaries try to break the proof.
+6. It adds the proof check to your build and CI. The report says how they now check the proof.
+
+For one small, pure function, it skips the plan.
+
+The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+
+</details>
 
 ## Update
 
-Droid keeps its own copy of the plugin. Setup updates the marketplace and that copy each time it runs. So to update, run the PDD Kit installer again. In a checkout, run `git pull`, then run the installer from the checkout.
-
-To update the plugin by hand, run these commands:
+Run the installer again, then start a new session. If you installed the plugin by hand, run these commands instead. `MARKETPLACE_NAME` is `pdd-kit` for GitHub, and `app` for `~/.pdd-kit/app`:
 
 ```sh
 droid plugin marketplace update MARKETPLACE_NAME
 droid plugin update pdd-kit@MARKETPLACE_NAME
 ```
 
-Replace `MARKETPLACE_NAME` with the marketplace's name. For an install from GitHub, the name is `pdd-kit`.
+Then `droid plugin list` still shows the `pdd-kit` plugin.
 
-## Uninstall
+To keep a removed Droid out, see [Remove PDD Kit from Droid](#remove-pdd-kit-from-droid).
 
-`pdd-kit uninstall` removes PDD Kit. It also removes the plugin and the marketplace when that marketplace is this copy of PDD Kit.
+## Remove PDD Kit from Droid
 
-To remove only the plugin, run these commands:
+To remove the plugin, run these commands, then restart Droid. If you used the installer, `MARKETPLACE_NAME` is `app`:
 
 ```sh
 droid plugin uninstall pdd-kit@MARKETPLACE_NAME --scope user
 droid plugin marketplace remove MARKETPLACE_NAME
 ```
 
+Then `droid plugin list` no longer shows the `pdd-kit` plugin.
+
+PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to Droid again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
+
+```bash
+pdd-kit setup --agents claude,codex
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,codex
+```
+
+On Windows, run the installer in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
+```
+
+To remove PDD Kit everywhere, run `pdd-kit uninstall`.
+
 ## Fix common problems
 
 | Problem | Fix |
 | --- | --- |
-| `droid mcp list` does not show `pdd-kit` as `connected`, and the server's log says that `pdd-kit` is not on `PATH`. | Install PDD Kit. Then start Droid from a shell where `pdd-kit --version` works. |
-| `droid mcp list` does not show `pdd-kit` as `connected`, and the server's log says that Node.js is not in an absolute folder on `PATH`. | Install Node.js 24.20 or later, and put its folder on your `PATH` as an absolute path. On Windows, write that entry without quotes, because the plugin skips quoted entries. Then start a new session. |
-| `droid plugin marketplace add githubnext/pdd-kit` cannot clone the repository. | Store a GitHub credential with `gh auth login` and `gh auth setup-git`. |
+| `droid mcp list` does not show `pdd-kit` as `connected`. | See [Fix a server that does not start](#fix-a-server-that-does-not-start). |
+| `droid plugin marketplace add githubnext/pdd-kit` cannot clone the repository. | Run `gh auth login` and `gh auth setup-git`. |
 
-## How it works
-
-These notes are for contributors who change the plugin.
+### Fix a server that does not start
 
 <details>
-<summary>How the files fit together</summary>
+<summary>Steps</summary>
 
-- **`.plugin-root/`** is the plugin that the marketplace names. It is hidden so that tools that collect skills from `skills/` folders, such as `gh skill install`, find each skill once, in [`apps/skills/core`](../skills/core).
-- **`.plugin-root/skills/`** is a committed copy of [`apps/skills/core`](../skills/core). Droid copies only the plugin's own folder, and skips symbolic links that lead out of it. After you change a skill, run `npm run sync:skill-copies` from the repository root. `tests/plugins.test.ts` fails when a copy drifts.
-- **`hooks/hooks.json`** runs `scripts/session-env.mjs` at session start, through `scripts/session-env`. That script runs `pdd-kit tool env --shell sh` in the project folder, and appends the exports to the file that Droid names in `CLAUDE_ENV_FILE`. When `pdd-kit` is missing or fails, it writes nothing.
-- **`scripts/pdd-kit-mcp.mjs`** starts `pdd-kit mcp` in your project folder, the folder that Droid runs in.
-- **`scripts/pdd-kit.mjs`** finds `pdd-kit` for both scripts, only in the absolute folders on your `PATH`. It never looks in the project, so a project cannot supply its own command. When a `pdd-kit.mjs` is beside the command, as in a checkout's `bin/` or a Windows install, it runs that file with the same Node. Otherwise it runs the command by its absolute path. On Windows, a `pdd-kit.cmd` runs through `cmd.exe`, with lookup in the current folder turned off.
-- **`scripts/pdd-kit-mcp` and `scripts/session-env`** are `sh` scripts that start Node. Droid starts the MCP server and the hook in your project folder, so `mcp.json` and `hooks.json` name these scripts by absolute path. The scripts take Node from the first absolute folder on your `PATH` that has it. They skip relative entries such as `.`, and never look in the current folder.
-- **On Windows**, Droid runs `pdd-kit-mcp.cmd`, which does the same and also skips `PATH` entries in quotes. It runs `session-env.cmd` in place of `session-env`, which does nothing.
-- **The plugin's `version`** follows the root `package.json`. Droid itself tracks installs by commit.
+1. In the shell where you start Droid, run `pdd-kit --version`. If it is not found, add `~/.local/bin` to your `PATH`. Run the command for your shell, then open a new terminal:
+
+   ```bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc    # zsh
+   fish_add_path ~/.local/bin                                 # fish
+   ```
+
+   On Windows, the installer adds `%LOCALAPPDATA%\pdd-kit\bin` to your `PATH`. Open a new terminal.
+2. Run `node --version`. You need 24.20 or later. Your `PATH` must name Node.js's folder from the root, such as `/usr/local/bin`. A relative entry such as `.` does not count. On Windows, write the entry without quotes.
+3. Restart Droid, and run `droid mcp list` again.
+4. If both commands work and the server still fails, open an issue with their output. See [Support](../../SUPPORT.md).
 
 </details>
+
+## For contributors
+
+See [Droid](../../docs/agent-guides/agent-integrations.md#droid) in How each agent integration works.
