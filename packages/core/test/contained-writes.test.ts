@@ -1,0 +1,248 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { renameSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+
+const windows = process.platform === "win32";
+/** A link to a file needs a privilege on Windows that a person may not have; a link to a folder is a junction there, which needs none. */
+const fileLinks = { skip: needsNativeAddon || (windows ? "making a link to a file needs a privilege on Windows" : false) };
+const native = { skip: needsNativeAddon };
+
+/** Links `path` to the folder `target`: a symbolic link, or on Windows a junction. */
+const folderLink = (target: string, path: string) => symlink(target, path, windows ? "junction" : "dir");
+
+const bound = new WeakMap<TestContext, ContainedWrites[]>();
+
+/**
+ * A scratch folder for one test. After the test, every folder the test bound is closed first and the folder is removed
+ * after that, since Windows can't remove a folder that a handle holds without delete sharing.
+ */
+async function folder(t: TestContext): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-contained-"));
+  t.after(async () => {
+    for (const files of bound.get(t) ?? []) files.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
+/** The writes below `start` for one test, closed after it, before its scratch folders are removed. */
+async function bind(t: TestContext, start: string): Promise<ContainedWrites> {
+  const files = await containedWrites(start);
+  bound.set(t, [...bound.get(t) ?? [], files]);
+  return files;
+}
+
+test("a new file is written only where nothing is: a file already there keeps its text", native, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  const path = join(root, "crate", "src", "verus_specs.rs");
+  assert.equal(await files.writeNew(path, "first\n"), true);
+  assert.equal(await readFile(path, "utf8"), "first\n");
+  assert.equal(await files.writeNew(path, "second\n"), false);
+  assert.equal(await readFile(path, "utf8"), "first\n");
+});
+
+test("a new file is never written through a link, even one whose target is gone", fileLinks, async t => {
+  const root = await folder(t);
+  const target = join(root, "elsewhere.rs");
+  const path = join(root, "lib.rs");
+  await symlink(target, path);
+  assert.equal(await (await bind(t, root)).writeNew(path, "text\n"), false);
+  assert.equal(await readlink(path), target);
+  assert.equal(await lstat(target).catch(() => undefined), undefined);
+});
+
+test("a new file is never written into a linked folder, and nothing is made where the link points", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  const crate = join(root, "crate");
+  await mkdir(crate);
+  await folderLink(outside, join(crate, "src"));
+  await assert.rejects((await bind(t, crate)).writeNew(join(crate, "src", "lib.rs"), "text\n"), /is reached through the symbolic link .*src, so nothing was written to it/);
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test("an edit changes the file in place, and leaves it as it is when the edit returns nothing", native, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  const path = join(root, "Cargo.toml");
+  await writeFile(path, "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n");
+  assert.equal(await files.edit(path, text => text.replace("0.1.0", "0.2")), "[package]\nname = \"shop\"\nversion = \"0.2\"\n");
+  assert.equal(await readFile(path, "utf8"), "[package]\nname = \"shop\"\nversion = \"0.2\"\n", "a shorter text leaves nothing of the old one behind");
+  assert.equal(await files.edit(path, () => undefined), undefined);
+  assert.equal(await readFile(path, "utf8"), "[package]\nname = \"shop\"\nversion = \"0.2\"\n");
+});
+
+test("an edit refuses a file reached through a linked folder, and writes nothing", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(join(outside, "src"), { recursive: true });
+  await writeFile(join(outside, "src", "lib.rs"), "fn outside() {}\n");
+  const crate = join(root, "crate");
+  await mkdir(crate);
+  await folderLink(join(outside, "src"), join(crate, "src"));
+  await assert.rejects((await bind(t, crate)).edit(join(crate, "src", "lib.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*crate.src, so nothing was written to it/);
+  assert.equal(await readFile(join(outside, "src", "lib.rs"), "utf8"), "fn outside() {}\n");
+});
+
+test("an edit refuses a file that is a link, and writes nothing", fileLinks, async t => {
+  const root = await folder(t);
+  await writeFile(join(root, "outside.rs"), "fn outside() {}\n");
+  const crate = join(root, "crate");
+  await mkdir(crate);
+  await symlink(join(root, "outside.rs"), join(crate, "main.rs"));
+  await assert.rejects((await bind(t, crate)).edit(join(crate, "main.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*main\.rs, so nothing was written to it/);
+  assert.equal(await readFile(join(root, "outside.rs"), "utf8"), "fn outside() {}\n");
+});
+
+test("an edit of a file that can't be written still reads it, and fails only when it would change it", { skip: needsNativeAddon || (process.getuid?.() === 0 ? "root writes any file" : false) }, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  const path = join(root, "Cargo.toml");
+  await writeFile(path, "[package]\nname = \"shop\"\n");
+  await chmod(path, 0o444);
+  try {
+    assert.equal(await files.edit(path, () => undefined), undefined);
+    await assert.rejects(files.edit(path, text => `${text}version = "0.1.0"\n`), (error: NodeJS.ErrnoException) => ["EACCES", "EPERM"].includes(error.code ?? ""));
+    assert.equal(await readFile(path, "utf8"), "[package]\nname = \"shop\"\n");
+  } finally {
+    await chmod(path, 0o644);
+  }
+});
+
+test("a folder swapped for a link while an edit runs can't redirect its write", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  await writeFile(join(outside, "lib.rs"), "fn outside() {}\n");
+  const crate = join(root, "crate");
+  await mkdir(join(crate, "src"), { recursive: true });
+  await writeFile(join(crate, "src", "lib.rs"), "fn inside() {}\n");
+  const src = join(crate, "src");
+  const moved = join(crate, "src-moved");
+  let swapped: Error | undefined;
+  await (await bind(t, crate)).edit(join(src, "lib.rs"), text => {
+    // The file is open by now: swap its folder for a link to another folder, as another process could.
+    try {
+      renameSync(src, moved);
+    } catch (error) {
+      swapped = error as Error;
+      return `${text}// edited\n`;
+    }
+    symlinkSync(outside, src, windows ? "junction" : "dir");
+    return `${text}// edited\n`;
+  });
+  assert.equal(await readFile(join(outside, "lib.rs"), "utf8"), "fn outside() {}\n", "the folder the link points to is untouched");
+  if (windows) {
+    // The walk holds each folder open without FILE_SHARE_DELETE, so no one can rename it while the write runs.
+    assert.match(String((swapped as NodeJS.ErrnoException | undefined)?.code), /^(EPERM|EACCES|EBUSY)$/, "Windows refuses to rename a folder the walk holds open");
+    assert.equal(await readFile(join(src, "lib.rs"), "utf8"), "fn inside() {}\n// edited\n");
+  } else {
+    assert.equal(swapped, undefined);
+    assert.equal(await readFile(join(moved, "lib.rs"), "utf8"), "fn inside() {}\n// edited\n", "the write went to the file that was opened, now in the moved folder");
+  }
+});
+
+test("the folder the writes start from is bound once: swapping it for a link afterwards can't redirect a later write", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  // The crate is its repository's top, so the writes start at the crate folder itself.
+  const crate = join(root, "crate");
+  await mkdir(join(crate, ".git"), { recursive: true });
+  await mkdir(join(crate, "src"));
+  const files = await bind(t, crate);
+  const moved = join(root, "crate-moved");
+  let swapped: NodeJS.ErrnoException | undefined;
+  try {
+    await rename(crate, moved);
+    await folderLink(outside, crate);
+  } catch (error) {
+    swapped = error as NodeJS.ErrnoException;
+  }
+  assert.equal(await files.writeNew(join(crate, "src", "lib.rs"), "fn f() {}\n"), true);
+  assert.deepEqual(await readdir(outside), [], "nothing was written where the link points");
+  if (windows) {
+    assert.match(String(swapped?.code), /^(EPERM|EACCES|EBUSY)$/, "Windows refuses to rename the folder its handle holds");
+    assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "fn f() {}\n");
+  } else {
+    assert.equal(swapped, undefined);
+    assert.equal(await readFile(join(moved, "src", "lib.rs"), "utf8"), "fn f() {}\n", "the write went to the bound folder, now moved");
+  }
+});
+
+test("after close, a write fails and writes nothing", native, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  files.close();
+  await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /That folder is closed, so nothing was written below it\./);
+  assert.deepEqual(await readdir(root), []);
+});
+
+/** The race below: a child process that swaps `src` for a link to `outside` and back, as fast as it can, until killed. */
+const swapper = `
+const fs = require("node:fs");
+const [src, real, outside, kind] = process.argv.slice(1);
+for (;;) {
+  try { fs.renameSync(src, real); } catch {}
+  try { fs.symlinkSync(outside, src, kind); } catch {}
+  try { fs.unlinkSync(src); } catch { try { fs.rmdirSync(src); } catch {} }
+  try { fs.renameSync(real, src); } catch {}
+}`;
+
+test("a process swapping a folder for a link and back while files are written there never gets a file written where the link points", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  const crate = join(root, "crate");
+  const src = join(crate, "src");
+  await mkdir(src, { recursive: true });
+  const real = join(crate, "src-real");
+  const child = spawn(process.execPath, ["-e", swapper, src, real, outside, windows ? "junction" : "dir"], { stdio: "ignore" });
+  const exited = new Promise(done => child.once("exit", done));
+  t.after(async () => {
+    child.kill();
+    await exited;
+  });
+  const files = await bind(t, crate);
+  let written = 0;
+  for (let at = Date.now(), index = 0; Date.now() - at < 3_000; index++) {
+    const made = await files.writeNew(join(src, `file-${index}.rs`), `${index}\n`).catch(() => false);
+    if (made) written++;
+  }
+  child.kill();
+  await exited;
+  assert.deepEqual(await readdir(outside), [], "no write, and no empty file, ever landed where the link pointed");
+  const kept = [...await readdir(src).catch(() => []), ...await readdir(real).catch(() => [])];
+  assert.equal(kept.length, written, "every write that succeeded is in the real folder");
+});
+
+test("pdd-kit tool verus scaffold refuses, before it writes anything, when PDD Kit's native module doesn't load", async t => {
+  const root = await folder(t);
+  const crate = join(root, "shop");
+  await mkdir(join(crate, "src"), { recursive: true });
+  const manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+  await writeFile(join(crate, "Cargo.toml"), manifest);
+  await writeFile(join(crate, "src", "lib.rs"), "pub fn f() {}\n");
+  const home = join(root, "home");
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "verus", "scaffold", "--crate", crate], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: home, USERPROFILE: home, PDD_KIT_TOOLS_HOME: join(home, "tools"), NAPI_RS_NATIVE_LIBRARY_PATH: join(root, "missing.node") },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /scaffold needs PDD Kit's native module, which writes a crate's files through folder handles, so nothing was written\.\n/);
+  assert.match(result.stderr, /PDD Kit can't load its native module|PDD Kit has no prebuilt native module|isn't installed|This PDD Kit was built for/, "the message says how to get the module");
+  assert.equal(await readFile(join(crate, "Cargo.toml"), "utf8"), manifest);
+  assert.deepEqual((await readdir(join(crate, "src"))).sort(), ["lib.rs"]);
+  assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "pub fn f() {}\n");
+});

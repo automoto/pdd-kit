@@ -15,6 +15,7 @@ import { verusBundleName, verusInstallLines } from "../src/backends/verus/accoun
 import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 import { verusRust, verusRustPin, verusRustSrcPin, verusRustToolsPin } from "../src/backends/verus/release.ts";
 import { manifestHashes, rustArchives, rustPinProblems } from "../scripts/rust-pins.ts";
 
@@ -156,7 +157,7 @@ test("every session puts the pinned Verus first on PATH from pdd-kit's tools fol
 
 // The build's first task spent its attempts writing the crate by trial; and a fan-out's builds each wrote their own specs
 // of the same outside types into one crate, which the verifier then refused once two of them merged.
-test("scaffold sets the host's own crate up in place from what the installed cargo verus new writes, in a build's worktree: the manifest and the one spec module, nothing under verified/, no trust list, no toolchain file, and the host's workspace as it is", async () => {
+test("scaffold sets the host's own crate up in place from what the installed cargo verus new writes, in a build's worktree: the manifest and the one spec module, nothing under verified/, no trust list, no toolchain file, and the host's workspace as it is", { skip: needsNativeAddon }, async () => {
   const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-scaffold-"));
   try {
     const { main, worktree } = hostWithWorktree(root);

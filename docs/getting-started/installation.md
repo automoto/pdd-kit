@@ -131,7 +131,7 @@ If `~/.local/bin` is not on your `PATH`, the installer prints the line to add to
 
 The installer builds from source if the repository has no stable release, or no release is built for your machine. Linux with musl, the C library of Alpine Linux, is an example.
 
-A source build needs `git`. To build the native module for `ast_grep`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep`, and the installer tells you how to add it later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
+A source build needs `git`. To build the native module for `ast_grep` and `pdd-kit tool verus scaffold`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep` and without `pdd-kit tool verus scaffold`, and the installer tells you how to add the native module later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
 
 The installer clones the `main` branch next to `~/.pdd-kit/app` and builds it. Then it replaces `~/.pdd-kit/app` with the build, without the `.git` folder.
 

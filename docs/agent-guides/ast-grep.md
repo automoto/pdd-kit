@@ -6,7 +6,7 @@ This guide is for contributors who change the `ast_grep` tool, its native module
 
 | Part | Path | What it owns |
 | --- | --- | --- |
-| Native module | `packages/natives/` | The Rust napi-rs search, its `roots` fence and the 62 grammars. `binding.mjs` loads it, and names the fix when nothing loads. |
+| Native module | `packages/natives/` | The Rust napi-rs search, its `roots` fence and the 62 grammars, and the writes `pdd-kit tool verus scaffold` makes through folder handles (`src/contained.rs`). `binding.mjs` loads it, and names the fix when nothing loads. |
 | Tool | `packages/core/src/tools/ast-grep.ts` | `astGrepTool` (name, label, description, prompt snippet, guidelines, TypeBox parameters), `runAstGrep`, `astGrepSummary`, and `structuralMatches` and `nodesOfKinds` for the backends |
 | MCP server | `packages/core/src/mcp/server.ts` | `runMcpServer`, which `pdd-kit mcp` runs: newline-delimited JSON-RPC on stdin and stdout |
 | Usage page | `packages/core/docs/ast-grep.md` | What people and agents read. `astGrepTool.promptSnippet` names its installed path. |

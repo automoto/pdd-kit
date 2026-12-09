@@ -773,6 +773,10 @@ if (
   }
 }
 
-const { astGrep } = nativeBinding
+const { astGrep, containedClose, containedEdit, containedOpen, containedWriteNew } = nativeBinding
 export { astGrep }
+export { containedClose }
+export { containedEdit }
+export { containedOpen }
+export { containedWriteNew }
 export const __napiBindingTarget = __napiLoadedBindingTarget
