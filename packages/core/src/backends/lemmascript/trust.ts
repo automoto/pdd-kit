@@ -5,8 +5,8 @@
  * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
  * replays every constant through the kernel), and fails on
  *
- * - a function lsc extracts with no theorem `<f>.spec` whose statement is the generated `<f>.spec_triple`, the theorem
- *   `prove_correct <f>` proves;
+ * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
+ *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
  *   file marked `// pdd_refute: <name>`, a refuted SPOT, which no file outside the tests may import;
  * - a `//@ verify` that leaves a function out (lsc then extracts only the functions that carry it);
@@ -349,7 +349,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
-      if (theorem?.kind === "theorem" && typeof triple?.value === "string" && theorem.type === triple.value) lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
       else fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
     const names = new Set([...generated].map(entry => entry.split("\0")[1]!));

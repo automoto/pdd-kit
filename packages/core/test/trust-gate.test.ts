@@ -563,7 +563,8 @@ function fakeRun(answers: { extract: Record<string, object>; audit: Record<strin
       const modules = argv.slice(5);
       const stem = modules[0]!.replace(/^«|\.\w+»$/g, "");
       const constants = answers.audit[stem] ?? [];
-      return { code: 0, stdout: [...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: constants.length })].join("\n"), stderr: "" };
+      const counted = constants.filter(line => !Object.hasOwn(JSON.parse(line) as object, "states")).length;
+      return { code: 0, stdout: [...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: counted })].join("\n"), stderr: "" };
     }
     if (tool === "git") return { code: 0, stdout: (answers.files ?? []).join("\0"), stderr: "" };
     return { code: null, stdout: "", stderr: `no fake for ${argv.join(" ")}` };
@@ -573,9 +574,11 @@ function fakeRun(answers: { extract: Record<string, object>; audit: Record<strin
 const record = (name: string, module: string, kind: string, fields: { type?: string; value?: string | null; axioms?: string[]; extern?: boolean; implemented_by?: string | null } = {}) => JSON.stringify({
   name, user_name: name, module, kind, declared: true, levels: [], type: fields.type ?? "Prop", value: fields.value ?? null, type_uses: [], value_uses: [], extern: fields.extern ?? false, implemented_by: fields.implemented_by ?? null, axioms: fields.axioms ?? [],
 });
+const states = (theorem: string, def: string) => JSON.stringify({ states: { theorem, def } });
 const provedAudit = (stem: string, name: string, axioms: string[] = ["propext"]) => [
   record(`${name}.spec_triple`, `«${stem}.def»`, "def", { value: `triple of ${name}` }),
   record(`${name}.spec`, `«${stem}.proof»`, "theorem", { type: `triple of ${name}`, axioms }),
+  states(`${name}.spec`, `${name}.spec_triple`),
 ];
 const fn = (name: string) => ({ name, line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [] });
 const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", requires: [], ensures, impure: false });
@@ -611,6 +614,16 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
 
   const unproved = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "True" })] });
   assert.match(unproved.text, /^NO PROOF {3}bump {2}src\/bump\.ts {2}no theorem bump\.spec states the generated bump\.spec_triple/m, "a theorem of the right name proving something else isn't the proof");
+
+  const renamedMatchers = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "match bump.spec_triple.match_1 x" }), record("bump.spec", "«bump.proof»", "theorem", { type: "match bump.spec.match_1 x" }), states("bump.spec", "bump.spec_triple")] });
+  assert.equal(renamedMatchers.ok, true, renamedMatchers.text);
+  assert.match(renamedMatchers.text, /^proved {5}bump {2}src\/bump\.ts {2}«bump\.proof» proves bump\.spec, the generated bump\.spec_triple$/m, "printed types that differ only where Lean's kernel finds them equal, such as each declaration's own matcher names, are the proof");
+
+  const printedAlike = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "triple of bump" })] });
+  assert.match(printedAlike.text, /^NO PROOF {3}bump {2}src\/bump\.ts /m, "a printed type alike, with no word from Lean's kernel, isn't the proof");
+
+  const otherTriple = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "triple of total" }), states("bump.spec", "total.spec_triple")] });
+  assert.match(otherTriple.text, /^NO PROOF {3}bump {2}src\/bump\.ts /m, "a theorem that states another function's triple isn't this one's proof");
 
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("// TRUSTED: the package's rounding returns a non-negative number\n", ""));
   const untrusted = await gate(["src/price.ts", "src/bump.ts"]);

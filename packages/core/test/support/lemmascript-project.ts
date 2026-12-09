@@ -55,10 +55,14 @@ export const auditRecord = (name: string, module: string, kind: string, fields: 
   extern: fields.extern ?? false, implemented_by: fields.implemented_by ?? null, axioms: fields.axioms ?? [],
 });
 
+/** The line Lean's audit program prints after a theorem `<f>.spec` whose type its kernel finds definitionally equal to the def `<f>.spec_triple`. */
+export const statesLine = (name: string) => JSON.stringify({ states: { theorem: `${name}.spec`, def: `${name}.spec_triple` } });
+
 /** What the fake lake's audit prints for clamp proved: the theorem `prove_correct clamp` states, of the generated triple's statement. */
 export const clampAudit = [
   auditRecord("clamp.spec_triple", "«clamp.def»", "def", { value: "∀ (x lo hi : Int), triple of clamp" }),
   auditRecord("clamp.spec", "«clamp.proof»", "theorem", { type: "∀ (x lo hi : Int), triple of clamp", axioms: ["propext"] }),
+  statesLine("clamp"),
 ].join("\n");
 
 /** A TypeScript package set up for the LemmaScript backend: its Lake package at its root beside package.json, `files`, and the fake lsc's answers. The default project holds clamp.ts with its generated and hand-written Lean files. */

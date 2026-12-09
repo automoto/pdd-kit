@@ -32,14 +32,25 @@ function isAuditedConstant(value) {
         && texts(record.type_uses) && texts(record.value_uses) && typeof record.extern === "boolean"
         && (record.implemented_by === null || text(record.implemented_by)) && texts(record.axioms);
 }
+/** Whether `value` is exactly one `states` line: the theorem `<f>.spec` and the def `<f>.spec_triple` it states, and nothing else. */
+function isStatesLine(value) {
+    const states = value.states;
+    if (!states || typeof states !== "object" || Array.isArray(states))
+        return false;
+    const pair = states;
+    return Object.keys(pair).length === 2 && text(pair.theorem, true) && text(pair.def, true);
+}
 /**
  * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
- * printed twice, or an asked-for module that isn't the project's (its .olean isn't under `.lake/build`) is a problem.
+ * printed twice, an asked-for module that isn't the project's (its .olean isn't under `.lake/build`), or a `states`
+ * line for a theorem the audit didn't print is a problem. `states` maps each theorem `<f>.spec` to the def
+ * `<f>.spec_triple` that Lean's kernel finds it states.
  */
 function parseLeanAudit(stdout, requested) {
     const modules = [];
     const constants = [];
     const problems = [];
+    const states = new Map();
     let count;
     stdout.split("\n").forEach((line, index) => {
         if (!line.trim())
@@ -58,6 +69,8 @@ function parseLeanAudit(stdout, requested) {
             modules.push(record.module);
         else if (keys.length === 1 && Number.isInteger(record.constants) && count === undefined)
             count = record.constants;
+        else if (keys.length === 1 && isStatesLine(record) && !states.has(record.states.theorem))
+            states.set(record.states.theorem, record.states.def);
         else if (isAuditedConstant(value))
             constants.push(value);
         else
@@ -77,7 +90,11 @@ function parseLeanAudit(stdout, requested) {
         if (!modules.includes(module))
             problems.push(`${module} isn't one of this project's built modules, so the audit didn't read it`);
     }
-    return { modules, constants, problems };
+    for (const theorem of states.keys()) {
+        if (!seen.has(theorem))
+            problems.push(`the audit says ${theorem} states ${states.get(theorem)}, but didn't print ${theorem}`);
+    }
+    return { modules, constants, problems, states };
 }
 return { standardAxioms, nativeAxioms, isAuditedConstant, parseLeanAudit };
 })();
@@ -393,8 +410,8 @@ const module_backends_lemmascript_trust = (() => {
  * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
  * replays every constant through the kernel), and fails on
  *
- * - a function lsc extracts with no theorem `<f>.spec` whose statement is the generated `<f>.spec_triple`, the theorem
- *   `prove_correct <f>` proves;
+ * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
+ *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
  *   file marked `// pdd_refute: <name>`, a refuted SPOT, which no file outside the tests may import;
  * - a `//@ verify` that leaves a function out (lsc then extracts only the functions that carry it);
@@ -730,7 +747,7 @@ async function lemmascriptTrust(options) {
         for (const name of report.functions) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
-            if (theorem?.kind === "theorem" && typeof triple?.value === "string" && theorem.type === triple.value)
+            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
                 lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
             else
                 fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);

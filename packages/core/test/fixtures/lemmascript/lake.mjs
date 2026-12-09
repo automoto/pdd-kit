@@ -1,4 +1,4 @@
-// A fake `lake`: `--version`, `build` (which fails with the text of fake-lake-fail.txt in its working directory when that exists), and the audit program, which answers with fake-audit.jsonl.
+// A fake `lake`: `--version`, `build` (which fails with the text of fake-lake-fail.txt in its working directory when that exists), and the audit program, which answers with fake-audit.jsonl and counts its records, not its `states` lines.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,7 +15,8 @@ if (command === "--version") {
 } else if (command === "env" && rest[0] === "lean" && rest[1] === "--run" && rest[2]?.endsWith("PddKitAudit.lean")) {
   const modules = rest.slice(3).filter(argument => !argument.startsWith("--"));
   const constants = readFileSync(join(cwd, "fake-audit.jsonl"), "utf8").split("\n").filter(Boolean);
-  process.stdout.write([...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: constants.length })].map(line => `${line}\n`).join(""));
+  const counted = constants.filter(line => !Object.hasOwn(JSON.parse(line), "states")).length;
+  process.stdout.write([...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: counted })].map(line => `${line}\n`).join(""));
 } else {
   process.stderr.write(`the fake lake doesn't run: lake ${[command, ...rest].join(" ")}\n`);
   process.exit(2);

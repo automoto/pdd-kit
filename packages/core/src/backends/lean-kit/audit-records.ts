@@ -52,14 +52,25 @@ export function isAuditedConstant(value: unknown): value is AuditedConstant {
     && (record.implemented_by === null || text(record.implemented_by)) && texts(record.axioms);
 }
 
+/** Whether `value` is exactly one `states` line: the theorem `<f>.spec` and the def `<f>.spec_triple` it states, and nothing else. */
+function isStatesLine(value: Record<string, unknown>): value is { states: { theorem: string; def: string } } {
+  const states = value.states;
+  if (!states || typeof states !== "object" || Array.isArray(states)) return false;
+  const pair = states as Record<string, unknown>;
+  return Object.keys(pair).length === 2 && text(pair.theorem, true) && text(pair.def, true);
+}
+
 /**
  * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
- * printed twice, or an asked-for module that isn't the project's (its .olean isn't under `.lake/build`) is a problem.
+ * printed twice, an asked-for module that isn't the project's (its .olean isn't under `.lake/build`), or a `states`
+ * line for a theorem the audit didn't print is a problem. `states` maps each theorem `<f>.spec` to the def
+ * `<f>.spec_triple` that Lean's kernel finds it states.
  */
-export function parseLeanAudit(stdout: string, requested: readonly string[]): { modules: string[]; constants: AuditedConstant[]; problems: string[] } {
+export function parseLeanAudit(stdout: string, requested: readonly string[]): { modules: string[]; constants: AuditedConstant[]; problems: string[]; states: Map<string, string> } {
   const modules: string[] = [];
   const constants: AuditedConstant[] = [];
   const problems: string[] = [];
+  const states = new Map<string, string>();
   let count: number | undefined;
   stdout.split("\n").forEach((line, index) => {
     if (!line.trim()) return;
@@ -74,6 +85,7 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
     const keys = Object.keys(record);
     if (keys.length === 1 && typeof record.module === "string") modules.push(record.module);
     else if (keys.length === 1 && Number.isInteger(record.constants) && count === undefined) count = record.constants as number;
+    else if (keys.length === 1 && isStatesLine(record) && !states.has(record.states.theorem)) states.set(record.states.theorem, record.states.def);
     else if (isAuditedConstant(value)) constants.push(value);
     else problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
   });
@@ -87,5 +99,8 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
   for (const module of requested) {
     if (!modules.includes(module)) problems.push(`${module} isn't one of this project's built modules, so the audit didn't read it`);
   }
-  return { modules, constants, problems };
+  for (const theorem of states.keys()) {
+    if (!seen.has(theorem)) problems.push(`the audit says ${theorem} states ${states.get(theorem)}, but didn't print ${theorem}`);
+  }
+  return { modules, constants, problems, states };
 }

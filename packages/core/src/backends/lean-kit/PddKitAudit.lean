@@ -7,8 +7,10 @@ every loaded module whose .olean lies under the project's `.lake/build`, or unde
 directories when any are given, or anywhere but Lean's own toolchain with `--all-packages` (every Lake package the
 modules load, path and git dependencies at any depth included), it prints one JSON line: the name, its kind,
 its type and (for everything but theorems) its value printed with `pp.all`, the project constants those use, whether
-it carries `@[extern]` or `@[implemented_by]`, and the axioms Lean's `collectAxioms` finds, `sorryAx` included. The
-last line counts the constants printed.
+it carries `@[extern]` or `@[implemented_by]`, and the axioms Lean's `collectAxioms` finds, `sorryAx` included. After
+a theorem `<f>.spec` whose type Lean's kernel finds definitionally equal to the value of the project's def
+`<f>.spec_triple`, as `example : <f>.spec_triple := <f>.spec` would check it, one more line names the two. The last
+line counts the constants printed.
 
 A compiled .olean is whatever wrote it, so loading one proves nothing: a declaration added with `debug.skipKernelTC`
 was never kernel-checked. So, as lean4checker does, every printed constant and every constant outside Lean's own
@@ -76,6 +78,23 @@ def pretty (env : Environment) (expr : Expr) : IO String := do
   let (format, _) ← ((ppExpr expr).run' {} {}).toIO context { env }
   return format.pretty 1000000000
 
+/--
+The def `<f>.spec_triple` that the theorem `<f>.spec` states, when both are `project` constants, share their universe
+parameters, and Lean's kernel finds the theorem's type definitionally equal to the def's value: the check
+`example : <f>.spec_triple := <f>.spec` makes. Printed types can differ where the two are equal, as in the names of
+the matchers each declaration generates for itself.
+-/
+def statedTriple (env : Environment) (project : NameSet) (name : Name) (info : ConstantInfo) : Option Name :=
+  match info, name with
+  | .thmInfo thm, .str parent "spec" =>
+    let triple := Name.str parent "spec_triple"
+    match env.find? triple with
+    | some (.defnInfo defn) =>
+      if project.contains triple && defn.levelParams == thm.levelParams
+          && Kernel.isDefEqGuarded env {} thm.type defn.value then some triple else none
+    | _ => none
+  | _, _ => none
+
 /-- The `--build-root` directories, whether `--all-packages` was given, then the modules, from the arguments. -/
 def parseArgs : List String → Array String → Bool → Array String → Option (Array String × Bool × Array String)
   | [], roots, all, modules => some (roots, all, modules)
@@ -137,6 +156,8 @@ def main (args : List String) : IO UInt32 := do
       ("extern", toJson (isExtern env name)),
       ("implemented_by", toJson ((Compiler.getImplementedBy? env name).map toString)),
       ("axioms", toJson axioms)]))
+    if let some triple := statedTriple env project name info then
+      IO.println (Json.compress (Json.mkObj [("states", Json.mkObj [("theorem", toJson name), ("def", toJson triple)])]))
     printed := printed + 1
   IO.println (Json.compress (Json.mkObj [("constants", toJson printed)]))
   match ← kernelRecheck env toolchainModules (owned.map (·.1)) with
