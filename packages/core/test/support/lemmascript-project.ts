@@ -51,6 +51,8 @@ export type FakeUnit = {
   report: unknown;
   refuse?: string;
   gen?: Record<string, string>;
+  /** What `lsc info --typed` prints: the unit's Typed IR summary, with its type declarations. */
+  info?: unknown;
   claims?: unknown;
   /** What the fake lsc warns, on standard error, while it runs that command, and still exits 0. */
   warn?: Partial<Record<"extract" | "gen" | "claimcheck", string>>;

@@ -11,6 +11,7 @@ import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
+import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
@@ -28,7 +29,7 @@ const reportHelp: ToolHelp = {
   summary: "Runs lsc on a TypeScript file and reports specs, warnings, drift, and soundness checks.",
   usage: "pdd-kit tool lemmascript report [--axioms] <file.ts>",
   details: [
-    "Prints lsc extract functions and clauses, lsc warnings, non-literal default parameters, claimcheck gaps, generated-file drift against committed Lean, //@ trust markers, mutable closure captures, module-scope state, hand-written Lean markers, and which functions have prove_correct.",
+    "Prints lsc extract functions and clauses, lsc warnings, non-literal default parameters, claimcheck gaps, generated-file drift against committed Lean, //@ trust markers, mutable closure captures, module-scope state, union reads and bindings outside the allowlist lsc translates soundly, hand-written Lean markers, and which functions have prove_correct.",
   ],
   arguments: [
     { term: "<file.ts>", description: "The TypeScript source file to inspect." },
@@ -79,6 +80,9 @@ const report: BackendTool = {
     const generated = await generateLean(file, cwd, signal);
     lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
     for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
+    if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(shown, cwd, signal)) {
+      for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files, signal)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+    }
     const drift = driftOf(generated);
     lines.push(drift.length ? `DIFFERS from the committed files: ${drift.join(", ")} (a generated file was edited, or the source changed since it was generated)` : "The generated files are what the project holds.");
     const claims = await runLsc(["claimcheck", file, "--claims-only"], cwd, signal);

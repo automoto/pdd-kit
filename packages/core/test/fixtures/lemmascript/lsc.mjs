@@ -1,5 +1,5 @@
 // A fake `lsc` for the LemmaScript backend's tests. It answers from lsc-fake.json in its working directory:
-// { "version": "0.6.6", "files": { "<path relative to cwd>": { "report": {...}, "refuse": "<message>", "gen": { "<path>": "<content>" }, "claims": {...}, "warn": { "extract|gen|claimcheck": "<message>" } } } }
+// { "version": "0.6.6", "files": { "<path relative to cwd>": { "report": {...}, "refuse": "<message>", "gen": { "<path>": "<content>" }, "info": {...}, "claims": {...}, "warn": { "extract|gen|claimcheck": "<message>" } } } }
 // and logs each call's arguments to lsc-calls.log beside it.
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -35,6 +35,9 @@ if (command === "version") {
     writeFileSync(absolute, content);
     console.log(`Generated: ${absolute}`);
   }
+} else if (command === "info" && rest.includes("--typed")) {
+  // Like the real lsc's Typed IR summary: the unit's types, none unless the fixture names some.
+  console.log(JSON.stringify(entry?.info ?? { schema: 1, typeDecls: [], functions: [] }));
 } else if (command === "claimcheck" && rest.includes("--claims-only")) {
   // Like the real lsc, which forwards to lemmascript-claimcheck, whose file is its leading positional: a flag first is "no file".
   if (rest[0]?.startsWith("--")) {
