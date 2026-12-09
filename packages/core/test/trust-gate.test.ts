@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
-import { machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix } from "../src/backends/pulse-c/build.ts";
+import { coffSymbols, machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix, type ObjectSymbol } from "../src/backends/pulse-c/build.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -535,11 +535,31 @@ test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the 
   assert.deepEqual(posixSymbols("_f T 0 0\ng T 8 0\n__h W 4 0\n", "_"), [{ name: "f", type: "T" }, { name: "_h", type: "W" }]);
   // The object's own bytes say its format, whatever the repository's macros or flags say.
   const header = (...bytes: number[]) => Uint8Array.from(bytes);
-  assert.deepEqual(objectFormat(header(0x7f, 0x45, 0x4c, 0x46, 2, 1)), { machO: false }, "ELF");
-  assert.deepEqual(objectFormat(header(0xcf, 0xfa, 0xed, 0xfe, 12, 0)), { machO: true }, "64-bit Mach-O");
-  assert.deepEqual(objectFormat(header(0xce, 0xfa, 0xed, 0xfe, 7, 0)), { machO: true }, "32-bit Mach-O");
+  assert.deepEqual(objectFormat(header(0x7f, 0x45, 0x4c, 0x46, 2, 1)), { machO: false, coff: false }, "ELF");
+  assert.deepEqual(objectFormat(header(0xcf, 0xfa, 0xed, 0xfe, 12, 0)), { machO: true, coff: false }, "64-bit Mach-O");
+  assert.deepEqual(objectFormat(header(0xce, 0xfa, 0xed, 0xfe, 7, 0)), { machO: true, coff: false }, "32-bit Mach-O");
   for (const [what, bytes] of [["x86-64 COFF", header(0x64, 0x86, 3, 0)], ["ARM64 COFF", header(0x64, 0xaa, 3, 0)], ["i386 COFF", header(0x4c, 0x01, 3, 0)]] as const) {
-    assert.deepEqual(objectFormat(bytes), { machO: false }, what);
+    assert.deepEqual(objectFormat(bytes), { machO: false, coff: true }, what);
+  }
+  // COFF's weak external, which nm -P letters w, defaults to the definition .weak.<symbol>.<suffix> beside it: code is a
+  // weak definition (W), data a weak object (V), the absolute 0 a weak reference (w), as ELF letters each.
+  const coff = (listing: string, prefix = "") => coffSymbols(listing, prefix);
+  assert.deepEqual(coff("pay w\n.weak.pay.default.strong T 0\n"), [{ name: "pay", type: "W" }, { name: ".weak.pay.default.strong", type: "T" }]);
+  for (const [kind, type] of [["T", "W"], ["t", "W"], ["D", "V"], ["d", "V"], ["R", "V"], ["r", "V"], ["B", "V"], ["b", "V"], ["A", "w"]] as const) {
+    assert.deepEqual(coff(`f w\n.weak.f.default.g ${kind} 0\n`)[0], { name: "f", type }, kind);
+  }
+  assert.deepEqual(coff("strong T 10\nhidden t 40\nneeded U\n"), [{ name: "strong", type: "T" }, { name: "hidden", type: "t" }, { name: "needed", type: "U" }], "every other class is ELF's");
+  // LLVM's nm letters every weak external W, a weak reference too: its default still says which it is.
+  assert.deepEqual((coff("pay W 0 0\n.weak.pay.default.strong T 0 0\nref W 0 0\n.weak.ref.default.strong A 0 0\n") as ObjectSymbol[]).filter(({ name }) => !name.startsWith(".")), [{ name: "pay", type: "W" }, { name: "ref", type: "w" }]);
+  // i386's prefix comes off the symbol, and its default spells the symbol with it.
+  assert.deepEqual(coff("_pay w\n.weak._pay.default._strong T 0\n", "_"), [{ name: "pay", type: "W" }]);
+  // A weak external whose default is missing, of another class, or two can't be read: the object is refused.
+  // An absolute default other than 0, or two defaults even of one class, can't be read either.
+  for (const listing of ["f w\n", "f w\n.weak.f.default.g U\n", "f w\n.weak.f.default.g C 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g D 0\n",
+    "f w\n.weak.f.default.g A 7\n", "f W 0 0\n.weak.f.default.g A 7 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g T 8\n",
+    // LLVM letters a weak reference W too, so a W, like a w, is read only by its default.
+    "f W 0 0\n", "f V 0 0\n"]) {
+    assert.match(String(coff(listing)), /a weak external whose default .*pdd-kit can't read/, listing);
   }
   assert.match(String(objectFormat(header(0x42, 0x43, 0xc0, 0xde))), /LLVM bitcode, as -flto makes/);
   for (const [what, bytes] of [["a universal Mach-O", header(0xca, 0xfe, 0xba, 0xbe)], ["nothing", header()]] as const) {
@@ -551,6 +571,28 @@ test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the 
   assert.equal(probePrefix(`_${probe} T 0 0\n`, probe), "_");
   assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
   for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
+});
+
+// A real COFF object, from clang targeting MinGW, read by each nm the host has: its weak function, weak data and weak
+// reference read as ELF letters them, whichever nm lists them. On Windows, the gate's own tests read mingw gcc's objects.
+test("pulse-c: a COFF object's weak function, weak data and weak reference read as W, V and w, by GNU's nm and LLVM's", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-coff-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "w.c"), "__attribute__((weak)) int pay(int x) { return x; }\n__attribute__((weak)) int counter = 1;\nextern int ref(void) __attribute__((weak));\nint strong(void) { return ref ? ref() : counter; }\n");
+  const made = spawnSync("clang", ["--target=x86_64-w64-windows-gnu", "-c", "w.c", "-o", "w.o"], { cwd: dir, encoding: "utf8" });
+  if (made.status !== 0) return t.skip("clang can't make a COFF object for x86_64-w64-windows-gnu on this host");
+  assert.deepEqual(objectFormat(await readFile(join(dir, "w.o"))), { machO: false, coff: true });
+  let read = 0;
+  for (const nm of ["nm", "llvm-nm"]) {
+    const listed = spawnSync(nm, ["-P", "w.o"], { cwd: dir, encoding: "utf8" });
+    if (listed.status !== 0) continue;
+    read++;
+    const symbols = coffSymbols(listed.stdout, "");
+    assert.ok(typeof symbols === "object", `${nm}: ${String(symbols)}`);
+    const of = (name: string) => (symbols as ObjectSymbol[]).find(symbol => symbol.name === name)?.type;
+    assert.deepEqual([of("pay"), of("counter"), of("ref"), of("strong")], ["W", "V", "w", "T"], nm);
+  }
+  if (!read) t.skip("no nm on this host reads a COFF object");
 });
 
 test("pulse-c: the files a compiler opened are the first rule's prerequisites, not the empty rules -MP adds for each header", () => {

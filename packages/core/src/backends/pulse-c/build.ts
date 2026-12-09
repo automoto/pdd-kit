@@ -183,8 +183,11 @@ export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("
 /** One symbol of an object, by its C name, and its class as GNU `nm -P` letters it (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
 
-/** An object's format, from its own first bytes: whether it is Mach-O, whose `nm -P` can't tell a weak definition from a strong one. */
-export type ObjectFormat = { machO: boolean };
+/**
+ * An object's format, from its own first bytes: whether it is Mach-O, whose `nm -P` can't tell a weak definition from a
+ * strong one, and whether it is COFF, whose `nm -P` letters a weak definition `w`, as ELF's does a weak reference.
+ */
+export type ObjectFormat = { machO: boolean; coff: boolean };
 
 /**
  * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
@@ -193,8 +196,9 @@ export type ObjectFormat = { machO: boolean };
  */
 export function objectFormat(header: Uint8Array): ObjectFormat | string {
   const bytes = (...expected: number[]) => expected.every((byte, at) => header[at] === byte);
-  if (bytes(0x7f, 0x45, 0x4c, 0x46) || bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01)) return { machO: false };
-  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { machO: true };
+  if (bytes(0x7f, 0x45, 0x4c, 0x46)) return { machO: false, coff: false };
+  if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01)) return { machO: false, coff: true };
+  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { machO: true, coff: false };
   if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b)) return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
   return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
 }
@@ -215,12 +219,39 @@ export function probePrefix(listing: string, name: string): string | undefined {
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
 const cName = (symbol: string, prefix: string) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
 
-/** The symbols `nm -P` lists of an ELF (or other non-Mach-O) object, by C name. */
+/** The symbols `nm -P` lists of an ELF object, by C name. */
 export function posixSymbols(listing: string, prefix: string): ObjectSymbol[] {
   const symbols: ObjectSymbol[] = [];
   for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
     const name = cName(symbol!, prefix);
     if (name !== undefined) symbols.push({ name, type: type! });
+  }
+  return symbols;
+}
+
+/**
+ * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has;
+ * or why the object can't be read. COFF has no weak definition of its own: a weak function or variable is a weak
+ * external that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one
+ * that defaults to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a
+ * weak external is read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`.
+ * A weak external with no default listed, two defaults, a default of another class, or an absolute one other than 0
+ * can't be read, so the account refuses rather than guess what binds. A default's name holds the symbol as the object
+ * spells it, before the prefix comes off.
+ */
+export function coffSymbols(listing: string, prefix: string): ObjectSymbol[] | string {
+  const listed = listing.split("\n").map(line => line.trim().split(/\s+/)).filter((parts): parts is [string, string, ...string[]] => parts.length >= 2 && !!parts[0]);
+  const symbols: ObjectSymbol[] = [];
+  for (const [symbol, type] of listed) {
+    let read = type;
+    if (/^[wWvV]$/.test(type)) {
+      const defaults = listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
+      const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0]! : [];
+      read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
+      if (!read) return `nm -P lists ${symbol} as a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "it doesn't list"}, which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
+    }
+    const name = cName(symbol, prefix);
+    if (name !== undefined) symbols.push({ name, type: read });
   }
   return symbols;
 }
@@ -306,12 +337,12 @@ export async function objectSymbols(file: string, command: (source: string, mode
     const probed = compile(source, join(dir, "probe.o"));
     const probe = await runCommand(probed.argv, probed.cwd);
     const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
-    const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+    const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
     const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
     if (prefix === undefined) return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
     const listed = await runCommand([nm, flag, object], dir);
     if (listed.code !== 0) return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
-    const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+    const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
     return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
   } finally {
     await rm(dir, { recursive: true, force: true });
