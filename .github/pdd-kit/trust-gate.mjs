@@ -155,14 +155,69 @@ const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
 return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
+// mcp/protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names: `.` for the folder itself, undefined for a path the
+ * folder rule counts as outside it, and otherwise the same names with `/` between them.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+return { fromRelative };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules, since the committed trust gate carries it.
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
  */
+const { fromRelative } = module_path_rules;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -181,8 +236,9 @@ function realPathAsStored(path) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside. Every spelling of one file (through a link, in another case on a case-blind file system, or by its
- * Windows 8.3 short name) gives one repository path, so a trust account compares and shows them alike.
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -192,20 +248,16 @@ function repositoryPath(root, path) {
     catch {
         return undefined;
     }
-    if (from === "")
-        return ".";
-    if (isAbsolute(from) || from.split(sep)[0] === "..")
-        return undefined;
-    return from.split(sep).join("/");
+    return fromRelative(from, isAbsolute(from), sep);
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`. A tool that must not act through a link (mutate writes only to a file reached through none) names
- * files by this, never by their real path, which would name the link's target instead.
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {
     const from = relative(resolve(root), resolve(path));
-    return from === "" ? "." : isAbsolute(from) || from.split(sep)[0] === ".." ? path : from.split(sep).join("/");
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to

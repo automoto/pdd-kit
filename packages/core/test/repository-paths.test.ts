@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { fromRelative } from "../src/path-rules.ts";
 import { pathFrom, repositoryPath, shownPath } from "../src/workflows/lib/repository-paths.ts";
 
 test("a file's repository path is its real path from the repository's real top, with / between names, however either is spelled", async t => {
@@ -40,4 +41,30 @@ test("a path from the project as written follows no link: a file reached through
   assert.equal(pathFrom(scratch, join(scratch, "real", "two.js")), "real/two.js");
   assert.equal(pathFrom(scratch, scratch), ".");
   assert.equal(pathFrom(join(scratch, "real"), join(scratch, "linked.js")), join(scratch, "linked.js"), "outside, as given");
+});
+
+test("a path from a folder is shown with / between names, and the folder rule alone decides what is outside", () => {
+  assert.equal(fromRelative("", false, "/"), ".", "the folder itself");
+  assert.equal(fromRelative("src/spec/Increment.lean", false, "/"), "src/spec/Increment.lean");
+  assert.equal(fromRelative("src\\spec\\Increment.lean", false, "\\"), "src/spec/Increment.lean", "Windows' separator becomes /");
+  assert.equal(fromRelative("..cache/a.c", false, "/"), "..cache/a.c", "a name that starts with two dots is inside");
+  assert.equal(fromRelative("..", false, "/"), undefined);
+  assert.equal(fromRelative("../a.c", false, "/"), undefined);
+  assert.equal(fromRelative("..\\a.c", false, "\\"), undefined);
+  assert.equal(fromRelative("..\\a.c", false, "/"), undefined, "a first name `..` ended by a backslash is outside on every system, as the folder rule reads it");
+  assert.equal(fromRelative("D:\\other\\a.c", true, "\\"), undefined, "another drive");
+});
+
+test("a file in a folder whose name starts with two dots is in the repository, by one path however it is reached", async t => {
+  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-repository-path-dots-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const root = join(scratch, "repo");
+  await mkdir(join(root, "..cache"), { recursive: true });
+  await writeFile(join(root, "..cache", "a.c"), "");
+  const linked = join(scratch, "linked");
+  await symlink(root, linked, process.platform === "win32" ? "junction" : "dir");
+  assert.equal(repositoryPath(root, join(root, "..cache", "a.c")), "..cache/a.c");
+  assert.equal(repositoryPath(linked, join(linked, "..cache", "a.c")), "..cache/a.c");
+  assert.equal(pathFrom(root, join(root, "..cache", "a.c")), "..cache/a.c");
+  assert.equal(pathFrom(root, join(scratch, "elsewhere.c")), join(scratch, "elsewhere.c"), "outside, the path as given");
 });

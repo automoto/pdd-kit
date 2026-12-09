@@ -2,10 +2,30 @@
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules, since the committed trust gate carries it.
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
  */
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+
+import { fromRelative } from "../../path-rules.ts";
+
+/**
+ * A file's real path as its file system stores it, from realPathAsStored: one spelling per file, so two of them are
+ * equal exactly when they name one file.
+ */
+export type RealPath = string & { readonly pathIdentity: "real" };
+
+/**
+ * A file's path from a repository's real top to its real path, with `/` between names, from repositoryPath: one spelling
+ * per file in the repository, the one pdd-kit shows and keys records by.
+ */
+export type RepoPath = string & { readonly pathIdentity: "repository" };
+
+/**
+ * A path from a folder as written, no link followed, from pathFrom. Only a tool that must not act through a link names
+ * files this way; it never compares files, since one file can have many of these.
+ */
+export type LexicalPath = string & { readonly pathIdentity: "lexical" };
 
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
@@ -14,44 +34,43 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
  * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
  * neither resolves throws, as realpathSync does.
  */
-export function realPathAsStored(path: string): string {
+export function realPathAsStored(path: string): RealPath {
   try {
-    return realpathSync.native(path);
+    return realpathSync.native(path) as RealPath;
   } catch {
-    return realpathSync(path);
+    return realpathSync(path) as RealPath;
   }
 }
 
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside. Every spelling of one file (through a link, in another case on a case-blind file system, or by its
- * Windows 8.3 short name) gives one repository path, so a trust account compares and shows them alike.
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
  */
-export function repositoryPath(root: string, path: string): string | undefined {
+export function repositoryPath(root: string, path: string): RepoPath | undefined {
   let from: string;
   try {
     from = relative(realPathAsStored(root), realPathAsStored(path));
   } catch {
     return undefined;
   }
-  if (from === "") return ".";
-  if (isAbsolute(from) || from.split(sep)[0] === "..") return undefined;
-  return from.split(sep).join("/");
+  return fromRelative(from, isAbsolute(from), sep) as RepoPath | undefined;
 }
 
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`. A tool that must not act through a link (mutate writes only to a file reached through none) names
- * files by this, never by their real path, which would name the link's target instead.
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
-export function pathFrom(root: string, path: string): string {
+export function pathFrom(root: string, path: string): LexicalPath {
   const from = relative(resolve(root), resolve(path));
-  return from === "" ? "." : isAbsolute(from) || from.split(sep)[0] === ".." ? path : from.split(sep).join("/");
+  return (fromRelative(from, isAbsolute(from), sep) ?? path) as LexicalPath;
 }
 
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
  * resolve, its path from `root` as written.
  */
-export const shownPath = (root: string, path: string) => repositoryPath(root, path) ?? pathFrom(root, path);
+export const shownPath = (root: string, path: string): RepoPath | LexicalPath => repositoryPath(root, path) ?? pathFrom(root, path);

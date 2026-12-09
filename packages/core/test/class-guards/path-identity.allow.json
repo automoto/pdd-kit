@@ -1,0 +1,716 @@
+[
+  {
+    "rule": "PI-1",
+    "file": "apps/claude-code-plugin/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "apps/copilot/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "apps/droid-plugin/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "apps/gemini/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "apps/kiro-cli/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/scripts/image-unpack.mjs",
+    "symbol": "linkProblem",
+    "count": 2,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/scripts/sha256-tree.mjs",
+    "symbol": "runAsScript.real",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/lemmascript/mutations.ts",
+    "symbol": "lscMorph",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lscTypeScript",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/lemmascript/union-fields.mjs",
+    "symbol": "lscEntry",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/pulse-c/tools.ts",
+    "symbol": "run",
+    "count": 2,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "projectSources",
+    "count": 4,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run",
+    "count": 6,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.inProject",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.realPathOf",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.runCheck",
+    "count": 3,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "physicalPath",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "unsafeTarget",
+    "count": 2,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "realPathAsStored",
+    "count": 2,
+    "reason": "The Verus part of the committed trust gate carries only the Verus modules, so it keeps its own copy of the door's lookup (realpathSync.native, then realpathSync)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/backends/verus/support.ts",
+    "symbol": "realPath",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/mcp/server.ts",
+    "symbol": "realPathOf",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/mcp/server.ts",
+    "symbol": "runMcpServer.real",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/mcp/server.ts",
+    "symbol": "runMcpServer.refreshRoots",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/plans/contract-names.ts",
+    "symbol": "calledNames",
+    "count": 2,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/plans/contract-names.ts",
+    "symbol": "declaredFunctions",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/plans/plan-tests.ts",
+    "symbol": "declarationsOf",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/project-root.ts",
+    "symbol": "resolveProjectRoot",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "runAstGrep",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/workflows/lib/repository-paths.ts",
+    "symbol": "realPathAsStored",
+    "count": 1,
+    "reason": "The door's own fallback, documented there: Node's lookup when the system's lookup fails."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/core/src/workflows/lib/spec-quality.ts",
+    "symbol": "stale.real",
+    "count": 1,
+    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-1",
+    "file": "packages/setup/src/programs.ts",
+    "symbol": "realPathAsStored",
+    "count": 2,
+    "reason": "The setup package ships alone, with no dependencies, so it can't import core's door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
+    "file": "scripts/vendor-skills.mjs",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/scripts/image-unpack.mjs",
+    "symbol": "unzip",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/lemmascript/imports.ts",
+    "symbol": "resolveImport",
+    "count": 1,
+    "reason": "Whether an import specifier is relative (`./` or `../`), as TypeScript reads one: not containment, which inside() decides with the folder rule."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/lemmascript/mutations.ts",
+    "symbol": "lscMorph",
+    "count": 1,
+    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/source.ts",
+    "symbol": "isFolderName",
+    "count": 1,
+    "reason": "A rule for one folder name under the tools home, which refuses `..` anywhere in it: not containment."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "inside",
+    "count": 1,
+    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "copyBuild.at",
+    "count": 1,
+    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/backends/verus/support.ts",
+    "symbol": "inside",
+    "count": 1,
+    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+  },
+  {
+    "rule": "PI-2",
+    "file": "packages/core/src/workflows/lib/spec-quality.ts",
+    "symbol": "inside",
+    "count": 1,
+    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "generateLean",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/lemmascript/mutations.ts",
+    "symbol": "changeProblems",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lemmascriptTrust",
+    "count": 2,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "Names of PAL's own output modules, not paths of project files."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "byFile",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/pulse-c/trust.ts",
+    "symbol": "palTrust",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "palcsTrust",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "copyProject",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "trustAccount",
+    "count": 1,
+    "reason": "A map keyed by Rust impl paths (crate::module::Type), not by file paths."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/verus/derives.ts",
+    "symbol": "aroundIndex",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "Folder names a crate walk skips, not paths of project files."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "justify",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/backends/verus/support.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "File names Cargo reads in a crate's folder, not paths of project files."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/plans/plan-shape.ts",
+    "symbol": "planShapeProblems",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/plans/plan-tests.ts",
+    "symbol": "declarationsOf",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/workflows/lib/spec-quality.ts",
+    "symbol": "judgeSpecQuality",
+    "count": 3,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-3",
+    "file": "packages/core/src/workflows/lib/spec-quality.ts",
+    "symbol": "readReport",
+    "count": 1,
+    "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/scripts/trust-gate.ts",
+    "symbol": "filesUnder",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with pathFrom (packages/core/src/workflows/lib/repository-paths.ts)."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/contained-writes.ts",
+    "symbol": "containedWrites.parts",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/contained.ts",
+    "symbol": "linkOnTheWay",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/knowledge.ts",
+    "symbol": "unitOf",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/lemmascript/closures.ts",
+    "symbol": "shown",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/lemmascript/imports.ts",
+    "symbol": "inside",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lemmascriptTrust",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lemmascriptTrust.show",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/pulse-csharp/index.ts",
+    "symbol": "projectSources",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "csharpProjectFiles",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/pulse-csharp/trust.ts",
+    "symbol": "releaseBuild",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.inProject.slashes",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.runCheck",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "mutate.run.slashes",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "ownPddKit.quoted",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/spec-quality-tools.ts",
+    "symbol": "throughFolders",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/tla/index.ts",
+    "symbol": "unitConfigs",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/trust-kit/file.ts",
+    "symbol": "verusCrates",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/trust-kit/file.ts",
+    "symbol": "writeTrustGate",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "buildFolders",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "buildOutputOf",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "langTraits",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "markedSpecs",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "markedSpecs.where",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "trustAccount",
+    "count": 5,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "trustAccount.where",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "writtenByBuiltin.where",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/index.ts",
+    "symbol": "unitFiles",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "justify",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "justify.where",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/justify.ts",
+    "symbol": "resolveFile.own",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/backends/verus/support.ts",
+    "symbol": "crateFolder",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/plans/plan-tests.ts",
+    "symbol": "declarationsOf",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/plans/plan-tests.ts",
+    "symbol": "linkedFile",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/project-root.ts",
+    "symbol": "globPathMatches",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/project-root.ts",
+    "symbol": "workspaceExcludesPath",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "commonSearchPath",
+    "count": 3,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "displayPath",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "globBase",
+    "count": 2,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "normalizeForNative",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/core/src/tools/ast-grep.ts",
+    "symbol": "validateAndResolvePaths",
+    "count": 1,
+    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/setup/src/agents.ts",
+    "symbol": "add",
+    "count": 1,
+    "reason": "The setup package ships alone, with no dependencies, so it can't import core's door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-4",
+    "file": "packages/setup/src/installed-copy.ts",
+    "symbol": "contents.visit",
+    "count": 1,
+    "reason": "The setup package ships alone, with no dependencies, so it can't import core's door; it keeps its own path handling."
+  }
+]
