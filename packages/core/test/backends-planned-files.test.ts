@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { filesOnDisk } from "../src/backends/planned.ts";
 import { asUnit, BackendResolutionStop, resolveBackend } from "../src/backends/resolve.ts";
 import { palPin } from "../src/backends/pulse-c/pal.ts";
 import { palcsPin } from "../src/backends/pulse-csharp/setup.ts";
@@ -161,4 +162,14 @@ test("PAL surveys only the C files the project has; the ones the plan will creat
     const surveyed = (await readFile(palLog, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
     assert.equal(surveyed.length, 1);
     assert.ok(surveyed[0]!.includes(join(cwd, "src/inc.c")) && !surveyed[0]!.some(arg => arg.endsWith("dec.c")), surveyed[0]!.join(" "));
+});
+
+test("a path under a file is never planned, on any platform, while a path under a folder the plan will create is", async t => {
+    const cwd = await freshRepository(t);
+    await put(cwd, "src/increment.rs", "fn increment() {}\n");
+    // Windows answers ENOENT for src/increment.rs/inner.rs, where Linux and macOS answer ENOTDIR.
+    assert.deepEqual(await filesOnDisk(["src/increment.rs", "src/increment.rs/inner.rs", "src/increment.rs/deeper/mod.rs", "src/new/mod.rs", "spec/nowhere.rs"], cwd), {
+        existing: ["src/increment.rs", "src/increment.rs/inner.rs", "src/increment.rs/deeper/mod.rs"],
+        planned: ["src/new/mod.rs", "spec/nowhere.rs"],
+    });
 });

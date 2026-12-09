@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 /**
  * A unit's files split by whether the project has them yet. A plan for new code names the files it will create: those
@@ -10,9 +10,22 @@ import { resolve } from "node:path";
 export async function filesOnDisk(files: readonly string[], project: string): Promise<{ existing: string[]; planned: string[] }> {
   const existing: string[] = [];
   const planned: string[] = [];
-  for (const file of files) {
-    const there = await stat(resolve(project, file)).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT");
-    (there ? existing : planned).push(file);
-  }
+  for (const file of files) (await isThere(resolve(project, file)) ? existing : planned).push(file);
   return { existing, planned };
+}
+
+/**
+ * Whether something is at `path`, or `path` lies under a file, where nothing can be created: either way a backend
+ * reads it and says why. A stat says so with any error but ENOENT. Windows says ENOENT for a path under a file too,
+ * where POSIX says ENOTDIR, so then the nearest existing folder above the path decides: a file there means the path is
+ * under it.
+ */
+async function isThere(path: string): Promise<boolean> {
+  const missing = await stat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+  if (!missing) return true;
+  for (let at = dirname(path); ; at = dirname(at)) {
+    const found = await stat(at).catch(() => undefined);
+    if (found !== undefined) return !found.isDirectory();
+    if (dirname(at) === at) return false;
+  }
 }
