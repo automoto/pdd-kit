@@ -133,7 +133,7 @@ const trustHelp: ToolHelp = {
   summary: "Runs the LemmaScript trust gate over TypeScript files and their built Lean proofs.",
   usage: "pdd-kit tool lemmascript trust [--audit <PddKitAudit.lean>] [--root <dir>] <file.ts>…",
   details: [
-    "Checks that every function lsc extracts has a proved `<f>.spec` theorem in Lean's kernel audit, rejects unapproved `//@ skip`/`//@ verify`, `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and non-standard axioms, requires `// TRUSTED: <why>` directly above every extern or opaque import (with no stray TRUSTED comments), and blocks non-test imports of refuted SPOT files. Prints `trust account: justified` only when every check passes.",
+    "Checks that every function lsc extracts has a proved `<f>.spec` theorem in Lean's kernel audit, rejects unapproved `//@ skip`/`//@ verify`, `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and non-standard axioms, requires `// TRUSTED: <why>` directly above every extern or opaque import (with no stray TRUSTED comments), blocks non-test imports of refuted SPOT files, and fails a refuted SPOT that Lean proves with its `//@ skip` off (`NOT REFUTED`). Prints `trust account: justified` only when every check passes.",
   ],
   arguments: [
     { term: "<file.ts>…", description: "One or more verified TypeScript files to audit." },

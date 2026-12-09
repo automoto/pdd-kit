@@ -53,9 +53,9 @@ The specification describes more forms for its Dafny backend, such as `assume`, 
 `perm(a, b)` and class methods. pdd-kit runs the Lean backend: before you write one, probe it with
 `lsc gen --backend=lean` and read whether the Lean has it.
 
-pdd-kit's trust gate is stricter than the language. It fails a `//@ verify` that leaves a function of the file out and
-any `//@ skip` except a refuted SPOT's, and it wants a `// TRUSTED: <why>` comment above every `//@ extern`. The
-skill's **Where things go** says where each piece goes.
+pdd-kit's trust gate is stricter than the language. It fails a `//@ verify` that leaves a function of the file out,
+any `//@ skip` except a refuted SPOT's, and a refuted SPOT that Lean proves with its `//@ skip` off, and it wants a
+`// TRUSTED: <why>` comment above every `//@ extern`. The skill's **Where things go** says where each piece goes.
 
 ## Writing a clause
 

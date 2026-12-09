@@ -392,7 +392,7 @@ export const lemmascript = {
       {
         path: `${trustGateFolder}/${trustGateFile}`,
         write: { argv: ["pdd-kit", "tool", "lemmascript", "trust-gate"] },
-        describe: "the trust gate `pdd-kit tool lemmascript trust` runs, as one script that runs with Node.js 18 or later, lsc and lake: it exits 1 unless every function lsc extracts has a theorem stating its generated contract, no `//@ skip` but a refuted SPOT's and no `//@ verify` that leaves a function out, Lean's audit finds no sorry, native_decide, `@[extern]`, `@[implemented_by]` or axiom but the ones lsc writes for an extern, and each extern carries its own `// TRUSTED: <why>` comment, with no TRUSTED comment elsewhere. Write it again whenever pdd-kit changes",
+        describe: "the trust gate `pdd-kit tool lemmascript trust` runs, as one script that runs with Node.js 18 or later, lsc and lake: it exits 1 unless every function lsc extracts has a theorem stating its generated contract, no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its `//@ skip` off, and no `//@ verify` that leaves a function out, Lean's audit finds no sorry, native_decide, `@[extern]`, `@[implemented_by]` or axiom but the ones lsc writes for an extern, and each extern carries its own `// TRUSTED: <why>` comment, with no TRUSTED comment elsewhere. Write it again whenever pdd-kit changes",
       },
       {
         path: `${trustGateFolder}/${auditProgramFile}`,

@@ -85,9 +85,12 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   ```
 
   A refuted SPOT, the same call with a wrong answer, is a whole function carrying `// pdd_refute: <name>` and `//@ skip`,
-  the one `//@ skip` the prove command takes; no file outside the tests may import its test file. No check runs it for
-  you, unlike Verus's: remove the `//@ skip` in a scratch copy, run prove, and see it fail, before you call the contract
-  strong enough. The check and prove commands generate and build the `<file>.test.ts` with its unit.
+  the one `//@ skip` the prove command takes; no file outside the tests may import its test file. The trust gate checks
+  each one: in a scratch copy of the test file with the refuted SPOTs' `//@ skip` off, it tries grind, `simp` with the
+  callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves a refuted SPOT. A
+  wrong answer that only another proof reaches still passes, so give each refuted SPOT the same call as a SPOT, whose
+  script then derives that call's answer. The check and prove commands generate and build the `<file>.test.ts` with its
+  unit.
 - **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. Its
   `lean-toolchain` names the Lean toolchain LemmaScript pins, which `pdd-kit tool lemmascript knowledge` lists. Check,
   prove and CI stop on any other toolchain, and on an `ELAN_HOME` that is set but isn't an absolute path, so elan never
@@ -133,7 +136,8 @@ annotations, the hand-written Lean's markers, and `NO PROOF` for each function w
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
-`prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, and no `//@ verify` that leaves a function out;
+`prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
+`//@ skip` off, and no `//@ verify` that leaves a function out;
 Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
