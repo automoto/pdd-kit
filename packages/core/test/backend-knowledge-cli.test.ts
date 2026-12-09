@@ -63,12 +63,12 @@ test("verus knowledge names the crate of a source file given by its absolute pat
     process.chdir(dir);
     const here = await tool("verus", "knowledge", file);
     assert.equal(here.code, 0, here.err);
-    assert.match(here.out, /check `cd \.\/shop && cargo verus verify /);
+    assert.match(here.out, /check `cd \.\/shop && sh -c '[^`]*\ns=0; cargo verus verify /);
     process.chdir(parse(dir).root);
     const fromRoot = await tool("verus", "knowledge", file);
     assert.equal(fromRoot.code, 0, fromRoot.err);
     const crate = relative(parse(dir).root, join(dir, "shop")).split(sep).join("/");
-    assert.ok(fromRoot.out.includes(`./${crate}`) && /check `cd '?\.\/[^`]+ && cargo verus verify /.test(fromRoot.out), fromRoot.out.slice(0, 600));
+    assert.ok(fromRoot.out.includes(`./${crate}`) && /check `cd '?\.\/[^`]+ && sh -c '[^`]*\ns=0; cargo verus verify /.test(fromRoot.out), fromRoot.out.slice(0, 600));
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
         // A source file in a folder that can't be read: nothing says where it is, so no command is printed.
         process.chdir(dir);

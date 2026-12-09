@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -44,7 +44,7 @@ test("mutate runs the check on each mutant in a copy of the project, lists every
     const printed = await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, "--seed", "s1", "inc.js"], signal);
     assert.equal(await readFile(join(root, "inc.js"), "utf8"), before, "the project's file is never mutated");
     const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
-    assert.equal(report.schema, "pdd-kit/mutation-report/v1");
+    assert.equal(report.schema, "pdd-kit/mutation-report/v2");
     assert.equal(report.kind, "code");
     assert.equal(report.generated, report.available);
     assert.ok(report.generated >= 6, `${report.generated} mutants`);
@@ -52,9 +52,54 @@ test("mutate runs the check on each mutant in a copy of the project, lists every
     assert.ok(survived.includes("if (x <= 0) return 0; // clamp below zero"), "a test that pins only increment(2) leaves the clamp's edge free");
     assert.ok(!survived.includes("return x - 1;"), "the one behavior the test pins kills its mutant");
     assert.equal(report.killed + survived.length, report.generated);
+    assert.equal(report.unviable, 0);
     assert.match(printed, /^MUTATION code: \d+ mutants of \d+ sites, \d+ killed, \d+ survived; score \d+% before any equivalent is confirmed\./);
     assert.match(printed, /\+ if \(x <= 0\) return 0; \/\/ clamp below zero/);
     assert.match(printed, new RegExp(`Report: ${out.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+});
+
+test("a mutant whose check exits 125, as one does when its tool can't read the mutated files, is unviable: neither killed nor survived, and in no score", posix, async () => {
+    const { root, scratch } = await project();
+    // The check can't read a file whose return was mutated, as a translator refuses a file it can't parse; it judges the rest.
+    await writeFile(join(root, "check.mjs"), "import { readFileSync } from 'node:fs';\nif (!readFileSync('inc.js', 'utf8').includes('return x + 1;')) process.exit(125);\nconst { increment } = await import('./inc.js');\nif (increment(2) !== 3) process.exit(1);\n");
+    const out = join(scratch, "report.json");
+    const printed = await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, "--seed", "s1", "inc.js"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    const outcome = (after: string) => report.mutants.find(mutant => mutant.after.trim() === after)?.outcome;
+    assert.equal(outcome("return x - 1;"), "unviable", "the check never judged the mutant it couldn't read");
+    assert.equal(outcome("return x + 2;"), "unviable");
+    assert.equal(outcome("if (x <= 0) return 0; // clamp below zero"), "survived");
+    const unviable = report.mutants.filter(mutant => mutant.outcome === "unviable").length;
+    const survived = report.mutants.filter(mutant => mutant.outcome === "survived").length;
+    assert.deepEqual([report.unviable, report.killed + survived + unviable], [unviable, report.generated]);
+    assert.equal(report.killed, report.mutants.filter(mutant => mutant.outcome === "killed").length, "no unviable mutant counts as killed");
+    assert.match(printed, new RegExp(`^MUTATION code: ${report.generated} mutants of \\d+ sites, ${report.killed} killed, ${survived} survived, ${unviable} unviable; score ${Math.round(report.killed / (report.generated - unviable) * 100)}% before`));
+    assert.match(printed, /\nUnviable: the check exited 125, as when the backend's tool refuses to read the mutated files, so no contract judged them;[^\n]*\n {2}inc\.js:\S+ {2}inc\.js:3\n {4}- return x \+ 1;/);
+    // An iteration run caches an unviable outcome as it caches a killed one, and never reruns it alone. This check fails
+    // on every change it can read, so no survivor stops the run, and the second run reuses every outcome.
+    const original = await readFile(join(root, "inc.js"), "utf8");
+    await writeFile(join(root, "strict.mjs"), `import { readFileSync } from 'node:fs';\nconst text = readFileSync('inc.js', 'utf8');\nif (!text.includes('return x + 1;')) process.exit(125);\nif (text !== ${JSON.stringify(original)}) process.exit(1);\n`);
+    const iterate = async () => {
+        const said = await mutate.run(["--kind", "code", "--check", `${node} strict.mjs`, "--work", join(scratch, "cached"), "--out", join(scratch, "cached.json"), "--root", root, "--seed", "s1", "--sample", "100", "--jobs", "2", "inc.js"], signal);
+        return { said, run: JSON.parse(await readFile(join(scratch, "cached.json"), "utf8")) as MutationReport };
+    };
+    const first = await iterate();
+    assert.ok(first.run.unviable >= 2 && first.run.killed > 0, first.said);
+    assert.doesNotMatch(first.said, /ran again alone/, "an unviable outcome is settled, like a killed one");
+    const again = await iterate();
+    assert.deepEqual(again.run.mutants.map(mutant => [mutant.id, mutant.outcome]), first.run.mutants.map(mutant => [mutant.id, mutant.outcome]));
+    assert.match(again.said, new RegExp(` ${first.run.generated} of ${first.run.generated} outcomes reused from --work's cache\\.`));
+    // An earlier pdd-kit kept each outcome without a schema, and read exit 125 as killed: none of its outcomes is reused.
+    const cache = join(scratch, "cached", "cache");
+    for (const name of await readdir(cache)) await writeFile(join(cache, name), `${JSON.stringify({ outcome: "killed" })}\n`);
+    const fresh = await iterate();
+    assert.deepEqual(fresh.run.mutants.map(mutant => [mutant.id, mutant.outcome]), first.run.mutants.map(mutant => [mutant.id, mutant.outcome]));
+    assert.match(fresh.said, / 0 of \d+ outcomes reused from --work's cache\./);
+    // A check that exits 125 on the unmutated files judges nothing, so the run stops as for any other failure.
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", "exit 125", "--work", join(scratch, "unread"), "--out", join(scratch, "unread.json"), "--root", root, "inc.js"], signal),
+        (error: Error) => /^the check fails on the unmutated files \(exit 125\), so no mutant can be judged\./.test(error.message),
+    );
 });
 
 test("mutate refuses to judge mutants when the check already fails unmutated, and says what it needs", posix, async () => {

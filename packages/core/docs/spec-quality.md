@@ -19,6 +19,7 @@ The checks use these words:
 - **[Unit](../../../docs/reference/glossary.md#unit):** The code that one plan proves, such as a function and its helpers.
 - **Mutant:** A copy of your spec, model, or code with one small change at one place, or site, such as `<` changed to `<=`. A good spec or proof rejects it.
 - **Killed or survived:** A mutant is killed when a check fails on it. It survives when every check still passes. A survivor is a gap: something nothing checks.
+- **Unviable:** A mutant that the backend's tool refuses to read, so no contract judges it. Its check exits `125`, the status `git bisect run` uses for a version it cannot test. An unviable mutant is neither killed nor survived, and it counts toward no score or bar.
 - **Equivalent mutant:** A survivor whose change makes no observable difference. A reviewer on another model family must confirm each one. A model family is the AI models of one maker. So the reviewer is a different AI from the one that wrote the spec.
 - **Intent suite (`T`):** The inputs that the plan's tests give for the unit.
 - **Differential test:** PDD Kit runs your real code and a second version on the same inputs, and compares the results. The second version is a TLA+ [model](../../../docs/reference/glossary.md#model), or C that PDD Kit extracts from a Pulse rewrite. For TLA+, a replay feeds traces, which are recorded runs of your real code, into the model checker.
@@ -68,8 +69,8 @@ A spec passes when it clears these bars. The mutation bars apply to every unit:
 
 | Bar | Requirement |
 | --- | --- |
-| Mutation score | 100% of mutants that are not equivalent are killed. |
-| Mutants for each run | 10 or more for a spec, 20 or more for a model or code, or every site when there are fewer. |
+| Mutation score | 100% of the judged mutants that are not equivalent are killed. |
+| Mutants for each run | 10 or more judged mutants for a spec, 20 or more for a model or code, or every site that can be judged when there are fewer. At most half may be unviable. |
 | Equivalent mutants | 20% or less of a run, each confirmed by a reviewer. |
 | Timeouts | 10% or less of a run's mutants. |
 
@@ -113,7 +114,7 @@ Replace the following:
 
 - `BACKEND`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `tla`.
 - `TOOL`: `mutate`, `differential`, or `spec-quality`.
-- `COMMAND`: A command of your own that checks each mutant, in place of the backend's own check. It must exit `0` on a pass and `1` to `127` on a failure.
+- `COMMAND`: A command of your own that checks each mutant, in place of the backend's own check. It must exit `0` on a pass, `125` when it cannot check the mutant, and another status from `1` to `127` on a failure.
 - `WORK_DIR`: A scratch folder outside your project. `mutate` copies the project there, so your checkout stays as it is.
 - `REPORT_FILE`: The JSON report to write or read.
 - `FILE`: A file to change, or with `--input`, a file that the check reads, so the report records its hash.
@@ -127,6 +128,12 @@ Replace the following:
   - Rust: inside `verus!`, Verus's clauses (such as `requires`, `ensures`, `invariant` and `decreases`), spec and proof functions, proof blocks, and ghost `assert`, `assume` and `let`. Anywhere in the file, the `#[verus_spec]` attribute and Verus's proof and state machine macros.
 
   In any other file, a `//@` line is a comment and a spec-like attribute string is a string, so neither kind changes it.
+- Each backend's own check exits `125` when its tool refuses the mutated files:
+  - `pulse-c`: PAL writes a `diagnostics.json` other than `{}`.
+  - `pulse-csharp`: `palcs` fails with an exit status from `1` to `125`.
+  - `lemmascript`: `lsc gen` fails with an exit status from `1` to `125`.
+  - `tla`: TLC cannot read a spec or configuration (exit `150` or `151`), and no configuration fails a property.
+  - `verus`: cargo or rustc refuses the crate: the run fails, and no verification result counts an error.
 - `--tests COUNT`: The number of inputs in the intent suite `T`, which the differential edge cases must reach. `--coverage-note TEXT`: Why the language has no line-coverage tool.
 - `CLAIMS_FILE` and `REVIEW_FILE`: The JSON files of equivalence claims and of the reviewer's answers.
 
@@ -154,9 +161,11 @@ The output starts with the summary:
 MUTATION spec: 24 mutants of 24 sites, 24 killed, 0 survived; score 100% ...
 ```
 
-Each report is a JSON file. In `mutate`'s report, each mutant has its `file`, `line`, `before` and `after` text, and an `outcome`, such as `survived`. To kill it, add a SPOT or a contract that the changed code breaks.
+Each report is a JSON file. In `mutate`'s report, each mutant has its `file`, `line`, `before` and `after` text, and an `outcome`: `killed`, `survived`, `unviable`, `timeout`, or `error`. To kill a survivor, add a SPOT or a contract that the changed code breaks.
 
-`--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when the check fails on the unchanged files.
+`--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The gate also refuses a report from an earlier PDD Kit, which counted an unviable mutant as killed, so run `mutate` again.
+
+The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when the check fails on the unchanged files.
 
 The claims file lists each claimed survivor, as `[{"id": "...", "reason": "..."}]`. The review file holds one decision for each claim: `equivalent`, `distinguishable` with the input that tells them apart, or `unsure`. It cites each command that the reviewer ran.
 

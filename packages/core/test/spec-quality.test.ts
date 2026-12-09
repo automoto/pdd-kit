@@ -579,10 +579,12 @@ test("a file's mutants are the same every time, and a sample is seeded and keeps
     assert.equal(mutantLanguage("README.md"), undefined);
 });
 
-test("a mutation score is the killed share of every mutant that isn't a confirmed equivalent", () => {
-    assert.equal(mutationScore({ generated: 20, killed: 18 }, 0), 0.9);
-    assert.equal(mutationScore({ generated: 20, killed: 18 }, 2), 1);
-    assert.equal(mutationScore({ generated: 0, killed: 0 }, 0), 0, "no mutant is no score");
+test("a mutation score is the killed share of every judged mutant that isn't a confirmed equivalent: an unviable one counts for nothing", () => {
+    assert.equal(mutationScore({ generated: 20, killed: 18, unviable: 0 }, 0), 0.9);
+    assert.equal(mutationScore({ generated: 20, killed: 18, unviable: 0 }, 2), 1);
+    assert.equal(mutationScore({ generated: 22, killed: 18, unviable: 2 }, 0), 0.9, "two unviable mutants are neither killed nor survived");
+    assert.equal(mutationScore({ generated: 3, killed: 0, unviable: 3 }, 0), 0, "a run of only unviable mutants judged nothing");
+    assert.equal(mutationScore({ generated: 0, killed: 0, unviable: 0 }, 0), 0, "no mutant is no score");
     assert.equal(specQualityThresholds.mutationScore, 1);
 });
 
@@ -770,7 +772,7 @@ test("citing one run twice, or two runs over the same sites, doesn't add mutants
     await writeFile(half, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 8 })));
     const twice = [{ ...given[0]!, mutation: [{ kind: "spec" as const, report: half, survivors: [] }, { kind: "spec" as const, report: half, survivors: [] }, given[0]!.mutation[1]!] }];
     const result = await judge(cwd, scratch, twice);
-    assert.deepEqual(result.mutation.find(run => run.kind === "spec"), { unit: "Increment", kind: "spec", reports: [half], available: 17, generated: 8, killed: 8, timedOut: 0, survived: 0, equivalent: 0, score: 1 });
+    assert.deepEqual(result.mutation.find(run => run.kind === "spec"), { unit: "Increment", kind: "spec", reports: [half], available: 17, generated: 8, killed: 8, unviable: 0, timedOut: 0, survived: 0, equivalent: 0, score: 1 });
     assert.ok(result.problems.includes("Increment: 8 distinct spec mutants ran, fewer than the 10 required (10, or every site when the files have fewer)."), result.problems.join("\n"));
 
     const other = join(scratch, "spec-other-seed.json");
@@ -781,6 +783,62 @@ test("citing one run twice, or two runs over the same sites, doesn't add mutants
     const reversed = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: other, survivors: [] }, { kind: "spec", report: half, survivors: [] }, given[0]!.mutation[1]!] }]);
     assert.deepEqual(reversed.survivors.map(survivor => survivor.mutant.id), [firstSpecMutant], "whichever run comes last");
     assert.equal(reversed.status, "fail");
+});
+
+test("an unviable mutant counts toward no score and no bar: the bar asks for every site that can be judged, never one nothing judged", async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const withRun = async (kind: "spec" | "model", report: Awaited<ReturnType<typeof mutationReport>>) => {
+        const path = join(scratch, `${kind}-unviable.json`);
+        await writeFile(path, JSON.stringify(report));
+        const runs = given[0]!.mutation.map(run => run.kind === kind ? { ...run, report: path } : run);
+        return { path, result: await judge(cwd, scratch, [{ ...given[0]!, mutation: runs }]) };
+    };
+    // Three of the spec's 17 mutants unviable: 14 judged and killed, a pass at 100%, with the three named in the summary.
+    const three = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { unviable: 3 }));
+    assert.deepEqual({ status: three.result.status, problems: three.result.problems, gaps: three.result.gaps }, { status: "pass", problems: [], gaps: [] });
+    assert.deepEqual(three.result.mutation.find(run => run.kind === "spec"), { unit: "Increment", kind: "spec", reports: [three.path], available: 17, generated: 17, killed: 14, unviable: 3, timedOut: 0, survived: 0, equivalent: 0, score: 1 });
+    assert.match(three.result.summary[0]!, /^Increment: spec mutants: 14 of 14 killed, 3 unviable and never judged, score 100%; model mutants: 21 of 21 killed/);
+    // The model has 21 sites, fewer than the 20 its bar asks for once two are unviable: every one of the 19 that can be judged is enough.
+    const model = await withRun("model", await mutationReport(cwd, "model", [qualityFiles.model], { unviable: 2 }));
+    assert.deepEqual(model.result.problems, []);
+    // An unviable mutant never stands in for a judged one: 12 run, 3 unviable, so 9 judged where 10 are required.
+    const short = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 12, unviable: 3 }));
+    assert.deepEqual(short.result.problems, ["Increment: 9 distinct spec mutants were judged and 3 were unviable, fewer judged than the 10 required (10, or every site that can be judged when the files have fewer)."]);
+    // Nothing judged is never a pass, however many ran.
+    const none = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { unviable: 17 }));
+    assert.deepEqual(none.result.problems, ["Increment: none of the 17 spec mutants could be judged: the check exited 125 on each, as when the backend's tool refuses to read the mutated files, so no contract was checked."]);
+    assert.equal(none.result.pass, false);
+    // More than half unviable (9 of 17) is a run that judged too little; half or fewer isn't.
+    const most = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { unviable: 9 }));
+    assert.deepEqual(most.result.problems, ["Increment: 9 of 17 spec mutants couldn't be judged (the check exited 125, as when the backend's tool refuses to read the mutated files), more than half: the run judged too little of the files to count."]);
+    const half = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 16, unviable: 8 }));
+    assert.ok(!half.result.problems.some(problem => problem.includes("more than half")), half.result.problems.join("\n"));
+    // A survivor among the judged is still a gap, with or without unviable mutants beside it.
+    const survivor = await withRun("spec", await mutationReport(cwd, "spec", [qualityFiles.spec], { survived: 1, unviable: 3 }));
+    assert.deepEqual(survivor.result.survivors.map(entry => entry.mutant.id), [firstSpecMutant]);
+    assert.equal(survivor.result.status, "fail");
+});
+
+test("a mutant one run couldn't judge and another judged is judged, and a report from before mutate told unviable from killed is refused", async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const unread = join(scratch, "spec-unread.json");
+    const read = join(scratch, "spec-read.json");
+    await writeFile(unread, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { unviable: 17 })));
+    await writeFile(read, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { survived: 1 })));
+    for (const order of [[unread, read], [read, unread]]) {
+        const result = await judge(cwd, scratch, [{ ...given[0]!, mutation: [...order.map(report => ({ kind: "spec" as const, report, survivors: [] })), given[0]!.mutation[1]!] }]);
+        const spec = result.mutation.find(run => run.kind === "spec")!;
+        assert.deepEqual([spec.generated, spec.killed, spec.unviable, spec.survived], [17, 16, 0, 1], order.join(" then "));
+        assert.deepEqual(result.survivors.map(survivor => survivor.mutant.id), [firstSpecMutant]);
+    }
+    const earlier = join(scratch, "spec-v1.json");
+    const { unviable: _unviable, ...v1 } = await mutationReport(cwd, "spec", [qualityFiles.spec]);
+    await writeFile(earlier, JSON.stringify({ ...v1, schema: "pdd-kit/mutation-report/v1" }));
+    const refused = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: earlier, survivors: [] }, given[0]!.mutation[1]!] }]);
+    assert.ok(refused.problems.includes(`Increment: ${earlier} is a mutation report from an earlier pdd-kit, which counted a mutant the backend's tool refused to read as killed; run mutate again.`), refused.problems.join("\n"));
+    assert.equal(refused.pass, false);
 });
 
 test("a claimed equivalent waits for review, counts only when every decision on it confirms it with evidence, and never past a fifth of a run", async () => {
@@ -836,7 +894,7 @@ test("a report that doesn't add up, or that no tool wrote, is never read as a pa
     const bogus = join(scratch, "bogus.json");
     await writeFile(bogus, JSON.stringify({ generated: 10, killed: 10 }));
     const result = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: forged, survivors: [] }, { kind: "model", report: bogus, survivors: [] }] }]);
-    assert.ok(result.problems.includes(`Increment: ${forged} doesn't add up: it lists 0 mutants, 0 killed and 0 timed out, against 17 generated, 17 killed and 0 timed out.`), result.problems.join("\n"));
+    assert.ok(result.problems.includes(`Increment: ${forged} doesn't add up: it lists 0 mutants, 0 killed, 0 timed out and 0 unviable, against 17 generated, 17 killed, 0 timed out and 0 unviable.`), result.problems.join("\n"));
     assert.ok(result.problems.includes(`Increment: ${bogus} isn't a report pdd-kit's mutate or differential tool wrote.`));
     assert.equal(result.pass, false);
 });
@@ -960,7 +1018,7 @@ test("a run with no site to mutate, a report from another project, and a killed 
     await writeFile(spec, JSON.stringify({ ...whole, root: "/elsewhere" }));
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: the spec mutation report ${spec} is stale: its project is /elsewhere, not ${cwd}.`));
     await writeFile(spec, JSON.stringify({ ...whole, killed: whole.killed - 1 }));
-    assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} doesn't add up: it lists 17 mutants, 17 killed and 0 timed out, against 17 generated, 16 killed and 0 timed out.`));
+    assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} doesn't add up: it lists 17 mutants, 17 killed, 0 timed out and 0 unviable, against 17 generated, 16 killed, 0 timed out and 0 unviable.`));
     const { schema: _mark, ...unmarked } = whole;
     await writeFile(spec, JSON.stringify(unmarked));
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} isn't a report pdd-kit's mutate or differential tool wrote.`), "a report without the tool's mark is no report, however whole");

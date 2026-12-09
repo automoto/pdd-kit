@@ -52,12 +52,19 @@ const fstarEachModule = (indent = "") => [
 ];
 
 /**
+ * After palcs exited with status `$s`, other than 0: 125 for its own failure (1 to 125), since palcs exits 0 with warnings
+ * only, so it refused to translate the C# and no contract was checked, as a check that can't test what it was given exits;
+ * any other status (126 or 127, a program that can't run, or a signal) as it is.
+ */
+const palcsRefused = 'if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s";';
+
+/**
  * palcs over a unit's C#, then pal-csharp's F* on every module it wrote, interfaces first, after checking that every
  * `[Lemma]` is erased from a normal build. palcs exits 0 with warnings only, so its diagnostics.json is printed whatever
- * the exit code; `--report_assumes warn` has F* print each escape hatch. The check stops there; prove then runs the
- * trust gate (`pdd-kit tool pulse-csharp trust`, see trust.ts) on what palcs and F* wrote, and under CI (the CI variable
- * set to anything but empty, 0 or false) fails unless the committed trust gate is the one this pdd-kit writes, since the
- * CI step decides with it.
+ * the exit code, and a failure of its own ends the run with exit status 125 (see palcsRefused); `--report_assumes warn`
+ * has F* print each escape hatch. The check stops there; prove then runs the trust gate (`pdd-kit tool pulse-csharp
+ * trust`, see trust.ts) on what palcs and F* wrote, and under CI (the CI variable set to anything but empty, 0 or false)
+ * fails unless the committed trust gate is the one this pdd-kit writes, since the CI step decides with it.
  */
 function palcsAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Command {
     // The unit's C#, then its SPOTs: palcs compiles only the files it is given, and a SPOT calls the code.
@@ -70,8 +77,8 @@ function palcsAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Co
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
             ...strict
-                ? ['mkdir -p "$w/out"', `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir ${files.map(shellQuote).join(" ")} > "$w/out/${palcsIrFile}" 2>&1 || { tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`]
-                : [`"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" ${files.map(shellQuote).join(" ")} || { cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`],
+                ? ['mkdir -p "$w/out"', `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir ${files.map(shellQuote).join(" ")} > "$w/out/${palcsIrFile}" 2>&1 || { s=$?; tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`]
+                : [`"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" ${files.map(shellQuote).join(" ")} || { s=$?; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`],
             'cat "$w/out/diagnostics.json"',
             ...strict ? [
                 ...fstarEachModule(),

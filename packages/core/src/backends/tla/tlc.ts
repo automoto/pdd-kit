@@ -62,7 +62,9 @@ const uncheckedRefusals = [
  * TLC on every configuration `configs` (a shell glob of `.cfg` files) matches: each `<Name>.cfg` with a `<Name>.tla`
  * beside it, run in its folder, printing what TLC prints. The command fails when TLC fails on any of them, when a `.cfg`
  * has no module beside it, or when the glob matches none. `strict` also fails on a run whose result is unchecked, as the prove command must: a bound
- * TLC stopped at, a liveness check under symmetry or a configuration that checks nothing is never a proof.
+ * TLC stopped at, a liveness check under symmetry or a configuration that checks nothing is never a proof. When TLC's only
+ * failures are that it couldn't read the spec or the configuration (its exit status 150 or 151: a parse or semantic
+ * error), it checked no property, so the command exits 125, as a check does that can't test what it was given.
  */
 export function tlcOverConfigs(configs: string, strict: boolean): Command {
   return {
@@ -72,6 +74,7 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
       'meta=$(mktemp -d)',
       'trap \'rm -rf "$meta"\' EXIT',
       "status=0",
+      "unread=0",
       "runs=0",
       `for cfg in ${configs}; do`,
       '  [ -f "$cfg" ] || continue',
@@ -83,10 +86,12 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
       `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
       "  code=$?",
       '  cat "$out"',
+      '  if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi',
       '  if [ "$code" -ne 0 ]; then status=1; continue; fi',
       ...strict ? uncheckedRefusals : [],
       "done",
       `if [ "$runs" -eq 0 ]; then echo ${shellQuote(`No .cfg with a .tla of the same name matches ${configs}: TLC checked nothing`)} >&2; exit 1; fi`,
+      'if [ "$status" -eq 0 ] && [ "$unread" -eq 1 ]; then exit 125; fi',
       'exit "$status"',
     ].join("\n")],
   };

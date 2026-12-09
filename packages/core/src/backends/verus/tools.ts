@@ -150,7 +150,7 @@ const report: BackendTool = {
 };
 
 const trustHelp: ToolHelp = {
-  summary: "Runs the Verus trust gate on a crate and prints its account; exits 1 unless it is justified.",
+  summary: "Runs the Verus trust gate on a crate and prints its account; exits 0 only when it is justified.",
   usage: "pdd-kit tool verus trust [--crate <dir>] [--files <file,...>] [--expect <trusted.txt>]",
   details: [
     "Runs Verus with --log vir across every library and binary target with verify = true, accounts for every assumption across linked crates (requiring `// TRUSTED: <why>` directly above each assumption with no stray comments), compares build and verifier macro expansions, verifies pdd_spot tests, and requires pdd_refute tests to fail. Prints the account and ends with `trust account: justified` only when every check holds. The committed `node .github/pdd-kit/trust-gate.mjs verus` runs the same code in CI.",
@@ -165,6 +165,7 @@ const trustHelp: ToolHelp = {
     { term: "0", description: "The trust account is justified, or matches the --expect list." },
     { term: "1", description: "The trust account isn't justified, Verus isn't installed, or cargo or Verus couldn't read the crate." },
     { term: "2", description: "An argument or option was missing or wasn't recognized, or --crate isn't a folder." },
+    { term: "125", description: "The trust account isn't justified only because cargo or rustc refused a target (no verification result counts an error) and no target's verification failed: no contract was checked." },
   ],
   example: "pdd-kit tool verus trust --crate backend",
   expectedOutput: "verified targets: backend (lib)\nassumptions: 0\ntrust account: justified",
@@ -186,7 +187,7 @@ const trust: BackendGate = {
     const folder = trustGateFolderOf(crate);
     const gate = await trustGateState(folder, "verus");
     const text = [...install === undefined ? [] : [install], ...gate.state === "current" ? [] : [`note: ${trustGateAdvice(folder, "verus", gate)}`], ...account.lines].join("\n");
-    return { text, exitCode: account.matches ? 0 : 1 };
+    return { text, exitCode: account.matches ? 0 : account.refused ? 125 : 1 };
   },
 };
 

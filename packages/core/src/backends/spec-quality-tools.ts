@@ -412,14 +412,16 @@ export function mutantJobs(load: CheckLoad, mutants: number, cores = availablePa
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
 /**
- * A finished check's outcome: survived when it exited 0, killed when it exited with its own failure status (1 to 127),
- * timeout when the per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or
- * more, or a command that couldn't start), which says nothing about the mutant.
+ * A finished check's outcome: survived when it exited 0, unviable when it exited 125, as git bisect run's checks do for a
+ * version they can't test (the backend's own check does when its tool refuses to read the mutated files, so no contract
+ * judged the mutant), killed when it exited with any other failure status of its own (1 to 127), timeout when the
+ * per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or more, or a command
+ * that couldn't start), which says nothing about the mutant.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
     result.timed_out ? "timeout"
         : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
-            : result.exit_code === 0 ? "survived" : "killed";
+            : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
 
 const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
@@ -447,7 +449,8 @@ const mutateHelp = (backend: string): ToolHelp => {
         ],
         details: [
             `Copies the project into --work (outside --root), confirms that the check passes unmutated, then runs it in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone.`,
-            `The check is ${backend}'s own command, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: its prove command for --kind code, as after the proof, and its check for --kind spec or model, as while planning. Each reads the contracts, which a plain build or test run never reads, so a contract's mutant can't pass unseen. Each mutated file gets the command for that file alone. pulse-c and pulse-csharp, whose translators compile only the files they are given, get one over the unit's sources: the mutated files and the --input files that are neither a test nor a SPOT, or for pulse-csharp its project's files. Their check also translates the unit's SPOTs as their CI step does: the --input files holding pdd_spot, and every tracked one for pulse-c, or each its project compiles for pulse-csharp; a code run leaves out the --input SPOTs, since a SPOT pins a contract, never the code, and its prove verifies only the SPOTs it finds itself, as the CI step does. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails.`,
+            `The check is ${backend}'s own command, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: its prove command for --kind code, as after the proof, and its check for --kind spec or model, as while planning. Each reads the contracts, which a plain build or test run never reads, so a contract's mutant can't pass unseen. Each mutated file gets the command for that file alone. pulse-c and pulse-csharp, whose translators compile only the files they are given, get one over the unit's sources: the mutated files and the --input files that are neither a test nor a SPOT, or for pulse-csharp its project's files. Their check also translates the unit's SPOTs as their CI step does: the --input files holding pdd_spot, and every tracked one for pulse-c, or each its project compiles for pulse-csharp; a code run leaves out the --input SPOTs, since a SPOT pins a contract, never the code, and its prove verifies only the SPOTs it finds itself, as the CI step does. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails, and 125 when it can't check one.`,
+            `A mutant whose check exits 125 is unviable, as git bisect run's checks exit for a version they can't test: ${backend}'s own command does when its tool refuses to read the mutated files, before any contract is checked. An unviable mutant is neither killed nor survived, and counts toward no score.`,
 
             "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
         ],
@@ -456,7 +459,7 @@ const mutateHelp = (backend: string): ToolHelp => {
         ],
         options: [
             { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
-            { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own command. Must exit 0 on pass and 1 to 127 on failure.` },
+            { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own command. Must exit 0 on pass, 125 when the mutant can't be checked, and another status from 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
             { term: "--input <file>", description: "Repeatable. Additional file the check reads (for example, SPOTs, tests, harness manifest, or spec) so its hash is recorded." },
@@ -765,23 +768,30 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const cacheDirectory = await keptFolder(join(scratch, "cache"));
         const runKey = sha256(JSON.stringify({ check, cwd: within, project: await treeDigest(snapshot), git: projectRepository === undefined ? undefined : await treeDigest(projectRepository), inputs, named: await namedFiles(check), toolchain: toolchainDigest(pins, process.env), jobs }));
         const keys = tried.map(index => sha256(`${runKey}\n${all[index]!.file}\n${sha256(applyMutant(texts.get(all[index]!.file)!, all[index]!))}`));
-        const reusable = new Map<number, "killed" | "survived">();
+        /**
+         * The outcomes a check gives the same way however many run beside it, which the cache keeps and a rerun alone never
+         * repeats. Each is kept with the report schema that names it, so an outcome an earlier pdd-kit read from the same exit
+         * status another way (125 was killed before unviable existed) is never reused.
+         */
+        type Settled = "killed" | "survived" | "unviable";
+        const settled = (outcome: unknown): outcome is Settled => outcome === "killed" || outcome === "survived" || outcome === "unviable";
+        const reusable = new Map<number, Settled>();
         if (iterating) {
             for (const [position, key] of keys.entries()) {
-                const value = await readFile(join(cacheDirectory, `${key}.json`), "utf8").then(text => JSON.parse(text) as { outcome?: unknown }, () => undefined);
-                if (value?.outcome === "killed" || value?.outcome === "survived") reusable.set(position, value.outcome);
+                const value = await readFile(join(cacheDirectory, `${key}.json`), "utf8").then(text => JSON.parse(text) as { schema?: unknown; outcome?: unknown }, () => undefined);
+                if (value?.schema === mutationReportSchemaId && settled(value.outcome)) reusable.set(position, value.outcome);
             }
         }
-        const keep = async (key: string, outcome: "killed" | "survived") => {
+        const keep = async (key: string, outcome: Settled) => {
             await mkdir(cacheDirectory, { recursive: true });
             const temporary = join(cacheDirectory, `${key}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
-            await writeFile(temporary, `${JSON.stringify({ outcome })}\n`);
+            await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
         const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
-        const clean = (result: Result) => result.outcome === "killed" || result.outcome === "survived";
+        const clean = (result: Result) => settled(result.outcome);
         /**
          * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
@@ -816,7 +826,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const running = new Map<number, AbortController>();
         const record = async (position: number, result: Result) => {
             results.set(position, result);
-            if (!result.cached && clean(result)) await keep(keys[position]!, result.outcome as "killed" | "survived");
+            if (!result.cached && settled(result.outcome)) await keep(keys[position]!, result.outcome);
             if (iterating && result.outcome === "survived" && position < stopAt) {
                 stopAt = position;
                 for (const [at, controller] of running) if (at > stopAt) controller.abort();
@@ -879,13 +889,14 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const survivors = reported.filter(mutant => mutant.outcome === "survived");
         const timedOut = reported.filter(mutant => mutant.outcome === "timeout");
         const errors = reported.filter(mutant => mutant.outcome === "error");
+        const unviable = reported.filter(mutant => mutant.outcome === "unviable");
         const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
         const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
-            check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length,
+            check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,
             partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, cached, jobs: workers,
             mutants: reported, started, finished: new Date().toISOString(),
         };
@@ -893,14 +904,15 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         await writeFile(resolve(out), `${JSON.stringify(report, null, 2)}\n`);
         const listed = (mutant: ReportedMutant) => `  ${mutant.id}  ${mutant.file}:${mutant.line}\n    - ${mutant.before.trim()}\n    + ${mutant.after.trim() || "(line removed)"}`;
         const byTimeout = timedOut.length ? ` (${timedOut.length} by timeout)` : "";
-        const abnormal = errors.length ? `, ${errors.length} ended abnormally` : "";
+        const abnormal = `${unviable.length ? `, ${unviable.length} unviable` : ""}${errors.length ? `, ${errors.length} ended abnormally` : ""}`;
         return [
             stopped === undefined
                 ? `MUTATION ${kind}: ${report.generated} mutants of ${report.available} sites, ${killed} killed${byTimeout}, ${survivors.length} survived${abnormal}; score ${Math.round(mutationScore(report, 0) * 100)}% before any equivalent is confirmed.`
                 : `PARTIAL MUTATION ${kind}: ${stoppedBecause[stopped]}, after ${report.generated} of the run's ${order.length} mutants in seed ${seed}'s order: ${killed} killed${byTimeout}, ${survivors.length} survived${abnormal}. The gate never reads a partial run: run mutate without --sample and --budget once before spec-quality.`,
             ...survivors.length ? ["Survivors (each is a behavior nothing the check ran noticed, or an equivalent mutant):", ...survivors.map(listed)] : [],
             ...timedOut.length ? [`Timed out, even run alone (each counts as killed; the gate refuses a run where more than ${specQualityThresholds.timeoutShare * 100}% did, so raise --timeout if many did):`, ...timedOut.map(listed)] : [],
-            ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails:", ...errors.map(listed)] : [],
+            ...unviable.length ? [`Unviable: the check exited 125, as when the backend's tool refuses to read the mutated files, so no contract judged them; they count toward no score, and the gate refuses a kind where more than ${specQualityThresholds.unviableShare * 100}% are:`, ...unviable.map(listed)] : [],
+            ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails (125 when it can't check the mutant):", ...errors.map(listed)] : [],
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
             `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             ...toldHow === undefined ? [] : [`Sources: ${toldHow}.`],

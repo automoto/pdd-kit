@@ -44,9 +44,21 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
 /**
  * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
  * Verus's arguments to the project's own packages, and `--tests` takes in the crate's test targets, where its SPOTs are,
- * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check.
+ * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check. When cargo or
+ * rustc refuses the crate (a failure of its own, 1 to 125) and no verification result counts an error, it exits 125, as a
+ * check does that can't test what it was given: no contract was checked. A dependency Verus verified first, such as vstd
+ * in a fresh target folder, prints its own result with no error, so only a result with an error is a contract judged.
  */
-export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"] };
+export const verusCheck: Command = {
+  argv: ["sh", "-c", [
+    'o="$(mktemp)"',
+    "trap 'rm -f \"$o\"' EXIT",
+    's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
+    'cat "$o"',
+    'if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"; then exit 125; fi',
+    'exit "$s"',
+  ].join("\n")],
+};
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every

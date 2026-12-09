@@ -39,21 +39,23 @@ const checkInputs: Record<MutationKind, readonly string[]> = { spec: [qualityFil
 
 /**
  * A mutation report as the mutate tool writes it over `files` in `cwd`: the first `generated` of the files' real mutants
- * (all of them by default), the first `survived` of which survived, with the check's `inputs` hashed.
+ * (all of them by default), the first `survived` of which survived and the next `unviable` unviable, with the check's
+ * `inputs` hashed.
  */
-export async function mutationReport(cwd: string, kind: MutationKind, files: readonly string[], options: { generated?: number; survived?: number; inputs?: readonly string[] } = {}): Promise<MutationReport> {
+export async function mutationReport(cwd: string, kind: MutationKind, files: readonly string[], options: { generated?: number; survived?: number; unviable?: number; inputs?: readonly string[] } = {}): Promise<MutationReport> {
     const texts = await Promise.all(files.map(async path => ({ path, text: await readFile(join(cwd, path), "utf8") })));
     const inputs = await Promise.all((options.inputs ?? checkInputs[kind]).map(async path => ({ path, sha256: sha256(await readFile(join(cwd, path))) })));
     const all = texts.flatMap(({ path, text }) => mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => ({ ...mutant, file: path })));
     const chosen = all.slice(0, options.generated ?? all.length);
     const survived = options.survived ?? 0;
+    const unviable = options.unviable ?? 0;
     return {
         schema: mutationReportSchemaId, kind, root: cwd, files: texts.map(({ path, text }) => ({ path, sha256: sha256(text) })), inputs,
         check: kind === "spec" ? "sh check-spots.sh" : "pdd-kit tool tla differential crosscheck/Increment --out d.json",
-        seed: "s1", available: all.length, generated: chosen.length, killed: chosen.length - survived, timed_out: 0, partial: false, planned: chosen.length, cached: 0, jobs: 1,
+        seed: "s1", available: all.length, generated: chosen.length, killed: chosen.length - survived - unviable, timed_out: 0, unviable, partial: false, planned: chosen.length, cached: 0, jobs: 1,
         mutants: chosen.map((mutant, index) => ({
             id: `${mutant.file}:${mutant.id}`, file: mutant.file, operator: mutant.operator, line: mutant.line, before: mutant.before, after: mutant.after,
-            outcome: index < survived ? "survived" as const : "killed" as const,
+            outcome: index < survived ? "survived" as const : index < survived + unviable ? "unviable" as const : "killed" as const,
         })),
         started: "2026-11-20T00:00:00Z", finished: "2026-11-20T00:01:00Z",
     };

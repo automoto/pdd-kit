@@ -253,11 +253,12 @@ const ready: Command = {
 /**
  * lsc over each TypeScript file of a unit, wherever in the project it lives, and over its `<file>.test.ts` when that
  * holds proof-oriented tests (`pdd_spot`), then a build of the Lean modules beside each file in the unit's Lake package
- * (see `lake_package`). Strict also fails on `declaration uses sorry`: lsc and a plain build exit 0 with one in the proof,
- * and `lake build --wfail` fails on a warning a dependency such as LemmaScript itself logs, so the build's output is read
- * instead. Then strict runs the trust gate over the same files (`pdd-kit tool lemmascript trust`, see trust.ts), and under
- * CI (the CI variable set to anything but empty, 0 or false) fails unless the committed trust gate is the one this
- * pdd-kit writes, since the CI step decides with it.
+ * (see `lake_package`). lsc failing to generate a file (its own failure, 1 to 125) ends the run with exit status 125, as
+ * a check does that can't test what it was given: no contract was checked. Strict also fails on `declaration uses
+ * sorry`: lsc and a plain build exit 0 with one in the proof, and `lake build --wfail` fails on a warning a dependency
+ * such as LemmaScript itself logs, so the build's output is read instead. Then strict runs the trust gate over the same
+ * files (`pdd-kit tool lemmascript trust`, see trust.ts), and under CI (the CI variable set to anything but empty, 0 or
+ * false) fails unless the committed trust gate is the one this pdd-kit writes, since the CI step decides with it.
  */
 function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean): Command {
   const files = unitFiles(unit);
@@ -275,7 +276,10 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       '  t="${f%.*}.test.ts"',
       '  for g in "$f" "$t"; do',
       '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q pdd_spot "$g"; } || continue',
-      '    lsc gen --backend=lean "$g"',
+      // lsc refusing a file is no contract checked: 125, as a check that can't test what it was given exits (1 to 125 only:
+      // 126 and 127 are an lsc that can't run, and a signal is no answer).
+      '    s=0; lsc gen --backend=lean "$g" || s=$?',
+      '    if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
       '    set -- "$@" "$g"',
       '    f0="$f"; f="$g"',
       ...addModules.map(line => `    ${line}`),

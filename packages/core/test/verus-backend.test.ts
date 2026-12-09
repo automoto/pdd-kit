@@ -76,6 +76,33 @@ test("Verus is registered, the default for Rust, and verifies it in place; a lan
     }
 });
 
+test("Verus's check exits 125 when cargo or rustc refuses the crate and no verification result counts an error, and as cargo does otherwise", { skip: process.platform === "win32" ? "the check is an sh script, run here by the system's sh" : false }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-check-"));
+    try {
+        await mkdir(join(dir, "bin"));
+        // A cargo that prints what the case's file says and exits with its status, as `cargo verus verify` would.
+        await writeFile(join(dir, "bin", "cargo"), "#!/bin/sh\ncat \"$CASE.out\"\nexit \"$(cat \"$CASE.exit\")\"\n", { mode: 0o755 });
+        const check = async (out: string, exit: number) => {
+            await writeFile(join(dir, "case.out"), out);
+            await writeFile(join(dir, "case.exit"), `${exit}\n`);
+            const ran = spawnSync(verusCheck.argv[0]!, verusCheck.argv.slice(1), { cwd: dir, encoding: "utf8", env: { ...process.env, CASE: join(dir, "case"), PATH: `${join(dir, "bin")}${delimiter}/usr/bin${delimiter}/bin` } });
+            return { status: ran.status, out: ran.stdout };
+        };
+        assert.deepEqual(await check("verification results:: 2 verified, 0 errors\n", 0), { status: 0, out: "verification results:: 2 verified, 0 errors\n" });
+        assert.equal((await check("error: postcondition not satisfied\nverification results:: 1 verified, 1 errors\n", 1)).status, 1, "Verus judged the contract and it failed");
+        const refused = await check("error[E0277]: cannot add `bool` to `u8`\nerror: aborting due to 1 previous error\n", 1);
+        assert.deepEqual(refused, { status: 125, out: "error[E0277]: cannot add `bool` to `u8`\nerror: aborting due to 1 previous error\n" }, "rustc refused the code, so no contract was checked, and its output is still printed");
+        // In a fresh target folder, as each of mutate's copies has, Verus verifies vstd first and prints its result.
+        const afterVstd = "verification results:: 2357 verified, 0 errors\n    Checking decrement v0.1.0\nerror: expected an expression\nerror: could not compile `decrement` (lib test) due to 1 previous error\n";
+        assert.equal((await check(afterVstd, 101)).status, 125, "a dependency's clean result is no contract of the crate judged");
+        assert.equal((await check("verification results:: 2357 verified, 0 errors\nverification results:: 0 verified, 12 errors\n", 101)).status, 101, "a result with errors is");
+        assert.equal((await check("", 127)).status, 127, "a program that can't run is no refusal of the code");
+        assert.equal((await check("", 134)).status, 134, "nor is a signal");
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 test("supports() asks the installed Verus about the unit's existing .rs files, with --no-verify, and refuses with Verus's own error and no fallback", async t => {
     const { log } = await fakeVerus(t);
     const project = join(fixtures, "project");
@@ -305,7 +332,7 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
     process.chdir(dir);
     try {
         const unit = rustUnit({ source: "backend/src/handlers/cart.rs::add_to_cart", files: ["backend/src/handlers/cart.rs"] });
-        assert.deepEqual(verus.commands.check(unit), { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"], cwd: "backend" }, "the member crate, not the workspace, and the file need not exist yet");
+        assert.deepEqual(verus.commands.check(unit), { ...verusCheck, cwd: "backend" }, "the member crate, not the workspace, and the file need not exist yet");
         const prove = verus.commands.prove(unit);
         assert.equal(prove.cwd, "backend");
         assert.match(prove.argv[2]!, /\nfiles=src\/handlers\/cart\.rs\n[^]*pdd-kit tool verus trust --crate \. --files "\$files"; fi/, "the unit's own files, relative to its crate, then the spec module's forms the crate has when prove runs");
@@ -1384,6 +1411,16 @@ test("real Verus: the setup readiness command and the check command verify the f
         await writeFile(join(crate, "spec/increment.rs"), (await readFile(join(crate, "spec/increment.rs"), "utf8")).replace("#[verifier::external_body]\n", "").replace("unimplemented!()", "assume(false); x + 1"));
         const cheated = await printed("trust", 1);
         assert.match(cheated, /ASSUMPTION assume {2}increment::increment_spec::increment/, "an assume is read from Verus's own log");
+
+        // Code rustc refuses (a u64 plus a bool) is no contract checked: the check and the trust gate exit 125, which
+        // mutate counts as unviable; a contract that fails is Verus's verdict, exit 1.
+        await writeFile(spec, original.replace("#[verifier::external_body]\n", "").replace("unimplemented!()", "x + true"));
+        const unread = await execFileAsync(check.argv[0]!, check.argv.slice(1), { cwd: crate, env, timeout: 900_000 }).then(() => 0, (error: { code: number }) => error.code);
+        assert.equal(unread, 125);
+        assert.match(await printed("trust", 125), /^NOT VERIFIED increment --lib: cargo verus verify exits \d+: /m);
+        await writeFile(spec, original.replace("#[verifier::external_body]\n", "").replace("unimplemented!()", "x + 2"));
+        assert.match(await printed("trust", 1), /with 1 verification error\(s\)/);
+        await writeFile(spec, original);
     } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

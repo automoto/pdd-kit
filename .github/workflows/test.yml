@@ -731,6 +731,7 @@ jobs:
           meta=$(mktemp -d)
           trap '\''rm -rf "$meta"'\'' EXIT
           status=0
+          unread=0
           runs=0
           for cfg in models/tla/*/*.cfg verified/tla/*/*.cfg; do
             [ -f "$cfg" ] || continue
@@ -742,6 +743,7 @@ jobs:
             (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
             code=$?
             cat "$out"
+            if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi
             if [ "$code" -ne 0 ]; then status=1; continue; fi
             if ! grep -qx '\''Model checking completed. No error has been found.'\'' "$out"; then echo "UNCHECKED: TLC didn'\''t finish exploring the states of $spec with $cfg" >&2; status=1; fi
             left=$(grep -E '\''^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\.$'\'' "$out" | tail -n 1 | sed -E '\''s/.* ([0-9]+) states left on queue\./\1/'\'')
@@ -797,4 +799,5 @@ jobs:
             case "$gaps" in *checks-nothing*) echo "UNCHECKED: $cfg names no invariant and no property and turns deadlock checking off, so TLC checked nothing" >&2; status=1;; esac
           done
           if [ "$runs" -eq 0 ]; then echo '\''No .cfg with a .tla of the same name matches models/tla/*/*.cfg verified/tla/*/*.cfg: TLC checked nothing'\'' >&2; exit 1; fi
+          if [ "$status" -eq 0 ] && [ "$unread" -eq 1 ]; then exit 125; fi
           exit "$status"'

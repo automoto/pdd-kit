@@ -242,7 +242,8 @@ const fstarEachModule = (flags: string, indent = "", out = '"$w"/out') => [
  * PAL over a unit's C, then F* on every module it wrote, interfaces first, the way the pinned PAL's own test makefile
  * does. Each library's spec header, `pal_specs.h` beside its C, is preincluded with `--include`, so only verification
  * reads the annotated prototypes of the outside functions its files call. PAL exits 0 even when it reports errors, so a
- * diagnostics.json other than `{}` is printed and stops the run. `--report_assumes warn` has F* print each escape hatch
+ * diagnostics.json other than `{}` is printed and stops the run, with exit status 125: PAL refused to translate the files,
+ * so no contract was checked. `--report_assumes warn` has F* print each escape hatch
  * it sees. The check stops there; prove then runs the trust gate (`pdd-kit tool pulse-c trust`, see trust.ts) on what PAL
  * and F* wrote, and under CI (the CI variable set to anything but empty, 0 or false) fails unless the committed trust
  * gate is the one this pdd-kit writes, since the CI step decides with it. Every file reaches PAL, F* and the trust gate
@@ -259,7 +260,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
     const fstarIn = (out: string, indent: string) => strict
         ? fstarEachModule(fstarFlagsIn(`"${out}"`), indent, `"${out}"`)
         : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
-    const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 1; }`;
+    // A diagnostic is PAL refusing to translate what it was given, so no contract was checked: exit 125, as a check that
+    // can't test what it was given does (mutate counts such a mutant unviable, never killed).
+    const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 125; }`;
     return {
         argv: ["sh", "-c", [
             "set -eu",

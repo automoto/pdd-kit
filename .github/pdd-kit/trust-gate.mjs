@@ -9253,6 +9253,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const buildScripts = [];
     const glue = [];
     let verifiedTargets = 0;
+    /** Targets whose Verus run failed (1 to 125) with no verification result counting an error, as when rustc refuses the code, and targets whose verification failed. */
+    let refusedTargets = 0;
+    let failedTargets = 0;
     const resolved = { sites: [], missing: [], drops: new Set() };
     let complete = true;
     for (const entry of packages) {
@@ -9281,6 +9284,10 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
             // for a crate it refuses before its solver runs.
+            if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126)
+                refusedTargets++;
+            if ((account.errors ?? 0) > 0)
+                failedTargets++;
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
             if (account.items === undefined)
@@ -9514,6 +9521,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
+    const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true } : {};
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
@@ -9526,7 +9534,8 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
             lines.push(...compared);
         }
-        return { lines, matches: lines.at(-1) === trustMatches(expectFile) };
+        const matches = lines.at(-1) === trustMatches(expectFile);
+        return { lines, matches, ...matches ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
@@ -9555,7 +9564,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
     const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
     lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-    return { lines, matches: ok };
+    return { lines, matches: ok, ...ok ? {} : refusal };
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {

@@ -118,7 +118,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  const name = args[args.indexOf('-p') + 1];",
         "  const lib = args.includes('--lib');",
         "  const target = packages.find(p => p.name === name)?.targets.find(t => lib ? t.kind === 'lib' : t.kind === 'bin' && t.name === args[args.indexOf('--bin') + 1]);",
-        "  if (!target?.log) { console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
+        // A target with no log is one rustc refused, after Verus verified vstd, as it does first in a fresh target folder.
+        "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
         "  console.error('verification results:: 1 verified, 0 errors');",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
@@ -165,10 +166,13 @@ async function tool(env: Record<string, string>, name: string, args: string[], t
     }
 }
 
-/** What `pdd-kit tool verus trust --crate <crate> --expect <list>` prints. */
-async function toolAccount(crate: string, list: string, env: Record<string, string>, timeoutMs = 120_000): Promise<string> {
+/**
+ * What `pdd-kit tool verus trust --crate <crate> --expect <list>` prints. It exits 0 exactly when the account matches the
+ * list, and otherwise 125 when `refused`, cargo refusing the crate before Verus verified anything, or else 1.
+ */
+async function toolAccount(crate: string, list: string, env: Record<string, string>, { timeoutMs = 120_000, refused = false } = {}): Promise<string> {
     const run = await tool(env, "trust", ["--crate", crate, "--expect", list], timeoutMs);
-    assert.equal(run.code, /^trust account: (justified|matches )/.test(verdict(run.out) ?? "") ? 0 : 1, `the gate exits 0 exactly when the account matches the list: ${run.out}`);
+    assert.equal(run.code, /^trust account: (justified|matches )/.test(verdict(run.out) ?? "") ? 0 : refused ? 125 : 1, `the tool exits 0 exactly when the account matches the list, and 125 when no contract was checked: ${run.out}`);
     return run.out;
 }
 
@@ -199,7 +203,7 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
     const toolCrate = join(dirname(partial), "tool-crate.vir");
     await writeFile(toolCrate, (await readFile(vir("macro-assume.vir"), "utf8")).replaceAll("increment::", "tool::"));
     const lib = (log?: string): FakePackage[] => [{ name: "increment", targets: [{ kind: "lib", name: "increment", ...log === undefined ? {} : { log } }] }];
-    const cases: { name: string; packages: FakePackage[]; list: string | undefined; matches: boolean; shows?: RegExp }[] = [
+    const cases: { name: string; packages: FakePackage[]; list: string | undefined; matches: boolean; refused?: true; shows?: RegExp }[] = [
         { name: "both trusted pieces listed", packages: lib(vir("lemmas-and-io.vir")), list: `# the plan's trusted pieces\n${lemmas.replace("external_body increment::io::read_input", "external_body   increment::io::read_input")}\n`, matches: true },
         { name: "a trusted piece the list misses", packages: lib(vir("lemmas-and-io.vir")), list: "external_body increment::io::read_input\n", matches: false, shows: /NOT LISTED external_body increment::io::lemmas::read_input/ },
         { name: "a listed piece Verus doesn't trust", packages: lib(vir("lemmas-and-io.vir")), list: `${lemmas}external_body increment::io::write_output\n`, matches: false, shows: /LISTED BUT NOT FOUND external_body increment::io::write_output/ },
@@ -210,14 +214,14 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
         { name: "a list that can't be read", packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
         { name: "a binary target whose admit the list doesn't name", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
         { name: "a workspace of two packages, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }, { name: "items", targets: [{ kind: "lib", name: "items", log: itemsCrate }] }], list: `${lemmas}${items.replaceAll("increment::", "items::")}\n`, matches: true, shows: /-p items --lib/ },
-        { name: "Verus stopping before it writes the log", packages: lib(undefined), list: lemmas, matches: false, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
+        { name: "Verus stopping before it writes the log", packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
     ];
     for (const entry of cases) {
         const { crate, env } = await fakeProject(t, entry.packages);
         await commitGate(crate);
         if (entry.list !== undefined) await writeFile(join(crate, "trusted.txt"), entry.list);
         const list = join(crate, "trusted.txt");
-        const toolOut = await toolAccount(crate, list, env);
+        const toolOut = await toolAccount(crate, list, env, { refused: entry.refused });
         const scriptRun = await scriptAccount(crate, list, env);
         assert.equal(sameRun(scriptRun.out), sameRun(toolOut), entry.name);
         assert.equal(verdict(toolOut), entry.matches ? `trust account: matches ${list}` : `trust account: DIFFERS from ${list}`, entry.name);
@@ -520,15 +524,17 @@ test("in place, with no trust list: the tool and the committed script decide ali
     assert.equal(run.code, 1);
 });
 
-test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read, and 2 when --crate isn't a folder", async t => {
+// The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
+// such a mutant unviable, and CI's step fails on either.
+test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read (the tool 125 when cargo refused the crate), and 2 when --crate isn't a folder", async t => {
     const lemmas = "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n";
     const io = (comment: string) => ["use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "", "pub mod lemmas {", "    use vstd::prelude::*;", "", "", comment, "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", ""].join("\n");
-    const rows: { name: string; log?: string; io?: string; list?: string; crate?: (crate: string) => string; code: number }[] = [
+    const rows: { name: string; log?: string; io?: string; list?: string; crate?: (crate: string) => string; code: number; toolCode?: number }[] = [
         { name: "every assumption carries its TRUSTED comment", log: "lemmas-and-io.vir", io: io("    // TRUSTED: the lemma the input's bound rests on."), code: 0 },
         { name: "the account matches the trust list", log: "lemmas-and-io.vir", list: lemmas, code: 0 },
         { name: "an assumption has no TRUSTED comment", log: "lemmas-and-io.vir", io: io(""), code: 1 },
         { name: "the account differs from the trust list", log: "lemmas-and-io.vir", list: "external_body increment::io::read_input\n", code: 1 },
-        { name: "Verus stops before writing its log", code: 1 },
+        { name: "Verus stops before writing its log", code: 1, toolCode: 125 },
         { name: "--crate names no folder", log: "lemmas-and-io.vir", crate: crate => join(crate, "absent"), code: 2 },
     ];
     for (const row of rows) {
@@ -539,7 +545,7 @@ test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the ac
         const args = ["--crate", row.crate?.(crate) ?? crate, ...row.list === undefined ? [] : ["--expect", join(crate, "trusted.txt")]];
         const toolRun = await tool(env, "trust", args);
         const scriptRun = await script(crate, args, env);
-        assert.equal(toolRun.code, row.code, `${row.name}, the tool: ${toolRun.out}`);
+        assert.equal(toolRun.code, row.toolCode ?? row.code, `${row.name}, the tool: ${toolRun.out}`);
         assert.equal(scriptRun.code, row.code, `${row.name}, the gate: ${scriptRun.out}${scriptRun.err}`);
         if (row.code === 2) assert.match(toolRun.out, /^--crate \S+absent isn't a folder\. Name the folder that holds the project\./, row.name);
     }
@@ -689,7 +695,7 @@ test("real Verus, differential: on the fixture crate unchanged, with an injected
         await writeFile(spec, entry.source ? entry.source(original) : original);
         await writeFile(join(crate, "trusted.txt"), entry.list);
         const list = join(crate, "trusted.txt");
-        const toolOut = await toolAccount(crate, list, env, 1_500_000);
+        const toolOut = await toolAccount(crate, list, env, { timeoutMs: 1_500_000 });
         const scriptRun = await scriptAccount(crate, list, env, 1_500_000);
         assert.equal(sameRun(scriptRun.out), sameRun(toolOut), entry.name);
         assert.equal(verdict(toolOut), entry.matches ? `trust account: matches ${list}` : `trust account: DIFFERS from ${list}`, `${entry.name}\n${toolOut}`);
@@ -769,7 +775,7 @@ test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, n
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment" }] }]);
     await writeFile(join(crate, "src", "lib.rs"), "// TRUSTED: reads standard input, which no proof models.\n#[verifier::external_body]\npub fn read_input() -> u64 { 0 }\n");
     const run = await tool(env, "trust", ["--crate", crate]);
-    assert.equal(run.code, 1, "the gate fails");
+    assert.equal(run.code, 125, "the tool fails, with 125: cargo refused the crate before Verus verified anything");
     assert.match(run.out, /Verus wrote no VIR log, so nothing was read/);
     assert.match(run.out, /^UNJUDGED {3}src\/lib\.rs:1 {2}"\/\/ TRUSTED: reads standard input, which no proof models\.": a VIR log wasn't read, so what the verifier takes on trust here is unknown$/m);
     assert.doesNotMatch(run.out, /^STRAY/m);

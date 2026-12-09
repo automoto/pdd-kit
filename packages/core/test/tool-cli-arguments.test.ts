@@ -297,6 +297,37 @@ test("the TLA+ check of a mutated spec module runs its own folder's configuratio
   assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
 });
 
+// TLC exits 150 or 151 when it can't read the spec or the configuration (a parse or semantic error): it checked no
+// property, so the check exits 125, which mutate counts as unviable. A violation, in any configuration, still fails it.
+test("the TLA+ check exits 125 when TLC can't read a configuration's spec and none fails a property, and 1 when one does", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  const unitFolder = join(project, "models", "tla", "Lock");
+  await mkdir(unitFolder, { recursive: true });
+  for (const [name, text] of [["Lock.tla", "---- MODULE Lock ----\n====\n"], ["MCA.tla", "---- MODULE MCA ----\n====\n"], ["MCA.cfg", "\n"], ["MCB.tla", "---- MODULE MCB ----\n====\n"], ["MCB.cfg", "\n"]]) await writeFile(join(unitFolder, name!), text!);
+  const tools = join(dir, "tools");
+  await mkdir(join(tools, "tla2tools", "1.7.4"), { recursive: true });
+  await writeFile(join(tools, "tla2tools", "1.7.4", "tla2tools.jar"), "");
+  // A java that answers as TLC would for each configuration, with the exit status its file of that name in the folder says.
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "java"), "#!/bin/sh\nfor a; do case \"$a\" in *.cfg) c=\"${a%.cfg}\";; esac; done\ns=$(cat \"$c.exit\" 2>/dev/null || echo 0)\n[ \"$s\" = 0 ] && echo 'Model checking completed. No error has been found.'\nexit \"$s\"\n", { mode: 0o755 });
+  const { code, out } = await tool("tla", "knowledge", "models/tla/Lock/Lock.tla");
+  assert.equal(code, 0, out);
+  const start = out.indexOf("check `") + "check `".length;
+  const line = out.slice(start, out.indexOf("`; prove `", start));
+  const check = async (exits: Record<string, number>) => {
+    for (const config of ["MCA", "MCB"]) await writeFile(join(unitFolder, `${config}.exit`), `${exits[config] ?? 0}\n`);
+    return spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_TOOLS_HOME: tools } }).status;
+  };
+  assert.equal(await check({}), 0);
+  assert.equal(await check({ MCA: 150 }), 125, "TLC couldn't parse the spec for one configuration and the other passed");
+  assert.equal(await check({ MCA: 151, MCB: 150 }), 125, "nor read a configuration");
+  assert.equal(await check({ MCA: 12 }), 1, "a safety violation");
+  assert.equal(await check({ MCA: 150, MCB: 12 }), 1, "a violation in any configuration is a failure, whatever another couldn't read");
+  assert.equal(await check({ MCB: 255 }), 1, "an evaluation error is TLC's verdict on the states it reached");
+});
+
 // A crate nested in the project is found from --root, wherever mutate runs from.
 test("mutate's own Verus check runs in the unit's crate under --root, run from another folder", async t => {
   const dir = await folder(t);
@@ -307,7 +338,10 @@ test("mutate's own Verus check runs in the unit's crate under --root, run from a
   assert.notEqual(process.cwd(), project);
   const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
   assert.equal(own.code, 1, own.err);
-  assert.ok(own.err.includes("\n$ cd ./backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
+  assert.ok(own.err.includes("\n$ cd ./backend && sh -c 'o=\"$(mktemp)\"\n"), own.err);
+  assert.ok(own.err.includes("\ns=0; cargo verus verify --fwd-verus-args-to roots --tests > \"$o\" 2>&1 || s=$?\n"), own.err);
+  // cargo refuses the crate before Verus verifies anything, so the check exits 125: it can't test what it was given.
+  assert.ok(own.err.includes("the check fails on the unmutated files (exit 125)"), own.err);
 });
 
 /** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own command, check or prove, that `check` gives. */
@@ -591,9 +625,11 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   await writeFile(join(project, "src", "Step.cs"), "static class Step {\n  public static int One(int x) => x + 1;\n}\n");
   await writeFile(join(project, "Counter.Tests", "CounterTests.cs"), "using Xunit;\npublic class CounterTests { [Fact] public void Inc() => Assert.Equal(2, Counter.Inc(1)); }\n");
   await writeFile(join(project, "Counter.Tests", "CounterSpots.cs"), "public class CounterSpots { public static void pdd_spot_inc() => Pal.Assert(Counter.Inc(1) == 2); }\n");
-  // pal-csharp where pdd-setup vendors it: a palcs that compiles Counter.cs only beside Step.cs, refuses an xunit file,
-  // and holds Inc to its Requires, and to its Ensures only through the SPOT.
-  const palcs = join(project, ".pdd-kit", "vendor", "pal-csharp", "src", "Pal.Tool", "bin", "Debug", "net10.0");
+  // pal-csharp where pdd-setup vendors it: a palcs that compiles Counter.cs only beside Step.cs, refuses an xunit file and
+  // an Ensures it can't read (x - 1), and writes a module that F* fails unless Inc keeps its Requires, and its Ensures
+  // through the SPOT.
+  const vendored = join(project, ".pdd-kit", "vendor", "pal-csharp");
+  const palcs = join(vendored, "src", "Pal.Tool", "bin", "Debug", "net10.0");
   await mkdir(palcs, { recursive: true });
   await writeFile(join(palcs, "palcs"), [
     "#!/bin/sh",
@@ -601,10 +637,14 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
     'case " $* " in *" src/Step.cs "*) ;; *) echo "error CS0103: The name \'Step\' does not exist"; exit 1;; esac',
     'case " $* " in *CounterTests.cs*) echo "error CS0246: The type or namespace name \'Xunit\' could not be found"; exit 1;; esac',
     'case " $* " in *alias/*) echo "error CS0101: The namespace already contains a definition for \'Counter\'"; exit 1;; esac',
-    "grep -qF 'x < 100' src/Counter.cs || exit 1",
-    'case " $* " in *Spots.cs*) grep -qF \'Result == x + 1\' src/Counter.cs || exit 1;; esac',
+    "if grep -qF 'Result == x - 1' src/Counter.cs; then echo \"error PAL0001: can't translate the Ensures\"; exit 1; fi",
+    "v=verified; grep -qF 'x < 100' src/Counter.cs || v=fails",
+    'case " $* " in *Spots.cs*) grep -qF \'Result == x + 1\' src/Counter.cs || v=fails;; esac',
+    'echo "$v" > "$2/Counter.fst"',
     "",
   ].join("\n"), { mode: 0o755 });
+  await mkdir(join(vendored, "tools", "fstar", "bin"), { recursive: true });
+  await writeFile(join(vendored, "tools", "fstar", "bin", "fstar.exe"), '#!/bin/sh\nfor f; do :; done\ngrep -qx verified "$f"\n', { mode: 0o755 });
   const out = join(dir, "out.json");
   // A mutated file named again as an --input under another name, through a link of the project's own, is one file.
   await symlink("src", join(project, "alias"));
@@ -619,7 +659,8 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   const report = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
   assert.ok(report.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs Counter.Tests/CounterSpots.cs "), report.check);
   assert.ok(report.mutants.some(({ after }) => after.includes("Ensures")), "the Ensures has mutants");
-  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed"), [], "each, the Ensures' included, is killed");
+  const unread = [["[Ensures(\"Result == x - 1\")]", "unviable"]];
+  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), unread, "each the check judged, the Ensures' included, is killed; the one palcs can't read is unviable");
   // No 10.0 SDK, or no Compile item: it stops before anything is copied.
   for (const [name, sdks, compile, says] of [["old", "8.0.100", [join(project, "src", "Counter.cs")], new RegExp(`\\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")} exactly`)], ["empty", palcsSdkPin.version, [], /with no Compile item outside obj and bin/]] as const) {
     await rm(join(dir, "work"), { recursive: true, force: true });
@@ -634,9 +675,9 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   const inline = await withPath(await standInDotnet(join(dir, "inline"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs"), join(project, "src", "InlineSpots.cs")]),
     () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/Counter.cs"));
   assert.equal(inline.code, 0, inline.err);
-  const inlined = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { outcome: string }[] };
+  const inlined = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
   assert.ok(inlined.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs src/InlineSpots.cs "), inlined.check);
-  assert.deepEqual(inlined.mutants.filter(({ outcome }) => outcome !== "killed"), [], "the project's own SPOT kills the Ensures' mutants");
+  assert.deepEqual(inlined.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), unread, "the project's own SPOT kills the Ensures' mutants it reads");
   // A code run's prove leaves the SPOTs out: a SPOT pins a contract, never the code, and one of a test project would be
   // compiled where the project's own build never compiles it.
   await rm(join(dir, "work"), { recursive: true, force: true });
@@ -758,6 +799,41 @@ test("pulse-c's own check verifies the SPOTs alone, never a test's main, so a SP
     assert.ok(report.mutants.length > 0, args.join(" "));
     assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed"), [], `${args.join(" ")}: the SPOT kills each`);
   }
+});
+
+// PAL refusing to translate a mutant (it exits 0 and writes its errors in diagnostics.json) is no contract checked: the
+// check exits 125 for it, and mutate counts it unviable, never killed.
+test("pulse-c's own check exits 125 when PAL refuses to translate a mutant, so mutate counts it unviable, and a failing check still kills", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  for (const folder of ["src", "tests", "include"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "include", "ring.h"), "#include \"pal.h\"\nint inc(int x) _requires(x < 100) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot: one comes back as two\nvoid spot_inc_one(void) { assert(inc(1) == 2); }\n");
+  // PAL can't read the header once its + is a -: it says so in diagnostics.json, as the pinned PAL does for an error, and
+  // exits 0. Any other change to the header fails the check.
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), [
+    "#!/bin/sh",
+    'o=""; for a; do [ "${p:-}" = --outdir ] && o="$a"; p="$a"; done',
+    '[ -n "$o" ] || exit 0',
+    'mkdir -p "$o"; echo \'{}\' > "$o/diagnostics.json"',
+    'if grep -qF \'return == x - 1\' include/ring.h; then echo \'{"include/ring.h": [{"severity": 1, "message": "unreadable"}]}\' > "$o/diagnostics.json"; exit 0; fi',
+    'grep -qF \'int inc(int x) _requires(x < 100) _ensures(return == x + 1);\' include/ring.h || exit 1',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "include", "src", "tests");
+  git(project, "commit", "-q", "-m", "init");
+  const out = join(dir, "out.json");
+  const ran = await tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "tests/ring_spots.c", "--input", "src/ring.c", "include/ring.h");
+  assert.equal(ran.code, 0, ran.err);
+  const report = JSON.parse(await readFile(out, "utf8")) as { unviable: number; mutants: { after: string; outcome: string }[] };
+  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), [["int inc(int x) _requires(x < 100) _ensures(return == x - 1);", "unviable"]]);
+  assert.equal(report.unviable, 1);
+  assert.ok(report.mutants.filter(({ outcome }) => outcome === "killed").length >= 4, "the mutants PAL translates are judged, and killed");
 });
 
 // A C file that includes a header the unit names, by another name that is the same file (include/ring.h → ring_impl.h),
