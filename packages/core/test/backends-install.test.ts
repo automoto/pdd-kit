@@ -174,6 +174,60 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
     assert.deepEqual(await readdir(outside), [], "and nothing landed where it leads");
 });
 
+// pdd-kit's own release is private, and a private release's download URL answers 404 even to a signed-in request: only
+// GitHub's API, as gh uses it, gives its files.
+test("a tool whose archives a GitHub release holds for the signed-in person is downloaded with the signed-in gh, its SHA-256 checked as any other's; a gh that isn't signed in says how to sign in", { skip: process.platform === "win32" ? "the stand-in gh is a shell script" : false }, async t => {
+    const tools = await online(t);
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-gh-release-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const assets = join(root, "assets");
+    await mkdir(assets);
+    const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
+    await writeFile(join(assets, "widget-1.2.3-here.zip"), archive);
+    // A gh that is signed in when SIGNED_IN is set, and serves the release's files, logging what it is asked.
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "gh"), [
+        "#!/bin/sh",
+        `echo "$*" >> ${JSON.stringify(join(root, "gh.log"))}`,
+        'if [ "$*" = "auth status --hostname github.com --active" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
+        'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/owner/tools ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-1 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
+        "exit 1",
+    ].join("\n"), { mode: 0o755 });
+    const saved = { PATH: process.env.PATH, ASSETS: process.env.ASSETS, SIGNED_IN: process.env.SIGNED_IN };
+    // Before it on PATH, a gh this process can't run, and a relative folder: neither is the gh the install uses.
+    const unrunnable = join(root, "unrunnable");
+    await mkdir(unrunnable);
+    await writeFile(join(unrunnable, "gh"), "#!/bin/sh\nexit 9\n", { mode: 0o644 });
+    process.env.PATH = ["relative-bin", unrunnable, bin, process.env.PATH].join(delimiter);
+    process.env.ASSETS = assets;
+    t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+    const released: PinnedTool = {
+        ...tool(join(tools, "installs.log")),
+        relocatable: true,
+        installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [],
+        artifacts: () => ({ base: "https://github.com/owner/tools/releases/download/tools-1/", signIn: "github", files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: "." } } }),
+    };
+    delete process.env.SIGNED_IN;
+    await assert.rejects(pinnedToolHome(released, signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-1 of owner\/tools, which needs your GitHub sign-in, and gh isn't signed in to github\.com here: sign in with gh auth login, then run this again\. /);
+        return true;
+    });
+    process.env.SIGNED_IN = "1";
+    assert.equal(await readFile(join(await pinnedToolHome(released, signal()), "VERSION"), "utf8"), "1.2.3\n");
+    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com --active\nauth status --hostname github\.com --active\nrelease download -R github\.com\/owner\/tools -p widget-1\.2\.3-here\.zip -O \S+ -- tools-1\n$/);
+
+    // A URL whose parts could read as an option, a pattern, a path or another host is refused before gh runs.
+    const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
+    const sum = createHash("sha256").update(archive).digest("hex");
+    for (const bad of ["owner/tools/releases/download/-R/widget.zip", "owner/tools/releases/download/tools-1/*.zip", "owner/tools/releases/download/tools-1/..", "../x/releases/download/tools-1/widget.zip", "owner/tools/releases/download/tools-1/w%2F.zip", "owner/tools/releases/download/tools-1/w?x.zip"]) {
+        await assert.rejects(promisify(execFile)("node", [installer, `https://github.com/${bad}`, sum, ".", join(root, "out"), "github"]), (error: { code?: number }) => error.code === 2, bad);
+    }
+    assert.doesNotMatch(await readFile(join(root, "gh.log"), "utf8"), /-R\n|\*|\.\.|%|\?/, "gh never ran for them");
+});
+
 // A Linux build of a tool needs at least the glibc its binaries were linked against: on an older Linux it would fail to
 // start, after a download of up to gigabytes.
 test("on Linux, a tool's archive that needs a newer glibc than this machine's stops before anything is downloaded, naming the tool, its pin, the glibc it needs and this machine's", { skip: process.platform === "linux" ? false : "glibc is Linux's" }, async t => {

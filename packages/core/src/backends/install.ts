@@ -85,10 +85,14 @@ export interface Artifact {
 
 /**
  * Where a tool's archives are downloaded from, `base` (a URL that ends in `/`), and its archive for each platform pdd-kit
- * installs it on. The rows never name the host, so a mirror changes `base` alone.
+ * installs it on. The rows never name the host, so a mirror changes `base` alone. With `signIn: "github"`, `base` is a
+ * GitHub release that only the person's GitHub sign-in can read, such as pdd-kit's own: its files are downloaded with
+ * the signed-in gh, as pdd-kit's installer downloads pdd-kit, since a private release's download URL answers 404 even
+ * to a signed-in request.
  */
 export interface ArtifactTable {
   readonly base: string;
+  readonly signIn?: "github";
   /** Each platform's archive, or its parts, every one of them installed into the tool's one folder. */
   readonly files: Readonly<Partial<Record<Platform, Artifact | readonly Artifact[]>>>;
 }
@@ -188,7 +192,7 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
       throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
     }
   }
-  return parts.map(part => ({ argv: ["node", artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, "."] }));
+  return parts.map(part => ({ argv: ["node", artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.signIn === undefined ? [] : [table.signIn]] }));
 }
 
 /**
