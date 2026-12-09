@@ -8,7 +8,7 @@
 EXTENDS McpRoots
 
 VARIABLES story, pc
-spotVars == <<vars, story, pc>>
+trackedVars == <<vars, story, pc>>
 
 Intended == INSTANCE McpRootsSpec
 
@@ -84,7 +84,7 @@ SpotsInit == Init /\ story \in Stories /\ pc = 1
 
 SpotsNext == ScriptStep \/ ServerStep
 
-SpotsSpec == SpotsInit /\ [][SpotsNext]_spotVars /\ Fairness /\ WF_spotVars(ScriptStep)
+SpotsSpec == SpotsInit /\ [][SpotsNext]_trackedVars /\ Fairness /\ WF_trackedVars(ScriptStep)
 
 Done(c) == callSt[c] = "done"
 Searched(c) == rkind[c] \in {"ok", "error"}   \* a search ran: its matches, or the tool's own error
@@ -224,25 +224,25 @@ Becomes(st) ==
 BadStep == pc < Len(BadTrace(story)) /\ Becomes(BadTrace(story)[pc + 1]) /\ pc' = pc + 1 /\ UNCHANGED story
 
 \* A broken server takes every step of its behavior, then stops: the weak fairness makes it reach the last state.
-BadSpec == story \in BadCases /\ pc = 1 /\ Is(BadTrace(story)[1]) /\ [][BadStep]_spotVars /\ WF_spotVars(BadStep)
+BadSpec == story \in BadCases /\ pc = 1 /\ Is(BadTrace(story)[1]) /\ [][BadStep]_trackedVars /\ WF_trackedVars(BadStep)
 
-RefutedSpecAdmitsOutside == [][story = "admitsOutside" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsReplaced == [][story = "admitsReplaced" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsNarrower == [][story = "admitsNarrower" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsLate == [][story = "admitsLate" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsOutsideFenced == [][story = "admitsOutsideFenced" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecLexicalFallback == [][story = "lexicalFallback" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsDanglingInside == [][story = "admitsDanglingInside" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsLoop == [][story = "admitsLoop" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsLinkOut == [][story = "admitsLinkOut" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecAdmitsMissingUnderLink == [][story = "admitsMissingUnderLink" => Intended!StartsWithLatestAnswer]_spotVars
-RefutedSpecInitMovesWorkspace == [][story = "initMovesWorkspace" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecStaleSetsFence == [][story = "staleSetsFence" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecLateSetsFence == [][story = "lateSetsFence" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecStaleClearsFence == [][story = "staleClearsFence" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecAppliesOtherWorkspace == [][story = "appliesOtherWorkspace" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecStaleMovesWorkspace == [][story = "staleMovesWorkspace" => Intended!FenceFollowsLatestAnswer]_spotVars
-RefutedSpecStaleMovesSettledWorkspace == [][story = "staleMovesSettledWorkspace" => Intended!FenceFollowsLatestAnswer]_spotVars
+RefutedSpecAdmitsOutside == [][story = "admitsOutside" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsReplaced == [][story = "admitsReplaced" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsNarrower == [][story = "admitsNarrower" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsLate == [][story = "admitsLate" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsOutsideFenced == [][story = "admitsOutsideFenced" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecLexicalFallback == [][story = "lexicalFallback" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsDanglingInside == [][story = "admitsDanglingInside" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsLoop == [][story = "admitsLoop" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsLinkOut == [][story = "admitsLinkOut" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecAdmitsMissingUnderLink == [][story = "admitsMissingUnderLink" => Intended!StartsWithLatestAnswer]_trackedVars
+RefutedSpecInitMovesWorkspace == [][story = "initMovesWorkspace" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecStaleSetsFence == [][story = "staleSetsFence" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecLateSetsFence == [][story = "lateSetsFence" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecStaleClearsFence == [][story = "staleClearsFence" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecAppliesOtherWorkspace == [][story = "appliesOtherWorkspace" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecStaleMovesWorkspace == [][story = "staleMovesWorkspace" => Intended!FenceFollowsLatestAnswer]_trackedVars
+RefutedSpecStaleMovesSettledWorkspace == [][story = "staleMovesSettledWorkspace" => Intended!FenceFollowsLatestAnswer]_trackedVars
 RefutedSpecWritesTwice == story = "writesTwice" => Intended!OneResponsePerCall
 RefutedSpecAnswersCancelled == story = "answersCancelled" => Intended!OneResponsePerCall
 RefutedSpecNeverAnswers == story = "neverAnswers" => Intended!OneResponsePerCall
