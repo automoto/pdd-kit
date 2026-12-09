@@ -1,0 +1,72 @@
+[
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "roots",
+    "count": 1,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "rootsRequest",
+    "count": 1,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "until",
+    "count": 2,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mutate-runs.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/mutate-runs.test.ts",
+    "symbol": "mutateProcess",
+    "count": 1,
+    "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-2",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "asserts wall-clock time, from before this guard; moves to the order of events or fake timers"
+  },
+  {
+    "rule": "HT-2",
+    "file": "packages/core/test/mutate-runs.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "asserts wall-clock time, from before this guard; moves to the order of events or fake timers"
+  },
+  {
+    "rule": "HT-4",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "rawServer.send",
+    "count": 1,
+    "reason": "writes to a child's stdin with no 'error' listener, from before this guard"
+  },
+  {
+    "rule": "HT-4",
+    "file": "packages/core/test/tool-help.test.ts",
+    "symbol": "runPipe",
+    "count": 1,
+    "reason": "writes to a child's stdin with no 'error' listener, from before this guard"
+  }
+]
