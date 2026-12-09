@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { stopChildProcessGroup } from "../../process-group.ts";
+import { shQuote } from "../../shell-words.ts";
 
 /** What one finished command did: its exit code (null when killed), its output, and whether its timeout killed it. */
 export type ProcessResult = {
@@ -167,5 +168,5 @@ export const tail = (text: string, length = 4_000) => text.length > length ? tex
 
 const plainWord = /^[\w@%+=:,./-]+$/;
 
-/** `word` quoted for a POSIX shell. */
-export const shellQuote = (word: string) => plainWord.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
+export const shellQuote = (word: string) => plainWord.test(word) ? word : shQuote(word);
