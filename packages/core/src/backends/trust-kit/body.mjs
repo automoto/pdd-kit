@@ -481,6 +481,23 @@ function checkedDownload(what, release, archives) {
 }
 const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 /**
+ * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
+ * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
+ * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale. awk lists the names from
+ * ENVIRON, so the script holds only names, never a value, and a trace of it shows no secret the environment holds. It
+ * stops when awk or grep fails, even after part of its output, rather than go on with a spelling it couldn't see; only
+ * grep's "no match" goes on.
+ */
+const unsetEverySpelling = (names) => {
+    const refuse = `{ command -p printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
+    return [
+        `spelling_names="$(LC_ALL=C command -p awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
+        `spelling_status=0; spelled="$(command -p printf '%s\\n' "$spelling_names" | LC_ALL=C command -p grep -ixE '${names.join("|")}')" || spelling_status=$?`,
+        `[ "$spelling_status" -le 1 ] || ${refuse}`,
+        'for name in $spelled; do unset "$name"; done',
+    ].join("; ");
+};
+/**
  * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
  * use the one folder these lines checked, and nothing derives it again after a `cd`. elan 4.4.0 joins a present
  * ELAN_HOME, an empty one included, to the folder each of its commands runs in (`elan_home`, src/elan-utils/src/utils.rs),
@@ -489,8 +506,9 @@ const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
  * Git for Windows, `cygpath -w` gives it as Windows names it, and it starts with a drive letter and a separator, or is a
  * UNC path with both a server and a share. They stop on an empty one, a relative one, one with a control character, which a GITHUB_PATH line can't
  * carry, and one with PATH's separator (`:`, or `;` on Windows), which would split the toolchain's folder on PATH, naming
- * the variable. `pinnedLeanInstalled` applies the same rules. They set `elan_dir` to the same folder as the shell's own
- * tools spell it, for the lines after them.
+ * the variable. `pinnedLeanInstalled` applies the same rules. Before they export ELAN_HOME, they remove every other
+ * spelling of it, such as `Elan_Home`, which Windows reads as the same name. They set `elan_dir` to the same folder as the
+ * shell's own tools spell it, for the lines after them.
  */
 function elanHomeLines() {
     const refuse = (what) => `{ command -p printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
@@ -501,6 +519,9 @@ function elanHomeLines() {
         '[ -z "$windows" ] || elan_home="$(command -p cygpath -w "$elan_home")"',
         `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
         'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
+        // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
+        // reads names in any case, so elan there could read another.
+        unsetEverySpelling(["ELAN_HOME"]),
         'ELAN_HOME="$elan_home"',
         "export ELAN_HOME",
         // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
@@ -583,8 +604,8 @@ function leanToolchainInstallLines() {
  * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
  * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
  * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
- * an unusable pinned program can't fall through to another. They remove every spelling of each of `leanOverrides`, the
- * variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
+ * an unusable pinned program can't fall through to another. They remove every spelling of ELAN_TOOLCHAIN and of each of
+ * `leanOverrides`, the variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
  * `pinnedLeanChildEnvironment` does: LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside it, LEAN and LEAN_SYSROOT the
  * pinned lean and toolchain folder, and ELAN empty, so Lake starts no elan. They put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
  * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
@@ -599,9 +620,9 @@ function pinnedLeanLines() {
         'LAKE="$lean_bin/lake$exe"',
         'LEAN="$lean_bin/lean$exe"',
         `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
-        // Every spelling of each variable Lake reads to pick a toolchain or a program goes (Windows reads names in any case),
-        // then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-        `for name in $(command -p env | command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' | command -p grep -ixE '${leanOverrides.join("|")}' || :); do unset "$name"; done`,
+        // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
+        // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
+        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
         'LAKE_OVERRIDE_LEAN=false',
         'LEAN="$lean_bin/lean$exe"',
         'LEAN_SYSROOT="$lean_home"',
@@ -636,21 +657,18 @@ function pinnedLeanPackageLines() {
  */
 const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
 /**
- * The environment for every Lean, Lake and lean-lsp process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
+ * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
  * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
  * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
- * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. With
- * `inheriting`, for a process that gets its parent's environment as well, as lean-lsp's does through Atomic, which can
- * only set variables, the rest of `leanOverrides` are set empty, so no parent value reaches Lake.
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
  */
-function pinnedLeanChildEnvironment(env, pinned, platform = process.platform, inheriting = false) {
+function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
     const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
     const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
     const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
     const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
-    const blank = inheriting ? Object.fromEntries(leanOverrides.map(name => [name, ""])) : {};
     return {
-        ...kept, ...blank,
+        ...kept,
         [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
         LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
     };
@@ -666,7 +684,7 @@ const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where el
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-async function pinnedLeanInstalled(env = process.env, platform = process.platform, options = {}) {
+async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
     const windows = platform === "win32";
     const paths = windows ? win32 : posix;
     const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -689,7 +707,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
     const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
     if (!await runnable(program("lean")) || !await runnable(program("lake")))
         return { problem: missingLean(folder) };
-    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform, options.inheriting) };
+    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
 }
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
@@ -697,7 +715,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
  * toolchain. Or why elan mustn't run there. Like the shell lines, it prints what the file names only when it is a
  * toolchain name, and the path with its control characters taken out.
  */
-async function pinnedLeanEnvironment(dir, env = process.env, options = {}) {
+async function pinnedLeanEnvironment(dir, env = process.env) {
     const file = (process.platform === "win32" ? win32 : posix).join(dir, "lean-toolchain");
     const named = (await readFile(file, "utf8").catch(() => "")).split("\n")[0].trimEnd();
     if (named !== leanToolchainPin.toolchain) {
@@ -705,7 +723,7 @@ async function pinnedLeanEnvironment(dir, env = process.env, options = {}) {
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
         return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
-    return pinnedLeanInstalled(env, process.platform, options);
+    return pinnedLeanInstalled(env, process.platform);
 }
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
