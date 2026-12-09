@@ -194,6 +194,7 @@ export async function runMcpServer({
     }
     const controller = new AbortController();
     running.set(id, controller);
+    const refused = (text: string) => controller.signal.aborted ? undefined : toolFailure(id, text);
     try {
       if (clientCapabilities.roots && !roots) refreshRoots();
       const call = args as AstGrepParams;
@@ -206,12 +207,12 @@ export async function runMcpServer({
         const asked = rootsAsked;
         const fenced = fence;
         if (fenced?.length === 0) {
-          return toolFailure(id, "ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one.");
+          return refused("ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one.");
         }
         const base = workspace ?? await folderOfAbsolutePaths(call.paths, cwd);
         const outside = fenced && await pathOutside(call.paths, base, fenced);
         if (fenced && outside !== undefined) {
-          return toolFailure(id, `ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.`);
+          return refused(`ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.`);
         }
         // A roots request that began while the paths were checked withdrew the roots they were checked against.
         if (asked === rootsAsked) admitted = { fenced, base };

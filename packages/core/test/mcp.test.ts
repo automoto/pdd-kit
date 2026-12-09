@@ -68,7 +68,7 @@ function rawServer(cwd: string) {
       else waiting.push({ id, resolve });
     }),
     close: () => new Promise<number | null>(resolve => {
-      child.on("exit", code => {
+      child.on("close", code => {
         running.delete(child);
         resolve(code);
       });
@@ -319,6 +319,24 @@ describe("pdd-kit mcp", () => {
     await server.reply(8);
     assert.equal(await server.close(), 0);
     assert.equal(server.lines.some(line => JSON.parse(line).id === 7), false, "no answer to the cancelled call");
+  });
+
+  test("drops the answer to a call cancelled while it waits for the roots, whether the roots then grant nothing or leave its path outside", async () => {
+    for (const [granted, path] of [[[], join(project, "lib.rs")], [[project], join(elsewhere, "secret.rs")]] as const) {
+      const server = rawServer(project);
+      server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: { roots: { listChanged: true } } } });
+      await server.reply(1);
+      server.send(
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ast_grep", arguments: { ...addPattern, paths: [path] } } },
+        { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2, reason: "test" } },
+      );
+      while (!server.lines.some(line => JSON.parse(line).method === "roots/list")) await new Promise(resolve => setTimeout(resolve, 10));
+      const request = server.lines.map(line => JSON.parse(line)).find(message => message.method === "roots/list");
+      server.send({ jsonrpc: "2.0", id: request.id, result: { roots: granted.map(folder => ({ uri: pathToFileURL(folder).href })) } });
+      assert.equal(await server.close(), 0);
+      assert.equal(server.lines.some(line => JSON.parse(line).id === 2), false, `no answer to the cancelled call (roots ${JSON.stringify(granted)})`);
+    }
   });
 
   test("finishes the calls already made when the client closes stdin", { skip: needsNativeAddon }, async () => {
