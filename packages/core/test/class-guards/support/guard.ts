@@ -312,12 +312,14 @@ export function guardMessage(rule: Pick<GuardRule, "id" | "why" | "fix">, proble
 
 /**
  * Registers a test that fails on any hit of `rule` that `allowlist` doesn't hold, or on a stale entry. The rule reads the
- * production code, or with `read` set to `testProject`, the tests themselves.
+ * production code; with `read` set to `testProject`, the tests themselves; or with `[sourceProject, testProject]`, both,
+ * in one test against one allowlist that holds the hits of both.
  */
-export function guardRule(rule: GuardRule, allowlist: URL, read: () => Project = sourceProject): void {
-  const sources = read === testProject ? "test sources" : "shipped sources";
+export function guardRule(rule: GuardRule, allowlist: URL, read: (() => Project) | readonly (() => Project)[] = sourceProject): void {
+  const reads = typeof read === "function" ? [read] : read;
+  const sources = `${reads.map(one => one === testProject ? "test" : "shipped").join(" and ")} sources`;
   test(`class guard ${rule.id} (${sources}): ${rule.why}`, t => {
-    const hits = rule.find(read());
+    const hits = reads.flatMap(one => rule.find(one()));
     const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist);
     t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed`);
     assert.equal(problems.length, 0, guardMessage(rule, problems, allowlist));
