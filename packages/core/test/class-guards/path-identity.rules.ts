@@ -146,17 +146,27 @@ const oneSpelling = new Set(["real", "repository"]);
 
 /**
  * Whether `type` is a Set, ReadonlySet, Map or ReadonlyMap keyed by a string that may spell one file many ways: a plain
- * `string`, a LexicalPath, or any other string type than RealPath and RepoPath. `at` is where the type is read.
+ * `string`, a LexicalPath, any other string type than RealPath and RepoPath, a union holding one, or a union of RealPath
+ * and RepoPath, whose two spellings of one file are two keys. `at` is where the type is read.
  */
 function keyedBySpelling(type: Type, at: Node): boolean {
   const name = type.getSymbol()?.getName() ?? type.getAliasSymbol()?.getName();
   if (!name || !["Set", "ReadonlySet", "Map", "ReadonlyMap"].includes(name)) return false;
   const [key] = type.getTypeArguments();
   if (key === undefined) return false;
-  if (!key.isIntersection()) return key.isString();
-  if (!key.getIntersectionTypes().some(part => part.isString())) return false;
+  const kinds = (key.isUnion() ? key.getUnionTypes() : [key]).map(part => spellingOf(part, at));
+  return kinds.includes("many") || new Set(kinds.filter(kind => kind !== "none")).size > 1;
+}
+
+/**
+ * How a key of type `key` spells a file: by one of the spellings that name each file once (`real` or `repository`),
+ * by one that may name it many ways (`many`), or not as a string (`none`).
+ */
+function spellingOf(key: Type, at: Node): string {
+  if (!key.isIntersection()) return key.isString() ? "many" : "none";
+  if (!key.getIntersectionTypes().some(part => part.isString())) return "none";
   const identity = key.getProperty("pathIdentity")?.getTypeAtLocation(at).getLiteralValue();
-  return typeof identity !== "string" || !oneSpelling.has(identity);
+  return typeof identity === "string" && oneSpelling.has(identity) ? identity : "many";
 }
 
 /** The name a collection is stored under: its variable, property, parameter or assignment target. */

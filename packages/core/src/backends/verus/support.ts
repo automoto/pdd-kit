@@ -1,23 +1,22 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { leavesFolder } from "../../leaves-folder.ts";
 import { normalizeLanguage } from "../../workflows/lib/divergence-probes.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { pinnedToolHome } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, Support, Unit } from "../types.ts";
 import { bundledVerus, installedPinnedVerus, useVerus, verusProgram, verusTool } from "./bundle.ts";
 
 /**
- * Whether `path`, absolute, is `top` or inside it, by `relative`: so `/` and a drive root such as `C:\` hold everything on
- * them, and a folder whose name starts with `..` is inside.
+ * Whether `path`, absolute, is `top` or inside it, by `relative` and the folder rule: so `/` and a drive root such as `C:\`
+ * hold everything on them, and a folder whose name starts with `..` is inside.
  */
-const inside = (top: string, path: string) => {
-  const from = relative(top, path);
-  return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
-};
+const inside = (top: string, path: string) => !leavesFolder(relative(top, path));
 
 /** Whether there is nothing at `path`, not even a link: only then is it a name a plan may create. */
 const nothingAt = (path: string) => {
@@ -43,7 +42,7 @@ const realPath = (path: string): string | undefined => {
     at = dirname(at);
   }
   try {
-    return join(realpathSync(at), ...rest);
+    return join(realPathAsStored(at), ...rest);
   } catch {
     return undefined;
   }

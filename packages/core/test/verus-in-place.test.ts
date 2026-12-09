@@ -622,6 +622,18 @@ test("a file of the project named in another case where names compare without ca
     }
 });
 
+test("a unit's Rust file named in another case where names compare without case, or by its 8.3 short path on Windows, is in the crate it is in", async t => {
+    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "pdd-kit-crate-spelling-")));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const root = join(dir, "repository");
+    await mkdir(join(root, "backend", "src"), { recursive: true });
+    await writeFile(join(root, "backend", "Cargo.toml"), "[package]\nname = \"backend\"\nversion = \"0.1.0\"\n");
+    await writeFile(join(root, "backend", "src", "lib.rs"), "");
+    const spellings = otherSpellings(root);
+    if (!spellings.length) return t.skip("this host's file system names each folder only one way");
+    for (const other of spellings) assert.equal(crateFolder({ files: [join(other, "backend", "src", "lib.rs")] }, root), "backend", other);
+});
+
 test("a build script is trust: its TRUSTED comment sits at the top of build.rs", async t => {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-rs-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
