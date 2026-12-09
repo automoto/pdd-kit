@@ -3,6 +3,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
+import { findUnzipLines, unzipLine } from "../unzip.ts";
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
 
 type Target = keyof typeof elanPin.archives & keyof typeof leanToolchainPin.archives;
@@ -117,7 +118,8 @@ export function elanInstallLines(): string[] {
     "trap 'command -p rm -rf \"$work\"' EXIT",
     ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
     'command -p mkdir "$work/elan"',
-    'case "$archive" in *.zip) command -p unzip -oq "$work/$archive" -d "$work/elan" ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac',
+    ...findUnzipLines,
+    `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
     'init="$work/elan/elan-init"',
     '[ -f "$init" ] || init="$init.exe"',
     '"$init" -y --default-toolchain none',
@@ -152,7 +154,8 @@ export function leanToolchainInstallLines(): string[] {
     'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
-    'command -p unzip -oq "$work/$archive" -d "$work/lean"',
+    ...findUnzipLines,
+    unzipLine('"$work/$archive"', '"$work/lean"'),
     'set -- "$work/lean"/*',
     '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
     'command -p mkdir "$work/place"',

@@ -4,16 +4,20 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join, parse } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { sessionEnvironment } from "../src/session.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
+import * as sharedUnzip from "../src/backends/unzip.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
-import { systemEnv, writeStandIn } from "./support/stand-in.ts";
+import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
+import { shell } from "./support/shell.ts";
 import { zip } from "./support/zip.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { verusRust, verusRustPin, verusRustSrcPin, verusRustToolsPin } from "../src/backends/verus/release.ts";
@@ -326,6 +330,113 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
       assert.equal(run(verusInstallLines(release).join("\n"), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") }).code, 0);
       assert.equal(readFileSync(join(root, "tools-2", "verus", version, ".pdd-kit-tool.json"), "utf8"), foreign, foreign);
     }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+/** A zip holding `ok.txt`, and two entries that would land outside the folder it unpacks into: one that climbs out with `..`, and one with an absolute path. */
+const slipZip = (token: string) => zip([
+  { name: "inside/", mode: 0o40755 },
+  { name: "inside/ok.txt", content: "inside\n" },
+  { name: `../../../climbed-${token}.txt`, content: "outside\n" },
+  { name: `/absolute-${token}.txt`, content: "outside\n" },
+]);
+
+test("the documented Verus install unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
+  assert.deepEqual([findUnzipLines, unzipLine("ZIP", "INTO")], [sharedUnzip.findUnzipLines, sharedUnzip.unzipLine("ZIP", "INTO")], "the Verus copy unpacks as the shared lines lean-kit's installs use");
+  const lines = verusInstallLines(verusRelease);
+  const unpacking = [...findUnzipLines, unzipLine('"$zip"', '"$work/.verus"')];
+  const at = lines.indexOf(unpacking[0]!);
+  assert.deepEqual(lines.slice(at, at + unpacking.length), unpacking, "the install unpacks with the shared lines");
+  assert.ok(at > lines.findIndex(line => line.includes("not the $pinned pdd-kit pins")), "only after the SHA-256 check");
+  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-unzip-"));
+  try {
+    const token = randomUUID();
+    const good = join(root, "good.zip");
+    writeFileSync(good, zip([{ name: "inside/", mode: 0o40755 }, { name: "inside/ok.txt", content: "inside\n" }]));
+    const slip = join(root, "slip.zip");
+    writeFileSync(slip, slipZip(token));
+    // The unpack line with each unpacker this machine has, named as the lines before it find it.
+    const unpack = async (presets: { unzip_program: string; unzip_tar: string }, archive: string, work: string) => {
+      mkdirSync(work);
+      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, ...presets, zip: archive, work } });
+    };
+    const found = async (script: string) => (await shell(script, { shell: "sh" })).stdout.trim();
+    const unpackers: [string, { unzip_program: string; unzip_tar: string }][] = [];
+    const unzipProgram = await found("command -p -v unzip || :");
+    if (unzipProgram) unpackers.push(["unzip", { unzip_program: unzipProgram, unzip_tar: "" }]);
+    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found("command -p cygpath -u -S")}/tar.exe` }]);
+    assert.ok(unpackers.length > 0, "this machine has an unpacker to test");
+    // The folders the zip with entries that climb out was unpacked into, where its entries may land.
+    const slipped: string[] = [];
+    for (const [name, presets] of unpackers) {
+      const into = join(root, `${name.replace(/\W/g, "-")}-good`);
+      const unpacked = await unpack(presets, good, into);
+      assert.equal(unpacked.code, 0, `${name}: ${unpacked.stderr}`);
+      assert.equal(readFileSync(join(into, ".verus", "inside", "ok.txt"), "utf8"), "inside\n", name);
+      const slipInto = join(root, `${name.replace(/\W/g, "-")}-slip`);
+      const climbed = await unpack(presets, slip, slipInto);
+      if (presets.unzip_tar) assert.notEqual(climbed.code, 0, `${name} refuses the entry that climbs out, and the install stops`);
+      slipped.push(join(slipInto, ".verus"));
+      const outside = (readdirSync(root, { recursive: true }) as string[]).map(file => join(root, file)).filter(file => file.includes(token) && !slipped.some(folder => file.startsWith(folder)));
+      assert.deepEqual(outside, [], `${name}: no entry lands outside the folder`);
+      for (const escaped of [join(dirname(root), `climbed-${token}.txt`), join(parse(root).root, `absolute-${token}.txt`)]) assert.ok(!existsSync(escaped), `${name}: ${escaped}`);
+    }
+    // A shell function named unzip, which `command -v` names before the program, is never what unpacks the zip.
+    const shadowed = join(root, "shadowed");
+    mkdirSync(shadowed);
+    const mark = join(root, "function-ran");
+    const system = (await found("printf '%s-%s' \"$(uname -s)\" \"$(uname -m)\"")) || "unknown";
+    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: findUnzipLines.join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
+    assert.ok(!existsSync(mark), "the function never ran");
+    if (unzipProgram) {
+      assert.equal(withFunction.code, 0, withFunction.stderr);
+      assert.equal(readFileSync(join(shadowed, ".verus", "inside", "ok.txt"), "utf8"), "inside\n", "the system's unzip unpacked it");
+    }
+    // With neither, nothing is unpacked, and the install says what to do: under Git for Windows where each comes from,
+    // elsewhere to install unzip.
+    for (const [system, says] of [
+      ["MINGW64_NT-10.0-26100-x86_64", "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip\n"],
+      ["Linux-x86_64", "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager\n"],
+    ] as const) {
+      const work = join(root, `neither-${system}`);
+      mkdirSync(work);
+      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, unzip_program: "", unzip_tar: "", system, zip: good, work } });
+      assert.equal(neither.code, 1, neither.stderr);
+      assert.equal(neither.stderr, says, system);
+      assert.ok(!existsSync(join(work, ".verus")), `${system}: nothing unpacked`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the documented Verus install, run whole, lands no entry of a zip whose pin is its own outside the bundle's folder: neither one that climbs out with `..` nor one with an absolute path", () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-zip-slip-"));
+  try {
+    const version = "0.2099.01.01.0000000";
+    const token = randomUUID();
+    const archive = zip([
+      { name: `${here}/`, mode: 0o40755 },
+      { name: `${here}/verus`, content: "#!/bin/sh\necho verus\n", mode: 0o100755 },
+      { name: `${here}/version.json`, content: JSON.stringify({ verus: { version, commit: verusRelease.commit } }) },
+      { name: `../../../climbed-${token}.txt`, content: "outside\n" },
+      { name: `/absolute-${token}.txt`, content: "outside\n" },
+    ]);
+    mkdirSync(join(root, "releases", "release", version), { recursive: true });
+    writeFileSync(join(root, "releases", "release", version, `verus-${version}-${verusBundleName()}.zip`), archive);
+    const tools = join(root, "tools");
+    const work = join(root, "tmp");
+    mkdirSync(work);
+    const release = { version, sha256: { [platformOf()]: createHash("sha256").update(archive).digest("hex") } };
+    const [program, ...args] = shArgv(["sh", "-c", verusInstallLines(release).join("\n")], root);
+    let err = "";
+    try {
+      execFileSync(program!, args, { cwd: root, env: { PATH: process.env.PATH ?? "", HOME: root, TMPDIR: work, PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(join(root, "releases")).href }, stdio: "pipe" });
+    } catch (error) {
+      err = String((error as { stderr: Buffer }).stderr);
+    }
+    const bundle = join(tools, "verus", version, ".verus");
+    const outside = (readdirSync(root, { recursive: true }) as string[]).map(file => join(root, file)).filter(file => file.includes(token) && !file.startsWith(bundle));
+    assert.deepEqual(outside, [], `no entry lands outside the bundle's folder: ${err}`);
+    for (const escaped of [join(dirname(root), `climbed-${token}.txt`), join(parse(root).root, `absolute-${token}.txt`)]) assert.ok(!existsSync(escaped), escaped);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
