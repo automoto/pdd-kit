@@ -2,11 +2,13 @@
  * Where a TypeScript import points inside the repository, found the way the TypeScript compiler finds it: a relative
  * specifier from the importing file's folder, or one of the `paths` aliases in the repository's tsconfig.json, from its
  * `baseUrl` (the tsconfig's folder when it names none). A package import, a path that leaves the repository or enters
- * `node_modules`, a tsconfig.json that can't be parsed, and an alias it only inherits through `extends` resolve to
- * nothing, and the caller refuses what it can't read.
+ * `node_modules`, a file a link in the repository leads out of it to, a tsconfig.json that can't be parsed, and an alias
+ * it only inherits through `extends` resolve to nothing, and the caller refuses what it can't read.
  */
 import { readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+
+import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
@@ -92,9 +94,12 @@ async function typeScriptFile(path: string): Promise<string | undefined> {
   return undefined;
 }
 
-const inside = (root: string, path: string) => {
-  const within = relative(root, path);
-  return within !== "" && !within.startsWith("..") && !isAbsolute(within) && !within.split(sep).includes("node_modules");
+/** Whether `path` is in `root` and not in `node_modules`, both as written and with every link followed. */
+const inside = async (root: string, path: string) => {
+  for (const within of [relative(root, path), await realPathWithin(root, path)]) {
+    if (within === undefined || within === "" || leavesFolder(within) || within.split(sep).includes("node_modules")) return false;
+  }
+  return true;
 };
 
 /** The TypeScript file in `root` that `specifier`, imported by `from`, names, or nothing when no relative path or tsconfig alias leads to one. */
@@ -102,7 +107,7 @@ export async function resolveImport(specifier: string, from: string, root: strin
   const paths = specifier.startsWith("./") || specifier.startsWith("../") ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
   for (const path of paths) {
     const file = await typeScriptFile(path);
-    if (file !== undefined && inside(root, file)) return file;
+    if (file !== undefined && await inside(root, file)) return file;
   }
   return undefined;
 }

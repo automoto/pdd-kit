@@ -36,6 +36,26 @@ describe("ast_grep", () => {
     );
   });
 
+  test("names a file in a folder whose name starts with `..` relative to the working folder, and one outside it through `..` by its full path", { skip: needsNativeAddon }, async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-ast-grep-dots-"));
+    try {
+      const cwd = join(scratch, "project");
+      await mkdir(join(cwd, "..cache"), { recursive: true });
+      await writeFile(join(cwd, "..cache", "lib.rs"), "pub fn kept(a: u32) -> u32 { a }\n");
+      await writeFile(join(scratch, "x.rs"), "pub fn outside(a: u32) -> u32 { a }\n");
+      const named = async (path: string) => {
+        const result = await runAstGrep({ pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] }, { cwd });
+        return [...(result.content[0]?.text ?? "").matchAll(/^\[(.+)\]$/gm)].map(match => match[1]!);
+      };
+      assert.deepEqual(await named("..cache"), ["..cache/lib.rs"]);
+      const outside = await named("../x.rs");
+      assert.equal(outside.length, 1, outside.join("\n"));
+      assert.ok(isAbsolute(outside[0]!) && outside[0]!.endsWith("x.rs"), outside[0]);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
   test("finds Rust functions with return types", { skip: needsNativeAddon }, async () => {
     const privateResult = await runAstGrep({
         pat: "fn $NAME($$$) -> $RET { $$$ }",

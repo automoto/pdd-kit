@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
 import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
@@ -300,6 +300,26 @@ test("mutate writes mutants only to a regular file with one link, so a symbolic 
     assert.match(await refused("node_modules/..dep.js"), /^node_modules\/\.\.dep\.js is in node_modules/);
     await assert.rejects(mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(root, "..work"), "--out", join(scratch, "r.json"), "--root", root, "inc.js"], signal), (error: Error) => error instanceof UsageError && /^--work \S+ is inside the project/.test(error.message));
     assert.equal(await readFile(join(root, "node_modules", "..dep.js"), "utf8"), increment);
+});
+
+test("mutate takes a file and an --input in a folder whose name starts with `..` as inside the project, and refuses a file that leaves it through `..`", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await mkdir(join(root, "..cache"));
+    await writeFile(join(root, "..cache", "inc.js"), increment);
+    await writeFile(join(root, "..cache", "held.txt"), "the held-out cases\n");
+    const out = join(scratch, "dots.json");
+    await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, "--input", "..cache/held.txt", "..cache/inc.js"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.deepEqual(report.files.map(file => file.path), ["..cache/inc.js"]);
+    assert.deepEqual(report.inputs.map(file => file.path), ["..cache/held.txt"], "an --input inside the project is named relative to it");
+    const outside = join(root, "..", `${basename(root)}-x.js`);
+    await writeFile(outside, increment);
+    try {
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, `../${basename(outside)}`], signal),
+            (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(outside)} is outside the project ${root}`),
+        );
+    } finally { await rm(outside, { force: true }); }
 });
 
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {

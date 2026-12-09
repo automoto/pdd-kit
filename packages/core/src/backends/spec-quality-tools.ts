@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Check } from "typebox/value";
 
+import { leavesFolder } from "../leaves-folder.ts";
 import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
@@ -378,14 +379,14 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
         const relativeFiles = files.map(file => relative(root, resolve(root, file)));
-        const outside = relativeFiles.filter(file => file.startsWith("..") || isAbsolute(file));
+        const outside = relativeFiles.filter(leavesFolder);
         // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
         const inputs: MutationReport["inputs"] = [];
         for (const input of new Set(optionValues(args, "--input").map(file => resolve(root, file)))) {
             const text = await readFile(input).catch(() => undefined);
             if (text === undefined) throw new Error(`--input ${input} can't be read.`);
             const inProject = relative(root, input);
-            inputs.push({ path: inProject.startsWith("..") || isAbsolute(inProject) ? input : inProject, sha256: sha256(text) });
+            inputs.push({ path: leavesFolder(inProject) ? input : inProject, sha256: sha256(text) });
         }
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
         // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run

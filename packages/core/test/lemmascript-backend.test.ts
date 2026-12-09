@@ -893,6 +893,32 @@ test("a tsconfig paths alias resolves as TypeScript matches it: an exact key fir
     assert.equal(await resolved("@two/lib/clamp"), undefined, "a key with two stars matches nothing, as TypeScript rejects it");
 });
 
+test("an import into a folder whose name starts with `..` resolves inside the repository, and one that leaves it through `..` or a link resolves nowhere", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
+    try {
+        const repository = join(scratch, "repository");
+        await mkdir(join(repository, "..cache"), { recursive: true });
+        await writeFile(join(repository, "..cache", "clamp.ts"), "export const LIMIT = 3;\n");
+        await writeFile(join(scratch, "x.ts"), "export const LIMIT = 4;\n");
+        const from = join(repository, "src", "main.ts");
+        assert.equal(await resolveImport("../..cache/clamp", from, repository, undefined), join(repository, "..cache", "clamp.ts"));
+        assert.equal(await resolveImport("../../x", from, repository, undefined), undefined, "../x leaves the repository");
+        const folderLink = process.platform === "win32" ? "junction" : "dir";
+        await mkdir(join(scratch, "elsewhere"));
+        await writeFile(join(scratch, "elsewhere", "clamp.ts"), "export const LIMIT = 5;\n");
+        await symlink(join(scratch, "elsewhere"), join(repository, "..out"), folderLink);
+        await symlink(join(scratch, "elsewhere"), join(repository, "out"), folderLink);
+        await symlink(join(repository, "..cache"), join(repository, "..in"), folderLink);
+        assert.equal(await resolveImport("../..out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
+        assert.equal(await resolveImport("../out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
+        assert.equal(await resolveImport("../..in/clamp", from, repository, undefined), join(repository, "..in", "clamp.ts"), "a link that stays in the repository");
+        await mkdir(join(repository, "node_modules", "dep"), { recursive: true });
+        await writeFile(join(repository, "node_modules", "dep", "clamp.ts"), "export const LIMIT = 6;\n");
+        await symlink(join(repository, "node_modules", "dep"), join(repository, "..mods"), folderLink);
+        assert.equal(await resolveImport("../..mods/clamp", from, repository, undefined), undefined, "a link into the repository's node_modules");
+    } finally { await rm(scratch, { recursive: true, force: true }); }
+});
+
 test("a default parameter that isn't a literal is a problem, and a literal one is not", () => {
     const report = (defaults: Record<string, string>) => ({ functions: [{ name: "f", line: 4, params: [], returnType: "number", requires: [], ensures: [], contract: [], tsParams: [{ kind: "name", binds: Object.keys(defaults), defaults }] }], externs: [] });
     assert.deepEqual(defaultProblems(report({ a: "1", b: "-2.5", c: "\"s\"", d: "true", e: "null", f: "10n", g: "`plain`" })), []);

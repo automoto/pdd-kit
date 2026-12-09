@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
+import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
 
@@ -308,7 +309,7 @@ const sha256 = (text: string | Buffer) => createHash("sha256").update(text).dige
 /** A path as the gate compares it: relative to the project when inside it, else absolute. */
 const inProject = (cwd: string, path: string) => {
     const from = relative(resolve(cwd), resolve(cwd, path));
-    return from.startsWith("..") || isAbsolute(from) ? resolve(cwd, path) : from;
+    return leavesFolder(from) ? resolve(cwd, path) : from;
 };
 
 const firstErrors = (schema: TSchema, value: unknown) =>

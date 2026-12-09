@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import type { Resolution } from "../src/backends/types.ts";
@@ -549,6 +549,26 @@ test("after a proof an in-place unit needs only code mutants, a trusted boundary
     assert.deepEqual({ status: lost.status, problems: lost.problems }, { status: "fail", problems: ["Lost: no backend resolution names this unit, so the gate can't tell which runs it needs."] });
     const nothing = await judgeSpecQuality({ phase: "plan", cwd, units: [], reports: [], specFiles: [] });
     assert.deepEqual({ status: nothing.status, problems: nothing.problems }, { status: "fail", problems: ["No unit to judge: the gate passes only units whose runs it read."] });
+});
+
+test("a proof in a folder whose name starts with `..` is named inside the project, and one outside it through `..` by its full path, and the gate matches each with the run's --input", async () => {
+    const { cwd, scratch } = await project();
+    const inside = "..cache/Increment.lean";
+    await mkdir(join(cwd, "..cache"), { recursive: true });
+    await writeFile(join(cwd, inside), "theorem increment_spec : IncrementSpec increment := by simp [increment]\n");
+    const outside = join(cwd, "..", `${basename(cwd)}-x`, "Increment.lean");
+    await mkdir(dirname(outside), { recursive: true });
+    await writeFile(outside, "theorem increment_spec : IncrementSpec increment := by simp [increment]\n");
+    const named = `../${basename(cwd)}-x/Increment.lean`;
+    const report = await mutationReport(cwd, "code", [qualityFiles.model], { inputs: [qualityFiles.spec, inside] });
+    report.inputs.push({ path: outside, sha256: createHash("sha256").update(await readFile(outside)).digest("hex") });
+    const proved = join(scratch, "code-dots.json");
+    await writeFile(proved, JSON.stringify(report));
+    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [inside, named] };
+    assert.deepEqual((await judgeSpecQuality(proving)).problems, []);
+    report.inputs = report.inputs.filter(file => file.path !== inside);
+    await writeFile(proved, JSON.stringify(report));
+    assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation run ${proved} doesn't name ${inside} with --input, though its check reads it.`]);
 });
 
 test("editing what a mutation run's check reads (the SPOTs, the harness or the real code) makes its report stale, and a run that names no input, or misses one, is a problem", async () => {

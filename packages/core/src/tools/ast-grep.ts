@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-natives/binding";
+import { leavesFolder } from "../leaves-folder.ts";
 import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
 export const DEFAULT_AST_LIMIT = 50;
@@ -541,7 +542,7 @@ function normalizeParseErrorMessage(message: string, absolutePath: string, displ
 function displayPath(path: string, cwd: string, realCwd: string): string {
   for (const base of [cwd, realCwd]) {
     const rel = relative(base, path);
-    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel.replace(/\\/g, "/");
+    if (rel && !leavesFolder(rel)) return rel.replace(/\\/g, "/");
   }
   return path;
 }
