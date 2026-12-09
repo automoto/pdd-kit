@@ -4,7 +4,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -21,9 +21,10 @@ import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type Gate
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
+import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
-import { programFile, writeStandIn } from "./support/stand-in.ts";
+import { writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -760,101 +761,6 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
 const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
 const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
 
-/** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
-/** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
-const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lake"));
-
-/**
- * How the fake lsc and Lean answer the gate's check of refuted SPOTs: what Lean says of each block (`refuted`, the
- * marker at its `fail`, by default for a refuted SPOT's; `proves`, no error, by default for the control's; `unreached`,
- * an error on its first line; `misplaced`, the marker a column away), what `#print axioms` says of the control (that it
- * depends on propext, by default; on sorryAx; nothing), and a failing `lsc gen`, a scratch module that doesn't build, an
- * error outside the blocks or in another file, an import that doesn't resolve, or another exit code.
- */
-type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string; control?: "sorry" | "unprinted"; brokenImport?: boolean };
-
-/** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
-const fakeRead = new Map<string, string>();
-
-/** The fake `lake lean <file> -- … --json`: a lake log line, then Lean's messages about `file`, as Lean prints them. */
-async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const message = (line: number, column: number, data: string, about = file, severity = "error") => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: about, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity });
-  const other = join(dirname(file), "clamp.test.spec.lean");
-  const log = "⚠ [1038/1041] Replayed LemmaScript.HashSet";
-  fakeRead.set(file, await readFile(file, "utf8"));
-  if (!file.endsWith(".check.lean")) {
-    const fails = refute.build !== undefined && file.endsWith(`.${refute.build}.lean`);
-    return { code: fails ? 1 : 0, stdout: [log, ...fails ? [message(3, 0, "unknown identifier 'clamp'")] : []].join("\n"), stderr: "" };
-  }
-  const lines = fakeRead.get(file)!.split("\n");
-  const out = [log, JSON.stringify({ caption: "", data: "Try this: [apply] [grind .]", endPos: null, fileName: file, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column: 2, line: 1 }, severity: "information" })];
-  out.push(message(4, 0, "declaration uses 'sorry'", other, "warning"));
-  if (refute.brokenImport) return { code: 1, stdout: [...out, message(1, 0, "unknown module prefix 'clamp'")].join("\n"), stderr: "" };
-  if (refute.stray) out.push(message(2, 0, "unknown identifier 'helper'"));
-  if (refute.elsewhere) out.push(message(3, 8, "unknown identifier 'ghost'", other));
-  lines.forEach((line, index) => {
-    const head = /^prove_correct (\S+) by$/.exec(line) ?? /^theorem (pddKitControl_\w+) : True := by$/.exec(line);
-    if (head === null) return;
-    const at = lines.findIndex((other, after) => after > index && other.includes("fail \""));
-    const marker = JSON.parse(lines[at]!.slice(lines[at]!.indexOf("fail ") + 5)) as string;
-    const answer = refute.blocks?.[head[1]!] ?? (head[1]!.startsWith("refute") ? "refuted" : "proves");
-    if (answer === "refuted") out.push(message(at + 1, lines[at]!.indexOf("fail "), `${marker}\ncase ensures_1\n⊢ Pure.${head[1]} = 6`));
-    if (answer === "misplaced") out.push(message(at + 1, lines[at]!.indexOf("fail ") + 1, `${marker}\ncase ensures_1`));
-    if (answer === "unreached") out.push(message(index + 1, 14, `Unknown constant \`${head[1]}\``));
-  });
-  lines.forEach((line, index) => {
-    const printed = /^#print axioms (\S+)$/.exec(line)?.[1];
-    if (printed !== undefined && refute.control !== "unprinted") out.push(message(index + 1, 0, `'${printed}' depends on axioms: [propext${refute.control === "sorry" ? ", sorryAx" : ""}]`, file, "information"));
-  });
-  const errors = out.filter(line => line.includes("\"severity\":\"error\"")).length;
-  return { code: refute.exit === undefined ? (errors ? 1 : 0) : refute.exit, stdout: out.join("\n"), stderr: "" };
-}
-
-function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
-  return async (argv, cwd) => {
-    const [tool, command] = argv;
-    if (tool === "lsc" && command === "gen") {
-      const refute = answers.refute ?? {};
-      if (refute.gen !== undefined) return { ...refute.gen, stdout: "" };
-      const stem = argv[3]!.replace(/\.ts$/, "");
-      fakeRead.set(argv[3]!, await readFile(argv[3]!, "utf8"));
-      await writeFile(`${stem}.types.lean`, "import LemmaScript\n\nopaque clamp (x : Int) (lo : Int) (hi : Int) : Int\n@[grind] axiom clamp_spec (x : Int) (lo : Int) (hi : Int) : clamp x lo hi ≤ hi\n\nnamespace Pure\n\ndef refuted  : Int :=\n  clamp 5 0 10\n\nend Pure\n");
-      await writeFile(`${stem}.def.lean`, `import «${stem.split(/[\\/]/).at(-1)}.types»\n`);
-      const generated = [`${stem}.types.lean`, `${stem}.def.lean`, ...refute.extraGenerated === undefined ? [] : [join(cwd, refute.extraGenerated)]];
-      return { code: 0, stdout: generated.map(path => `Generated: ${path}`).join("\n"), stderr: "" };
-    }
-    if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
-    if (tool === "lsc" && command === "extract") {
-      const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/\.pdd-kit-noverify-\d+\.ts$/, ".noverify.ts");
-      const report = answers.extract[name];
-      return report === undefined ? { code: 1, stdout: "", stderr: `ERROR: no report for ${name}` } : { code: 0, stdout: JSON.stringify(report), stderr: "" };
-    }
-    // The pinned toolchain's own lake, by its absolute path: never a lake PATH names.
-    if (tool === pinnedLake()) {
-      const modules = argv.slice(5);
-      const stem = modules[0]!.replace(/^«|\.\w+»$/g, "");
-      const constants = answers.audit[stem] ?? [];
-      const counted = constants.filter(line => !Object.hasOwn(JSON.parse(line) as object, "states")).length;
-      return { code: 0, stdout: [...modules.map(module => JSON.stringify({ module })), ...constants, JSON.stringify({ constants: counted })].join("\n"), stderr: "" };
-    }
-    // git by the absolute path the gate finds on PATH, as it runs it: never by its name alone.
-    if (isAbsolute(tool ?? "") && /^git(\.exe)?$/i.test(basename(tool ?? ""))) return { code: 0, stdout: (answers.files ?? []).join("\0"), stderr: "" };
-    return { code: null, stdout: "", stderr: `no fake for ${argv.join(" ")}` };
-  };
-}
-
-const record = (name: string, module: string, kind: string, fields: { type?: string; value?: string | null; axioms?: string[]; extern?: boolean; implemented_by?: string | null } = {}) => JSON.stringify({
-  name, user_name: name, module, kind, declared: true, levels: [], type: fields.type ?? "Prop", value: fields.value ?? null, type_uses: [], value_uses: [], extern: fields.extern ?? false, implemented_by: fields.implemented_by ?? null, axioms: fields.axioms ?? [],
-});
-const states = (theorem: string, def: string) => JSON.stringify({ states: { theorem, def } });
-const provedAudit = (stem: string, name: string, axioms: string[] = ["propext"]) => [
-  record(`${name}.spec_triple`, `«${stem}.def»`, "def", { value: `triple of ${name}` }),
-  record(`${name}.spec`, `«${stem}.proof»`, "theorem", { type: `triple of ${name}`, axioms }),
-  states(`${name}.spec`, `${name}.spec_triple`),
-];
-const fn = (name: string) => ({ name, line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [] });
-const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", requires: [], ensures, impure: false });
-
 test("LemmaScript: every function has the theorem prove_correct states, an //@ extern carries its TRUSTED comment, and an import is proved only by a checked file, else its import carries one too, with a contract or without", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -934,6 +840,27 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
 });
 
+test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
+  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
+  await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "a.noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const copies: { copy: string; outside: string[] }[] = [];
+  const run: Run = async (argv, cwd, env) => {
+    if (argv[0] === "lsc" && /\.pdd-kit-noverify-\d+\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
+    return fake(argv, cwd, env);
+  };
+  await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(copies.length, 1, "lsc is asked about one copy without //@ verify");
+  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the name the file was given");
+  assert.deepEqual(copies[0]!.outside, ["a.ts"], "and nothing is written in the folder the link leads to");
+  const twice = await lemmascriptTrust({ files: [join(root, "src", "a.ts"), join(outside, "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(twice.ok, false, twice.text);
+  assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
+});
+
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.30.0\n",
@@ -985,6 +912,13 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   await writeFile(join(root, "src/lazy.mjs"), "export const later = () => import(\"./clamp.test.ts\");\n");
   const leaked = await run(["src/app.tsx", "src/barrel.ts", "src/legacy.cjs", "src/lazy.mjs"]);
   for (const importer of ["app\\.tsx", "barrel\\.ts", "legacy\\.cjs", "lazy\\.mjs"]) assert.match(leaked.text, new RegExp(`^SKIP {7}src/${importer} imports src/clamp\\.test\\.ts, which holds a refuted SPOT`, "m"));
+  // With the project named through a link and its files as created, the importer git lists is read through the link,
+  // and the refuted file it imports is still the one the gate was given.
+  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-refuted-link-"));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  await symlink(root, join(links, "project"), process.platform === "win32" ? "junction" : "dir");
+  const linked = await lemmascriptTrust({ files: files.map(file => join(root, file)), root: join(links, "project"), auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, files: [...files, "src/app.tsx"] }), typescript: typescript! });
+  assert.match(linked.text, /^SKIP {7}src\/app\.tsx imports src\/clamp\.test\.ts, which holds a refuted SPOT/m, linked.text);
   await writeFile(join(root, "src/clamp.test.ts"), (await readFile(join(root, "src/clamp.test.ts"), "utf8")).replace("// pdd_refute: inside\n", ""));
   assert.match((await run()).text, /^SKIP {7}src\/clamp\.test\.ts:9 {2}\/\/@ skip leaves refuted out/m, "without pdd_refute it is an ordinary skip");
 });
@@ -1116,6 +1050,25 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ lean-module target"), "typescript"), new Set([10]), typescript!), { problem: "line 18 holds `//@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states" });
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ skip"), "typescript"), new Set([10, 18]), typescript!), { problem: "line 18 holds a refuted SPOT's `//@ skip` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states" });
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), undefined), { problem: "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read" });
+});
+
+test("LemmaScript: an import of a file the gate checks only under another name isn't credited with its proof, since each name reads its own imports from where it puts the file", { skip: needsTypeScript || (process.platform === "win32" && "a link to a file needs privileges on Windows") }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "lib/bump.def.lean": "", "lib/bump.proof.lean": "",
+    "other/price.ts": "import { bump } from \"./bump\";\n\n//@ ensures \\result >= x\nexport function total(x: number): number {\n  return bump(x);\n}\n",
+    "other/price.def.lean": "", "other/price.proof.lean": "", "other/price.types.lean": "",
+  });
+  // other/bump.ts is lib/bump.ts reached from another folder: its own imports would resolve from other/, not lib/.
+  await symlink(join(root, "lib", "bump.ts"), join(root, "other", "bump.ts"), "file");
+  const answers = {
+    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
+  };
+  const result = await lemmascriptTrust({ files: [join(root, "other/price.ts"), join(root, "lib/bump.ts")], root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
+  assert.doesNotMatch(result.text, /^proved {5}bump {2}imported from/m, result.text);
+  assert.match(result.text, /^MISSING {4}imported bump, which this gate checks only as lib\/bump\.ts, another name of that source, which reads its own imports from where that name puts it /m, result.text);
 });
 
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {

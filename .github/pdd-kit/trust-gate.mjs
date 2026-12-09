@@ -1133,6 +1133,7 @@ const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
@@ -1307,11 +1308,37 @@ const leanParts = ["types", "def", "spec", "proof"];
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
     const root = resolve(options.root);
-    const files = [...new Set(options.files.map(file => resolve(file)))].sort();
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
+    const show = (path) => shownPath(root, path);
+    /** Which file `path` names: its real path as the system names it, or the path itself where that can't be read. */
+    const identity = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
+    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
+    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    const named = new Map();
+    const twice = [];
+    for (const file of options.files.map(file => resolve(file))) {
+        const first = named.get(identity(file));
+        if (first === undefined)
+            named.set(identity(file), file);
+        else if (first !== file)
+            twice.push([first, file]);
+    }
+    const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
+    /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
+    const checked = (path) => named.get(identity(path));
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
+    for (const [first, second] of twice)
+        fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
     const sources = new Map();
@@ -1400,11 +1427,18 @@ async function lemmascriptTrust(options) {
             const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
             const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
             const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
-            const proved = from !== undefined && files.includes(from) && name !== undefined && name !== "default" && (extracted.get(from)?.functions.includes(name) || extracted.get(from)?.externs.some(other => other.qualified === name));
+            const checkedAs = from === undefined ? undefined : checked(from);
+            // The import is proved by the file this gate checked only under the very name it imports: each name of one source
+            // reads its own imports from where that name puts it, so another name of it is another module of that source.
+            const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
+            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const which = checkedAs !== undefined && input === undefined
+                ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+                : "which no file this gate checks proves";
             if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(from)}, which this gate checks too`);
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
-                sites.push({ label: `imported ${extern.qualified}, which no file this gate checks proves (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
@@ -1422,7 +1456,8 @@ async function lemmascriptTrust(options) {
                     continue;
                 for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
                     const target = resolveWith(ts, resolutions, specifier, importer);
-                    if (target !== undefined && refutes.has(target))
+                    const refuted = target === undefined ? undefined : checked(target);
+                    if (target !== undefined && refuted !== undefined && refutes.has(refuted))
                         fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
                 }
             }

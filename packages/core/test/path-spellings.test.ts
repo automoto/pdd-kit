@@ -16,10 +16,15 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { toolsHome } from "../src/backends/install.ts";
+import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lemmascriptTrust, lscTypeScript } from "../src/backends/lemmascript/trust.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { specQualityTools } from "../src/backends/spec-quality-tools.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
+import { extern, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
+import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { external, iface, palcsOut, palOut, proved, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { projectSpellings, type Spelling } from "./support/spellings.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -34,6 +39,9 @@ if (process.platform === "win32") {
   writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
+
+// LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
+process.env.ELAN_HOME = await fakeElanHome();
 
 const signal = new AbortController().signal;
 
@@ -123,6 +131,61 @@ test("the pulse-csharp trust account matches the Release build's files to what p
   assert.match(created.text, /^justified {2}.* {2}lib\/Inc\.cs:6 {2}\/\/ TRUSTED: F\*'s own successor$/m, created.text);
   assert.match(created.text, /^MISSING {4}.* {2}lib\/Inc\.cs:9 /m, created.text);
   await sameForEverySpelling(t, "the pulse-csharp trust account", spellings, async spelling => (await account(spelling)).text);
+});
+
+test("the LemmaScript trust account shows each file by one path however the project is named", async t => {
+  const { spellings } = await spelledProject(t, {
+    "package.json": "{}\n",
+    "lakefile.lean": "",
+    "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+    "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "lib/bump.def.lean": "",
+    "lib/bump.proof.lean": "",
+  });
+  const answers = { extract: { "bump.ts": { functions: [fn("bump")], externs: [] } }, audit: { bump: provedAudit("bump", "bump") } };
+  const [created] = spellings;
+  const account = async (spelling: Spelling) => (await lemmascriptTrust({
+    files: [spelling.file("lib/bump.ts")],
+    root: spelling.root,
+    auditProgram: "PddKitAudit.lean",
+    run: fakeRun(answers),
+  })).text;
+  assert.match(await account(created!), /^proved {5}bump {2}lib\/bump\.ts {2}/m);
+  await sameForEverySpelling(t, "the LemmaScript trust account", spellings, account);
+});
+
+/** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, which the LemmaScript gate reads imports with. */
+const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+
+test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
+  const { spellings } = await spelledProject(t, {
+    "package.json": "{}\n",
+    "lakefile.lean": "",
+    "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+    "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "lib/price.ts": "import { bump } from \"./bump\";\n\n//@ ensures \\result >= x\nexport function total(x: number): number {\n  return bump(x);\n}\n",
+    "lib/bump.def.lean": "",
+    "lib/bump.proof.lean": "",
+    "lib/price.def.lean": "",
+    "lib/price.proof.lean": "",
+    "lib/price.types.lean": "",
+  });
+  const answers = {
+    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
+  };
+  const [created] = spellings;
+  // Both files are named the way under test, so the import TypeScript resolves names the imported file as the gate was
+  // given it, whichever way that is.
+  const account = async (spelling: Spelling) => (await lemmascriptTrust({
+    files: [spelling.file("lib/price.ts"), spelling.file("lib/bump.ts")],
+    root: spelling.root,
+    auditProgram: "PddKitAudit.lean",
+    run: fakeRun(answers),
+    typescript: typescript!,
+  })).text;
+  assert.match(await account(created!), /^proved {5}bump {2}imported from lib\/bump\.ts, which this gate checks too$/m);
+  await sameForEverySpelling(t, "the LemmaScript trust account, with an import", spellings, account);
 });
 
 const posix = { skip: process.platform === "win32" ? "the check is a POSIX shell command" : false };

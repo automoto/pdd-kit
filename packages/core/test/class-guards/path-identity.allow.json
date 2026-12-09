@@ -449,13 +449,6 @@
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/trust.ts",
-    "symbol": "lemmascriptTrust.show",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
     "file": "packages/core/src/backends/pulse-c/trust.ts",
     "symbol": "palSpelling",
     "count": 1,
