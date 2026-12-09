@@ -28,6 +28,7 @@ import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } fr
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
+import { programOnPath } from "../path-program.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -313,7 +314,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   if (refutedFiles.size) {
     const ts = needTypeScript("which files import a refuted SPOT");
     if (ts !== undefined) {
-      const listed = await run(["git", "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
+      const git = programOnPath("git");
+      const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
       if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
       for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
         const text = await readFile(importer, "utf8").catch(() => undefined);

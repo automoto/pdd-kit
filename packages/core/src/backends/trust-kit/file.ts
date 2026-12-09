@@ -7,6 +7,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
+import { programOnPath } from "../path-program.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { trustGateUsages } from "./main.ts";
@@ -250,11 +251,14 @@ function retiredAdvice(folder: string, servesVerus: boolean): string {
 
 /**
  * The Verus crates of the repository whose trust gate folder is `folder` (its .github/pdd-kit/): the folders, from its top,
- * of each Cargo.toml git tracks there with a [package.metadata.verus] table, `.` for the top. None when git can't say.
+ * of each Cargo.toml git tracks there with a [package.metadata.verus] table, `.` for the top. None when the git PATH's absolute
+ * folders name can't say.
  */
 function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
-  const listed = spawnSync("git", ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
+  const git = programOnPath("git");
+  if (git === undefined) return [];
+  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
   if (listed.status !== 0) return [];
   return listed.stdout.split("\0").filter(Boolean)
     .filter(manifest => /^\[package\.metadata\.verus\]/m.test((() => { try { return readFileSync(join(top, manifest), "utf8"); } catch { return ""; } })()))

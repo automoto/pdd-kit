@@ -350,7 +350,7 @@ test("on Windows the backend's own check runs in Git for Windows' sh.exe, found 
   // Only a path that names its drive or share: a relative Git folder on PATH, or a relative Program Files, finds nothing.
   assert.equal(shArgv(line, "win32", { Path: "Git\\cmd", ProgramFiles: "Programs" }, has("Git\\cmd\\git.exe", "Git\\bin\\sh.exe", "Programs\\Git\\bin\\sh.exe")), undefined);
   assert.deepEqual(shArgv(line, "win32", { Path: "\\\\server\\tools\\Git\\cmd" }, has("\\\\server\\tools\\Git\\cmd\\git.exe", "\\\\server\\tools\\Git\\bin\\sh.exe")), ["\\\\server\\tools\\Git\\bin\\sh.exe", "-c", line]);
-  assert.deepEqual(shArgv(line, "linux", {}), ["sh", "-c", line]);
+  assert.deepEqual(shArgv(line, "linux", { PATH: ".:/usr/bin" }), ["/bin/sh", "-c", line], "the sh every POSIX system has, by its path, never one a PATH lookup finds");
 });
 
 test("differential and spec-quality refuse what they can't run: no harness, no --out, a stray argument; a harness without its manifest exits 1 naming the file", async t => {

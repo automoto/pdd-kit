@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { programOnPath } from "../path-program.ts";
 import type { ToolPin, Unit } from "../types.ts";
 
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
@@ -73,16 +74,19 @@ export async function runPal(home: string, files: readonly string[], out: string
 
 /**
  * The folders PAL needs on its include path for the C files `files`, as the check finds them: each file's own folder,
- * and the folder each header a quoted `#include "…"` names is found from among the project's tracked files, followed
- * through the headers it finds (`include/` for `#include "ringbuf.h"` found at `include/ringbuf.h`).
+ * and the folder each header a quoted `#include "…"` names is found from among the project's tracked files, as the git
+ * PATH's absolute folders name lists them, followed through the headers it finds (`include/` for `#include "ringbuf.h"`
+ * found at `include/ringbuf.h`).
  */
 export async function includeFolders(files: readonly string[], signal: AbortSignal): Promise<string[]> {
     const found = new Set(files.map(file => dirname(file)));
     if (!files.length) return [...found];
-    const top = await runProcess(["git", "rev-parse", "--show-toplevel"], { cwd: dirname(files[0]!), signal, timeoutMs: 60_000 });
+    const git = programOnPath("git");
+    if (git === undefined) return [...found];
+    const top = await runProcess([git, "rev-parse", "--show-toplevel"], { cwd: dirname(files[0]!), signal, timeoutMs: 60_000 });
     if (top.exit_code !== 0) return [...found];
     const root = top.stdout.trim();
-    const listed = await runProcess(["git", "ls-files", "--", "*.h"], { cwd: root, signal, timeoutMs: 60_000 });
+    const listed = await runProcess([git, "ls-files", "--", "*.h"], { cwd: root, signal, timeoutMs: 60_000 });
     const headers = listed.stdout.split("\n").filter(Boolean);
     const seen = new Set<string>();
     let todo = [...files];

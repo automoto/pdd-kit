@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
+import { programOnPath } from "../path-program.ts";
 import { palTrust, type PalRun } from "../pulse-c/trust.ts";
 import { csharpProjectFiles, palcsTrust } from "../pulse-csharp/trust.ts";
 
@@ -38,10 +39,11 @@ const usageOf = (backend: string | undefined) => {
 /** A call the gate can't read: what is wrong with it, said first, then how to call the gate for `backend`; exit 2. */
 const refused = (backend: string | undefined, why: string) => ({ text: `${why}\n${usageOf(backend)}`, exitCode: 2 });
 
-/** The repository the current folder is in: git's top level, else the current folder. */
+/** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
 function repositoryRoot(): string {
-  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
-  return top.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
+  const git = programOnPath("git");
+  const top = git === undefined ? undefined : spawnSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */

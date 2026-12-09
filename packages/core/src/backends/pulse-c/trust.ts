@@ -49,6 +49,7 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { realPathAsStored } from "../contained.ts";
+import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import {
@@ -178,10 +179,11 @@ const located = (tokens: CToken[], cwd: string) => tokens.map(token => token.fil
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]!] : []);
 
-/** Every tracked C file of the repository at `root`, else every C file under it outside hidden folders. */
+/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
 async function repositoryCFiles(root: string): Promise<string[]> {
-  const listed = spawnSync("git", ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-  if (listed.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+  const git = programOnPath("git");
+  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
+  if (listed?.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
   const found: string[] = [];
   const walk = async (dir: string) => {
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {

@@ -78,6 +78,11 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 - For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
 - When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set to a value other than empty, `0`, `false`, `no`, or `off`, `pinnedToolHome()` downloads nothing. It throws `ToolInstallStop` when a pin is missing.
 - `pdd-kit tool BACKEND source` (`source.ts`) clones the tool's upstream repository at its exact pinned commit.
+- A relative or empty `PATH` entry names the folder that a command runs in, where a project could put a program of its own. These parts take a program that is not pinned, such as `git`, only from an absolute folder on `PATH`:
+  - LemmaScript's ready check, check, prove, checkouts and CI steps name their shell as `posixSh` (`/bin/sh`, in `sh.ts`). They start with `absolutePathLines` (in `path-program.ts`), which keeps only the absolute folders of `PATH` and stops when none is left. The elan and Lean installs also name `posixSh`, and run their tools with `command -p`.
+  - `mutate` runs the backend's own check in `posixSh`, or on Windows in Git for Windows' `sh.exe` by its full path (`shProgram` in `sh.ts`). It runs a `--check` that you give in `posixSh`, or on Windows in the `cmd.exe` that `programOnPath` finds.
+  - The trust gate, the LemmaScript report and Pulse for C call `programOnPath(name)` and start the path that it returns.
+  - The other backends' commands still name `sh`. The printed `npm install` and `pdd-kit` lines name their program, and the agent's shell finds it.
 
 ## Trust gates
 

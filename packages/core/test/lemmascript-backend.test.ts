@@ -15,6 +15,7 @@ import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/impo
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
+import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lakePackageFunction, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
@@ -423,13 +424,19 @@ test("a default parameter that isn't a literal is a problem, and a literal one i
 test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
     assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean", "elan"]);
     assert.equal(lscPin.version, "0.6.6");
-    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "sh", "sh", "sh"]);
+    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
     assert.deepEqual(ls.setup.install[0]!.argv, ["npm", "install", "--global", "lemmascript@0.6.6"]);
     assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
-    assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
+    assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "PATH keeps only its absolute folders (test/path-program.test.ts runs these lines), lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
+    for (const command of [ls.setup.ready, ...ls.setup.install.slice(1), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.install.slice(1).map(step => step.run), ...ls.ci.steps.map(step => step.run)]) {
+        assert.equal(command.argv[0], "/bin/sh", "every LemmaScript shell command names its sh by path, so no PATH lookup in the folder it runs in picks it");
+    }
+    for (const command of [ls.setup.ready, ...ls.setup.install.slice(3), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.steps.map(step => step.run)]) {
+        assert.ok(command.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n`), "every LemmaScript shell command keeps only PATH's absolute folders before it names a program");
+    }
     assert.match(ls.setup.ready.argv[2]!, /\nlsc gen --backend=lean "\$w\/smoke\.ts"\n/);
     assert.match(ls.setup.ready.argv[2]!, /\[ -e "\$pkg\/package\.json" \] \|\| \[ "\$pkg" = verified\/lemmascript \] \|\| continue\n {2}found=1\n {2}\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\n"\$LAKE" build\n {2}\)/, "then every Lake package beside a package.json that names the pinned toolchain builds");
     assert.doesNotMatch(ls.setup.ready.argv[2]!, /lsc check/, "lsc check needs a proof file a set-up project doesn't have");
@@ -591,6 +598,43 @@ test("pdd-kit tool lemmascript report never runs a lake the unit's package holds
                 assert.equal(existsSync(join(cwd, "src", "git-ran")), false, "the project's root comes from the git PATH's absolute folders name");
             } finally { process.env.PATH = fakes; }
         }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("check, prove, the CI steps and the committed trust gate never run an sh, git or lake the project or the unit's folder holds, even when PATH names those folders first", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const planted = "#!/bin/sh\ntouch \"$(dirname \"$0\")/planted-ran\"\nexit 1\n";
+    const cwd = await lemmascriptProject({ files: { "sh": planted, "git": planted, "lake": planted, "src/sh": planted, "src/git": planted, "src/lake": planted } });
+    try {
+        for (const program of ["sh", "git", "lake", "src/sh", "src/git", "src/lake"]) await chmod(join(cwd, program), 0o755);
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["-C", cwd, "add", "-A"]);
+        await withTools(() => inProject(cwd, async () => {
+            const fakes = process.env.PATH;
+            const env = { ...process.env, PATH: ["", ".", "src", "..", fakes].join(delimiter) };
+            const run = async (command: { argv: readonly string[] }, from = cwd) => {
+                const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: from, env }).then(done => `${done.stdout}${done.stderr}`);
+                assert.equal(existsSync(join(cwd, "planted-ran")), false, `a planted program ran in the project:\n${result}`);
+                assert.equal(existsSync(join(cwd, "src", "planted-ran")), false, `a planted program ran in src:\n${result}`);
+                return result;
+            };
+            assert.match(await run(ls.commands.check(unit())), /Built \+«clamp\.def», \+«clamp\.proof»\n/);
+            assert.match(await run(ls.commands.prove(unit())), /\ntrust account: justified\n/);
+            for (const step of ls.ci.steps) await run(step.run);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("the committed trust gate never runs a git the folder it runs in holds, even when PATH names that folder first", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "git": "#!/bin/sh\ntouch \"$(dirname \"$0\")/planted-ran\"\nexit 1\n" } });
+    try {
+        await chmod(join(cwd, "git"), 0o755);
+        execFileSync("git", ["init", "-q", cwd]);
+        await withTools(async () => {
+            const env = { ...process.env, PATH: ["", ".", process.env.PATH].join(delimiter) };
+            const gate = await execFileAsync(process.execPath, [".github/pdd-kit/trust-gate.mjs", "lemmascript", "--audit", ".github/pdd-kit/PddKitAudit.lean", "src/clamp.ts"], { cwd, env }).then(done => `${done.stdout}${done.stderr}`);
+            assert.match(gate, /\ntrust account: justified\n/);
+            assert.equal(existsSync(join(cwd, "planted-ran")), false, "the gate asks the git PATH's absolute folders name for the repository's root");
+        });
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

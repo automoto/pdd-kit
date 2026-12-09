@@ -13,7 +13,8 @@ import {
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
-import { shArgv } from "./sh.ts";
+import { programOnPath } from "./path-program.ts";
+import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
 
@@ -36,7 +37,16 @@ const positionals = (args: readonly string[], options: readonly string[]) =>
     args.filter((argument, index) => !options.includes(argument) && !options.includes(args[index - 1] ?? ""));
 
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
-const shell = (command: string) => process.platform === "win32" ? ["cmd", "/d", "/s", "/c", command] : ["sh", "-c", command];
+/**
+ * A --check command line in this system's shell, which the argv names by its absolute path, so the folder the check
+ * runs in can't hold one in its place: `posixSh`, or on Windows the cmd.exe of PATH's absolute folders.
+ */
+const shell = (command: string) => {
+    if (process.platform !== "win32") return [posixSh, "-c", command];
+    const cmd = programOnPath("cmd");
+    if (cmd === undefined) throw new Error("--check runs in cmd.exe, and no folder that PATH names by its drive or share holds one.");
+    return [cmd, "/d", "/s", "/c", command];
+};
 /** `--timeout <seconds>` in milliseconds; undefined when absent or not a positive number, for a run with no wall-clock limit. */
 const seconds = (value: string | undefined) => {
     const parsed = value === undefined ? Number.NaN : Number(value);

@@ -19,7 +19,7 @@ const releases = `https://github.com/leanprover/elan/releases/download/v${elanPi
 
 test("setup and CI install the pinned elan from its release archive, checked by SHA-256, before the Lean toolchain", () => {
   const script = lemmascript.setup.install[1]!.argv[2]!;
-  assert.deepEqual(lemmascript.setup.install[1]!.argv.slice(0, 2), ["sh", "-c"]);
+  assert.deepEqual(lemmascript.setup.install[1]!.argv.slice(0, 2), ["/bin/sh", "-c"]);
   for (const { file, sha256 } of Object.values(elanPin.archives)) {
     assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
   }
@@ -27,7 +27,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
-  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "sh", "sh", "sh"]);
+  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
   assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
   assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));
@@ -36,7 +36,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
 test("setup and CI install the pinned Lean toolchain from its release zip, checked by SHA-256, where elan finds it, and never ask elan to download one", () => {
   assert.equal(leanToolchainPin.toolchain, lscPin.lean, "the toolchain installed is the one LemmaScript's lean-toolchain names");
   const script = lemmascript.setup.install[2]!.argv[2]!;
-  assert.deepEqual(lemmascript.setup.install[2]!.argv.slice(0, 2), ["sh", "-c"]);
+  assert.deepEqual(lemmascript.setup.install[2]!.argv.slice(0, 2), ["/bin/sh", "-c"]);
   for (const { file, sha256 } of Object.values(leanToolchainPin.archives)) {
     assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
   }

@@ -1,11 +1,11 @@
-import { accessSync, constants, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
 import { pinnedLeanEnvironment, pinnedLeanInstalled } from "../lean-kit/elan.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
+import { programOnPath } from "../path-program.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
@@ -16,26 +16,6 @@ import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
 
 const read = (path: string) => readFile(path, "utf8").catch(() => undefined);
-
-/**
- * Where the program `name` is on the PATH of `env`, reading only its absolute folders, as a command run anywhere finds
- * it, so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
- * `name.exe` on Windows. Undefined when there is none.
- */
-function programOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
-  const file = platform === "win32" ? `${name}.exe` : name;
-  for (const folder of (env.PATH ?? "").split(delimiter).filter(entry => isAbsolute(entry))) {
-    const path = join(folder, file);
-    try {
-      if (!statSync(path).isFile()) continue;
-      if (platform !== "win32") accessSync(path, constants.X_OK);
-      return path;
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
-}
 
 /** The project's root as the build's lake_package finds it: git's top level, asked of the git PATH's absolute folders name, else `cwd`. */
 async function projectRoot(cwd: string, signal: AbortSignal): Promise<string> {

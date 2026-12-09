@@ -3,6 +3,8 @@ import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
+import { absolutePathLines } from "../path-program.ts";
+import { posixSh } from "../sh.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscPin, pinnedLsc } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
@@ -41,11 +43,12 @@ const legacyPackage = legacyRoot("lemmascript");
 const vendor = ".pdd-kit/vendor";
 
 const npmInstall: Command = { argv: ["npm", "install", "--global", `lemmascript@${lscPin.version}`] };
-const elan: Command = { argv: ["sh", "-c", elanInstallLines().join("\n")] };
-const toolchain: Command = { argv: ["sh", "-c", leanToolchainInstallLines().join("\n")] };
+const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")] };
+const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")] };
 const checkouts: Command = {
-  argv: ["sh", "-c", [
+  argv: [posixSh, "-c", [
     "set -eu",
+    ...absolutePathLines,
     `mkdir -p ${vendor}`,
     `[ -d ${vendor}/LemmaScript/.git ] || git clone --quiet https://github.com/midspiral/LemmaScript ${vendor}/LemmaScript`,
     `git -C ${vendor}/LemmaScript checkout --quiet ${lscPin.commit}`,
@@ -97,8 +100,9 @@ const buildModules = (strict: boolean) => {
  * no such package it isn't ready: setup writes the lakefile first.
  */
 const ready: Command = {
-  argv: ["sh", "-c", [
+  argv: [posixSh, "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     '"$LAKE" --version',
     'w="$(mktemp -d)"',
@@ -128,8 +132,9 @@ const ready: Command = {
 function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean): Command {
   const files = unitFiles(unit);
   return {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
       "set -eu",
+      ...absolutePathLines,
       ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
@@ -165,15 +170,17 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
  * package's Lake package (see `lake_package`), failing on any `sorry`.
  */
 const regenerate: Command = {
-  argv: ["sh", "-c", [
+  argv: [posixSh, "-c", [
     "set -eu",
+    ...absolutePathLines,
     "git ls-files '*.def.lean' | while read -r generated; do source=\"${generated%.def.lean}.ts\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
 };
 const buildStrict: Command = {
-  argv: ["sh", "-c", [
+  argv: [posixSh, "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
     "top=\"$(pwd)\"",
@@ -196,8 +203,9 @@ const buildStrict: Command = {
 
 /** The committed trust gate over every TypeScript file with a committed `.def.lean`, as the prove command runs it over a unit's. */
 const trustGateStep: Command = {
-  argv: ["sh", "-c", [
+  argv: [posixSh, "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
     "set --",
