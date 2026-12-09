@@ -8,6 +8,7 @@
  * modules, since the committed trust gate carries it.
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -160,8 +161,9 @@ export function buildCommand(database: DatabaseCommand | undefined, includes: re
  * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
  */
 export function openedFiles(dependencies: string, cwd: string): string[] {
-  const joined = dependencies.replace(/\\\r?\n/g, " ");
-  const rule = joined.slice(joined.search(/(?<!\\):(?:\s|$)/) + 1);
+  // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
+  const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
+  const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
   const files: string[] = [];
   for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? []) files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
   return files;
@@ -173,35 +175,152 @@ export const showCommand = (argv: readonly string[]) => argv.map(word => /^[\w@%
 /** The last lines of a command's error output, on one line. */
 export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
 
-/** One symbol `nm -P` lists: its name and type letter (`T` a global function, `t` a local one, `W` a weak one, `U` one the object needs). */
+/** One symbol of an object, by its C name, and its class as GNU `nm -P` letters it (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
 
+/** An object's format, from its own first bytes: whether it is Mach-O, whose `nm -P` can't tell a weak definition from a strong one. */
+export type ObjectFormat = { machO: boolean };
+
 /**
- * The symbols of the object the build's compiler makes of `file`, as `nm -P` lists them, compiled with the build's own
- * command into a temporary folder; or why they can't be read.
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
  */
-export async function objectSymbols(command: (mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | string> {
+export function objectFormat(header: Uint8Array): ObjectFormat | string {
+  const bytes = (...expected: number[]) => expected.every((byte, at) => header[at] === byte);
+  if (bytes(0x7f, 0x45, 0x4c, 0x46) || bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01)) return { machO: false };
+  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { machO: true };
+  if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b)) return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+  return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+export function probePrefix(listing: string, name: string): string | undefined {
+  const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+  if (found.length !== 1) return undefined;
+  const prefix = found[0]!.slice(0, -name.length);
+  return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol: string, prefix: string) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+
+/** The symbols `nm -P` lists of an ELF (or other non-Mach-O) object, by C name. */
+export function posixSymbols(listing: string, prefix: string): ObjectSymbol[] {
+  const symbols: ObjectSymbol[] = [];
+  for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
+    const name = cName(symbol!, prefix);
+    if (name !== undefined) symbols.push({ name, type: type! });
+  }
+  return symbols;
+}
+
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map<string, readonly [code: string, data: string]>([
+  ["external", ["T", "D"]],
+  ["private external", ["T", "D"]],
+  ["weak external", ["W", "V"]],
+  ["weak private external", ["W", "V"]],
+  ["weak external automatically hidden", ["W", "V"]],
+  ["non-external", ["t", "d"]],
+  ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
+ * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
+ */
+export function machOSymbols(listing: string, prefix: string): ObjectSymbol[] | string {
+  const symbols: ObjectSymbol[] = [];
+  for (const line of listing.split("\n").filter(entry => entry.trim())) {
+    const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+    if (parsed === null) return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
+    const [, where, described, symbol] = parsed as unknown as [string, string, string, string];
+    const notes = described.match(/\[[^\]]*\]/g) ?? [];
+    const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+    const unknown = notes.find(note => !machONotes.has(note));
+    const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+    const type = unknown !== undefined ? undefined
+      : where === "undefined" ? machOUndefined.get(label)
+      : where === "common" ? (label === "external" ? "C" : undefined)
+      : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+      : undefined;
+    if (type === undefined) return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
+    const name = cName(symbol, prefix);
+    if (name !== undefined) symbols.push({ name, type });
+  }
+  return symbols;
+}
+
+/**
+ * Why an object's symbols can't be read: the build's compiler couldn't make it (`compiled` false), or it made one whose
+ * format or `nm` output pdd-kit can't read (`compiled` true), which tells nothing of what the object defines.
+ */
+export type ObjectProblem = { reason: string; compiled: boolean };
+
+/** An object's symbols, by C name and `nm -P` class, and the prefix its build puts on a C name, which another object's build may not. */
+export type ObjectSymbols = { prefix: string; symbols: ObjectSymbol[] };
+
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
+ * Mach-O object with `nm -m`, any other with `nm -P`), and a probe the same command compiles says the prefix the build
+ * puts on a C name.
+ */
+export async function objectSymbols(file: string, command: (source: string, mode: readonly string[]) => FileCommand): Promise<ObjectSymbols | ObjectProblem> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
   try {
+    // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
+    const compile = (source: string, object: string) => command(source, ["-MD", "-MF", `${object}.d`, "-c", "-o", object]);
+    const nm = process.env.NM || "nm";
     const object = join(dir, "object.o");
-    const compile = command(["-c", "-o", object]);
-    const compiled = await runCommand(compile.argv, compile.cwd);
-    if (compiled.code !== 0) return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-    const listed = await runCommand([process.env.NM || "nm", "-P", object], dir);
-    if (listed.code !== 0) return `nm -P exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-    return listed.stdout.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0]).map(([name, type]) => ({ name: name!, type: type! }));
+    const built = compile(file, object);
+    const compiled = await runCommand(built.argv, built.cwd);
+    if (compiled.code !== 0) return { reason: `${showCommand(built.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+    const format = await readFile(object).then(objectFormat, (error: Error) => `${showCommand(built.argv)} wrote no object pdd-kit can read: ${error.message}`);
+    if (typeof format === "string") return { reason: format, compiled: true };
+    const flag = format.machO ? "-m" : "-P";
+    const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
+    const source = join(dir, "probe.c");
+    // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
+    await writeFile(source, `int ${name}(void);\nint ${name}(void) { return 0; }\n`);
+    const probed = compile(source, join(dir, "probe.o"));
+    const probe = await runCommand(probed.argv, probed.cwd);
+    const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
+    const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+    const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
+    if (prefix === undefined) return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
+    const listed = await runCommand([nm, flag, object], dir);
+    if (listed.code !== 0) return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+    const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+    return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it. */
-export async function preprocessProbe(source: string, command: (file: string) => FileCommand): Promise<Ran> {
+/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it and the dependency file it may write. */
+export async function preprocessProbe(source: string, command: (file: string, dependencies: string) => FileCommand): Promise<Ran> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-probe-"));
   try {
     const probe = join(dir, "pdd_kit_probe.c");
     await writeFile(probe, source);
-    const run = command(probe);
+    // A dependency file the command's flags ask for (-MD, -MF) goes here, never where the build's own -MF names.
+    const run = command(probe, join(dir, "pdd_kit_probe.d"));
     return await runCommand(run.argv, run.cwd);
   } finally {
     await rm(dir, { recursive: true, force: true });

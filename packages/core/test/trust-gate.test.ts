@@ -2,9 +2,9 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -12,6 +12,7 @@ import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
+import { machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix } from "../src/backends/pulse-c/build.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -405,7 +406,8 @@ test("pulse-c: another file's body proves an outside function only when the buil
   const root = await project(t, {
     "pal.h": testPalHeader,
     "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext(int32_t x) _requires(x < 100) _ensures(return == x + 1);\nint32_t caller(int32_t x) _requires(x < 100) { return ext(x); }\n",
-    "b.c": ext("static "),
+    // used: clang, as macOS's cc is, leaves a static function nothing calls out of the object; gcc keeps it.
+    "b.c": ext("static __attribute__((used)) "),
     "c.c": "#include <stdint.h>\nint32_t ext(int32_t x) { return 999; }\n",
   });
   await palOut(root, [
@@ -449,6 +451,10 @@ test("pulse-c: a proved function with external linkage is what its file's object
     "extern inline int32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }": [`pay`, undefined],
     "static int32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\nint32_t caller(int32_t x) _ensures(return == 0) { return pay(x); }": [`caller`, undefined],
     "static inline int32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }": [`pay`, undefined],
+    // A weak definition is what a strong one anywhere in the link replaces, on ELF (W) and on Mach-O (weak external) alike.
+    "__attribute__((weak)) int32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }": [`pay`, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but a\.o holds W pay, a weak definition any strong one overrides$/m],
+    // A hidden one binds every other object's calls in the link as any other does: ELF's T, Mach-O's private external.
+    "__attribute__((visibility(\"hidden\"))) int32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }": [`pay`, undefined],
   };
   for (const [code, [checked, refused]] of Object.entries(variants)) {
     const root = await project(t, { "pal.h": testPalHeader, "a.c": `#include "pal.h"\n#include <stdint.h>\n${code}\n` });
@@ -463,6 +469,219 @@ test("pulse-c: a proved function with external linkage is what its file's object
       if (!code.startsWith("static")) assert.match(result.text, new RegExp(`^linked {5}${checked} {2}a\\.o holds T ${checked}`, "m"), code);
     } else assert.match(result.text, refused, `${code}\n${result.text}`);
   }
+});
+
+test("pulse-c: a project the build compiles with -fvisibility=hidden has each proved function linked, on ELF and on Mach-O alike", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = "-fvisibility=hidden";
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
+});
+
+test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the classes ELF's nm -P gives the same C, by the compiler's own prefix, and a label pdd-kit can't read refuses the object", () => {
+  const read = (line: string) => machOSymbols(line, "_");
+  // Each row of the table: the section and label nm -m prints, and the class an ELF object's symbol of the same C has.
+  const rows: [string, string][] = [
+    ["0000000000000000 (__TEXT,__text) external _f", "T"],
+    ["0000000000000000 (__TEXT,__text) private external _f", "T"],
+    ["0000000000000000 (__TEXT,__text) weak external _f", "W"],
+    ["0000000000000000 (__TEXT,__text) weak private external _f", "W"],
+    ["0000000000000000 (__TEXT,__text) weak external automatically hidden _f", "W"],
+    ["0000000000000000 (__TEXT,__text) non-external _f", "t"],
+    ["0000000000000000 (__TEXT,__text) (was a private external) non-external _f", "t"],
+    ["0000000000000088 (__DATA,__data) external _f", "D"],
+    ["0000000000000090 (__TEXT,__const) external _f", "D"],
+    ["0000000000000098 (__DATA,__bss) private external _f", "D"],
+    ["000000000000004c (__DATA,__data) weak external _f", "V"],
+    ["000000000000008c (__DATA,__data) non-external _f", "d"],
+    ["                 (undefined) external _f", "U"],
+    ["                 (undefined) weak external _f", "w"],
+    ["0000000000000004 (common) (alignment 2^2) external _f", "C"],
+    ["0000000000000000 (__TEXT,__text) [no dead strip] external _f", "T"],
+    ["0000000000000000 (__TEXT,__text) [referenced dynamically] weak external _f", "W"],
+    ["0000000000000000 (__TEXT,__text) [referenced dynamically] external [no dead strip] _f", "T"],
+  ];
+  for (const [line, type] of rows) assert.deepEqual(read(line), [{ name: "f", type }], line);
+  // A label, section or note the table doesn't name could bind the call anywhere: the object can't be read.
+  for (const line of [
+    "0000000000000000 (__TEXT,__text) external [alt entry] _f",
+    "0000000000000000 (__TEXT,__text) external [symbol resolver] _f",
+    "0000000000000000 (__TEXT,__text) external [cold func] _f",
+    "0000000000000000 (__TEXT,__text) [Thumb] external _f",
+    "0000000000000000 (absolute) external _f",
+    "0000000000000000 (indirect) external _f",
+    "0000000000000000 (?) external _f",
+    "0000000000000000 (__TEXT,__text) constructor _f",
+    "0000000000000000 (__TEXT,__text) private non-external _f",
+    "not nm's",
+  ]) assert.match(String(read(line)), /pdd-kit can't read/, line);
+  // Exactly one prefix comes off: __f is the C function _f, and a name without the prefix (an asm label, the
+  // assembler's own) names no C function, so it never binds.
+  assert.deepEqual(read("0000000000000000 (__TEXT,__text) external __f\n0000000000000044 (__TEXT,__text) external other_pay\n0000000000000000 (__TEXT,__text) non-external ltmp0"), [{ name: "_f", type: "T" }]);
+  assert.deepEqual(posixSymbols("f T 0 0\n_g T 8 0\n", ""), [{ name: "f", type: "T" }, { name: "_g", type: "T" }]);
+  assert.deepEqual(posixSymbols("_f T 0 0\ng T 8 0\n__h W 4 0\n", "_"), [{ name: "f", type: "T" }, { name: "_h", type: "W" }]);
+  // The object's own bytes say its format, whatever the repository's macros or flags say.
+  const header = (...bytes: number[]) => Uint8Array.from(bytes);
+  assert.deepEqual(objectFormat(header(0x7f, 0x45, 0x4c, 0x46, 2, 1)), { machO: false }, "ELF");
+  assert.deepEqual(objectFormat(header(0xcf, 0xfa, 0xed, 0xfe, 12, 0)), { machO: true }, "64-bit Mach-O");
+  assert.deepEqual(objectFormat(header(0xce, 0xfa, 0xed, 0xfe, 7, 0)), { machO: true }, "32-bit Mach-O");
+  for (const [what, bytes] of [["x86-64 COFF", header(0x64, 0x86, 3, 0)], ["ARM64 COFF", header(0x64, 0xaa, 3, 0)], ["i386 COFF", header(0x4c, 0x01, 3, 0)]] as const) {
+    assert.deepEqual(objectFormat(bytes), { machO: false }, what);
+  }
+  assert.match(String(objectFormat(header(0x42, 0x43, 0xc0, 0xde))), /LLVM bitcode, as -flto makes/);
+  for (const [what, bytes] of [["a universal Mach-O", header(0xca, 0xfe, 0xba, 0xbe)], ["nothing", header()]] as const) {
+    assert.match(String(objectFormat(bytes)), /a format pdd-kit doesn't read/, what);
+  }
+  // The prefix is read from a probe's listing: underscores only, before the one name nothing else spells.
+  const probe = "pdd_kit_probe_0123456789abcdef";
+  assert.equal(probePrefix(`${probe} T 0 0\n`, probe), "");
+  assert.equal(probePrefix(`_${probe} T 0 0\n`, probe), "_");
+  assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
+  for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
+});
+
+test("pulse-c: the files a compiler opened are the first rule's prerequisites, not the empty rules -MP adds for each header", () => {
+  const repo = resolve("/repo");
+  const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
+  assert.deepEqual(openedFiles(dependencies, repo), [join(repo, "a.c"), join(repo, "pal.h"), join(repo, "inc", "b.h")]);
+});
+
+test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "inc.h": "#include <stdint.h>\n", "a.c": "#include \"pal.h\"\n#include \"inc.h\"\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = "-MD -MP";
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.doesNotMatch(result.text, /^DRIFT/m, result.text);
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay/m, result.text);
+});
+
+test("pulse-c: the gate writes no dependency file into the repository, even where the build's own flags name one there", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // A file the build can't compile, whose C the gate then preprocesses to see whether it names pay.
+    "b.c": "int broken(void) { return }\n",
+  });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = `-MD -MF ${join(root, "deps", "build.d")}`;
+  await mkdir(join(root, "deps"));
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay/m, result.text);
+  assert.deepEqual(await readdir(join(root, "deps")), [], "nothing in the folder the build's -MF names");
+  assert.deepEqual((await readdir(root)).filter(name => name.endsWith(".d")), [], "nothing beside the sources");
+});
+
+// gcc's -fleading-underscore puts _ on every C name of an ELF object; clang has no such flag.
+const leadingUnderscore = (() => {
+  try {
+    execFileSync(process.env.CC || "cc", ["-fleading-underscore", "-E", "-x", "c", "-"], { input: "", stdio: ["pipe", "ignore", "ignore"] });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test("pulse-c: a build with -fleading-underscore, whose ELF objects put _ on every C name, has each proved function linked: the prefix is read from what the build compiles", { skip: leadingUnderscore ? false : "this host's cc has no -fleading-underscore (gcc's)" }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = "-fleading-underscore";
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
+});
+
+test("pulse-c: a build that makes -Wmissing-prototypes an error, as a declared function compiles under, has each proved function linked", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x);\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 4, end: [4, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = "-Werror=missing-prototypes";
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
+});
+
+test("pulse-c: objects whose builds name C functions differently, as per-file flags in a compilation database can, refuse the link, since one linker symbol can then be two C names", { skip: leadingUnderscore ? false : "this host's cc has no -fleading-underscore (gcc's)" }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // With _ before each C name, this object's other_value is the symbol _other_value, as a.c's C function _other_value would be.
+    "b.c": "int other_value(void) { return 1; }\n",
+  });
+  const cc = process.env.CC || "cc";
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "a.c", arguments: [cc, "-I", root, "-c", "a.c"] },
+    { directory: root, file: "b.c", arguments: [cc, "-fleading-underscore", "-c", "b.c"] },
+  ]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but the build names C functions differently from object to object \(a\.o names each C function as written, b\.o puts _ before each C name\)/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: when the build's probe function can't be found in its object's listing, how it names a C function can't be told, so the link is refused", { skip: process.platform === "win32" ? "the stand-in nm is a script with a #! line" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  const nm = join(bin, "nm");
+  await writeFile(nm, `#!${process.execPath}\nconst { spawnSync } = require("node:child_process");\nconst ran = spawnSync("nm", process.argv.slice(2), { encoding: "utf8" });\nprocess.stdout.write(ran.stdout.split("\\n").filter(line => !line.includes("pdd_kit_probe_")).join("\\n")); process.exit(ran.status ?? 1);\n`, { mode: 0o755 });
+  await writeFile(join(bin, "package.json"), "{}\n");
+  const saved = process.env.NM;
+  t.after(() => { if (saved === undefined) delete process.env.NM; else process.env.NM = saved; });
+  process.env.NM = nm;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*a\.o can't be read \(the build's command doesn't compile a probe function into an object nm -[Pm] lists it in, so how it names a C function can't be told/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: another C file the build compiles but whose object's symbols can't be read refuses the link, even when its C never spells the function's name", { skip: process.platform === "win32" ? "the stand-in nm is a script with a #! line" : false }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // b.c's C names no pay, yet an asm label could make its object define it; its object can't be read here.
+    "b.c": "int unreadable_marker(void) { return 1; }\n",
+  });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  const nm = join(bin, "nm");
+  await writeFile(nm, `#!${process.execPath}\nconst { spawnSync } = require("node:child_process");\nconst ran = spawnSync("nm", process.argv.slice(2), { encoding: "utf8" });\nif (ran.stdout.includes("unreadable_marker")) { process.stderr.write("nm: this object can't be read\\n"); process.exit(3); }\nprocess.stdout.write(ran.stdout); process.exit(ran.status ?? 1);\n`, { mode: 0o755 });
+  await writeFile(join(bin, "package.json"), "{}\n");
+  const saved = process.env.NM;
+  t.after(() => { if (saved === undefined) delete process.env.NM; else process.env.NM = saved; });
+  process.env.NM = nm;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but b\.o can't be read \(nm -[Pm] exits 3 .*\), so whether it defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: the repository's root reached through a symbolic link still reads each file a compiler opened as the repository's, so a #line directive in one is refused", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) {\n    (void)x;\n#line 5 \"a.c\"\n    return 0;\n}\n" });
+  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-link-"));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  const linked = join(links, "repository");
+  await symlink(root, linked, "dir");
+  await palOut(linked, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [7, 1] }]);
+  const result = await palTrust({ runs: [{ files: [join(linked, "a.c")], specs: [], out: join(linked, "out") }], root: linked });
+  assert.deepEqual(result.text.split("\n").filter(line => line.includes("line directive")).map(line => /^DRIFT +(\S+)/.exec(line)?.[1]), ["a.c:5"], result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: a repository file that can't be read is refused, never taken to hold no #line directive", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "a file its owner can't read needs POSIX permissions and a user other than root" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\nint pay(int x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 2, end: [2, 60] }]);
+  await chmod(join(root, "a.c"), 0o000);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^DRIFT {6}a\.c {2}can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told$/m, result.text);
+  assert.equal(result.ok, false);
 });
 
 /** A palcs output folder: diagnostics.json, palcs's IR, and each module with its F* messages. */
