@@ -7,8 +7,12 @@
 
 import type { MutationKind } from "./verdicts.ts";
 
-/** The comment and string syntax a file's mutants are found under, by its extension. */
-export type MutantLanguage = "c-like" | "lean" | "tla" | "python" | "fstar";
+/**
+ * The comment and string syntax a file's mutants are found under, by its extension. TypeScript and C# are C-like, and each
+ * also has a spec written where a comment or a string would be: LemmaScript's `//@` lines in TypeScript, and pal-csharp's
+ * spec attributes in C#.
+ */
+export type MutantLanguage = "c-like" | "typescript" | "csharp" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -28,7 +32,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "c-like", c: "c-like", h: "c-like", cc: "c-like", cpp: "c-like", cs: "c-like", ts: "c-like", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "c-like", c: "c-like", h: "c-like", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -43,7 +47,8 @@ const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|De
 
 /**
  * Marks each UTF-16 offset of `text` that is code (true) or inside a comment or a string literal (false). A spec written
- * where a comment or a string would be is code: LemmaScript's `//@` lines and pal-csharp's spec attributes' strings.
+ * where a comment or a string would be is code: LemmaScript's `//@` lines in TypeScript, and pal-csharp's spec attributes'
+ * strings in C#.
  */
 export const codeMask = (text: string, language: MutantLanguage): boolean[] => masks(text, language).code;
 
@@ -57,7 +62,8 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
     const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
     const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : language === "c-like" ? "/*" : undefined;
+    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
+    const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
     const nests = language === "lean" || language === "tla" || language === "fstar";
     let at = 0;
@@ -68,7 +74,7 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             at++;
             continue;
         }
-        if (language === "c-like" && text.startsWith("//@", at)) {
+        if (language === "typescript" && text.startsWith("//@", at)) {
             const end = text.indexOf("\n", at);
             mark(at, end === -1 ? text.length : end);
             hide(at, at + 3);
@@ -103,11 +109,11 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             continue;
         }
         const char = text[at]!;
-        const quoted = char === "\"" || (char === "`" && language === "c-like") || (char === "'" && (language === "python" || isCharLiteral(text, at)));
+        const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || isCharLiteral(text, at)));
         if (quoted) {
             let scan = at + 1;
             while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
-            if (char === "\"" && language === "c-like" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
+            if (char === "\"" && language === "csharp" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
                 mark(at, scan + 1);
                 hide(at, at + 1);
                 specStringEnd = scan;
@@ -173,6 +179,8 @@ const constants: Operator = {
 function operators(language: MutantLanguage): Operator[] {
     switch (language) {
         case "c-like":
+        case "typescript":
+        case "csharp":
         case "fstar":
             return [
                 swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),
@@ -229,10 +237,10 @@ function* droppedConjuncts(text: string, mask: readonly boolean[]): Iterable<{ i
 }
 
 /**
- * Every mutant of `text`, in file order, for a run of `kind`. In a file that holds its own spec (LemmaScript's `//@`
- * lines, pal-csharp's spec attributes) a spec run takes only the spec's sites and a code run only the others, so the two
- * divide the file's mutants between them. A file with no such spec is all one thing, and every kind takes all of it, as
- * does a model run or no kind.
+ * Every mutant of `text`, in file order, for a run of `kind`. In a file that holds its own spec (a TypeScript file's
+ * LemmaScript `//@` lines, a C# file's pal-csharp spec attributes) a spec run takes only the spec's sites and a code run
+ * only the others, so the two divide the file's mutants between them. A file with no such spec is all one thing, and every
+ * kind takes all of it, as does a model run or no kind.
  */
 export function mutantsOf(text: string, language: MutantLanguage, kind?: MutationKind): Mutant[] {
     const { code: mask, spec } = masks(text, language);

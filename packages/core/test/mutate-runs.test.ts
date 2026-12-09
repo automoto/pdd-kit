@@ -132,6 +132,23 @@ test("mutate --kind spec mutates only a file's //@ lines and --kind code only th
     assert.match(printed, new RegExp(`spec mutants: 0 of ${reports.get("spec")!.generated} killed`));
 });
 
+test("in a Rust file, mutate and the gate read a //@ line as a comment: a spec run mutates the code, never the comment", posix, async () => {
+    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
+    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const rust = "pub fn inc(x: u32) -> u32 {\n    //@ ensures x > 10\n    if x < 3 { x + 1 } else { x }\n}\n";
+    await writeFile(join(root, "lib.rs"), rust);
+    await writeFile(join(root, "spots.rs"), "// the SPOTs a spec run's check reads\n");
+    const out = join(scratch, "spec.json");
+    await mutate.run(["--kind", "spec", "--check", "true", "--work", join(scratch, "spec"), "--out", out, "--root", root, "--max", "100", "--input", "spots.rs", "lib.rs"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.ok(report.mutants.length > 0 && report.mutants.every(mutant => !mutant.before.includes("//@")), "a spec run mutates the code, never the comment");
+    assert.equal(report.available, mutantsOf(rust, mutantLanguage("lib.rs")!).length, "a spec run takes the whole file");
+    let printed = "";
+    await runTool("verus", "spec-quality", ["--unit", "Inc", "--spec", "lib.rs", "--spot", "spots.rs", "--report", out, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    assert.doesNotMatch(printed, /which pdd-kit's mutate doesn't make/, "the gate reads the same sites as the run");
+    assert.match(printed, new RegExp(`spec mutants: 0 of ${report.generated} killed`));
+});
+
 test("a budget binds the reruns too: a mutant it leaves no time to rerun alone has no outcome, so the run is partial", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "inc.js"), "export function f(x) { return x + 1; }\n");

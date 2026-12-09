@@ -32,9 +32,9 @@ test("mutants edit only code: never a comment, a string, a Rust generic, an arro
 
 test("a spec written where a comment or a string would be is mutated too: LemmaScript's //@ lines and pal-csharp's spec attributes", () => {
     const typescript = "//@ ensures \\result >= 0\nexport function abs(x: number): number { // x < 0 flips it\n  return x < 0 ? -x : x;\n}\n";
-    assert.deepEqual(edits(typescript, "c-like").slice(0, 3), ["relational:>=->>", "constant:0->1", "relational:<-><="]);
+    assert.deepEqual(edits(typescript, mutantLanguage("abs.ts")!).slice(0, 3), ["relational:>=->>", "constant:0->1", "relational:<-><="]);
     const csharp = "[Requires(\"x >= 0\"), Ensures(\"Result == x + 1\")]\npublic static int Inc(int x) { Log(\"x + 1\"); return x + 1; }\n";
-    assert.deepEqual(edits(csharp, "c-like"), [
+    assert.deepEqual(edits(csharp, mutantLanguage("Inc.cs")!), [
         "relational:>=->>", "constant:0->1", "relational:==->!=", "arithmetic:+->-", "constant:1->2", "constant:1->0", "arithmetic:+->-", "constant:1->2", "constant:1->0",
     ], "the attributes' strings are the spec; the log message stays a string");
 });
@@ -43,22 +43,38 @@ test("a spec run mutates only the spec written into a file, a code run only the 
     const typescript = "export function abs(x: number): number {\n  //@ ensures \\result >= 0 && (x < 0 ==> \\result === -x)\n  //@ ensures x >= 0 ==> \\result === x\n  return x < 0 ? -x : x;\n}\n";
     const csharp = "[Requires(\"x >= 0\"), Ensures(\"Result == x + 1\")]\npublic static int Inc(int x) { Log(\"x + 1\"); return x > 0 ? x + 1 : 1; }\n";
     const specSpans = (text: string) => [...text.matchAll(/\/\/@[^\n]*|(?<=(?:Requires|Ensures)\()"[^"]*"/g)].map(match => [match.index, match.index + match[0].length] as const);
-    for (const text of [typescript, csharp]) {
+    for (const [text, language] of [[typescript, mutantLanguage("abs.ts")!], [csharp, mutantLanguage("Inc.cs")!]] as const) {
         const inSpec = (offset: number) => specSpans(text).some(([from, to]) => offset >= from && offset < to);
-        const all = mutantsOf(text, "c-like");
-        const spec = mutantsOf(text, "c-like", "spec");
-        const code = mutantsOf(text, "c-like", "code");
+        const all = mutantsOf(text, language);
+        const spec = mutantsOf(text, language, "spec");
+        const code = mutantsOf(text, language, "code");
         assert.ok(spec.length > 0 && code.length > 0, "the file has both");
         assert.ok(spec.every(mutant => inSpec(mutant.start)), "a spec run touches no code site");
         assert.ok(code.every(mutant => !inSpec(mutant.start)), "a code run touches no spec site");
         assert.deepEqual([...spec, ...code].map(mutant => mutant.id).sort(), all.map(mutant => mutant.id).sort(), "together they are every mutant, each once");
         assert.equal(spec.length + code.length, all.length);
-        assert.deepEqual(mutantsOf(text, "c-like", "model"), all, "a model run takes the whole file");
+        assert.deepEqual(mutantsOf(text, language, "model"), all, "a model run takes the whole file");
     }
     const plain = "function f(x) { return x > 1 ? x + 2 : -x; }\n";
     for (const kind of ["spec", "code"] as const) {
         assert.deepEqual(mutantsOf(plain, "c-like", kind), mutantsOf(plain, "c-like"), `a file with no spec of its own is all ${kind} to a ${kind} run`);
         assert.deepEqual(mutantsOf("Inv == x <= 3\n", "tla", kind), mutantsOf("Inv == x <= 3\n", "tla"));
+    }
+});
+
+test("only a TypeScript file's //@ lines and a C# file's spec attributes are its own spec: in any other file they stay a comment or a string", () => {
+    const files = {
+        "lib.rs": "fn inc(x: u32) -> u32 {\n    //@ ensures x < 3\n    x + 1\n}\n",
+        "Inc.cs": "public static int Inc(int x) {\n    //@ ensures x > 0\n    return x + 1;\n}\n",
+        "checks.ts": "const checks = [Requires(\"x >= 0\")];\nexport const inc = (x: number) => x + 1;\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+        const language = mutantLanguage(path)!;
+        const quoted = /\/\/@[^\n]*|"[^"]*"/.exec(text)!;
+        const all = mutantsOf(text, language);
+        assert.ok(all.length > 0, `${path} has code to mutate`);
+        assert.ok(all.every(mutant => mutant.start < quoted.index || mutant.start >= quoted.index + quoted[0].length), `${path}: no mutant lands in ${quoted[0]}`);
+        for (const kind of ["spec", "code"] as const) assert.deepEqual(mutantsOf(text, language, kind), all, `${path}: a ${kind} run takes the whole file`);
     }
 });
 
