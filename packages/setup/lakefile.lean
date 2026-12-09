@@ -1,0 +1,21 @@
+import Lake
+open Lake DSL
+
+-- The LemmaScript proofs of this package's TypeScript, in place: `lsc gen --backend=lean <file>.ts` writes
+-- `<file>.types.lean` and `<file>.def.lean` beside each file; `<file>.spec.lean` and `<file>.proof.lean` are written by hand.
+require LemmaScript from "../../.pdd-kit/vendor/LemmaScript"
+
+package «pdd-kit-setup» where
+  packagesDir := "../../.pdd-kit/vendor/LemmaScript/.lake/packages"
+  -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
+
+-- src/copy-plan.ts and its tests
+lean_lib CopyPlan where
+  srcDir := "src"
+  roots := #[]
+
+-- src/removal-rules.ts and its tests
+lean_lib RemovalRules where
+  srcDir := "src"
+  roots := #[]

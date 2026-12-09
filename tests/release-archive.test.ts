@@ -27,6 +27,25 @@ test("no file a release archive ships mentions the release test's stand-in for g
   assert.deepEqual(found, [], "these shipped files name the release test's stand-in for gh");
 });
 
+test("PDD Kit's proofs of itself stay out of a release archive, and the Lean file the code runs ships", () => {
+  const shippedFiles = new Set(execFileSync("git", ["ls-files", "-z", "--", ...archivePathspecs], { cwd: repo, encoding: "utf8" }).split("\0"));
+  const kept = ["packages/core/src/backends/lean-kit/PddKitAudit.lean"];
+  assert.deepEqual(kept.filter(file => !shippedFiles.has(file)), [], "a Lean file the code runs is left out of the archive");
+  // What a proof of PDD Kit's own code adds, wherever it sits, by the names lsc and the proofs give its files.
+  const proof = (file: string) =>
+    /^packages\/[^/]+\/(?:lakefile\.lean|lean-toolchain|lake-manifest\.json)$/.test(file)
+    || /^packages\/[^/]+\/src\/.*\.(?:types|def|spec|proof)\.lean$/.test(file)
+    || /^packages\/[^/]+\/src\/.*\.test\.ts$/.test(file)
+    || /^(?:\.pdd-kit|models|\.github\/pdd-kit)\//.test(file);
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8" }).split("\0").filter(proof);
+  assert.ok(tracked.includes("packages/core/lakefile.lean"), "the core's Lake package is tracked, so the check has something to check");
+  assert.deepEqual(tracked.filter(file => shippedFiles.has(file)), [], "these proof files would ship in a release archive");
+  for (const name of ["shell-words.types.lean", "shell-words.def.lean", "shell-words.spec.lean", "shell-words.proof.lean", "shell-words.test.ts"]) {
+    assert.ok(proof(`packages/core/src/${name}`), `${name} counts as a proof file`);
+  }
+  assert.ok(!proof(kept[0]!), "PddKitAudit.lean doesn't count as one");
+});
+
 test("the workflow's check fails on an unpacked archive that mentions a marker, naming the file, and passes a clean one", () => {
   const folder = join(scratch, "pdd-kit");
   mkdirSync(join(folder, "docs"), { recursive: true });

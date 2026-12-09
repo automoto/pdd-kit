@@ -20,3 +20,7 @@ apps/*/skills/
 !apps/skills/
 
 # Plugins installed from a git marketplace get only their own folder, so they carry committed copies (npm run sync:skill-copies).
+
+# LemmaScript's Lean builds, and the LemmaScript and Velvet checkouts its lakefiles require
+.lake/
+/.pdd-kit/vendor

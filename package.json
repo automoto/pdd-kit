@@ -21,7 +21,7 @@
   },
   "scripts": {
     "build:native": "npm run build -w @githubnext/pdd-kit-natives",
-    "test": "node --test --test-force-exit --test-timeout=120000 \"tests/**/*.test.ts\" \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
+    "test": "node --test --test-force-exit --test-timeout=120000 \"tests/**/*.test.ts\" \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"packages/*/src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "sync:skill-copies": "node scripts/sync-skill-copies.ts"
   },

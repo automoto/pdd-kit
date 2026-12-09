@@ -1,0 +1,46 @@
+import Lake
+open Lake DSL
+
+-- The LemmaScript proofs of this package's TypeScript, in place: `lsc gen --backend=lean <file>.ts` writes
+-- `<file>.types.lean` and `<file>.def.lean` beside each file; `<file>.spec.lean` and `<file>.proof.lean` are written by hand.
+require LemmaScript from "../../.pdd-kit/vendor/LemmaScript"
+
+package «pdd-kit-core» where
+  packagesDir := "../../.pdd-kit/vendor/LemmaScript/.lake/packages"
+  -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
+
+-- src/shell-words.ts and its tests
+lean_lib ShellWords where
+  srcDir := "src"
+  roots := #[]
+
+-- src/process-group-rules.ts and its tests
+lean_lib ProcessGroupRules where
+  srcDir := "src"
+  roots := #[]
+
+-- src/cli-route.ts and its tests
+lean_lib CliRoute where
+  srcDir := "src"
+  roots := #[]
+
+-- src/backends/tool-mark.ts and its tests
+lean_lib ToolMark where
+  srcDir := "src/backends"
+  roots := #[]
+
+-- src/backends/route-rules.ts and its tests
+lean_lib RouteRules where
+  srcDir := "src/backends"
+  roots := #[]
+
+-- src/mcp/protocol-rules.ts and its tests
+lean_lib McpProtocolRules where
+  srcDir := "src/mcp"
+  roots := #[]
+
+-- src/tools/ast-grep-paging.ts and its tests
+lean_lib AstGrepPaging where
+  srcDir := "src/tools"
+  roots := #[]

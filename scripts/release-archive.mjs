@@ -10,14 +10,24 @@
 import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
-/** The repository's files a release ships: everything but CI, tests, and the native module's Rust sources and packages. */
+/**
+ * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, and
+ * PDD Kit's proofs of itself (the Lake packages, the Lean modules lsc generates and the proofs beside the proved code,
+ * its proof tests, the plans and the TLA+ models), which only CI checks. A Lean file the code runs, such as lean-kit's
+ * PddKitAudit.lean, ships.
+ */
 export const archivePathspecs = [
   ".",
-  ":(exclude).github/workflows", ":(exclude).github/dependabot.yml", ":(exclude).github/CODEOWNERS",
+  ":(exclude).github/workflows", ":(exclude).github/dependabot.yml", ":(exclude).github/CODEOWNERS", ":(exclude).github/pdd-kit",
   ":(exclude)adr", ":(exclude)tests", ":(exclude)CLAUDE.md",
   ":(exclude,glob)packages/*/test/**", ":(exclude,glob)apps/*/test/**",
   ":(exclude)packages/natives/src", ":(exclude)packages/natives/npm",
   ":(exclude)packages/natives/build.rs", ":(exclude)packages/natives/Cargo.toml", ":(exclude)packages/natives/Cargo.lock",
+  ":(exclude,glob)packages/*/lakefile.lean", ":(exclude,glob)packages/*/lean-toolchain", ":(exclude,glob)packages/*/lake-manifest.json",
+  ":(exclude,glob)packages/*/src/**/*.types.lean", ":(exclude,glob)packages/*/src/**/*.def.lean",
+  ":(exclude,glob)packages/*/src/**/*.spec.lean", ":(exclude,glob)packages/*/src/**/*.proof.lean",
+  ":(exclude,glob)packages/*/src/**/*.test.ts",
+  ":(exclude).pdd-kit", ":(exclude)models",
 ];
 
 /** The vendored grammars are compiled into the native module: their sources stay out, their licenses ship with it. */
