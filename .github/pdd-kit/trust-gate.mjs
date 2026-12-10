@@ -18,7 +18,7 @@
 // pdd-kit trust gate for: lemmascript, verus
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -9977,7 +9977,44 @@ function repositoryRoot() {
     const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
-/** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
+/** The most bytes the carried audit program may hold, far more than the PddKitAudit.lean pdd-kit ships. */
+const auditProgramLimit = 1 << 20;
+/**
+ * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end. The program is read up to
+ * `auditProgramLimit` bytes, and `a` up to the program's length with every line end doubled; a file that is no regular
+ * file, or holds a byte past its limit however it grows while it is read, isn't it. Each is opened so that a pipe can't
+ * block the read.
+ */
+function sameText(a, b) {
+    const text = (path, limit) => {
+        const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+        try {
+            if (!fstatSync(fd).isFile())
+                return undefined;
+            const buffer = Buffer.alloc(limit + 1);
+            let length = 0;
+            while (length < buffer.length) {
+                const read = readSync(fd, buffer, length, buffer.length - length, null);
+                if (read === 0)
+                    break;
+                length += read;
+            }
+            return length > limit ? undefined : buffer.toString("latin1", 0, length).replaceAll("\r\n", "\n");
+        }
+        finally {
+            closeSync(fd);
+        }
+    };
+    try {
+        const program = text(b, auditProgramLimit);
+        return program !== undefined && text(a, 2 * program.length) === program;
+    }
+    catch {
+        return false;
+    }
+}
+/** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {
     const [backend, ...rest] = args;
     // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
@@ -10008,12 +10045,17 @@ async function trustGate(args, auditProgram) {
             words.splice(audit, 2);
         if (program === undefined)
             return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte but for line
+        // ends: a file of the unit given there, as when the program is left out before the files, would be run as the audit
+        // and checked as nothing. The audit then runs the program this gate carries, never the file named, read again.
+        if (audit >= 0 && !sameText(resolve(program), auditProgram))
+            return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
         const option = words.find(word => word.startsWith("--"));
         if (option !== undefined)
             return refused(backend, `trust-gate lemmascript has no option ${option}.`);
         if (!words.length)
             return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
-        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(program) });
+        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }
     if (backend === "pulse-c") {
@@ -19770,7 +19812,7 @@ else if (backend === "--help" || backend === "-h") {
 }
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
 else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
-  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./PddKitAudit.lean", import.meta.url).pathname));
+  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url)));
   if (gateResult.exitCode === 2) console.error(gateResult.text);
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;

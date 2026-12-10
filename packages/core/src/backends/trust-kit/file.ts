@@ -125,6 +125,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   const verus = served.includes("verus") ? splitBody(await readFile(verusGateBody, "utf8")) : undefined;
   const imports = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, bindings] of part?.imports ?? []) imports.set(module, new Set([...imports.get(module) ?? [], ...bindings]));
+  // The lines that run the kit's gate find the audit program beside the gate with Node's own reading of a file URL.
+  if (kit) imports.set("node:url", new Set([...imports.get("node:url") ?? [], "fileURLToPath"]));
   const namespaces = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, names] of part?.namespaces ?? []) namespaces.set(module, new Set([...namespaces.get(module) ?? [], ...names]));
   const needs = [
@@ -172,7 +174,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256 })});`] : [],
     `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
     ...kit ? [
-      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,
+      // The audit program beside the gate, as a path of this system, a Windows share's server and drive letter included.
+      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./${auditProgramFile}", import.meta.url)));`,
       "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
       "  else console.log(gateResult.text);",
       "  process.exitCode = gateResult.exitCode;",
