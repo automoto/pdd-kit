@@ -94,12 +94,34 @@ export interface ContainedEdit {
   refused?: WriteRefusal
 }
 
+/** One entry of a folder a listing read: its name, and `file`, `folder`, `link` or `other`. */
+export interface ContainedEntry {
+  name: string
+  /** `link` is a link at that name, never followed. */
+  kind: string
+}
+
+/**
+ * The identity of bound folder `folder`, its device and file number as `device:number`, read from its handle: the
+ * folder a path names is the bound one exactly when Node's `stat` of the path gives the same two numbers.
+ */
+export declare function containedIdentity(folder: number): string
+
 /**
  * What is at `parts` below bound folder `folder`, looked up through the same handles a write walks: `missing` when it, or
  * a folder on the way, isn't there, else `file`, `folder` or `other`. A link on the way, or at the name itself, is
  * refused, so what a decision sees is what a write below the same folder would reach.
  */
 export declare function containedKind(folder: number, parts: Array<string>): string
+
+/**
+ * The entries of the folder `parts` names below bound folder `folder`, read through the same handles a write walks and
+ * sorted by name, or nothing when it, or a folder on the way, isn't there or is a file. A link on the way, or at the
+ * folder itself, is refused. Each entry's kind is read without following it, so a link in the folder is `link`. A name
+ * that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
+ * one ending in a dot or a space), is left out, so every name listed can be removed by that name.
+ */
+export declare function containedList(folder: number, parts: Array<string>): Array<ContainedEntry> | null
 
 /**
  * Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
@@ -115,6 +137,14 @@ export declare function containedOpen(from: string): number
 export declare function containedRead(folder: number, parts: Array<string>): string | null
 
 /**
+ * Removes what `parts` names below bound folder `folder`, through the same handles a write walks: a file; a link as
+ * itself, never what it leads to; or a folder with everything in it, each link inside removed as itself. False when it,
+ * or a folder on the way, isn't there. A link on the way is refused and nothing is removed; there is no fallback to a
+ * path.
+ */
+export declare function containedRemove(folder: number, parts: Array<string>): boolean
+
+/**
  * Replaces the file `parts` names below bound folder `folder` with `bytes`, making every missing folder on the way.
  * The bytes are staged in a new file that no other user can change or swap, synced, given the access the replaced file
  * gives, and then moved over the name through the folder's handle. So the name holds the old file or the new one
@@ -124,6 +154,11 @@ export declare function containedRead(folder: number, parts: Array<string>): str
  * it staged is removed. A crash can leave it in the file's folder: a hidden folder named `.pdd.<…>.tmp` holding the
  * file, or on Windows a file named `PD<…>.PDD`, hidden unless the crash came after the file was made ordinary again,
  * just before the move.
+ *
+ * The move takes the name from whatever file holds it then, as a rename does: a file another process puts at the name
+ * after it was checked is replaced, and a process that can do that could remove the file anyway. On Windows the file
+ * checked is held open until the move is done, and a move that replaced another file fails, saying so, with the new
+ * file in place; one whose checked file was removed, rather than moved away, isn't seen.
  */
 export declare function containedReplace(folder: number, parts: Array<string>, bytes: Buffer): void
 

@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
+import { containedFolder, containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
 import { needsLinks } from "./support/links.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -149,6 +149,92 @@ test("a lookup refuses a file that is a link", fileLinks, async t => {
   const files = await bind(t, crate);
   await assert.rejects(files.read(join(crate, "Cargo.toml")), /Cargo\.toml is reached through the symbolic link .*Cargo\.toml, so nothing was read from it/);
   await assert.rejects(files.kind(join(crate, "Cargo.toml")), /Cargo\.toml is reached through the symbolic link/);
+});
+
+test("a listing names each entry of a folder with its kind, a link as a link, and lists nothing for a missing folder or a file", native, async t => {
+  const root = await folder(t);
+  const plans = join(root, "project", ".pdd-kit", "plans");
+  await mkdir(join(plans, "one"), { recursive: true });
+  await writeFile(join(plans, "plan.json"), "{}\n");
+  await mkdir(join(root, "outside"));
+  await folderLink(join(root, "outside"), join(plans, "linked"));
+  const files = await bind(t, join(root, "project"));
+  assert.deepEqual(await files.list(plans), [{ name: "linked", kind: "link" }, { name: "one", kind: "folder" }, { name: "plan.json", kind: "file" }]);
+  assert.equal(await files.list(join(plans, "gone")), undefined);
+  assert.equal(await files.list(join(plans, "plan.json")), undefined, "a file where a folder would be");
+  await assert.rejects(files.list(join(plans, "linked")), /linked is reached through the symbolic link .*linked, so nothing was read from it/);
+  await assert.rejects(files.list(join(plans, "linked", "inner")), /inner is reached through the symbolic link .*linked, so nothing was read from it/);
+});
+
+test("a removal takes a file, a folder with everything in it and a link as itself, and nothing a link leads to", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(join(outside, "kept"), { recursive: true });
+  await writeFile(join(outside, "kept", "plan.json"), "outside\n");
+  const plan = join(root, "project", ".pdd-kit", "plans", "p");
+  await mkdir(join(plan, "accepted", "verified"), { recursive: true });
+  await writeFile(join(plan, "plan.json"), "{}\n");
+  await writeFile(join(plan, "accepted", "verified", "lib.rs"), "spec\n");
+  await folderLink(outside, join(plan, "accepted", "outside"));
+  await folderLink(outside, join(plan, "provisional"));
+  const files = await bind(t, join(root, "project"));
+  assert.equal(await files.remove(join(plan, "plan.json")), true);
+  assert.equal(await files.remove(join(plan, "accepted")), true, "a folder holding a link to a folder outside");
+  assert.equal(await files.remove(join(plan, "provisional")), true, "a link to a folder outside");
+  assert.equal(await files.remove(join(plan, "plan.json")), false, "nothing is there any more");
+  assert.equal(await files.remove(join(plan, "gone", "plan.json")), false);
+  assert.deepEqual(await readdir(plan), []);
+  assert.deepEqual(await readdir(outside, { recursive: true }), ["kept", join("kept", "plan.json")], "everything where the links lead stays");
+});
+
+test("a removal refuses a folder on the way that is a link, even one swapped in after the listing, and removes nothing where it leads", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  await writeFile(join(outside, "plan.json"), "outside\n");
+  const plans = join(root, "project", ".pdd-kit", "plans");
+  await mkdir(join(plans, "p"), { recursive: true });
+  await writeFile(join(plans, "p", "plan.json"), "{}\n");
+  const files = await bind(t, join(root, "project"));
+  assert.deepEqual(await files.list(join(plans, "p")), [{ name: "plan.json", kind: "file" }]);
+  await rename(join(plans, "p"), join(plans, "moved"));
+  await folderLink(outside, join(plans, "p"));
+  await assert.rejects(files.remove(join(plans, "p", "plan.json")), /plan\.json is reached through the symbolic link .*p, so nothing was removed/);
+  assert.deepEqual(await readdir(outside), ["plan.json"]);
+  assert.deepEqual(await readdir(join(plans, "moved")), ["plan.json"]);
+});
+
+test("on Windows a listing leaves out a name the one-name rule refuses, so each name it gives can be removed, and a removal takes the rest", { skip: needsNativeAddon || (!windows ? "Windows only" : false) }, async t => {
+  const root = await folder(t);
+  const plans = join(root, "project", "plans");
+  await mkdir(plans, { recursive: true });
+  await writeFile(join(plans, "plan.json"), "{}\n");
+  // Windows' own path handling drops a trailing dot, and the \\?\ form keeps it.
+  await writeFile(`\\\\?\\${join(plans, "trailing.")}`, "x");
+  assert.deepEqual((await readdir(plans)).sort(), ["plan.json", "trailing."]);
+  const files = await bind(t, join(root, "project"));
+  const listed = await files.list(plans);
+  assert.deepEqual(listed, [{ name: "plan.json", kind: "file" }]);
+  for (const { name } of listed ?? []) assert.equal(await files.remove(join(plans, name)), true);
+  assert.equal(await files.remove(plans), true, "the folder goes with the name the listing left out");
+  assert.deepEqual(await readdir(join(root, "project")), []);
+});
+
+test("the bound folder's identity is its path's while the path names it, and differs once another folder takes that path", { skip: needsNativeAddon || (windows ? "Windows can't move the bound folder while its handle holds it" : false) }, async t => {
+  const root = await folder(t);
+  const project = join(root, "project");
+  await mkdir(project);
+  const files = await containedFolder(project);
+  bound.set(t, [...bound.get(t) ?? [], files]);
+  const identityOf = async (path: string) => {
+    const found = await stat(path, { bigint: true });
+    return `${found.dev}:${found.ino}`;
+  };
+  assert.equal(files.identity(), await identityOf(project));
+  await rename(project, join(root, "moved"));
+  await mkdir(project);
+  assert.notEqual(files.identity(), await identityOf(project), "another folder at the path");
+  assert.equal(files.identity(), await identityOf(join(root, "moved")), "the bound folder, moved");
 });
 
 test("a read of a pipe is refused at once, without waiting for a writer", { skip: needsNativeAddon || (windows ? "Windows has no pipes in a folder" : false) }, async t => {

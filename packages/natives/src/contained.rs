@@ -11,6 +11,11 @@
 //! is refused, and one made later is never looked up, since the open handles already name the real folders. On Windows
 //! the folders are also held open without `FILE_SHARE_DELETE`, so they can't be renamed or deleted while the handles are
 //! open.
+//!
+//! On Linux and macOS every name is reached through cap-std, in [`posix`]. On Windows the pinned cap-std reaches a name
+//! below a folder by joining it to the folder's path, and reads a junction as a file of no known type, so there every
+//! name is reached through [`nt`] instead: opened by `NtCreateFile` relative to its folder's handle, as itself, and
+//! judged by the handle it opened.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -18,15 +23,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+use cap_fs_ext::MetadataExt;
 use cap_std::ambient_authority;
-use cap_std::fs::{Dir, File, Metadata, OpenOptions};
-#[cfg(unix)]
-use cap_std::fs::OpenOptionsExt;
+use cap_std::fs::{Dir, File};
 use napi::bindgen_prelude::{Buffer, Function};
 use napi::{Error, Result};
 use napi_derive::napi;
-use pdd_kit_natives_kernel::contained::first_not_one_name;
+use pdd_kit_natives_kernel::contained::{first_not_one_name, is_one_name};
+
+#[cfg(windows)]
+use nt as names;
+#[cfg(unix)]
+use posix as names;
 
 /// Why an edit left its file as it was: the file can't be written, though it reads.
 #[napi(object)]
@@ -42,6 +50,459 @@ pub struct WriteRefusal {
 pub struct ContainedEdit {
     pub text: Option<String>,
     pub refused: Option<WriteRefusal>,
+}
+
+/// What a name in a folder is, looked up as itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    File,
+    Folder,
+    /// A symbolic link, or on Windows a reparse point whose tag is a name surrogate, such as a junction; never followed.
+    Link,
+    /// Anything else, such as a pipe or a device; Windows reports none.
+    #[cfg_attr(windows, allow(dead_code))]
+    Other,
+}
+
+/// How a file is opened.
+#[derive(Clone, Copy)]
+enum Access {
+    Read,
+    ReadWrite,
+    /// Made new, to write, unless anything is already at its name, even a link.
+    CreateNew,
+}
+
+/// Names below a folder on Linux and macOS, each reached through cap-std relative to its folder's descriptor, and never
+/// through a link.
+#[cfg(unix)]
+mod posix {
+    use std::io;
+    use std::path::Path;
+
+    use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+    use cap_std::fs::{Dir, File, OpenOptions, OpenOptionsExt};
+
+    use super::{Access, Kind};
+
+    /// What `name` in `folder` is, looked up as itself, or nothing when nothing is there.
+    pub(super) fn kind_at(folder: &Dir, name: &Path) -> io::Result<Option<Kind>> {
+        match folder.symlink_metadata(name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+            Ok(found) if found.file_type().is_symlink() => Ok(Some(Kind::Link)),
+            Ok(found) if found.is_dir() => Ok(Some(Kind::Folder)),
+            Ok(found) if found.is_file() => Ok(Some(Kind::File)),
+            Ok(_) => Ok(Some(Kind::Other)),
+        }
+    }
+
+    /// The device and file number of `name` in `folder`, looked up as itself, or nothing when nothing is there.
+    pub(super) fn identity_at(folder: &Dir, name: &Path) -> io::Result<Option<(u64, u64)>> {
+        match folder.symlink_metadata(name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+            Ok(found) => Ok(Some((found.dev(), found.ino()))),
+        }
+    }
+
+    /// Opens the folder `name` in `folder`, made first when `create` and nothing is there. A link, or anything but a
+    /// folder, at the name fails to open.
+    pub(super) fn open_folder(folder: &Dir, name: &Path, create: bool) -> io::Result<Dir> {
+        if create {
+            if let Err(error) = folder.create_dir(name) {
+                if error.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(error);
+                }
+            }
+        }
+        folder.open_dir_nofollow(name)
+    }
+
+    /// Opens the file `name` in `folder` as `access` says. A link at the name fails to open.
+    pub(super) fn open_file(folder: &Dir, name: &Path, access: Access) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.follow(FollowSymlinks::No);
+        match access {
+            // A file swapped for a pipe after a check must not hold the read open: the open doesn't wait.
+            Access::Read => options.read(true).custom_flags(libc::O_NONBLOCK),
+            Access::ReadWrite => options.read(true).write(true),
+            Access::CreateNew => options.write(true).create_new(true),
+        };
+        folder.open_with(name, &options)
+    }
+
+    /// The entries of `folder`, each name with its kind, read without following it. A name that isn't valid Unicode is
+    /// left out.
+    pub(super) fn entries(folder: &Dir) -> io::Result<Vec<(String, Kind)>> {
+        let mut found = Vec::new();
+        for entry in folder.entries()? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let kind = entry.file_type()?;
+            let kind = if kind.is_symlink() {
+                Kind::Link
+            } else if kind.is_dir() {
+                Kind::Folder
+            } else if kind.is_file() {
+                Kind::File
+            } else {
+                Kind::Other
+            };
+            found.push((name, kind));
+        }
+        Ok(found)
+    }
+
+    /// Removes `name` in `folder`: a link as itself, never what it leads to; a file; or a folder with everything in it,
+    /// each link inside removed as itself. False when nothing is there.
+    pub(super) fn remove(folder: &Dir, name: &Path) -> io::Result<bool> {
+        let removed = match kind_at(folder, name)? {
+            None => return Ok(false),
+            Some(Kind::Folder) => folder.remove_dir_all(name),
+            Some(_) => folder.remove_file(name),
+        };
+        match removed {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Names below a folder on Windows, each opened by `NtCreateFile` relative to its folder's handle, as itself
+/// (`FILE_OPEN_REPARSE_POINT`), and judged by the handle it opened: a reparse point whose tag is a name surrogate, such
+/// as a symbolic link or a junction, is a link, and any other is judged by its folder attribute. Every handle is
+/// synchronous, so reads and writes through it need no overlapped I/O. Names are compared without case, as Win32
+/// compares them, and NT takes a short 8.3 alias for the long name it stands for; a name here is one a caller made or a
+/// listing gave, and the one-name rule refuses a separator, a colon (so no alternate stream) and a trailing dot or space.
+#[cfg(windows)]
+pub(crate) mod nt {
+    use std::ffi::OsString;
+    use std::fs;
+    use std::io;
+    use std::mem::size_of;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use std::path::Path;
+    use std::ptr::{addr_of, null, null_mut};
+
+    use cap_std::fs::{Dir, File};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        NtCreateFile, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use windows_sys::Win32::Foundation::{
+        RtlNtStatusToDosError, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_NO_MORE_FILES, HANDLE,
+        OBJ_CASE_INSENSITIVE, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdExtdDirectoryInfo,
+        FileIdExtdDirectoryRestartInfo, FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_EXTD_DIR_INFO, FILE_INFO_BY_HANDLE_CLASS,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
+        SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    use super::{Access, Kind};
+
+    /// Every kind of sharing, for a handle that must never stop another process using the file.
+    pub(crate) const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+    /// Sharing for a handle that holds what it opened where it is: no other process can rename, move or delete it while
+    /// the handle is open.
+    const SHARE_HELD: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
+
+    /// Opens `name`, one name, in the folder `parent` holds, as itself and with a synchronous handle. `attributes` are a
+    /// file's own when the open creates it. NT's status is given as the Win32 error it stands for, so `NotFound`,
+    /// `AlreadyExists` and the rest read as they do for a path.
+    pub(crate) fn open_child(parent: &impl AsRawHandle, name: &Path, access: u32, share: u32, disposition: u32, options: u32, attributes: u32) -> io::Result<fs::File> {
+        let wide: Vec<u16> = name.as_os_str().encode_wide().collect();
+        if wide.is_empty() || wide.contains(&0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("\"{}\" isn't one name", name.display())));
+        }
+        // SAFETY: a null security descriptor gives what's created the one it inherits.
+        unsafe { create(parent, &wide, access, share, disposition, options, attributes, null()) }
+    }
+
+    /// Opens the file `opened` holds once more, with `access`: by an empty name relative to its handle, so the two name
+    /// the same file whatever happens at its name.
+    fn reopen(opened: &impl AsRawHandle, access: u32, options: u32) -> io::Result<fs::File> {
+        // SAFETY: as in `open_child`.
+        unsafe { create(opened, &[], access, SHARE_ALL, FILE_OPEN, options, 0, null()) }
+    }
+
+    /// Opens `name`, one name as UTF-16, or none to open `parent`'s own file again, relative to `parent`'s handle, as
+    /// [`open_child`] does. What it creates gets the security descriptor `security`, or the one it inherits when that's
+    /// null.
+    ///
+    /// # Safety
+    ///
+    /// `security` is null or points to a valid security descriptor.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn create(parent: &impl AsRawHandle, name: &[u16], access: u32, share: u32, disposition: u32, options: u32, attributes: u32, security: *const SECURITY_DESCRIPTOR) -> io::Result<fs::File> {
+        let length = u16::try_from(name.len() * 2).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the name is too long"))?;
+        let object_name = UNICODE_STRING { Length: length, MaximumLength: length, Buffer: if name.is_empty() { null_mut() } else { name.as_ptr().cast_mut() } };
+        let object = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: parent.as_raw_handle() as HANDLE,
+            ObjectName: &object_name,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            SecurityDescriptor: security,
+            SecurityQualityOfService: null(),
+        };
+        // SAFETY: an all-zero IO_STATUS_BLOCK is valid.
+        let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        let mut handle: HANDLE = null_mut();
+        // SAFETY: every pointer is valid for the call, `security` by the caller's promise, `name` outlives it, and NtCreateFile
+        // only reads the name.
+        let status = unsafe {
+            NtCreateFile(
+                &mut handle,
+                access | SYNCHRONIZE,
+                &object,
+                &mut status_block,
+                null(),
+                if attributes == 0 { FILE_ATTRIBUTE_NORMAL } else { attributes },
+                share,
+                disposition,
+                options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                null(),
+                0,
+            )
+        };
+        if status < 0 {
+            // SAFETY: a conversion of a status code, with no preconditions.
+            return Err(io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32));
+        }
+        // SAFETY: NtCreateFile succeeded, so `handle` is an open handle that only this file owns.
+        Ok(unsafe { fs::File::from_raw_handle(handle as _) })
+    }
+
+    /// Reads the information `class` gives about what `opened` holds.
+    ///
+    /// # Safety
+    ///
+    /// `T` is the structure `class` reads into.
+    unsafe fn query<T: Default>(opened: &impl AsRawHandle, class: FILE_INFO_BY_HANDLE_CLASS) -> io::Result<T> {
+        let mut info = T::default();
+        // SAFETY: the handle is open, and `info` is valid for the size of the structure `class` reads into.
+        if unsafe { GetFileInformationByHandleEx(opened.as_raw_handle() as HANDLE, class, (&raw mut info).cast(), size_of::<T>() as u32) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info)
+    }
+
+    /// Sets the information `class` takes about what `opened` holds.
+    ///
+    /// # Safety
+    ///
+    /// `T` is the structure `class` takes.
+    unsafe fn set<T>(opened: &impl AsRawHandle, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
+        // SAFETY: the handle is open, and `info` is valid for the size of the structure `class` takes.
+        if unsafe { SetFileInformationByHandle(opened.as_raw_handle() as HANDLE, class, (info as *const T).cast(), size_of::<T>() as u32) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// The kind that a file's `attributes` and reparse `tag` give.
+    fn kind_of(attributes: u32, tag: u32) -> Kind {
+        // IsReparseTagNameSurrogate, as in winnt.h.
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag & 0x2000_0000 != 0 {
+            Kind::Link
+        } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            Kind::Folder
+        } else {
+            Kind::File
+        }
+    }
+
+    /// What `opened` holds, opened with `FILE_READ_ATTRIBUTES`.
+    pub(crate) fn classify(opened: &impl AsRawHandle) -> io::Result<Kind> {
+        // SAFETY: FileAttributeTagInfo reads into a FILE_ATTRIBUTE_TAG_INFO.
+        let info: FILE_ATTRIBUTE_TAG_INFO = unsafe { query(opened, FileAttributeTagInfo)? };
+        Ok(kind_of(info.FileAttributes, info.ReparseTag))
+    }
+
+    /// What `name` in `parent` is, opened as itself, or nothing when nothing is there.
+    pub(super) fn kind_at(parent: &impl AsRawHandle, name: &Path) -> io::Result<Option<Kind>> {
+        match open_child(parent, name, FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, 0) {
+            Ok(opened) => classify(&opened).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The volume serial number and file index of what `opened` holds, opened with `FILE_READ_ATTRIBUTES`: they name the
+    /// same file however it was reached.
+    pub(super) fn identity(opened: &impl AsRawHandle) -> io::Result<(u64, u64)> {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open, and `info` is valid to write.
+        if unsafe { GetFileInformationByHandle(opened.as_raw_handle() as HANDLE, &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((u64::from(info.dwVolumeSerialNumber), (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
+    }
+
+    /// The [`identity`] of `name` in `parent`, opened as itself, or nothing when nothing is there.
+    pub(super) fn identity_at(parent: &impl AsRawHandle, name: &Path) -> io::Result<Option<(u64, u64)>> {
+        match open_child(parent, name, FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, 0) {
+            Ok(opened) => identity(&opened).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// How many names the file `opened` holds has, and whether it is to be deleted once its last handle closes.
+    pub(super) fn links(opened: &impl AsRawHandle) -> io::Result<(u32, bool)> {
+        // SAFETY: FileStandardInfo reads into a FILE_STANDARD_INFO.
+        let info: FILE_STANDARD_INFO = unsafe { query(opened, FileStandardInfo)? };
+        Ok((info.NumberOfLinks, info.DeletePending))
+    }
+
+    /// Opens the folder `name` in `parent`, made first when `create` and nothing is there, to walk through or list, and
+    /// held without delete sharing, so it can't be renamed or removed while it's open. A link, or anything but a folder,
+    /// at the name fails to open.
+    pub(super) fn open_folder(parent: &Dir, name: &Path, create: bool) -> io::Result<Dir> {
+        let disposition = if create { FILE_OPEN_IF } else { FILE_OPEN };
+        let opened = open_child(parent, name, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES, SHARE_HELD, disposition, FILE_DIRECTORY_FILE, 0)?;
+        if classify(&opened)? != Kind::Folder {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, "it is a link"));
+        }
+        Ok(Dir::from_std_file(opened))
+    }
+
+    /// Opens the file `name` in `parent` as `access` says. A link at the name fails to open.
+    pub(super) fn open_file(parent: &Dir, name: &Path, access: Access) -> io::Result<File> {
+        let (access, disposition, options) = match access {
+            Access::Read => (FILE_GENERIC_READ, FILE_OPEN, 0),
+            Access::ReadWrite => (FILE_GENERIC_READ | FILE_GENERIC_WRITE, FILE_OPEN, 0),
+            Access::CreateNew => (FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_CREATE, FILE_NON_DIRECTORY_FILE),
+        };
+        let opened = open_child(parent, name, access, SHARE_ALL, disposition, options, 0)?;
+        if classify(&opened)? == Kind::Link {
+            return Err(io::Error::other("it is a link"));
+        }
+        Ok(File::from_std(opened))
+    }
+
+    /// Whether `error` says the system, or the volume, doesn't know the information asked for.
+    fn unsupported(error: &io::Error) -> bool {
+        matches!(error.raw_os_error(), Some(code) if [ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION].contains(&(code as u32)))
+    }
+
+    /// Every entry of the folder `folder` holds open with `FILE_LIST_DIRECTORY`, each name with its kind as the folder
+    /// records it, `.` and `..` left out. The extended listing gives each entry's reparse tag; where the system or the
+    /// volume lacks it, the full listing gives it in the field that otherwise holds the size of an entry's extended
+    /// attributes, since a reparse point has none.
+    fn listed(folder: &impl AsRawHandle) -> io::Result<Vec<(OsString, Kind)>> {
+        let handle = folder.as_raw_handle() as HANDLE;
+        let mut buffer = vec![0u64; 8192];
+        let size = (buffer.len() * size_of::<u64>()) as u32;
+        let mut found = Vec::new();
+        let mut extended = true;
+        let mut first = true;
+        loop {
+            let class = match (extended, first) {
+                (true, true) => FileIdExtdDirectoryRestartInfo,
+                (true, false) => FileIdExtdDirectoryInfo,
+                (false, true) => FileFullDirectoryRestartInfo,
+                (false, false) => FileFullDirectoryInfo,
+            };
+            // SAFETY: the handle is open, and `buffer` is valid, and aligned for every entry, for `size` bytes.
+            if unsafe { GetFileInformationByHandleEx(handle, class, buffer.as_mut_ptr().cast(), size) } == 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                    return Ok(found);
+                }
+                if extended && first && unsupported(&error) {
+                    extended = false;
+                    continue;
+                }
+                return Err(error);
+            }
+            first = false;
+            let base = buffer.as_ptr().cast::<u8>();
+            let mut offset = 0;
+            loop {
+                // SAFETY: the system wrote a chain of whole entries into `buffer`, the first at its start and each next at
+                // the offset the one before gives, each aligned as its structure requires and followed by its name.
+                let (next, attributes, tag, name) = unsafe {
+                    if extended {
+                        let entry = base.add(offset).cast::<FILE_ID_EXTD_DIR_INFO>();
+                        let name = std::slice::from_raw_parts(addr_of!((*entry).FileName).cast::<u16>(), (*entry).FileNameLength as usize / 2);
+                        ((*entry).NextEntryOffset, (*entry).FileAttributes, (*entry).ReparsePointTag, name)
+                    } else {
+                        let entry = base.add(offset).cast::<FILE_FULL_DIR_INFO>();
+                        let name = std::slice::from_raw_parts(addr_of!((*entry).FileName).cast::<u16>(), (*entry).FileNameLength as usize / 2);
+                        ((*entry).NextEntryOffset, (*entry).FileAttributes, (*entry).EaSize, name)
+                    }
+                };
+                if name != [0x2E] && name != [0x2E, 0x2E] {
+                    found.push((OsString::from_wide(name), kind_of(attributes, tag)));
+                }
+                if next == 0 {
+                    break;
+                }
+                offset += next as usize;
+            }
+        }
+    }
+
+    /// The entries of the folder `folder` holds open, each name with its kind as the folder records it. A name that
+    /// isn't valid Unicode is left out.
+    pub(super) fn entries(folder: &Dir) -> io::Result<Vec<(String, Kind)>> {
+        Ok(listed(folder)?.into_iter().filter_map(|(name, kind)| Some((name.into_string().ok()?, kind))).collect())
+    }
+
+    /// Deletes what `opened` holds, opened with `DELETE`, and changes nothing else about it: its name goes at once, as with
+    /// POSIX's unlink, where the system and the volume can, and once every handle to it is closed where they can't. A
+    /// read-only file is deleted only where the system can ignore the attribute (Windows 10 1809 and later); before that,
+    /// the deletion fails and the attribute stays, since clearing it would change the file, and every other name it has,
+    /// if the deletion then failed.
+    pub(super) fn delete(opened: &impl AsRawHandle) -> io::Result<()> {
+        let posix = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
+        // SAFETY: FileDispositionInfoEx takes a FILE_DISPOSITION_INFO_EX.
+        match unsafe { set(opened, FileDispositionInfoEx, &FILE_DISPOSITION_INFO_EX { Flags: posix | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE }) } {
+            Err(error) if unsupported(&error) => {}
+            deleted => return deleted,
+        }
+        // SAFETY: as above.
+        match unsafe { set(opened, FileDispositionInfoEx, &FILE_DISPOSITION_INFO_EX { Flags: posix }) } {
+            Err(error) if unsupported(&error) => {}
+            deleted => return deleted,
+        }
+        // SAFETY: FileDispositionInfo takes a FILE_DISPOSITION_INFO.
+        unsafe { set(opened, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true }) }
+    }
+
+    /// Removes `name` in `parent`, judged by the handle it opens there, never by what a listing said: a link as itself; a
+    /// file; or a folder, each entry in it removed the same way relative to the folder's own handle, then the folder.
+    /// Each is held without delete sharing until it's deleted, so no other process can rename it, or move it out of
+    /// `parent`, meanwhile: a removal stays inside the folder it started in. False when nothing is there.
+    pub(super) fn remove(parent: &impl AsRawHandle, name: &Path) -> io::Result<bool> {
+        let opened = match open_child(parent, name, DELETE | FILE_READ_ATTRIBUTES, SHARE_HELD, FILE_OPEN, 0, 0) {
+            Ok(opened) => opened,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if classify(&opened)? == Kind::Folder {
+            // Shared for delete only with `opened`, which holds the folder with DELETE: the folder's own sharing refuses
+            // DELETE to anyone else.
+            let folder = reopen(&opened, FILE_LIST_DIRECTORY | FILE_TRAVERSE, FILE_DIRECTORY_FILE)?;
+            for (entry, _) in listed(&folder)? {
+                remove(&folder, Path::new(&entry))?;
+            }
+        }
+        delete(&opened)?;
+        Ok(true)
+    }
 }
 
 /// The folders a walk has entered below its bound folder, each opened through the one before and none through a link.
@@ -61,14 +522,7 @@ impl Walk<'_> {
 
     /// Opens the folder `part`, one name, inside the walk's last folder, without following a link there.
     fn enter(&mut self, part: &Path, create: bool, target: &Path) -> Result<()> {
-        if create {
-            if let Err(error) = self.last().create_dir(part) {
-                if error.kind() != io::ErrorKind::AlreadyExists {
-                    return Err(failure(&self.at.join(part), error));
-                }
-            }
-        }
-        match self.last().open_dir_nofollow(part) {
+        match names::open_folder(self.last(), part, create) {
             Ok(folder) => {
                 self.folders.push(folder);
                 self.at.push(part);
@@ -86,10 +540,22 @@ impl Walk<'_> {
     /// [`Walk::refusal`], with `outcome` saying what didn't happen.
     fn refusal_saying(&self, part: &Path, target: &Path, error: io::Error, outcome: &str) -> Error {
         let at = self.at.join(part);
-        if self.last().symlink_metadata(part).is_ok_and(|found| found.file_type().is_symlink()) {
+        if matches!(names::kind_at(self.last(), part), Ok(Some(Kind::Link))) {
             link_refusal(target, &at, outcome)
         } else {
             failure(&at, error)
+        }
+    }
+
+    /// Why the folder `part` in the last folder couldn't be opened to look in: nothing when it isn't there, or names a
+    /// file where a folder would be, else a link on the way to `target`, refused with `outcome` saying what didn't
+    /// happen, or the system's own error.
+    fn absent(&self, part: &Path, target: &Path, error: io::Error, outcome: &str) -> Result<()> {
+        match names::kind_at(self.last(), part) {
+            Ok(None) => Ok(()),
+            Ok(Some(Kind::Link)) => Err(link_refusal(target, &self.at.join(part), outcome)),
+            Ok(Some(Kind::File | Kind::Other)) => Ok(()),
+            Ok(Some(Kind::Folder)) | Err(_) => Err(failure(&self.at.join(part), error)),
         }
     }
 }
@@ -114,15 +580,12 @@ fn write_refused(error: &io::Error) -> Option<&'static str> {
 
 /// Opens the file to edit it, or only to read it when the system refuses the write, with that refusal.
 fn open_to_edit(walk: &Walk<'_>, file: &Path, target: &Path) -> Result<(File, Option<WriteRefusal>)> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).follow(FollowSymlinks::No);
-    match walk.last().open_with(file, &options) {
+    match names::open_file(walk.last(), file, Access::ReadWrite) {
         Ok(opened) => Ok((opened, None)),
         Err(error) => {
             let Some(code) = write_refused(&error) else { return Err(walk.refusal(file, target, error)) };
             let refused = WriteRefusal { code: code.to_owned(), message: format!("{}: {error}", target.display()) };
-            options.write(false);
-            let opened = walk.last().open_with(file, &options).map_err(|error| walk.refusal(file, target, error))?;
+            let opened = names::open_file(walk.last(), file, Access::Read).map_err(|error| walk.refusal(file, target, error))?;
             Ok((opened, Some(refused)))
         }
     }
@@ -168,11 +631,14 @@ const NOT_WRITTEN: &str = "nothing was written to it";
 /// What a lookup says when it doesn't read through a link.
 const NOT_READ: &str = "nothing was read from it";
 
+/// What a removal says when it doesn't remove through a link.
+const NOT_REMOVED: &str = "nothing was removed";
+
 /// The walk to `parts` for a lookup: the folders before the last, entered without making any, or nothing when one of them
 /// isn't there, or names a file where a folder would be. Every part is one name in a folder, by [`first_not_one_name`] under
 /// the rules of the system this runs on, or the lookup is refused before it opens anything; a link on the way is refused,
-/// as a write refuses it.
-fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String]) -> Result<Option<(Walk<'r>, &'p Path, PathBuf)>> {
+/// as a write refuses it, with `outcome` saying what didn't happen.
+fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], outcome: &str) -> Result<Option<(Walk<'r>, &'p Path, PathBuf)>> {
     let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
     if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
         return Err(Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[at])));
@@ -181,17 +647,15 @@ fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String]) -> Res
     let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
     for part in folders {
         let part = Path::new(part);
-        match walk.last().open_dir_nofollow(part) {
+        match names::open_folder(walk.last(), part, false) {
             Ok(folder) => {
                 walk.folders.push(folder);
                 walk.at.push(part);
             }
-            Err(error) => match walk.last().symlink_metadata(part) {
-                Err(found) if found.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &walk.at.join(part), NOT_READ)),
-                Ok(found) if !found.is_dir() => return Ok(None),
-                _ => return Err(failure(&walk.at.join(part), error)),
-            },
+            Err(error) => {
+                walk.absent(part, &target, error, outcome)?;
+                return Ok(None);
+            }
         }
     }
     Ok(Some((walk, Path::new(file), target)))
@@ -203,14 +667,14 @@ fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String]) -> Res
 #[napi(js_name = "containedKind")]
 pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
     let (root, path) = bound(folder)?;
-    let Some((walk, file, target)) = walk_existing(&root, &path, &parts)? else { return Ok("missing".to_owned()) };
-    let kind = match walk.last().symlink_metadata(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing",
+    let Some((walk, file, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok("missing".to_owned()) };
+    let kind = match names::kind_at(walk.last(), file) {
         Err(error) => return Err(failure(&target, error)),
-        Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &target, NOT_READ)),
-        Ok(found) if found.is_dir() => "folder",
-        Ok(found) if found.is_file() => "file",
-        Ok(_) => "other",
+        Ok(None) => "missing",
+        Ok(Some(Kind::Link)) => return Err(link_refusal(&target, &target, NOT_READ)),
+        Ok(Some(Kind::Folder)) => "folder",
+        Ok(Some(Kind::File)) => "file",
+        Ok(Some(Kind::Other)) => "other",
     };
     Ok(kind.to_owned())
 }
@@ -221,20 +685,15 @@ pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
 #[napi(js_name = "containedRead")]
 pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>> {
     let (root, path) = bound(folder)?;
-    let Some((walk, file, target)) = walk_existing(&root, &path, &parts)? else { return Ok(None) };
-    match walk.last().symlink_metadata(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+    let Some((walk, file, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok(None) };
+    match names::kind_at(walk.last(), file) {
         Err(error) => return Err(failure(&target, error)),
-        Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &target, NOT_READ)),
-        Ok(found) if !found.is_file() => return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display()))),
-        Ok(_) => {}
+        Ok(None) => return Ok(None),
+        Ok(Some(Kind::Link)) => return Err(link_refusal(&target, &target, NOT_READ)),
+        Ok(Some(Kind::File)) => {}
+        Ok(Some(_)) => return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display()))),
     }
-    let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
-    // A file swapped for a pipe after the check above must not hold the read open: on Unix the open doesn't wait.
-    #[cfg(unix)]
-    options.custom_flags(libc::O_NONBLOCK);
-    let mut opened = match walk.last().open_with(file, &options) {
+    let mut opened = match names::open_file(walk.last(), file, Access::Read) {
         Ok(opened) => opened,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(walk.refusal_saying(file, &target, error, NOT_READ)),
@@ -245,6 +704,68 @@ pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>>
     let mut bytes = Vec::new();
     opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
     String::from_utf8(bytes).map(Some).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))
+}
+
+/// The identity of bound folder `folder`, its device and file number as `device:number`, read from its handle: the
+/// folder a path names is the bound one exactly when Node's `stat` of the path gives the same two numbers.
+#[napi(js_name = "containedIdentity")]
+pub fn contained_identity(folder: u32) -> Result<String> {
+    let (root, path) = bound(folder)?;
+    let found = root.dir_metadata().map_err(|error| failure(&path, error))?;
+    Ok(format!("{}:{}", found.dev(), found.ino()))
+}
+
+/// One entry of a folder a listing read: its name, and `file`, `folder`, `link` or `other`.
+#[napi(object)]
+pub struct ContainedEntry {
+    pub name: String,
+    /// `link` is a link at that name, never followed.
+    pub kind: String,
+}
+
+/// The entries of the folder `parts` names below bound folder `folder`, read through the same handles a write walks and
+/// sorted by name, or nothing when it, or a folder on the way, isn't there or is a file. A link on the way, or at the
+/// folder itself, is refused. Each entry's kind is read without following it, so a link in the folder is `link`. A name
+/// that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
+/// one ending in a dot or a space), is left out, so every name listed can be removed by that name.
+#[napi(js_name = "containedList")]
+pub fn contained_list(folder: u32, parts: Vec<String>) -> Result<Option<Vec<ContainedEntry>>> {
+    let (root, path) = bound(folder)?;
+    let Some((walk, name, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok(None) };
+    let listed = match names::open_folder(walk.last(), name, false) {
+        Ok(listed) => listed,
+        Err(error) => {
+            walk.absent(name, &target, error, NOT_READ)?;
+            return Ok(None);
+        }
+    };
+    let mut entries: Vec<ContainedEntry> = names::entries(&listed)
+        .map_err(|error| failure(&target, error))?
+        .into_iter()
+        .filter(|(name, _)| is_one_name(name, cfg!(windows)))
+        .map(|(name, kind)| {
+            let kind = match kind {
+                Kind::Link => "link",
+                Kind::Folder => "folder",
+                Kind::File => "file",
+                Kind::Other => "other",
+            };
+            ContainedEntry { name, kind: kind.to_owned() }
+        })
+        .collect();
+    entries.sort_by(|one, other| one.name.cmp(&other.name));
+    Ok(Some(entries))
+}
+
+/// Removes what `parts` names below bound folder `folder`, through the same handles a write walks: a file; a link as
+/// itself, never what it leads to; or a folder with everything in it, each link inside removed as itself. False when it,
+/// or a folder on the way, isn't there. A link on the way is refused and nothing is removed; there is no fallback to a
+/// path.
+#[napi(js_name = "containedRemove")]
+pub fn contained_remove(folder: u32, parts: Vec<String>) -> Result<bool> {
+    let (root, path) = bound(folder)?;
+    let Some((walk, name, target)) = walk_existing(&root, &path, &parts, NOT_REMOVED)? else { return Ok(false) };
+    names::remove(walk.last(), name).map_err(|error| failure(&target, error))
 }
 
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
@@ -270,9 +791,7 @@ pub fn contained_close(folder: u32) {
 pub fn contained_write_new(folder: u32, parts: Vec<String>, text: String) -> Result<bool> {
     let (root, path) = bound(folder)?;
     let (walk, file, target) = walk_to(&root, &path, &parts, true)?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).follow(FollowSymlinks::No);
-    let mut created = match walk.last().open_with(file, &options) {
+    let mut created = match names::open_file(walk.last(), file, Access::CreateNew) {
         Ok(created) => created,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
         Err(error) => return Err(walk.refusal(file, &target, error)),
@@ -336,15 +855,11 @@ fn ignorable(character: char) -> bool {
     )
 }
 
-/// Whether `file`'s name in `folder` reaches `staged`, what a replace just staged beside it under another name: as a
-/// folder that compares names without case, or gives a file a short alias, can take one name for another. The folder
-/// decides, by which entry the name opens.
-fn reaches(folder: &Dir, file: &Path, staged: &Metadata) -> io::Result<bool> {
-    match folder.symlink_metadata(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-        Ok(found) => Ok(found.dev() == staged.dev() && found.ino() == staged.ino()),
-    }
+/// Whether `file`'s name in `folder` reaches `staged`, the identity of what a replace just staged beside it under another
+/// name: as a folder that compares names without case, or gives a file a short alias, can take one name for another.
+/// The folder decides, by which entry the name opens.
+fn reaches(folder: &Dir, file: &Path, staged: (u64, u64)) -> io::Result<bool> {
+    Ok(names::identity_at(folder, file)? == Some(staged))
 }
 
 static TEMP: AtomicU32 = AtomicU32::new(0);
@@ -353,15 +868,14 @@ static TEMP: AtomicU32 = AtomicU32::new(0);
 /// returned with it. A name a folder [`may_name`] for `file`'s is passed over before anything is made, so with the case
 /// folding and 8.3 aliases [`staging_name`] rules out, nothing is staged at `file`'s name and only the move puts the new
 /// file there. For any other rule a file system may have, what's made is checked too, before anything is written to it:
-/// `metadata` reads it, and when `file`'s own name [`reaches`] it, `remove` removes it while it's still empty, and the
-/// next name is tried. `target` is the file it's staged for, which a failure names.
+/// when `reached` says `file`'s own name [`reaches`] it, `remove` removes it, given with its name, while it's still
+/// empty, and the next name is tried. `target` is the file it's staged for, which a failure names.
 fn create_beside<T>(
-    folder: &Dir,
     file: &Path,
     target: &Path,
     create: impl Fn(&Path) -> io::Result<T>,
-    metadata: impl Fn(&T) -> io::Result<Metadata>,
-    remove: impl Fn(&Path),
+    reached: impl Fn(&T) -> io::Result<bool>,
+    remove: impl Fn(T, &Path),
 ) -> Result<(PathBuf, T)> {
     let own = file.to_string_lossy();
     let mut taken = 0;
@@ -379,12 +893,11 @@ fn create_beside<T>(
             }
             Err(error) => return Err(failure(target, error)),
         };
-        let reached = metadata(&created).and_then(|staged| reaches(folder, file, &staged));
+        let reached = reached(&created);
         if let Ok(false) = reached {
             return Ok((name, created));
         }
-        drop(created);
-        remove(&name);
+        remove(created, &name);
         match reached {
             Ok(_) if taken < 16 => taken += 1,
             Ok(_) => return Err(Error::from_reason(format!("{}: every name to stage it under is its own, so {NOT_WRITTEN}.", target.display()))),
@@ -402,18 +915,25 @@ fn create_beside<T>(
 /// it staged is removed. A crash can leave it in the file's folder: a hidden folder named `.pdd.<…>.tmp` holding the
 /// file, or on Windows a file named `PD<…>.PDD`, hidden unless the crash came after the file was made ordinary again,
 /// just before the move.
+///
+/// The move takes the name from whatever file holds it then, as a rename does: a file another process puts at the name
+/// after it was checked is replaced, and a process that can do that could remove the file anyway. On Windows the file
+/// checked is held open until the move is done, and a move that replaced another file fails, saying so, with the new
+/// file in place; one whose checked file was removed, rather than moved away, isn't seen.
 #[napi(js_name = "containedReplace")]
 pub fn contained_replace(folder: u32, parts: Vec<String>, bytes: Buffer) -> Result<()> {
     let (root, path) = bound(folder)?;
     let (walk, file, target) = walk_to(&root, &path, &parts, true)?;
-    let replaced = match walk.last().symlink_metadata(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(failure(&target, error)),
-        Ok(found) if found.file_type().is_symlink() => return Err(link_refusal(&target, &target, NOT_WRITTEN)),
-        Ok(found) if !found.is_file() => return Err(Error::from_reason(format!("{} isn't a file, so {NOT_WRITTEN}.", target.display()))),
-        Ok(found) => Some(found),
-    };
-    staged::replace(walk.last(), file, &target, replaced.as_ref(), &bytes)
+    staged::replace(walk.last(), file, &target, &bytes)
+}
+
+/// Why a replace refuses what it found at the name: a link, or anything but a regular file.
+fn not_replaceable(kind: Kind, target: &Path) -> Error {
+    if kind == Kind::Link {
+        link_refusal(target, target, NOT_WRITTEN)
+    } else {
+        Error::from_reason(format!("{} isn't a file, so {NOT_WRITTEN}.", target.display()))
+    }
 }
 
 /// Staging on Unix: a new folder beside the file, made `0700`, checked to be this user's own and cleared of any access
@@ -430,16 +950,22 @@ mod staged {
     use cap_std::fs::{Dir, DirBuilder, DirBuilderExt, File, Metadata, MetadataExt, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt};
     use napi::{Error, Result};
 
-    use super::{create_beside, failure, NOT_WRITTEN};
+    use super::{create_beside, failure, not_replaceable, reaches, Kind, NOT_WRITTEN};
 
-    pub(super) fn replace(folder: &Dir, file: &Path, target: &Path, replaced: Option<&Metadata>, bytes: &[u8]) -> Result<()> {
+    pub(super) fn replace(folder: &Dir, file: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
+        let replaced = match folder.symlink_metadata(file) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(failure(target, error)),
+            Ok(found) if found.file_type().is_symlink() => return Err(not_replaceable(Kind::Link, target)),
+            Ok(found) if !found.is_file() => return Err(not_replaceable(Kind::Other, target)),
+            Ok(found) => Some(found),
+        };
         let mut builder = DirBuilder::new();
         builder.mode(0o700);
         // Opened to read, not as a path only, so its access control list can be read and cleared through it.
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No).custom_flags(libc::O_DIRECTORY);
         let (name, opened) = create_beside(
-            folder,
             file,
             target,
             |name| {
@@ -448,8 +974,12 @@ mod staged {
                     let _ = folder.remove_dir(name);
                 })
             },
-            File::metadata,
-            |name| {
+            |opened| {
+                let staged = opened.metadata()?;
+                reaches(folder, file, (staged.dev(), staged.ino()))
+            },
+            |opened, name| {
+                drop(opened);
                 let _ = folder.remove_dir(name);
             },
         )?;
@@ -460,7 +990,7 @@ mod staged {
         }
         let moved = keep_private(&opened).and_then(|()| {
             let staging = Dir::from_std_file(opened.into_std());
-            let moved = stage_and_move(&staging, folder, file, replaced, bytes);
+            let moved = stage_and_move(&staging, folder, file, replaced.as_ref(), bytes);
             if moved.is_err() {
                 let _ = staging.remove_file(file);
             }
@@ -675,11 +1205,14 @@ mod staged {
     }
 }
 
-/// Staging on Windows: a new hidden file beside the file, opened without sharing write or delete access, so no other
-/// process can change, rename or remove it, gets the replaced file's access control list, is made an ordinary file again
-/// and is then renamed over the name through its own handle.
+/// Staging on Windows: a new hidden file beside the file, opened without sharing, so no other process can open, change,
+/// rename or remove it, gets the replaced file's access control list, is made an ordinary file again and is then renamed
+/// over the name through its own handle, into the folder's handle. The file it replaces is opened as itself when it's
+/// checked, and held open until the move is done: its access is read from that file, and the move is checked to have
+/// taken the name from it.
 #[cfg(windows)]
 mod staged {
+    use std::fs::File;
     use std::io::{self, Write};
     use std::mem::{offset_of, size_of};
     use std::os::windows::ffi::OsStrExt;
@@ -687,84 +1220,85 @@ mod staged {
     use std::path::Path;
     use std::ptr::{addr_of_mut, copy_nonoverlapping, null, null_mut};
 
-    use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-    use cap_std::fs::{Dir, File, Metadata, OpenOptions, OpenOptionsExt};
-    use napi::Result;
+    use cap_std::fs::Dir;
+    use napi::{Error, Result};
     use windows_sys::Wdk::Storage::FileSystem::{
-        FileRenameInformation, FileRenameInformationEx, NtSetInformationFile, FILE_RENAME_INFORMATION, FILE_RENAME_INFORMATION_0,
-        FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+        FileRenameInformation, FileRenameInformationEx, NtSetInformationFile, FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_RENAME_INFORMATION,
+        FILE_RENAME_INFORMATION_0, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
     };
-    use windows_sys::Win32::Foundation::{LocalFree, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        LocalFree, HANDLE, NTSTATUS, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED,
+    };
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
         EqualSid, GetSecurityDescriptorControl, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
         PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FileBasicInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_BASIC_INFO,
-        FILE_GENERIC_WRITE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL, WRITE_DAC,
+        FileBasicInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_BASIC_INFO, FILE_GENERIC_WRITE,
+        FILE_READ_ATTRIBUTES, READ_CONTROL, WRITE_DAC,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-    use super::{create_beside, failure, NOT_WRITTEN};
+    use super::nt::{self, SHARE_ALL};
+    use super::{create_beside, failure, not_replaceable, reaches, Kind, NOT_WRITTEN};
 
-    pub(super) fn replace(folder: &Dir, file: &Path, target: &Path, replaced: Option<&Metadata>, bytes: &[u8]) -> Result<()> {
-        let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .create_new(true)
-            .follow(FollowSymlinks::No)
-            .access_mode(FILE_GENERIC_WRITE | DELETE | WRITE_DAC)
+    pub(super) fn replace(folder: &Dir, file: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
+        let mut replaced = match nt::open_child(folder, file, READ_CONTROL | FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, 0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(failure(target, error)),
+            Ok(found) => match nt::classify(&found).map_err(|error| failure(target, error))? {
+                Kind::File => Some(found),
+                kind => return Err(not_replaceable(kind, target)),
+            },
+        };
+        let (_, mut staged) = create_beside(
+            file,
+            target,
             // Shared with no one while it's staged: a reader that opened it before it has the replaced file's access
             // control list would keep the access it was given.
-            .share_mode(0)
-            .attributes(FILE_ATTRIBUTE_HIDDEN);
-        let (name, mut staged) = create_beside(folder, file, target, |name| folder.open_with(name, &options), File::metadata, |name| {
-            let _ = folder.remove_file(name);
-        })?;
-        let moved = (|| -> io::Result<()> {
-            if let Some(replaced) = replaced {
-                copy_access_control(folder, file, replaced, &staged)?;
+            |name| nt::open_child(folder, name, FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE | WRITE_DAC, 0, FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_ATTRIBUTE_HIDDEN),
+            |staged| reaches(folder, file, nt::identity(staged)?),
+            |staged, _| {
+                let _ = nt::delete(&staged);
+            },
+        )?;
+        let moved = (|| -> io::Result<Option<u32>> {
+            if let Some(replaced) = &replaced {
+                copy_access_control(replaced, &staged)?;
             }
             staged.write_all(bytes)?;
             unhide(&staged)?;
             staged.sync_all()?;
-            rename_over(&staged, file)
+            rename_over(&staged, folder, file, &mut replaced)
         })();
-        if let Err(error) = moved {
-            drop(staged);
-            let _ = folder.remove_file(&name);
-            return Err(failure(target, error));
+        let before = match moved {
+            Ok(before) => before,
+            Err(error) => {
+                let _ = nt::delete(&staged);
+                return Err(failure(target, error));
+            }
+        };
+        match (&replaced, before) {
+            (Some(replaced), Some(before)) if !took(replaced, before).map_err(|error| failure(target, error))? => Err(Error::from_reason(format!(
+                "{}: it changed while it was replaced: the new file is in place, but the file it replaced isn't the one that was checked.",
+                target.display()
+            ))),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
-    /// Gives `staged` the access control list of `replaced`, the regular file `file` in `folder`, inherited entries and
-    /// protection included, read through one handle that is checked to be that same file. One another user owns is
-    /// refused, as on Linux and macOS: the new file is this user's, and a file's owner can change its list whatever the
-    /// list says.
-    fn copy_access_control(folder: &Dir, file: &Path, replaced: &Metadata, staged: &File) -> io::Result<()> {
-        let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .follow(FollowSymlinks::No)
-            .access_mode(READ_CONTROL)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
-        let old = folder.open_with(file, &options)?;
-        let found = old.metadata()?;
-        if !found.is_file() {
-            return Err(io::Error::other("it changed to something that isn't a file"));
-        }
-        if found.dev() != replaced.dev() || found.ino() != replaced.ino() {
-            return Err(io::Error::other(format!("it changed while it was replaced, so {NOT_WRITTEN}")));
-        }
+    /// Gives `staged` the access control list of `replaced`, the file checked, inherited entries and protection included.
+    /// One another user owns is refused, as on Linux and macOS: the new file is this user's, and a file's owner can change
+    /// its list whatever the list says.
+    fn copy_access_control(replaced: &File, staged: &File) -> io::Result<()> {
         let mut owner: PSID = null_mut();
         let mut dacl: *mut ACL = null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: the handle is open for the call, and the out pointers are valid.
+        // SAFETY: the handle is open with READ_CONTROL, and the out pointers are valid.
         let status = unsafe {
             GetSecurityInfo(
-                old.as_raw_handle() as HANDLE,
+                replaced.as_raw_handle() as HANDLE,
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &mut owner,
@@ -832,36 +1366,56 @@ mod staged {
         if set != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
     }
 
-    /// Renames `staged` to `file` in the folder it is in, replacing what is there, through `staged`'s own handle.
-    fn rename_over(staged: &File, file: &Path) -> io::Result<()> {
+    /// Whether `status` says the system, or the volume, has no such rename.
+    fn unsupported(status: NTSTATUS) -> bool {
+        [STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED].contains(&status)
+    }
+
+    /// Renames `staged` to `file` in `folder`, through `staged`'s own handle and `folder`'s: over the file there when one
+    /// was `replaced`, and only to a name nothing holds otherwise, so a file put at a name that was free is never replaced.
+    /// Returns how many names the replaced file had just before, for [`took`] to check it lost one, or nothing when that
+    /// can't be checked: where the system or the volume has no POSIX rename, the older rename can't replace a file another
+    /// handle holds open, so the replaced file is let go first.
+    pub(super) fn rename_over(staged: &File, folder: &Dir, file: &Path, replaced: &mut Option<File>) -> io::Result<Option<u32>> {
+        let replace = replaced.is_some();
+        let before = replaced.as_ref().map(nt::links).transpose()?.map(|(links, _)| links);
         let wide: Vec<u16> = file.as_os_str().encode_wide().collect();
         let name_bytes = wide.len() * 2;
         let total = (offset_of!(FILE_RENAME_INFORMATION, FileName) + name_bytes).max(size_of::<FILE_RENAME_INFORMATION>());
         let mut backing = vec![0usize; total.div_ceil(size_of::<usize>())];
         let info = backing.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
-        // SAFETY: `backing` is zeroed, aligned for the structure and long enough for it and the name. A null root
-        // directory with a name of one part renames the file in the folder it is in.
+        // SAFETY: `backing` is zeroed, aligned for the structure and long enough for it and the name. A name of one part
+        // with the folder's handle as its root names the file in that folder.
         unsafe {
-            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { Flags: FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS };
-            (*info).RootDirectory = null_mut();
+            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { Flags: (if replace { FILE_RENAME_REPLACE_IF_EXISTS } else { 0 }) | FILE_RENAME_POSIX_SEMANTICS };
+            (*info).RootDirectory = folder.as_raw_handle() as HANDLE;
             (*info).FileNameLength = name_bytes as u32;
             copy_nonoverlapping(wide.as_ptr(), addr_of_mut!((*info).FileName).cast::<u16>(), wide.len());
         }
         let handle = staged.as_raw_handle() as HANDLE;
         // SAFETY: an all-zero IO_STATUS_BLOCK is valid, the handle is open with DELETE, and `info` is valid for `total` bytes.
         let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
-        let mut status = unsafe { NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformationEx) };
-        if status < 0 {
-            // Before Windows 10 1709, only the older rename, which replaces but not with POSIX semantics.
-            unsafe {
-                (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: true };
-                status = NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformation);
-            }
+        let status = unsafe { NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformationEx) };
+        if !unsupported(status) {
+            return if status < 0 { Err(io::Error::other(format!("the rename failed (NTSTATUS 0x{:08X})", status as u32))) } else { Ok(before) };
         }
+        *replaced = None;
+        // SAFETY: as above, with the older structure's flag in place of the flags.
+        let status = unsafe {
+            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: replace };
+            NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformation)
+        };
         if status < 0 {
             return Err(io::Error::other(format!("the rename failed (NTSTATUS 0x{:08X})", status as u32)));
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Whether a move took the name from `replaced`, which had `before` names just before it: the file lost a name, or
+    /// lost its last and is to be deleted once its last handle closes.
+    pub(super) fn took(replaced: &File, before: u32) -> io::Result<bool> {
+        let (after, pending) = nt::links(replaced)?;
+        Ok(pending || after < before)
     }
 }
 
@@ -899,6 +1453,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::Ordering;
 
+    use cap_fs_ext::MetadataExt;
     use cap_std::ambient_authority;
     use cap_std::fs::Dir;
     use pdd_kit_natives_kernel::contained::is_one_name;
@@ -982,10 +1537,11 @@ mod tests {
         let folder = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
         folder.write("one", b"1").unwrap();
         folder.write("two", b"2").unwrap();
-        let one = folder.symlink_metadata("one").unwrap();
-        assert!(reaches(&folder, Path::new("one"), &one).unwrap());
-        assert!(!reaches(&folder, Path::new("two"), &one).unwrap());
-        assert!(!reaches(&folder, Path::new("three"), &one).unwrap());
+        let one = folder.open("one").unwrap().metadata().unwrap();
+        let one = (one.dev(), one.ino());
+        assert!(reaches(&folder, Path::new("one"), one).unwrap());
+        assert!(!reaches(&folder, Path::new("two"), one).unwrap());
+        assert!(!reaches(&folder, Path::new("three"), one).unwrap());
     }
 
     #[test]
@@ -993,8 +1549,44 @@ mod tests {
         let dir = tempdir().unwrap();
         let folder = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
         let next = temp_name(TEMP.load(Ordering::Relaxed));
-        staged::replace(&folder, Path::new(&next), Path::new(&next), None, b"new").unwrap();
+        staged::replace(&folder, Path::new(&next), Path::new(&next), b"new").unwrap();
         assert_eq!(folder.read(&next).unwrap(), b"new");
         assert_eq!(folder.entries().unwrap().count(), 1, "nothing staged is left");
+    }
+
+    /// A file checked and held open, moved away and swapped for another before the move: the move replaces the other,
+    /// and the check after it sees that the checked file kept its name. With no swap, it sees the checked file lose it.
+    #[cfg(windows)]
+    #[test]
+    fn a_move_over_a_file_swapped_in_after_the_check_is_seen_and_one_over_the_checked_file_is_not() {
+        use std::io::Write;
+
+        use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN};
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, READ_CONTROL};
+
+        use super::nt::{self, SHARE_ALL};
+
+        let dir = tempdir().unwrap();
+        let folder = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
+        let file = Path::new("file");
+        let move_new = |name: &str, replaced: &mut Option<std::fs::File>| {
+            let mut staged = nt::open_child(&folder, Path::new(name), FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE, 0, FILE_CREATE, FILE_NON_DIRECTORY_FILE, 0).unwrap();
+            staged.write_all(b"new").unwrap();
+            let before = staged::rename_over(&staged, &folder, file, replaced).unwrap().expect("a POSIX rename");
+            staged::took(replaced.as_ref().unwrap(), before).unwrap()
+        };
+        let check = || Some(nt::open_child(&folder, file, READ_CONTROL | FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, 0).unwrap());
+
+        folder.write(file, b"checked").unwrap();
+        let mut checked = check();
+        folder.rename(file, &folder, "aside").unwrap();
+        folder.write(file, b"swapped").unwrap();
+        assert!(!move_new("one", &mut checked), "the move replaced the file swapped in");
+        assert_eq!(folder.read(file).unwrap(), b"new");
+        assert_eq!(folder.read("aside").unwrap(), b"checked");
+
+        let mut checked = check();
+        assert!(move_new("two", &mut checked), "the move replaced the file checked");
+        assert_eq!(folder.read(file).unwrap(), b"new");
     }
 }

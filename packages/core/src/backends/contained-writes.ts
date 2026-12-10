@@ -5,7 +5,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { repositoryTop } from "./contained.ts";
 
-/** Writes for the files pdd-kit makes or edits in one folder the user named, and the lookups that decide them. */
+/** Writes for the files pdd-kit makes, edits or removes in one folder the user named, and the lookups that decide them. */
 export type ContainedWrites = {
   /** Creates `path` with `text`, with any missing folder on the way, unless something is already there, even a link: false then. */
   writeNew(path: string, text: string): Promise<boolean>;
@@ -17,7 +17,10 @@ export type ContainedWrites = {
   edit(path: string, edit: (text: string) => string | undefined): Promise<string | undefined>;
   /**
    * Replaces `path` with `bytes`, with any missing folder on the way: a reader sees the old file or the new one whole,
-   * never part of either. A link, or anything but a regular file, already at `path` is refused.
+   * never part of either. A link, or anything but a regular file, already at `path` is refused. The move takes the name
+   * from whatever file holds it then, as a rename does: a file another process puts there after the check is replaced,
+   * and a process that can do that could remove the file anyway. On Windows such a replace fails, saying so, with the
+   * new file in place.
    */
   replace(path: string, bytes: Buffer): Promise<void>;
   /**
@@ -30,6 +33,25 @@ export type ContainedWrites = {
    * there. A link on the way, or at `path`, is refused.
    */
   kind(path: string): Promise<"missing" | "file" | "folder" | "other">;
+  /**
+   * The entries of the folder `path`, below the bound folder, read through the same handles a write walks and sorted by
+   * name, each with its kind read without following it: `link` is a link at that name. Undefined when it, or a folder on
+   * the way, isn't there or is a file. A link on the way, or at `path`, is refused. A name that isn't valid Unicode, or
+   * that the system's one-name rule refuses (on Windows, one ending in a dot or a space), is left out, so every name
+   * listed can be removed by that name.
+   */
+  list(path: string): Promise<{ name: string; kind: "file" | "folder" | "link" | "other" }[] | undefined>;
+  /**
+   * Removes what is at `path` through the same handles a write walks: a file; a link as itself, never what it leads to;
+   * or a folder with everything in it, each link inside removed as itself. False when it, or a folder on the way, isn't
+   * there. A link on the way is refused and nothing is removed; nothing falls back to a path.
+   */
+  remove(path: string): Promise<boolean>;
+  /**
+   * The bound folder's identity, `device:number`, read from its handle: a path names the bound folder exactly when Node's
+   * `stat(path, { bigint: true })` gives the same `dev` and `ino`.
+   */
+  identity(): string;
   /** Lets the bound folder's handle go; a write or lookup after this fails. */
   close(): void;
 };
@@ -96,6 +118,9 @@ async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
     replace: async (path, bytes) => native.containedReplace(folder, parts(path), bytes),
     read: async path => native.containedRead(folder, parts(path)) ?? undefined,
     kind: async path => native.containedKind(folder, parts(path)) as "missing" | "file" | "folder" | "other",
+    list: async path => native.containedList(folder, parts(path))?.map(({ name, kind }) => ({ name, kind: kind as "file" | "folder" | "link" | "other" })) ?? undefined,
+    remove: async path => native.containedRemove(folder, parts(path)),
+    identity: () => native.containedIdentity(folder),
     close: () => native.containedClose(folder),
   };
 }
