@@ -42,6 +42,11 @@ lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
+-- src/backends/lean-kit/marker-rules.ts and its tests
+lean_lib LeanMarkerRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
+
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
   srcDir := "src/backends"

@@ -1,4 +1,5 @@
 import type { SourceMarker } from "../types.ts";
+import { blankLean, hasHiddenCharacter, usesLocalInstance, usesSetOption, watchedWords } from "./marker-rules.ts";
 
 /** The Lean words whose use a reader should look at: a proof left open, a trust declaration, a construct that changes what other text means, or one that runs code while the file elaborates. */
 const watched: Readonly<Record<string, string>> = {
@@ -13,28 +14,11 @@ const watched: Readonly<Record<string, string>> = {
   unseal: "unseals a definition", seal: "seals a definition",
 };
 
-/** Whole lines of Lean with `--` comments, nested `/- … -/` blocks and string literals blanked. */
-function blanked(source: string): string[] {
-  let depth = 0;
-  let out = "";
-  for (let index = 0; index < source.length; index++) {
-    const character = source[index]!;
-    if (depth === 0 && source.startsWith("/-", index)) { depth = 1; out += "  "; index++; continue; }
-    if (depth > 0 && source.startsWith("/-", index)) { depth++; out += "  "; index++; continue; }
-    if (depth > 0 && source.startsWith("-/", index)) { depth--; out += "  "; index++; continue; }
-    if (depth > 0) { out += character === "\n" ? "\n" : " "; continue; }
-    if (source.startsWith("--", index)) { while (index < source.length && source[index] !== "\n") { out += " "; index++; } index--; continue; }
-    if (character === "\"") {
-      out += "\"";
-      index++;
-      while (index < source.length && source[index] !== "\"") { out += source[index] === "\n" ? "\n" : " "; index += source[index] === "\\" ? 2 : 1; }
-      out += "\"";
-      continue;
-    }
-    out += character;
-  }
-  return out.split("\n");
-}
+/** The characters JavaScript's `\s` reads as spaces. */
+const spaces = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
+/** The characters that make a file read differently from how it renders: direction marks and overrides, and whitespace that isn't ASCII. */
+const hidden = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
 /**
  * The lines of Lean source that use a word in `watched`, `local instance`, `scoped instance`, `set_option`, or hold a
@@ -44,12 +28,13 @@ function blanked(source: string): string[] {
 export function leanMarkers(source: string): SourceMarker[] {
   const found: SourceMarker[] = [];
   const original = source.split("\n");
-  for (const [index, line] of blanked(source).entries()) {
-    const note = (marker: string) => found.push({ line: index + 1, marker, text: (original[index] ?? "").trim().slice(0, 160) });
-    for (const word of new Set(line.match(/(?<![\w'.«])[A-Za-z_][\w']*/g) ?? [])) if (Object.hasOwn(watched, word)) note(`${word}: ${watched[word]}`);
-    if (/\b(?:local|scoped)\s+instance\b/.test(line)) note("local instance: can change which instance a statement means");
-    if (/\bset_option\s+(?:debug\.skipKernelTC|maxRecDepth|autoImplicit|pp\.|linter\.)/.test(line)) note("set_option: an option that changes what is checked or how a statement is read");
-    if (/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(original[index] ?? "")) note("hidden or non-ASCII whitespace character");
+  const names = Object.keys(watched);
+  for (const [index, line] of blankLean(source).split("\n").entries()) {
+    const note = (marker: string) => found.push({ line: index + 1, marker, text: original[index]!.trim().slice(0, 160) });
+    for (const word of watchedWords(line, names)) note(`${word}: ${watched[word]}`);
+    if (usesLocalInstance(line, spaces)) note("local instance: can change which instance a statement means");
+    if (usesSetOption(line, spaces)) note("set_option: an option that changes what is checked or how a statement is read");
+    if (hasHiddenCharacter(original[index]!, hidden)) note("hidden or non-ASCII whitespace character");
   }
   return found;
 }
