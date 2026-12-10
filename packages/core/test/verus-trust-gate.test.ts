@@ -891,7 +891,8 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
-    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    // Windows has no signals: a process another ends exits with a code of the ender's choosing, which the run is read by.
+    if (process.platform !== "win32") assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);

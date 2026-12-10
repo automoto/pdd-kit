@@ -438,15 +438,17 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   await writeFile(join(dir, "rejected.out"), verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 15, column: 26, endColumn: 45 }] }));
   await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter", functions: ["counter::inc", "counter::inc_one_is_three"] }));
   await writeFile(join(dir, "crate.vir"), verusLog([{ path: "counter::inc", file: "src/lib.rs", line: 3 }, { path: "counter::inc_one_is_three", file: "src/lib.rs", line: 15 }]));
-  await writeFile(join(bin, "cargo"), [
+  const cargo = [
     "#!/bin/sh",
-    `if [ "$1" = metadata ]; then printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    // The folder as cargo names it: on Windows, where Git's sh names it /c/…, the Windows way, which pwd -W gives.
+    `if [ "$1" = metadata ]; then d="$(pwd -W 2>/dev/null || printf '%s\\n' "$PWD")"; printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$d" "$d"; exit 0; fi`,
     // Verus writes its VIR log in --log-dir.
     `logs=""; last=""; for a; do [ "$last" = --log-dir ] && logs="$a"; last="$a"; done; [ -z "$logs" ] || cp ${JSON.stringify(join(dir, "crate.vir"))} "$logs/crate.vir"`,
     `case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then cat ${JSON.stringify(join(dir, "rejected.out"))}; exit 1; else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0; fi;; esac`,
     'echo "verification results:: 1 verified, 0 errors"',
     "",
-  ].join("\n"), { mode: 0o755 });
+  ].join("\n");
+  writeStandIn(join(bin, "cargo"), cargo);
   const out = join(dir, "out.json");
   const ran = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs"));
   assert.equal(ran.code, 0, ran.err);
@@ -458,7 +460,7 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   assert.ok(mutants.some(mutant => mutant.line === 5 && mutant.outcome === "survived"), "the requires, which this cargo never reads, survives");
   // The step runs within what is left of the mutant's time: a refuted run that outlasts it is a mutant that timed out,
   // never a mutate that couldn't run.
-  await writeFile(join(bin, "cargo"), (await readFile(join(bin, "cargo"), "utf8")).replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"), { mode: 0o755 });
+  writeStandIn(join(bin, "cargo"), cargo.replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"));
   const slow = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work-slow"), "--out", out, "--timeout", "2", "src/lib.rs"));
   assert.equal(slow.code, 0, slow.err);
   const timed = (JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; outcome: string }[] }).mutants.filter(mutant => mutant.line === 7);
