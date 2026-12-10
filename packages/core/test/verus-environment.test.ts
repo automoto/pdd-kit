@@ -14,9 +14,8 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
 import { systemProgramLine } from "../src/backends/verus/system.ts";
-import * as sharedUnzip from "../src/backends/unzip.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { shell } from "./support/shell.ts";
@@ -348,9 +347,8 @@ const slipZip = (token: string) => zip([
 ]);
 
 test("the documented Verus install unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
-  assert.deepEqual([findUnzipLines, unzipLine("ZIP", "INTO")], [sharedUnzip.findUnzipLines, sharedUnzip.unzipLine("ZIP", "INTO")], "the Verus copy unpacks as the shared lines lean-kit's installs use");
   const lines = verusInstallLines(verusRelease);
-  const unpacking = [...findUnzipLines, unzipLine('"$zip"', '"$work/.verus"')];
+  const unpacking = [...findUnzipLines(), unzipLine('"$zip"', '"$work/.verus"')];
   const at = lines.indexOf(unpacking[0]!);
   assert.deepEqual(lines.slice(at, at + unpacking.length), unpacking, "the install unpacks with the shared lines");
   assert.ok(at > lines.findIndex(line => line.includes("not the $pinned pdd-kit pins")), "only after the SHA-256 check");
@@ -392,7 +390,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     mkdirSync(shadowed);
     const mark = join(root, "function-ran");
     const system = (await found("printf '%s-%s' \"$(uname -s)\" \"$(uname -m)\"")) || "unknown";
-    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: [systemProgramLine, ...findUnzipLines].join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
+    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: [systemProgramLine, ...findUnzipLines()].join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
     assert.ok(!existsSync(mark), "the function never ran");
     if (unzipProgram) {
       assert.equal(withFunction.code, 0, withFunction.stderr);

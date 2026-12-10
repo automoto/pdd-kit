@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 
 import { systemLine } from "../src/backends/system.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/unzip.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
@@ -28,7 +28,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.includes(releases), "it downloads from the pinned release");
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
   assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
@@ -45,7 +45,7 @@ test("setup and CI install the pinned Lean toolchain from its release zip, check
   }
   assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/$archive`));
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("unzip"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.equal(lemmascript.ci.install[2]!.run, lemmascript.setup.install[2]);
   for (const command of [...lemmascript.setup.install, ...lemmascript.ci.install.map(step => step.run)]) {
     assert.doesNotMatch(command.argv.join(" "), /elan toolchain install|elan-init\.sh/, "no unpinned download");
