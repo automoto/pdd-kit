@@ -225,13 +225,6 @@
   },
   {
     "rule": "PI-2",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "resolveImport",
-    "count": 1,
-    "reason": "Whether an import specifier is relative (`./` or `../`), as TypeScript reads one: not containment, which inside() decides with the folder rule."
-  },
-  {
-    "rule": "PI-2",
     "file": "packages/core/src/backends/lemmascript/mutations.ts",
     "symbol": "lscMorph",
     "count": 1,
@@ -423,13 +416,6 @@
     "rule": "PI-4",
     "file": "packages/core/src/backends/lemmascript/closures.ts",
     "symbol": "shown",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "inside",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },

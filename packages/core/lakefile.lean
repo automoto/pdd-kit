@@ -20,6 +20,11 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/backends/lemmascript/import-rules.ts and its tests
+lean_lib ImportRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«import-rules.types», `«import-rules.def», `«import-rules.spec», `«import-rules.proof», `«import-rules.test.types», `«import-rules.test.spec», `«import-rules.test.def», `«import-rules.test.proof»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"

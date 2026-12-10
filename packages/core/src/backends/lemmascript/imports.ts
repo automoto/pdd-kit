@@ -6,9 +6,10 @@
  * it only inherits through `extends` resolve to nothing, and the caller refuses what it can't read.
  */
 import { readFile, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
+import { realPathWithin } from "../../leaves-folder.ts";
+import { chooseAlias, compiledSource, fillTarget, isRelativeSpecifier, isTypeScriptPath, staysInRoot } from "./import-rules.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
@@ -50,36 +51,18 @@ export async function tsconfigAliases(root: string): Promise<Aliases | undefined
   return { base: resolve(root, typeof options.baseUrl === "string" ? options.baseUrl : "."), paths };
 }
 
-/** A `paths` key or target split around its one `*`, the text itself when it has none, or nothing when it has more than one, which TypeScript rejects. */
-function aroundStar(text: string): { head: string; tail: string } | string | undefined {
-  const star = text.indexOf("*");
-  if (star < 0) return text;
-  if (text.includes("*", star + 1)) return undefined;
-  return { head: text.slice(0, star), tail: text.slice(star + 1) };
-}
-
 /**
- * The paths an alias maps `specifier` to, as TypeScript matches `paths`: a key with no `*` that is the specifier
- * itself wins; otherwise, of the keys with one `*` whose prefix and suffix around it enclose the specifier, the one
- * with the longest prefix. Only that key's targets are tried, in order: the text its `*` captured takes the place of
- * each target's one `*`, a target with none is the path as written, and one with more is skipped.
+ * The paths an alias maps `specifier` to, as TypeScript matches `paths`: the key the alias rule picks, and only its
+ * targets, in order, each with the text the key's `*` captured in place of its own one `*`, as written when it has none,
+ * and skipped when it has more.
  */
 function aliasTargets(aliases: Aliases | undefined, specifier: string): string[] {
-  let best: { prefix: number; captured: string; targets: string[] } | undefined;
-  for (const [pattern, targets] of aliases?.paths ?? []) {
-    const key = aroundStar(pattern);
-    if (key === undefined) continue;
-    if (typeof key === "string") {
-      if (key === specifier) best = { prefix: Infinity, captured: "", targets };
-      continue;
-    }
-    const encloses = specifier.length >= key.head.length + key.tail.length && specifier.startsWith(key.head) && specifier.endsWith(key.tail);
-    if (encloses && (best === undefined || key.head.length > best.prefix)) best = { prefix: key.head.length, captured: specifier.slice(key.head.length, specifier.length - key.tail.length), targets };
-  }
-  return (best?.targets ?? []).flatMap(target => {
-    const path = aroundStar(target);
-    if (path === undefined) return [];
-    return [resolve(aliases!.base, typeof path === "string" ? path : `${path.head}${best!.captured}${path.tail}`)];
+  if (aliases === undefined) return [];
+  const choice = chooseAlias(aliases.paths.map(([pattern]) => pattern), specifier);
+  if (choice.index < 0) return [];
+  return aliases.paths[choice.index]![1].flatMap(target => {
+    const filled = fillTarget(target, choice.captured);
+    return filled.usable ? [resolve(aliases.base, filled.path)] : [];
   });
 }
 
@@ -87,8 +70,9 @@ const isFile = (path: string) => stat(path).then(found => found.isFile(), () => 
 
 /** The TypeScript file a module path names: itself when it ends in `.ts`, `.mts` or `.cts`, the TypeScript a `.js`, `.mjs` or `.cjs` is compiled from, or the path with one of those added, or its `index.ts`. */
 async function typeScriptFile(path: string): Promise<string | undefined> {
-  const candidates = typeScript.some(extension => path.endsWith(extension)) ? [path]
-    : /\.[mc]?js$/.test(path) ? [path.replace(/\.(m|c)?js$/, ".$1ts")]
+  const compiled = compiledSource(path);
+  const candidates = isTypeScriptPath(path) ? [path]
+    : compiled.found ? [compiled.source]
     : [...typeScript.map(extension => `${path}${extension}`), join(path, "index.ts")];
   for (const candidate of candidates) if (await isFile(candidate)) return candidate;
   return undefined;
@@ -97,14 +81,14 @@ async function typeScriptFile(path: string): Promise<string | undefined> {
 /** Whether `path` is in `root` and not in `node_modules`, both as written and with every link followed. */
 const inside = async (root: string, path: string) => {
   for (const within of [relative(root, path), await realPathWithin(root, path)]) {
-    if (within === undefined || within === "" || leavesFolder(within) || within.split(sep).includes("node_modules")) return false;
+    if (within === undefined || !staysInRoot(within, isAbsolute(within), sep)) return false;
   }
   return true;
 };
 
 /** The TypeScript file in `root` that `specifier`, imported by `from`, names, or nothing when no relative path or tsconfig alias leads to one. */
 export async function resolveImport(specifier: string, from: string, root: string, aliases: Aliases | undefined): Promise<string | undefined> {
-  const paths = specifier.startsWith("./") || specifier.startsWith("../") ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
+  const paths = isRelativeSpecifier(specifier) ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
   for (const path of paths) {
     const file = await typeScriptFile(path);
     if (file !== undefined && await inside(root, file)) return file;
