@@ -27,7 +27,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
@@ -364,19 +364,12 @@ export type LemmascriptTrustOptions = {
   run?: Run;
   /** The TypeScript compiler API; by default the one the lsc on PATH carries (see `lscTypeScript`). */
   typescript?: Ts;
-  /** How many files' Lean runs go at once; by default as many as the machine has cores and 4 GiB of memory for, within any memory limit the system sets this process. */
+  /**
+   * How many files' Lean runs go at once, 1 by default: one Lean run already keeps more than a core busy and takes
+   * 5 GiB or more, so on a 4-core, 16 GB machine more at once gain nothing and can run it out of memory.
+   */
   jobs?: number;
 };
-
-/**
- * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
- * the machine's and any limit the system sets this process, such as a container's.
- */
-function defaultJobs(): number {
-  const limit = process.constrainedMemory();
-  const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
-  return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
-}
 
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
@@ -573,7 +566,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
   // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
   // side, at most `jobs` at once, and their lines come out in the files' order.
-  const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async file => {
+  const accounts = await eachAtMost(files, options.jobs ?? 1, async file => {
     const account = { lines: [] as string[], problems: 0 };
     const failed = (line: string) => { account.problems++; account.lines.push(line); };
     const report = extracted.get(file);

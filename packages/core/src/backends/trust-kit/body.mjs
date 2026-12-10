@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1625,15 +1625,6 @@ async function lakePackage(file, root) {
 }
 const leanParts = ["types", "def", "spec", "proof"];
 /**
- * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
- * the machine's and any limit the system sets this process, such as a container's.
- */
-function defaultJobs() {
-    const limit = process.constrainedMemory();
-    const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
-    return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
-}
-/**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
  * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
  * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
@@ -1854,7 +1845,7 @@ async function lemmascriptTrust(options) {
     // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
     // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
     // side, at most `jobs` at once, and their lines come out in the files' order.
-    const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async (file) => {
+    const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
