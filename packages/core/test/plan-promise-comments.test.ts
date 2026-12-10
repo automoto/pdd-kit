@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { commentsOf, holds, isNote, keepingOnly, readsAs, sentence } from "../src/plans/promise-comments.ts";
+import { closest, commentsOf, holds, isNote, keepingOnly, readsAs, sentence, sentencesOf } from "../src/plans/promise-comments.ts";
 
 // The comment above a promising clause is the plan's invariant, word for word, in every backend's own contract syntax.
 // Each language marks a promise its own way, and a doc comment or a requires comment is never one.
@@ -159,4 +159,167 @@ test("Verus: a match or an if inside an ensures clause keeps the clauses after i
   assert.deepEqual(promises(code, "rust"), ["A first promise", "A second promise", "A third promise"]);
   const signature = "pub fn grade(x: u8) -> (r: u8) {\n    // the body's own words\n    1\n}";
   assert.deepEqual(promises(signature, "rust"), [], "a signature that opens its body");
+});
+
+// The reading, splitting and nearest-sentence rules are computed by the cores in promise-rules.ts. These are the loops they
+// replaced, word for word, so a run over generated comments shows each rule answers exactly as before.
+function readsAsBefore(lines: readonly string[], allowed: ReadonlySet<string>): boolean {
+  const reach = new Array<boolean>(lines.length + 1).fill(false);
+  reach[0] = true;
+  for (let start = 0; start < lines.length; start++) {
+    if (!reach[start]) continue;
+    for (let end = start + 1; end <= lines.length; end++) {
+      if (allowed.has(sentence(lines.slice(start, end).join(" ")))) reach[end] = true;
+    }
+  }
+  return reach[lines.length]!;
+}
+
+function sentencesOfBefore(lines: readonly string[], allowed: ReadonlySet<string>): { start: number; end: number; text: string }[] | undefined {
+  const from = new Array<number | undefined>(lines.length + 1).fill(undefined);
+  from[0] = 0;
+  for (let start = 0; start < lines.length; start++) {
+    if (from[start] === undefined) continue;
+    for (let end = start + 1; end <= lines.length; end++) {
+      if (from[end] === undefined && allowed.has(sentence(lines.slice(start, end).join(" ")))) from[end] = start;
+    }
+  }
+  if (from[lines.length] === undefined) return undefined;
+  const runs: { start: number; end: number; text: string }[] = [];
+  for (let end = lines.length; end > 0; end = from[end]!) {
+    const start = from[end]!;
+    runs.unshift({ start, end, text: sentence(lines.slice(start, end).join(" ")) });
+  }
+  return runs;
+}
+
+function closestBefore(text: string, candidates: readonly string[]): string | undefined {
+  const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const mine = words(text);
+  let best: { candidate: string; score: number } | undefined;
+  for (const candidate of candidates) {
+    const theirs = words(candidate);
+    const shared = [...mine].filter(word => theirs.has(word)).length;
+    const score = shared / Math.max(1, new Set([...mine, ...theirs]).size);
+    if (!best || score > best.score) best = { candidate, score };
+  }
+  return best?.candidate;
+}
+
+test("the reading, splitting and nearest-sentence rules answer as the loops they replaced, over generated comments", () => {
+  // Words a comment's lines are made of: plain words, a closing period, spaces, and text where UTF-16 and Unicode
+  // characters part ways (an astral character, each half of its surrogate pair alone, a combining accent).
+  const pieces = ["a", "loan", "is", "due", "Due", "later.", ".", " ", "  ", "\t", "😀", "\uD83D", "\uDE00", "e\u0301", "é", "14", "the"];
+  let seed = 7;
+  const next = (below: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * below);
+  };
+  const line = () => Array.from({ length: next(4) }, () => pieces[next(pieces.length)]!).join(next(2) ? " " : "");
+  let compared = 0;
+  for (let round = 0; round < 3000; round++) {
+    const lines = Array.from({ length: next(5) }, line);
+    const allowed = new Set<string>();
+    for (let start = 0; start < lines.length; start++) {
+      for (let end = start + 1; end <= lines.length; end++) {
+        if (next(3) === 0) allowed.add(sentence(lines.slice(start, end).join(" ")));
+      }
+    }
+    if (next(4) === 0) allowed.add(sentence(line()));
+    assert.equal(readsAs(lines, allowed), readsAsBefore(lines, allowed), JSON.stringify({ lines, allowed: [...allowed] }));
+    assert.deepEqual(sentencesOf(lines, allowed), sentencesOfBefore(lines, allowed), JSON.stringify({ lines, allowed: [...allowed] }));
+    const candidates = Array.from({ length: next(5) }, line);
+    const text = lines.join(" ");
+    assert.equal(closest(text, candidates), closestBefore(text, candidates), JSON.stringify({ text, candidates }));
+    compared++;
+  }
+  assert.equal(compared, 3000);
+});
+
+// The comment marker rule is computed by commentCut in promise-rules.ts. This is the reading it replaced, word for word,
+// so a run over generated lines shows commentsOf reads each line's comment text exactly as before.
+const slashedBefore = new Set(["rust", "rs", "verus", "typescript", "ts", "c", "csharp", "cs", "c#"]);
+
+function commentTextBefore(line: string, language: string, open: { block?: string }): string | undefined {
+  const trimmed = line.trim();
+  if (open.block) {
+    const close = trimmed.indexOf(open.block);
+    if (close >= 0) {
+      open.block = undefined;
+      return trimmed.slice(0, close).replace(/^\*\s?/, "").trim();
+    }
+    return trimmed.replace(/^\*\s?/, "").trim();
+  }
+  if (slashedBefore.has(language)) {
+    if (/^\/\/@\s*contract\b/.test(trimmed)) return trimmed.replace(/^\/\/@\s*contract\b/, "").trim();
+    if (trimmed.startsWith("//@")) return undefined;
+    if (trimmed.startsWith("//")) return trimmed.replace(/^\/\/+!?/, "").trim();
+    if (trimmed.startsWith("/*")) {
+      const rest = trimmed.replace(/^\/\*+/, "");
+      if (rest.includes("*/")) return rest.slice(0, rest.indexOf("*/")).trim();
+      open.block = "*/";
+      return rest.trim();
+    }
+    return undefined;
+  }
+  if (language === "tla" || language === "tlaplus") {
+    if (trimmed.startsWith("\\*")) return trimmed.replace(/^\\\*+/, "").trim();
+    if (trimmed.startsWith("(*")) {
+      const rest = trimmed.replace(/^\(\*+/, "");
+      if (rest.includes("*)")) return rest.slice(0, rest.indexOf("*)")).trim();
+      open.block = "*)";
+      return rest.trim();
+    }
+  }
+  return undefined;
+}
+
+/** Each comment line commentsOf reports, as its index and text. */
+const commentLines = (text: string, language: string) =>
+  commentsOf(text, language).flatMap(comment => comment.at.map((at, index) => `${at}:${comment.lines[index]}`)).sort();
+
+/** The same lines by the replaced reading: each line with comment text, and a //@ contract line even when it has none. */
+function commentLinesBefore(text: string, language: string): string[] {
+  const open: { block?: string } = {};
+  const found: string[] = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    const comment = commentTextBefore(line, language, open);
+    if (comment !== undefined && (comment || /^\s*\/\/@\s*contract\b/.test(line))) found.push(`${index}:${comment}`);
+  }
+  return found.sort();
+}
+
+test("commentsOf reads each line's comment text as the regular expressions it replaced did, over generated code blocks", () => {
+  // Comment marks of every language, white space a regular expression's \s takes and one it doesn't, and text where
+  // UTF-16 and Unicode characters part ways (an astral character, each half of its surrogate pair alone).
+  const pieces = ["//", "///", "//!", "//@", "@", " contract", "contract", "contractx", "contract_", "/*", "/**", "*/", "*", "**",
+    "(*", "*)", "\\*", "--", "/-", "-/", "/--", "!", " ", "  ", "\t", "\u00a0", "\u3000", "\u200b", "x", "Note:", "ensures", "😀",
+    "\uD83D", "\uDE00", "é", "_", "1"];
+  const languages = ["rust", "ts", "c", "csharp", "tla", "python"];
+  let seed = 11;
+  const next = (below: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * below);
+  };
+  const line = () => Array.from({ length: next(6) }, () => pieces[next(pieces.length)]!).join("");
+  let compared = 0;
+  for (let round = 0; round < 6000; round++) {
+    const text = Array.from({ length: 1 + next(6) }, line).join("\n");
+    const language = languages[next(languages.length)]!;
+    assert.deepEqual(commentLines(text, language), commentLinesBefore(text, language), JSON.stringify({ text, language }));
+    compared++;
+  }
+  assert.equal(compared, 6000);
+});
+
+test("white space between //@ and contract is read as a regular expression's \\s reads it, for every UTF-16 code unit but a line break", () => {
+  let checked = 0;
+  for (let unit = 0; unit < 0x10000; unit++) {
+    const character = String.fromCharCode(unit);
+    if (character === "\n") continue;
+    const read = commentsOf(`//@${character}contract The loan is due.`, "ts").length === 1;
+    assert.equal(read, /\s/.test(character), `U+${unit.toString(16).padStart(4, "0")}`);
+    checked++;
+  }
+  assert.equal(checked, 0xffff);
 });

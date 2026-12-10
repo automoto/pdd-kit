@@ -20,6 +20,8 @@
  * it doesn't put above a definition.
  */
 
+import { bestIndex, commentCut, cutsOf, readFrom } from "./promise-rules.ts";
+
 /**
  * A comment of a code block: its lines, each without its markers, the block's line each comes from, every block line
  * the comment takes (its markers' own lines included), and whether it sits above a promising clause.
@@ -49,39 +51,16 @@ export const sentence = (text: string) => {
 /** Whether a line opens a doc comment, which describes a function rather than a clause. */
 const docComment = (line: string) => /^(?:\/\/\/(?!\/)|\/\*\*(?!\/))/.test(line);
 
+/** The white space a line is read with: every character `trim` and a regular expression's `\s` take as white space. */
+const spaces = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
 /** A whole comment line's text without its markers, or nothing when the line is code. */
 function commentText(line: string, language: string, open: { block?: string }): string | undefined {
   const trimmed = line.trim();
-  if (open.block) {
-    const close = trimmed.indexOf(open.block);
-    if (close >= 0) {
-      open.block = undefined;
-      return trimmed.slice(0, close).replace(/^\*\s?/, "").trim();
-    }
-    return trimmed.replace(/^\*\s?/, "").trim();
-  }
-  if (slashed.has(language)) {
-    if (/^\/\/@\s*contract\b/.test(trimmed)) return trimmed.replace(/^\/\/@\s*contract\b/, "").trim();
-    if (trimmed.startsWith("//@")) return undefined;
-    if (trimmed.startsWith("//")) return trimmed.replace(/^\/\/+!?/, "").trim();
-    if (trimmed.startsWith("/*")) {
-      const rest = trimmed.replace(/^\/\*+/, "");
-      if (rest.includes("*/")) return rest.slice(0, rest.indexOf("*/")).trim();
-      open.block = "*/";
-      return rest.trim();
-    }
-    return undefined;
-  }
-  if (language === "tla" || language === "tlaplus") {
-    if (trimmed.startsWith("\\*")) return trimmed.replace(/^\\\*+/, "").trim();
-    if (trimmed.startsWith("(*")) {
-      const rest = trimmed.replace(/^\(\*+/, "");
-      if (rest.includes("*)")) return rest.slice(0, rest.indexOf("*)")).trim();
-      open.block = "*)";
-      return rest.trim();
-    }
-  }
-  return undefined;
+  const style = slashed.has(language) ? 1 : language === "tla" || language === "tlaplus" ? 2 : 0;
+  const cut = commentCut(trimmed, style, open.block ?? "", spaces);
+  open.block = cut.closer || undefined;
+  return cut.comment ? trimmed.slice(cut.start, cut.end).trim() : undefined;
 }
 
 /** A line that opens a new item, its signature or an attribute above it, which leaves the clauses of the item before. */
@@ -176,23 +155,39 @@ export function commentsOf(text: string, language: string): Comment[] {
   return comments.filter(comment => comment.lines.length);
 }
 
+/**
+ * Where a reading of `lines` into sentences each of which is one of `allowed` goes: `from[e]` is where its last run
+ * before boundary `e` starts, or -1 where no reading reaches `e`. It reads one line's runs at a time, and only from a
+ * line it reaches. A run's text as the plan compares it keeps every character of the run but white space and one
+ * closing period, so a run with more than one character beyond the longest allowed sentence reads as none of them and
+ * the line's runs stop there; a boundary the reading has reached keeps its first run, so no run to it is read again.
+ */
+function readingOf(lines: readonly string[], allowed: ReadonlySet<string>): number[] {
+  const longest = [...allowed].reduce((most, text) => Math.max(most, text.length), 0);
+  let from = [0, ...Array.from({ length: lines.length }, () => -1)];
+  for (let start = 0; start < lines.length; start++) {
+    if (from[start] === -1) continue;
+    const row = new Array<boolean>(lines.length + 1).fill(false);
+    let count = 0;
+    for (let end = start + 1; end <= lines.length; end++) {
+      count += lines[end - 1]!.replace(/\s/g, "").length;
+      if (count > longest + 1) break;
+      row[end] = from[end] === -1 && allowed.has(sentence(lines.slice(start, end).join(" ")));
+    }
+    from = readFrom(from, start, row);
+  }
+  return from;
+}
+
 /** The runs a comment's lines split into, each reading as one of `allowed`, or nothing when they don't. */
 export function sentencesOf(lines: readonly string[], allowed: ReadonlySet<string>): { start: number; end: number; text: string }[] | undefined {
-  const from = new Array<number | undefined>(lines.length + 1).fill(undefined);
-  from[0] = 0;
-  for (let start = 0; start < lines.length; start++) {
-    if (from[start] === undefined) continue;
-    for (let end = start + 1; end <= lines.length; end++) {
-      if (from[end] === undefined && allowed.has(sentence(lines.slice(start, end).join(" ")))) from[end] = start;
-    }
-  }
-  if (from[lines.length] === undefined) return undefined;
-  const runs: { start: number; end: number; text: string }[] = [];
-  for (let end = lines.length; end > 0; end = from[end]!) {
-    const start = from[end]!;
-    runs.unshift({ start, end, text: sentence(lines.slice(start, end).join(" ")) });
-  }
-  return runs;
+  const from = readingOf(lines, allowed);
+  if (from[lines.length] === -1) return undefined;
+  const cuts = cutsOf(from, lines.length).reverse();
+  return cuts.slice(1).map((end, index) => {
+    const start = cuts[index]!;
+    return { start, end, text: sentence(lines.slice(start, end).join(" ")) };
+  });
 }
 
 /**
@@ -238,15 +233,7 @@ export function keepingOnly(text: string, language: string, kept: string, titles
 
 /** Whether a comment's lines read, run by run, as sentences each of which is one of `allowed`. */
 export function readsAs(lines: readonly string[], allowed: ReadonlySet<string>): boolean {
-  const reach = new Array<boolean>(lines.length + 1).fill(false);
-  reach[0] = true;
-  for (let start = 0; start < lines.length; start++) {
-    if (!reach[start]) continue;
-    for (let end = start + 1; end <= lines.length; end++) {
-      if (allowed.has(sentence(lines.slice(start, end).join(" ")))) reach[end] = true;
-    }
-  }
-  return reach[lines.length]!;
+  return readingOf(lines, allowed)[lines.length] !== -1;
 }
 
 /** Whether some run of a comment's lines reads as `wanted`. */
@@ -267,12 +254,13 @@ export const isNote = (comment: Comment) => comment.lines[0]!.startsWith(notePre
 export function closest(text: string, candidates: readonly string[]): string | undefined {
   const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
   const mine = words(text);
-  let best: { candidate: string; score: number } | undefined;
+  const shared: number[] = [];
+  const pool: number[] = [];
   for (const candidate of candidates) {
     const theirs = words(candidate);
-    const shared = [...mine].filter(word => theirs.has(word)).length;
-    const score = shared / Math.max(1, new Set([...mine, ...theirs]).size);
-    if (!best || score > best.score) best = { candidate, score };
+    shared.push([...mine].filter(word => theirs.has(word)).length);
+    pool.push(Math.max(1, new Set([...mine, ...theirs]).size));
   }
-  return best?.candidate;
+  const best = bestIndex(shared, pool);
+  return best === -1 ? undefined : candidates[best];
 }

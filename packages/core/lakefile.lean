@@ -31,6 +31,12 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/plans/promise-rules.ts and its tests
+lean_lib PromiseRules where
+  srcDir := "src/plans"
+  roots := #[`«promise-rules.types», `«promise-rules.def», `«promise-rules.spec», `«promise-rules.proof», `«promise-rules.test.types»,
+    `«promise-rules.test.def», `«promise-rules.test.proof»]
+
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"
