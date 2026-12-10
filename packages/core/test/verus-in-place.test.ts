@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
-import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
+import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
+import { itemHeads } from "../src/backends/verus/expand-rules.ts";
 import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";

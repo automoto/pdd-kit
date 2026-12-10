@@ -10,6 +10,8 @@
  */
 import { readFile } from "node:fs/promises";
 
+import { mentions } from "./attribute-rules.ts";
+import { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } from "./expand-rules.ts";
 import { closingBracket } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { rustName, type RustName } from "./vir.ts";
@@ -255,36 +257,12 @@ export type GhostScope = { crate: string; ghost: ReadonlySet<RustName>; imported
 /** An item's key without the `#[allow(…)]` lint attributes it starts with, which change nothing it compiles to. */
 const withoutLints = (key: string) => key.replace(/^(?:#\[allow\([^()\]]*\)\] ?)+/, "");
 
-/** Whether a use tree renames anything with `as`. */
-const renames = (tree: string) => /(?:^|[^A-Za-z0-9_])as(?:$|[^A-Za-z0-9_])/.test(tree.replace(/::|[{},]/g, " "));
+/** Whether a use tree renames anything with `as`, which stands in it as a whole word. */
+const renames = (tree: string) => mentions(tree, "as");
 
-/** The paths a use tree, spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`; undefined for a glob or a rename. */
-export function useTreePaths(tree: string): string[] | undefined {
-  if (tree.includes("*") || renames(tree)) return undefined;
-  const paths: string[] = [];
-  const read = (prefix: string, at: number): number => {
-    let segment = "";
-    for (; at < tree.length; at++) {
-      const char = tree[at]!;
-      if (char === "{") {
-        const base = `${prefix}${segment}`.replace(/::$/, "");
-        at = read(base ? `${base}::` : "", at + 1);
-        segment = "";
-        continue;
-      }
-      if (char === "," || char === "}") {
-        if (segment) paths.push(segment === "self" ? prefix.replace(/::$/, "") : `${prefix}${segment}`);
-        segment = "";
-        if (char === "}") return at;
-        continue;
-      }
-      segment += char;
-    }
-    if (segment) paths.push(`${prefix}${segment}`);
-    return at;
-  };
-  read("", 0);
-  return paths;
+/** The paths a use tree, spaces removed, names (see useTreePaths); undefined for a glob or a rename. */
+function readUseTree(tree: string): string[] | undefined {
+  return tree.includes("*") || renames(tree) ? undefined : useTreePaths(tree);
 }
 
 /**
@@ -329,7 +307,7 @@ const ghostUse = (key: string, module?: string, scope?: GhostScope) => {
   }
   if (renames(tree)) return false;
   if (/^crate::verus_specs(?:::|$)/.test(tree)) return true;
-  const paths = useTreePaths(tree);
+  const paths = readUseTree(tree);
   if (paths === undefined || scope === undefined || module === undefined) return false;
   return paths.length > 0 && paths.every(path => {
     const candidates = fullPaths(path, module, scope.crate);
@@ -349,7 +327,7 @@ function useReason(key: string, module?: string, scope?: GhostScope): string {
     if (tree.startsWith("::")) return scope === undefined ? "; Verus's log couldn't be read, so what `::vstd` binds here wasn't checked: import its prelude for the build too" : "; `::vstd` here isn't the crates.io vstd the installed `cargo verus new` writes, as the line on what `::vstd` binds says, so import its prelude for the build too";
     return "; write it `use ::vstd::prelude::*;`, with its leading `::`, which only a crate answers: a bare `vstd` is any name the module has first";
   }
-  const paths = useTreePaths(tree);
+  const paths = readUseTree(tree);
   if (paths === undefined) return "; a verifier-only use has no glob but `::vstd::prelude::*` and the spec module's";
   if (scope === undefined || module === undefined) return "; Verus's log, which says what is ghost, couldn't be read";
   const others = paths.filter(path => !fullPaths(path, module, scope.crate).some(full => scope.ghost.has(full)));
@@ -387,8 +365,12 @@ const short = (key: string) => key.length > 140 ? `${key.slice(0, 140)}…` : ke
 export function expansionDifferences(plain: readonly ExpandedItem[], verifier: readonly ExpandedItem[], path = "crate", top = true, scope?: GhostScope, module = scope?.crate, buildOnly?: BuildOnlyModules): string[] {
   if (top && buildOnly !== undefined) buildOnly = { ...buildOnly, modules: new Map(buildOnly.modules), uses: allUses(plain) };
   const out: string[] = [];
-  const left = new Map<string, number>();
-  for (const item of plain) if (item.module === undefined && item.heading === undefined) left.set(item.key, (left.get(item.key) ?? 0) + 1);
+  // The items that are neither a module nor an impl or trait are matched by key, in order (see matchedInOrder).
+  const plainItems = plain.filter(item => item.module === undefined && item.heading === undefined);
+  const verifierKeys = verifier.filter(item => item.module === undefined && item.heading === undefined).map(item => item.key);
+  const matched = matchedInOrder(plainItems.map(item => item.key), verifierKeys);
+  const compiledOut = compiledOutCounts(plainItems.map(item => item.key), verifierKeys);
+  let flat = 0;
   const plainModules = new Map(plain.filter(item => item.module !== undefined).map(item => [item.module!, item]));
   // Impls and traits are paired by their heads, in order, and compared member by member.
   const plainContainers = plain.filter(item => item.heading !== undefined);
@@ -411,11 +393,10 @@ export function expansionDifferences(plain: readonly ExpandedItem[], verifier: r
       else out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
       continue;
     }
-    const count = left.get(item.key) ?? 0;
-    if (count > 0) left.set(item.key, count - 1);
-    else if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key)) out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
+    if (matched[flat++]) continue;
+    if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key)) out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
   }
-  for (const [key, count] of left) for (let index = 0; index < count; index++) out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(key)}  (the build ships it and no proof sees it)`);
+  for (const [index, item] of plainItems.entries()) for (let copy = 0; copy < compiledOut[index]!; copy++) out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
   for (const other of plainContainers) out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
   for (const [name, other] of plainModules) {
     const listed = buildOnly?.modules.get(name) ?? 0;
@@ -474,78 +455,6 @@ function boundNames(item: ExpandedItem): string[] {
 /** The stretches of masked Rust `code` that are `macro_rules!` definitions, whose tokens are a pattern, not items. */
 export function macroDefinitions(code: string): { start: number; end: number }[] {
   return [...code.matchAll(/\bmacro_rules\s*!\s*[A-Za-z_][A-Za-z0-9_]*\s*[{([]/g)].map(match => ({ start: match.index!, end: closingBracket(code, match.index! + match[0].length - 1) }));
-}
-
-const itemKeywords = new Set(["fn", "struct", "enum", "union", "trait", "impl", "mod", "static", "type", "const"]);
-const itemQualifiers = new Set(["const", "async", "unsafe", "default", "extern", "auto"]);
-
-/**
- * Where each item of masked Rust `code` starts that sits at an item's place (the start, or after a `;`, a brace or an
- * attribute's `]`): a `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`, after its
- * visibility and qualifiers, and a macro call (but `verus!`'s), read in one pass token by token, so the time it takes
- * grows with the code's length alone. Literals and comments are spaces in masked code, so `extern "C"` reads as
- * `extern`.
- */
-export function itemHeads(code: string): number[] {
-  const heads: number[] = [];
-  const length = code.length;
-  const word = (at: number) => {
-    let end = at;
-    while (end < length && /[A-Za-z0-9_]/.test(code[end]!)) end++;
-    return code.slice(at, end);
-  };
-  const space = (at: number) => {
-    while (at < length && /\s/.test(code[at]!)) at++;
-    return at;
-  };
-  let last = "";
-  for (let at = 0; at < length;) {
-    const char = code[at]!;
-    if (/\s/.test(char)) {
-      at++;
-      continue;
-    }
-    if (!/[A-Za-z_]/.test(char)) {
-      last = char;
-      at++;
-      continue;
-    }
-    const start = at;
-    let token = word(at);
-    let next = at + token.length;
-    if (last === "" || ";{}]".includes(last)) {
-      // The head: `pub`, `pub(…)`, the qualifiers, then the item's keyword or a macro's path and `!`.
-      let read = start;
-      let current = token;
-      if (current === "pub") {
-        read = space(read + 3);
-        if (code[read] === "(") {
-          const close = code.indexOf(")", read);
-          read = close < 0 ? length : space(close + 1);
-        }
-        current = word(read);
-      }
-      while (itemQualifiers.has(current)) {
-        const after = space(read + current.length);
-        const following = word(after);
-        if (current === "const" && !itemQualifiers.has(following) && !itemKeywords.has(following)) break;
-        read = after;
-        current = following;
-      }
-      if (itemKeywords.has(current)) heads.push(start);
-      else if (current === token && current !== "" && current !== "verus") {
-        // A macro call: a path of identifiers joined by `::`, then `!`.
-        let after = read + current.length;
-        while (code.startsWith("::", after) && /[A-Za-z_]/.test(code[after + 2] ?? "")) after += 2 + word(after + 2).length;
-        if (code[space(after)] === "!") heads.push(start);
-      }
-      next = Math.max(next, read + current.length);
-      token = current;
-    }
-    last = code[next - 1] ?? "";
-    at = next;
-  }
-  return heads;
 }
 
 /**
@@ -767,7 +676,7 @@ function buildOnlyProblems(name: string, module: ExpandedItem, siblings: readonl
   const linking = allKeys(module.items!).find(key => linkingAttribute.test(key));
   if (linking !== undefined) out.push(`${where}: ${short(linking)} carries an attribute that links or installs it outside Rust's names  ${why}`);
   for (const use of uses) {
-    if (new RegExp(`(?<![A-Za-z0-9_])${name}::\\*|(?<![A-Za-z0-9_])${name} as (?![A-Za-z0-9_]*::)`).test(use)) out.push(`${where}: ${short(use)} glob-imports or renames it  ${why}`);
+    if (globsOrRenames(use, name)) out.push(`${where}: ${short(use)} glob-imports or renames it  ${why}`);
   }
   return out;
 }
