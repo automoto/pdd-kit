@@ -882,6 +882,15 @@ function random(seed: string): () => number {
 }
 
 /**
+ * A run's candidate mutants: each file's of `kind`, in the order the files are given, and in each file in the order
+ * mutantsOf gives them, with the file each belongs to. mutate takes its run's mutants from these, and the spec-quality
+ * gate rebuilds a run's from them, so the two never pick differently.
+ */
+export function runMutants(files: readonly { file: string; text: string; language: MutantLanguage }[], kind: MutationKind): (Mutant & { file: string })[] {
+    return files.flatMap(({ file, text, language }) => mutantsOf(text, language, kind).map(mutant => ({ ...mutant, file })));
+}
+
+/**
  * The index of each of `mutants` in the order `seed` gives them: one mutant of each operator first, then the rest. The
  * same mutants and seed give the same order, so any prefix of it is a sample a rerun can compare with.
  */

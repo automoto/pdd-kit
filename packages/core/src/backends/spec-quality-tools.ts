@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Check } from "typebox/value";
 
-import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
+import { mutantLanguage, mutantOrder, runMutants, applyMutant, type Mutant, type MutantLanguage } from "../workflows/lib/mutants.ts";
 import { shQuote } from "../shell-words.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
@@ -733,15 +733,16 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
         const texts = new Map<string, string>();
-        const all: (Mutant & { file: string })[] = [];
+        const runFiles: { file: string; text: string; language: MutantLanguage }[] = [];
         for (const file of relativeFiles) {
             const language = mutantLanguage(file);
             if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
             const text = await readFile(join(root, file), "utf8").catch(() => undefined);
             if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
             texts.set(file, text);
-            for (const mutant of mutantsOf(text, language, kind)) all.push({ ...mutant, file });
+            runFiles.push({ file, text, language });
         }
+        const all = runMutants(runFiles, kind);
         // The run's mutants, as indices into `all`, in the order it tries them: the seed's order, whose first --max are the ones a run of that size checks.
         const order = mutantOrder(all, seed).slice(0, max);
         const iterating = sample !== undefined || budget !== undefined;

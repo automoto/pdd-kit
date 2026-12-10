@@ -195,8 +195,9 @@ test("the gate holds claimed equivalents for review (exit 3), passes once a revi
     const root = temporary("gate-cli-");
     await writeQualityFiles(root);
     const report = join(root, "spec.json");
-    await writeFile(report, JSON.stringify(await mutationReport(root, "spec", [qualityFiles.spec], { generated: 10, survived: 1 })));
-    const id = `${qualityFiles.spec}:relational@2:11`;
+    const run = await mutationReport(root, "spec", [qualityFiles.spec], { generated: 10, survived: 1 });
+    await writeFile(report, JSON.stringify(run));
+    const id = run.mutants[0]!.id;
     const base = ["--relation", "in-place", "--unit", "Increment", "--spec", qualityFiles.spec, "--spot", qualityFiles.spots, "--report", report, "--root", root];
 
     const open = await gate("tla", base);

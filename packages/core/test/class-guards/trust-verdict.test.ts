@@ -152,6 +152,8 @@ const verdictText: GuardRule = {
  */
 const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
+  // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
+  { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
 ];
 
 /** TV-2: no account decides a verdict of its own, every ledger is a named account's own, and only the door uses the proved decision. */
@@ -224,6 +226,8 @@ const readerUnread: GuardRule = {
  */
 const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
+  // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
+  { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];
 
 /** TV-4: obligations are enumerated only by the named obligation sources. */

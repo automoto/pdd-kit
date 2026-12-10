@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { mutantLanguage, mutantsOf } from "../../src/workflows/lib/mutants.ts";
+import { mutantLanguage, mutantOrder, runMutants } from "../../src/workflows/lib/mutants.ts";
 import {
     differentialReportSchemaId, mutationReportSchemaId, type DifferentialReport, type MutationKind, type MutationReport, type UnitRuns,
 } from "../../src/workflows/lib/spec-quality.ts";
@@ -39,14 +39,14 @@ const checkInputs: Record<MutationKind, readonly string[]> = { spec: [qualityFil
 
 /**
  * A mutation report as the mutate tool writes it over `files` in `cwd`: the first `generated` of the files' real mutants
- * (all of them by default), the first `survived` of which survived and the next `unviable` unviable, with the check's
- * `inputs` hashed.
+ * in seed s1's order (all of them by default), as mutate chooses them, listed in file order, the first `survived` of which
+ * survived and the next `unviable` unviable, with the check's `inputs` hashed.
  */
 export async function mutationReport(cwd: string, kind: MutationKind, files: readonly string[], options: { generated?: number; survived?: number; unviable?: number; inputs?: readonly string[] } = {}): Promise<MutationReport> {
     const texts = await Promise.all(files.map(async path => ({ path, text: await readFile(join(cwd, path), "utf8") })));
     const inputs = await Promise.all((options.inputs ?? checkInputs[kind]).map(async path => ({ path, sha256: sha256(await readFile(join(cwd, path))) })));
-    const all = texts.flatMap(({ path, text }) => mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => ({ ...mutant, file: path })));
-    const chosen = all.slice(0, options.generated ?? all.length);
+    const all = runMutants(texts.map(({ path, text }) => ({ file: path, text, language: mutantLanguage(path)! })), kind);
+    const chosen = mutantOrder(all, "s1").slice(0, options.generated ?? all.length).sort((left, right) => left - right).map(index => all[index]!);
     const survived = options.survived ?? 0;
     const unviable = options.unviable ?? 0;
     return {
