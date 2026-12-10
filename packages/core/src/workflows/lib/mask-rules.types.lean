@@ -12,6 +12,20 @@ structure MaskSpans where
   specEnds : Array Int
 deriving Repr, Inhabited, DecidableEq
 
+structure Reader where
+  lastEnd : Nat
+  operand : Bool
+  operandBefore : Bool
+  breakBefore : Bool
+  wordStart : Nat
+  property : Bool
+  wordBefore : String
+  heads : Array Bool
+  objects : Array Bool
+  conditionals : Array Int
+  conditionalColon : Bool
+deriving Repr, Inhabited, DecidableEq
+
 namespace Pure
 
 def unitIs (units : Array String) («at» : Int) (unit : String) : Bool :=
@@ -119,5 +133,126 @@ def specAttributeBefore (units : Array String) («at» : Nat) : Bool :=
     attributeOpenBefore units («at» - 60) «at»
   else
     attributeOpenBefore units 0 «at»
+
+def regexLanguage (language : String) : Bool :=
+  language = "typescript" ∨ language = "javascript"
+
+def punctuationAt (units : Array String) («at» : Int) : Bool :=
+  unitIs units «at» "!" ∨ unitIs units «at» "\"" ∨ unitIs units «at» "#" ∨ unitIs units «at» "%" ∨ unitIs units «at» "&" ∨ unitIs units «at» "'" ∨ unitIs units «at» "(" ∨ unitIs units «at» ")" ∨ unitIs units «at» "*" ∨ unitIs units «at» "+" ∨ unitIs units «at» "," ∨ unitIs units «at» "-" ∨ unitIs units «at» "." ∨ unitIs units «at» "/" ∨ unitIs units «at» ":" ∨ unitIs units «at» ";" ∨ unitIs units «at» "<" ∨ unitIs units «at» "=" ∨ unitIs units «at» ">" ∨ unitIs units «at» "?" ∨ unitIs units «at» "@" ∨ unitIs units «at» "[" ∨ unitIs units «at» "\\" ∨ unitIs units «at» "]" ∨ unitIs units «at» "^" ∨ unitIs units «at» "`" ∨ unitIs units «at» "{" ∨ unitIs units «at» "|" ∨ unitIs units «at» "}" ∨ unitIs units «at» "~"
+
+def wordUnitAt (units : Array String) («at» : Int) : Bool :=
+  0 ≤ «at» ∧ «at» < units.size ∧ ¬(spaceAt units «at») ∧ ¬(punctuationAt units «at»)
+
+def regexAfterWord (word : String) : Bool :=
+  word = "return" ∨ word = "typeof" ∨ word = "case" ∨ word = "do" ∨ word = "else" ∨ word = "in" ∨ word = "of" ∨ word = "new" ∨ word = "delete" ∨ word = "void" ∨ word = "throw" ∨ word = "instanceof" ∨ word = "yield" ∨ word = "await"
+
+def digitAt (units : Array String) («at» : Int) : Bool :=
+  unitIs units «at» "0" ∨ unitIs units «at» "1" ∨ unitIs units «at» "2" ∨ unitIs units «at» "3" ∨ unitIs units «at» "4" ∨ unitIs units «at» "5" ∨ unitIs units «at» "6" ∨ unitIs units «at» "7" ∨ unitIs units «at» "8" ∨ unitIs units «at» "9"
+
+def lineBreakAt (units : Array String) («at» : Int) : Bool :=
+  unitIs units «at» "\n" ∨ unitIs units «at» "" ∨ unitIs units «at» " " ∨ unitIs units «at» " "
+
+def regexRule (units : Array String) (scan : Nat) (inClass : Bool) : Int :=
+  if scan ≥ units.size then
+    units.size
+  else
+    if unitIs units scan "\n" then
+      scan
+    else
+      if unitIs units scan "\\" then
+        if unitIs units (scan + 1) "\n" then
+          scan + 1
+        else
+          regexRule units (scan + 2) inClass
+      else
+        if inClass then
+          regexRule units (scan + 1) (¬(unitIs units scan "]"))
+        else
+          if unitIs units scan "[" then
+            regexRule units (scan + 1) true
+          else
+            if unitIs units scan "/" then
+              scan
+            else
+              regexRule units (scan + 1) false
+termination_by units.size - scan
+
+def withBrackets (reader : Reader) (heads : Array Bool) (objects : Array Bool) (conditionals : Array Int) (conditionalColon : Bool) : Reader :=
+  { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := heads, objects := objects, conditionals := conditionals, conditionalColon := conditionalColon }
+
+def wordBeforeEnd (units : Array String) («end» : Offset) : Bool :=
+  «end» > 0 ∧ wordUnitAt units («end» - 1)
+
+def readWord (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
+  let lastWord := wordBeforeEnd units reader.lastEnd
+  if ¬(wordUnitAt units «at») ∨ lastWord ∧ reader.lastEnd = «at» then
+    reader
+  else
+    { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := «at», property := reader.lastEnd > 0 ∧ unitIs units (reader.lastEnd - 1) ".", wordBefore := if lastWord then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else "", heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon }
+
+def endsOperand (units : Array String) («at» : Offset) (reader : Reader) : Bool :=
+  if wordUnitAt units «at» then
+    reader.property ∨ ¬(regexAfterWord ((String.intercalate "" (units.extract reader.wordStart («at» + 1)).toList)))
+  else
+    if unitIs units «at» ")" then
+      ¬((reader.heads).size > 0 ∧ reader.heads[(reader.heads).size - 1]!)
+    else
+      if unitIs units «at» "]" then
+        true
+      else
+        if unitIs units «at» "}" then
+          (reader.objects).size > 0 ∧ reader.objects[(reader.objects).size - 1]!
+        else
+          if unitIs units «at» "." then
+            wordBeforeEnd units reader.lastEnd ∧ reader.lastEnd = «at» ∧ digitAt units reader.wordStart
+          else
+            if reader.lastEnd > 0 ∧ reader.lastEnd = «at» ∧ (unitIs units «at» "+" ∧ unitIs units (reader.lastEnd - 1) "+" ∨ unitIs units «at» "-" ∧ unitIs units (reader.lastEnd - 1) "-") then
+              reader.operandBefore ∧ ¬(reader.breakBefore)
+            else
+              false
+
+def readParen (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
+  if unitIs units «at» ")" then
+    withBrackets reader (reader.heads.extract 0 ((reader.heads).size - 1)) reader.objects reader.conditionals reader.conditionalColon
+  else
+    if ¬(unitIs units «at» "(") then
+      reader
+    else
+      let head := if wordBeforeEnd units reader.lastEnd ∧ ¬(reader.property) then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else ""
+      let opens := head = "if" ∨ head = "while" ∨ head = "for" ∨ head = "with" ∨ head = "await" ∧ reader.wordBefore = "for"
+      withBrackets reader (reader.heads ++ #[if opens then true else false]) reader.objects reader.conditionals reader.conditionalColon
+
+def readBrace (units : Array String) («at» : Offset) (reader : Reader) (breakSince : Bool) : Reader :=
+  if unitIs units «at» "}" then
+    withBrackets reader reader.heads (reader.objects.extract 0 ((reader.objects).size - 1)) reader.conditionals reader.conditionalColon
+  else
+    if ¬(unitIs units «at» "{") then
+      reader
+    else
+      let lastEnd := reader.lastEnd
+      let brace := if wordBeforeEnd units lastEnd then (String.intercalate "" (units.extract reader.wordStart lastEnd).toList) else ""
+      let arrow := lastEnd ≥ 2 ∧ unitIs units (lastEnd - 1) ">" ∧ unitIs units (lastEnd - 2) "="
+      let label := lastEnd > 0 ∧ unitIs units (lastEnd - 1) ":" ∧ ¬(reader.conditionalColon) ∧ ¬((reader.objects).size > 0 ∧ reader.objects[(reader.objects).size - 1]!)
+      let opener := lastEnd > 0 ∧ (unitIs units (lastEnd - 1) ";" ∨ unitIs units (lastEnd - 1) "{" ∨ unitIs units (lastEnd - 1) "}" ∨ unitIs units (lastEnd - 1) ")")
+      let ended := (brace = "return" ∨ brace = "yield") ∧ ¬(reader.property) ∧ breakSince
+      let object := ¬(reader.operand) ∧ lastEnd > 0 ∧ ¬(opener) ∧ ¬(arrow) ∧ ¬(label) ∧ ¬(ended) ∧ brace ≠ "do" ∧ brace ≠ "else"
+      withBrackets reader reader.heads (reader.objects ++ #[if object then true else false]) reader.conditionals reader.conditionalColon
+
+def readConditional (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
+  let waiting := if (reader.conditionals).size > 0 then reader.conditionals[(reader.conditionals).size - 1]! else 0
+  let rest := reader.conditionals.extract 0 ((reader.conditionals).size - 1)
+  if unitIs units «at» "?" ∧ ¬(unitIs units («at» + 1) "?") ∧ ¬(«at» > 0 ∧ unitIs units («at» - 1) "?") ∧ ¬(unitIs units («at» + 1) "." ∧ ¬(digitAt units («at» + 2))) then
+    withBrackets reader reader.heads reader.objects (rest ++ #[waiting + 1]) reader.conditionalColon
+  else
+    if unitIs units «at» ":" then
+      withBrackets reader reader.heads reader.objects (if waiting > 0 then rest ++ #[waiting - 1] else reader.conditionals) (if waiting > 0 then true else false)
+    else
+      if unitIs units «at» "(" ∨ unitIs units «at» "[" ∨ unitIs units «at» "{" then
+        withBrackets reader reader.heads reader.objects (reader.conditionals ++ #[0]) reader.conditionalColon
+      else
+        if (unitIs units «at» ")" ∨ unitIs units «at» "]" ∨ unitIs units «at» "}") ∧ (reader.conditionals).size > 1 then
+          withBrackets reader reader.heads reader.objects rest reader.conditionalColon
+        else
+          reader
 
 end Pure

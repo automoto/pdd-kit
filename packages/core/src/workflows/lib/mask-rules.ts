@@ -333,12 +333,302 @@ function specAttributeBefore(units: string[], at: number): boolean {
   return at >= 60 ? attributeOpenBefore(units, at - 60, at) : attributeOpenBefore(units, 0, at);
 }
 
+/** Whether `language` reads regular expressions: TypeScript and JavaScript. */
+//@ pure
+function regexLanguage(language: string): boolean {
+  //@ ensures \result === regexLanguage(language)
+  return language === "typescript" || language === "javascript";
+}
+
+/** Whether the unit at `at` is ASCII punctuation other than `$` and `_`, which a name may hold. */
+//@ pure
+function punctuationAt(units: string[], at: number): boolean {
+  //@ ensures \result === punctuationAt(units, at)
+  return unitIs(units, at, "!") || unitIs(units, at, "\"") || unitIs(units, at, "#") || unitIs(units, at, "%") || unitIs(units, at, "&")
+    || unitIs(units, at, "'") || unitIs(units, at, "(") || unitIs(units, at, ")") || unitIs(units, at, "*") || unitIs(units, at, "+")
+    || unitIs(units, at, ",") || unitIs(units, at, "-") || unitIs(units, at, ".") || unitIs(units, at, "/") || unitIs(units, at, ":")
+    || unitIs(units, at, ";") || unitIs(units, at, "<") || unitIs(units, at, "=") || unitIs(units, at, ">") || unitIs(units, at, "?")
+    || unitIs(units, at, "@") || unitIs(units, at, "[") || unitIs(units, at, "\\") || unitIs(units, at, "]") || unitIs(units, at, "^")
+    || unitIs(units, at, "`") || unitIs(units, at, "{") || unitIs(units, at, "|") || unitIs(units, at, "}") || unitIs(units, at, "~");
+}
+
+/**
+ * Whether a unit is at `at` and it is part of a name, a keyword or a number: anything but white space and ASCII
+ * punctuation, so a letter, a digit, `_`, `$` or a letter of another script.
+ */
+//@ pure
+function wordUnitAt(units: string[], at: number): boolean {
+  //@ ensures \result === wordUnitAt(units, at)
+  return 0 <= at && at < units.length && !spaceAt(units, at) && !punctuationAt(units, at);
+}
+
+/** Whether `word` is a keyword an expression follows, so that a `/` after it opens a regular expression. */
+//@ pure
+function regexAfterWord(word: string): boolean {
+  //@ ensures \result === regexAfterWord(word)
+  return word === "return" || word === "typeof" || word === "case" || word === "do" || word === "else" || word === "in"
+    || word === "of" || word === "new" || word === "delete" || word === "void" || word === "throw" || word === "instanceof"
+    || word === "yield" || word === "await";
+}
+
+/** Whether the unit at `at` is an ASCII digit. */
+//@ pure
+function digitAt(units: string[], at: number): boolean {
+  //@ ensures \result === digitAt(units, at)
+  return unitIs(units, at, "0") || unitIs(units, at, "1") || unitIs(units, at, "2") || unitIs(units, at, "3") || unitIs(units, at, "4")
+    || unitIs(units, at, "5") || unitIs(units, at, "6") || unitIs(units, at, "7") || unitIs(units, at, "8") || unitIs(units, at, "9");
+}
+
+/** Whether the unit at `at` ends a line, as JavaScript reads one: `\n`, `\r`, U+2028 or U+2029. */
+//@ pure
+function lineBreakAt(units: string[], at: number): boolean {
+  //@ ensures \result === lineBreakAt(units, at)
+  return unitIs(units, at, "\n") || unitIs(units, at, "\r") || unitIs(units, at, "\u2028") || unitIs(units, at, "\u2029");
+}
+
+/** Whether a line ends between `from` and `to`. */
+function lineBreakIn(units: string[], from: Offset, to: Offset): boolean {
+  let scan: Offset = from;
+  let found = false;
+  while (scan < to && !found) {
+    //@ invariant from <= scan
+    //@ decreases to - scan
+    found = lineBreakAt(units, scan);
+    scan = scan + 1;
+  }
+  return found;
+}
+
+/**
+ * A rule: where the body of a regular expression stops when `scan` is inside it, in a `[...]` class or not: at its own
+ * `/` outside a class, at a line break (an escaped one too, since a regex can't run over lines), or at the end. The `/`
+ * that opened it is a regex's only when that stop is a `/`.
+ */
+//@ pure
+function regexRule(units: string[], scan: number, inClass: boolean): number {
+  //@ ensures \result === regexRule(units, scan, inClass)
+  //@ type scan nat
+  //@ decreases units.length - scan
+  return scan >= units.length ? units.length
+    : unitIs(units, scan, "\n") ? scan
+    : unitIs(units, scan, "\\") ? (unitIs(units, scan + 1, "\n") ? scan + 1 : regexRule(units, scan + 2, inClass))
+    : inClass ? regexRule(units, scan + 1, !unitIs(units, scan, "]"))
+    : unitIs(units, scan, "[") ? regexRule(units, scan + 1, true)
+    : unitIs(units, scan, "/") ? scan
+    : regexRule(units, scan + 1, false);
+}
+
+/** Where the body of the regular expression whose `/` is at `at` stops, as {@link regexRule} gives it. */
+function regexClose(units: string[], at: Offset): Offset {
+  //@ requires at < units.length
+  //@ ensures \result === regexRule(units, at + 1, false)
+  //@ ensures at + 1 <= \result && \result <= units.length
+  let scan: Offset = at + 1;
+  let inClass = false;
+  while (scan < units.length && units[scan] !== "\n" && !(units[scan] === "\\" && scan + 1 < units.length && units[scan + 1] === "\n")
+    && !(!inClass && units[scan] === "/")) {
+    //@ invariant at + 1 <= scan && scan <= units.length + 1
+    //@ invariant regexRule(units, scan, inClass) === regexRule(units, at + 1, false)
+    //@ decreases units.length + 1 - scan
+    if (units[scan] === "\\") {
+      scan = scan + 2;
+    } else if (inClass) {
+      inClass = units[scan] !== "]";
+      scan = scan + 1;
+    } else {
+      inClass = units[scan] === "[";
+      scan = scan + 1;
+    }
+  }
+  return scan >= units.length ? units.length : units[scan] === "\\" ? scan + 1 : scan;
+}
+
+/** Just past the word units from `at`: a regular expression's flags after its closing `/`. */
+function flagsEnd(units: string[], at: Offset): Offset {
+  //@ requires at <= units.length
+  //@ ensures at <= \result && \result <= units.length
+  //@ ensures forall(p: nat, at <= p && p < \result ==> wordUnitAt(units, p))
+  //@ ensures \result === units.length || !wordUnitAt(units, \result)
+  let end: Offset = at;
+  let more = end < units.length && wordUnitAt(units, end);
+  while (more) {
+    //@ invariant at <= end && end <= units.length
+    //@ invariant forall(p: nat, at <= p && p < end ==> wordUnitAt(units, p))
+    //@ invariant more <==> end < units.length && wordUnitAt(units, end)
+    //@ decreases units.length - end
+    end = end + 1;
+    more = end < units.length && wordUnitAt(units, end);
+  }
+  return end;
+}
+
+/**
+ * What decides whether a `/` in TypeScript or JavaScript opens a regular expression, read from the tokens before it as
+ * JavaScript's tokenizers read them: a `/` after an operand divides, and any other opens a regex. The scan feeds it
+ * each code unit ({@link readCode}) and each string or regex ({@link readToken}); what lies between two tokens is white
+ * space and comments, read only for its line ends, so a comment between two tokens changes nothing.
+ */
+interface Reader {
+  /** Just past where the code last ended: a unit, or a string's or a regex's last unit; 0 for none. */
+  lastEnd: Offset; //@ type nat
+  /**
+   * Whether the code so far ends an operand: a name or a number, a keyword such as `this` (but not one such as `return`
+   * or `typeof`, which an expression follows, unless a `.` makes it a property's name), a `]`, a string or a regex, a
+   * postfix `++` or `--`, a `.` right after a number's digits, a `)` other than the one that ends an if, while, for or
+   * with statement's head, which a statement follows, or a `}` that ends an object literal. Any other `}` ends a
+   * block, which a statement follows too.
+   */
+  operand: boolean;
+  /** `operand` as it was before the code at lastEnd - 1, and whether a line ended between that code and the code before it. */
+  operandBefore: boolean;
+  breakBefore: boolean;
+  /** When the code at lastEnd - 1 ends a word: where it starts, whether a `.` before it makes it a property's name, and the word right before it, if one is. */
+  wordStart: Offset; //@ type nat
+  property: boolean;
+  wordBefore: string;
+  /** For each `(` still open, whether it opens an if, while, for (or for await) or with statement's head. */
+  heads: boolean[];
+  /**
+   * For each `{` still open, whether it opens an object literal: one where an expression goes, after an operator, an
+   * opening bracket, a `,`, a `?`, a keyword such as `return` on its line, a conditional's `:` or a `:` inside an object
+   * literal. A `{` at a statement's start, after a `;`, `{`, `}`, `)`, `=>`, `do` or `else`, after a `return` and a line
+   * break, after a label's or a case's `:`, or after an operand, opens a block or a body.
+   */
+  objects: boolean[];
+  /** For each bracket still open, and the code outside them all, how many conditionals' `?` still wait for their `:`. */
+  conditionals: number[];
+  /** Whether the `:` at lastEnd - 1 is a conditional's. */
+  conditionalColon: boolean;
+}
+
+/**
+ * The code ends a token that starts at `start` and ends just before `end`, whose kind decides `operand`, when `reads`;
+ * otherwise nothing changes.
+ */
+function readToken(units: string[], reader: Reader, start: Offset, end: Offset, operand: boolean, reads: boolean): Reader {
+  if (!reads) return reader;
+  return {
+    lastEnd: end, operand: operand, operandBefore: reader.operand, breakBefore: lineBreakIn(units, Math.trunc(reader.lastEnd), start),
+    wordStart: reader.wordStart, property: reader.property, wordBefore: reader.wordBefore, heads: reader.heads,
+    objects: reader.objects, conditionals: reader.conditionals, conditionalColon: reader.conditionalColon,
+  };
+}
+
+/** The reader with `heads`, `objects`, `conditionals` and `conditionalColon` replaced. */
+function withBrackets(reader: Reader, heads: boolean[], objects: boolean[], conditionals: number[], conditionalColon: boolean): Reader {
+  return {
+    lastEnd: reader.lastEnd, operand: reader.operand, operandBefore: reader.operandBefore, breakBefore: reader.breakBefore,
+    wordStart: reader.wordStart, property: reader.property, wordBefore: reader.wordBefore, heads: heads, objects: objects,
+    conditionals: conditionals, conditionalColon: conditionalColon,
+  };
+}
+
+/** Whether a word ends just before `end`. */
+function wordBeforeEnd(units: string[], end: Offset): boolean {
+  return end > 0 && wordUnitAt(units, end - 1);
+}
+
+/** The code unit at `at` starts a word when it is a word unit that doesn't go on the word before it: where it starts, whether a `.` before it makes it a property's name, and the word right before it. */
+function readWord(units: string[], at: Offset, reader: Reader): Reader {
+  const lastWord = wordBeforeEnd(units, reader.lastEnd);
+  if (!wordUnitAt(units, at) || (lastWord && reader.lastEnd === at)) return reader;
+  return {
+    lastEnd: reader.lastEnd, operand: reader.operand, operandBefore: reader.operandBefore, breakBefore: reader.breakBefore,
+    wordStart: at, property: reader.lastEnd > 0 && unitIs(units, reader.lastEnd - 1, "."),
+    wordBefore: lastWord ? units.slice(reader.wordStart, reader.lastEnd).join("") : "", heads: reader.heads,
+    objects: reader.objects, conditionals: reader.conditionals, conditionalColon: reader.conditionalColon,
+  };
+}
+
+/** Whether the code unit at `at` ends an operand, read after {@link readWord} and before its bracket's stack changes. */
+function endsOperand(units: string[], at: Offset, reader: Reader): boolean {
+  if (wordUnitAt(units, at)) return reader.property || !regexAfterWord(units.slice(reader.wordStart, at + 1).join(""));
+  if (unitIs(units, at, ")")) return !(reader.heads.length > 0 && reader.heads[reader.heads.length - 1]!);
+  if (unitIs(units, at, "]")) return true;
+  if (unitIs(units, at, "}")) return reader.objects.length > 0 && reader.objects[reader.objects.length - 1]!;
+  // A `.` right after a number's digits, as in `1.`, is its decimal point.
+  if (unitIs(units, at, ".")) return wordBeforeEnd(units, reader.lastEnd) && reader.lastEnd === at && digitAt(units, Math.trunc(reader.wordStart));
+  // A `++` or `--` is postfix, and ends an operand, when an operand comes before it on its line.
+  if (reader.lastEnd > 0 && reader.lastEnd === at && ((unitIs(units, at, "+") && unitIs(units, reader.lastEnd - 1, "+")) || (unitIs(units, at, "-") && unitIs(units, reader.lastEnd - 1, "-")))) {
+    return reader.operandBefore && !reader.breakBefore;
+  }
+  return false;
+}
+
+/** A `(` pushes whether it opens a statement's head, and a `)` pops it. */
+function readParen(units: string[], at: Offset, reader: Reader): Reader {
+  if (unitIs(units, at, ")")) {
+    return withBrackets(reader, reader.heads.slice(0, reader.heads.length - 1), reader.objects, reader.conditionals, reader.conditionalColon);
+  }
+  if (!unitIs(units, at, "(")) return reader;
+  const head = wordBeforeEnd(units, reader.lastEnd) && !reader.property ? units.slice(reader.wordStart, reader.lastEnd).join("") : "";
+  const opens = head === "if" || head === "while" || head === "for" || head === "with" || (head === "await" && reader.wordBefore === "for");
+  return withBrackets(reader, [...reader.heads, opens ? true : false], reader.objects, reader.conditionals, reader.conditionalColon);
+}
+
+/** A `{` pushes whether it opens an object literal, and a `}` pops it; `breakSince` says whether a line ended since the last token. */
+function readBrace(units: string[], at: Offset, reader: Reader, breakSince: boolean): Reader {
+  if (unitIs(units, at, "}")) {
+    return withBrackets(reader, reader.heads, reader.objects.slice(0, reader.objects.length - 1), reader.conditionals, reader.conditionalColon);
+  }
+  if (!unitIs(units, at, "{")) return reader;
+  const lastEnd = reader.lastEnd;
+  const brace = wordBeforeEnd(units, lastEnd) ? units.slice(reader.wordStart, lastEnd).join("") : "";
+  const arrow = lastEnd >= 2 && unitIs(units, lastEnd - 1, ">") && unitIs(units, lastEnd - 2, "=");
+  const label = lastEnd > 0 && unitIs(units, lastEnd - 1, ":") && !reader.conditionalColon && !(reader.objects.length > 0 && reader.objects[reader.objects.length - 1]!);
+  const opener = lastEnd > 0 && (unitIs(units, lastEnd - 1, ";") || unitIs(units, lastEnd - 1, "{") || unitIs(units, lastEnd - 1, "}") || unitIs(units, lastEnd - 1, ")"));
+  // A line break after return or yield ends the statement, so a `{` on the next line opens a block.
+  const ended = (brace === "return" || brace === "yield") && !reader.property && breakSince;
+  const object = !reader.operand && lastEnd > 0 && !opener && !arrow && !label && !ended && brace !== "do" && brace !== "else";
+  return withBrackets(reader, reader.heads, [...reader.objects, object ? true : false], reader.conditionals, reader.conditionalColon);
+}
+
+/**
+ * A conditional's `?` adds one to the brackets' innermost count and its `:` takes one away; any other `:` is no
+ * conditional's. An opening bracket opens a count and a closing one closes it. A conditional's `?` is neither `?.`
+ * (unless a digit follows, as in `a?.5:b`) nor part of `??`.
+ */
+function readConditional(units: string[], at: Offset, reader: Reader): Reader {
+  const waiting = reader.conditionals.length > 0 ? reader.conditionals[reader.conditionals.length - 1]! : 0;
+  const rest = reader.conditionals.slice(0, reader.conditionals.length - 1);
+  if (unitIs(units, at, "?") && !unitIs(units, at + 1, "?") && !(at > 0 && unitIs(units, at - 1, "?"))
+    && !(unitIs(units, at + 1, ".") && !digitAt(units, at + 2))) {
+    return withBrackets(reader, reader.heads, reader.objects, [...rest, waiting + 1], reader.conditionalColon);
+  }
+  if (unitIs(units, at, ":")) {
+    return withBrackets(reader, reader.heads, reader.objects, waiting > 0 ? [...rest, waiting - 1] : reader.conditionals, waiting > 0 ? true : false);
+  }
+  if (unitIs(units, at, "(") || unitIs(units, at, "[") || unitIs(units, at, "{")) {
+    return withBrackets(reader, reader.heads, reader.objects, [...reader.conditionals, 0], reader.conditionalColon);
+  }
+  if ((unitIs(units, at, ")") || unitIs(units, at, "]") || unitIs(units, at, "}")) && reader.conditionals.length > 1) {
+    return withBrackets(reader, reader.heads, reader.objects, rest, reader.conditionalColon);
+  }
+  return reader;
+}
+
+/** The unit at `at`, in TypeScript or JavaScript and when `reads`: white space, a gap, or a code unit, a token's part. */
+function readCode(units: string[], at: Offset, reader: Reader, language: string, reads: boolean): Reader {
+  if (!regexLanguage(language) || !reads || spaceAt(units, at)) return reader;
+  // Since the last token, only white space and comments: whether a line ended in them.
+  const breakSince = lineBreakIn(units, Math.trunc(reader.lastEnd), at);
+  const worded = readWord(units, at, reader);
+  const operand = endsOperand(units, at, worded);
+  const bracketed = readConditional(units, at, readBrace(units, at, readParen(units, at, worded), breakSince));
+  return {
+    lastEnd: at + 1, operand: operand, operandBefore: reader.operand, breakBefore: breakSince,
+    wordStart: bracketed.wordStart, property: bracketed.property, wordBefore: bracketed.wordBefore, heads: bracketed.heads,
+    objects: bracketed.objects, conditionals: bracketed.conditionals, conditionalColon: bracketed.conditionalColon,
+  };
+}
+
 /**
  * The comments and strings of `units`, a file's text as UTF-16 code units, in `language`, read left to right: each
  * comment or string runs from its opener to its closer, or to the end when it isn't closed. A spec written in the code's
  * own file stays code: a LemmaScript `//@` line hides only its `//@`, and a pal-csharp spec attribute's string only its
  * quotes, or its opening quote and the line break that ends it when it isn't closed on its line. A spec span starts at
- * one of those markers, where the scanner hid it.
+ * one of those markers, where the scanner hid it. In TypeScript and JavaScript a regular expression is hidden too, from
+ * its `/` through its closing `/` and its flags, when the tokens before the `/` allow one and it closes on its line.
  */
 export function maskSpans(units: string[], language: string): MaskSpans {
   // Each comment and string is hidden from its opener through its close, or to the end, and no opener is left in code; a //@ line or a C# spec string hides only its markers
@@ -346,7 +636,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> 0 <= \result.hiddenStarts[k] && \result.hiddenStarts[k] < \result.hiddenEnds[k] && \result.hiddenEnds[k] <= units.length)
   //@ ensures forall(k: nat, k + 1 < \result.hiddenStarts.length ==> \result.hiddenEnds[k] <= \result.hiddenStarts[k + 1])
   //@ ensures forall(p: nat, p < units.length && forall(k: nat, k < \result.hiddenStarts.length ==> p < \result.hiddenStarts[k] || \result.hiddenEnds[k] <= p) ==> !opensAt(units, p, language))
-  //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> opensAt(units, \result.hiddenStarts[k], language) || (language === "csharp" && exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < \result.hiddenStarts[k] && \result.specEnds[j] === \result.hiddenStarts[k] + 1 && !specLineAt(units, \result.specStarts[j], language)) && (unitIs(units, \result.hiddenStarts[k], "\"") || unitIs(units, \result.hiddenStarts[k], "\n"))))
+  //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> opensAt(units, \result.hiddenStarts[k], language) || (language === "csharp" && exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < \result.hiddenStarts[k] && \result.specEnds[j] === \result.hiddenStarts[k] + 1 && !specLineAt(units, \result.specStarts[j], language)) && (unitIs(units, \result.hiddenStarts[k], "\"") || unitIs(units, \result.hiddenStarts[k], "\n"))) || (regexLanguage(language) && unitIs(units, \result.hiddenStarts[k], "/")))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < s && \result.specEnds[j] === s + 1 && !specLineAt(units, \result.specStarts[j], language)) && (unitIs(units, s, "\"") || unitIs(units, s, "\n")) ==> e === s + 1)))
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length && specLineAt(units, \result.hiddenStarts[k], language) ==> \result.hiddenEnds[k] === \result.hiddenStarts[k] + 3)
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && lineCommentAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
@@ -361,6 +651,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && specLineAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && !specLineAt(units, s, language) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && !specLineAt(units, s, language) && e < units.length ==> exists(j: nat, j < \result.hiddenStarts.length && \result.hiddenStarts[j] <= e - 1 && e - 1 < \result.hiddenEnds[j]))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !opensAt(units, s, language) && regexLanguage(language) ==> unitIs(units, s, "/") && regexRule(units, s + 1, false) < e && unitIs(units, regexRule(units, s + 1, false), "/") && forall(p: nat, regexRule(units, s + 1, false) < p && p < e ==> wordUnitAt(units, p)) && (e === units.length || !wordUnitAt(units, e)))))
   const hiddenStarts: number[] = [];
   const hiddenEnds: number[] = [];
   const specStarts: number[] = [];
@@ -369,6 +660,12 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   // read is keyed by is a number by how it is built, as the backend's accessor check asks.
   let at: Offset = 0;
   let specStringEnd = 0 - 1;
+  // A LemmaScript //@ line is read as a comment up to specEnd when a `/` is decided.
+  let specEnd: Offset = 0;
+  let reader: Reader = {
+    lastEnd: 0, operand: false, operandBefore: false, breakBefore: false, wordStart: 0, property: false, wordBefore: "",
+    heads: [], objects: [], conditionals: [0], conditionalColon: false,
+  };
   while (at < units.length) {
     //@ invariant at <= units.length
     //@ invariant hiddenStarts.length === hiddenEnds.length && specStarts.length === specEnds.length
@@ -376,7 +673,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] ==> s < e && e <= at)))
     //@ invariant forall(k: nat, k + 1 < hiddenStarts.length ==> hiddenEnds[k] <= hiddenStarts[k + 1])
     //@ invariant forall(p: nat, p < at && forall(k: nat, k < hiddenStarts.length ==> p < hiddenStarts[k] || hiddenEnds[k] <= p) ==> !opensAt(units, p, language))
-    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] ==> opensAt(units, s, language) || (language === "csharp" && exists(j: nat, j < specStarts.length && specStarts[j] < s && specEnds[j] === s + 1 && !specLineAt(units, specStarts[j], language)) && (unitIs(units, s, "\"") || unitIs(units, s, "\n"))))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] ==> opensAt(units, s, language) || (language === "csharp" && exists(j: nat, j < specStarts.length && specStarts[j] < s && specEnds[j] === s + 1 && !specLineAt(units, specStarts[j], language)) && (unitIs(units, s, "\"") || unitIs(units, s, "\n"))) || (regexLanguage(language) && unitIs(units, s, "/")))))
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && exists(j: nat, j < specStarts.length && specStarts[j] < s && specEnds[j] === s + 1 && !specLineAt(units, specStarts[j], language)) && (unitIs(units, s, "\"") || unitIs(units, s, "\n")) ==> e === s + 1)))
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && specLineAt(units, s, language) ==> e === s + 3 && exists(j: nat, j < specStarts.length && specStarts[j] === s))))
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && lineCommentAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
@@ -395,14 +692,17 @@ export function maskSpans(units: string[], language: string): MaskSpans {
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && at < e && e < units.length ==> specStringEnd === e - 1)))
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && e < units.length && e <= at ==> exists(j: nat, j < hiddenStarts.length && hiddenStarts[j] <= e - 1 && e - 1 < hiddenEnds[j]))))
     //@ invariant forall(k: nat, k < hiddenStarts.length ==> hiddenEnds[k] <= at)
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !opensAt(units, s, language) && regexLanguage(language) ==> unitIs(units, s, "/") && regexRule(units, s + 1, false) < e && unitIs(units, regexRule(units, s + 1, false), "/") && forall(p: nat, regexRule(units, s + 1, false) < p && p < e ==> wordUnitAt(units, p)) && (e === units.length || !wordUnitAt(units, e)))))
     //@ decreases units.length - at
     if (at === specStringEnd) {
       hiddenStarts.push(at);
       hiddenEnds.push(at + 1);
       at = at + 1;
     } else if (specLineAt(units, at, language)) {
+      const end = Math.trunc(lineEnd(units, at));
+      specEnd = end;
       specStarts.push(at);
-      specEnds.push(Math.trunc(lineEnd(units, at)));
+      specEnds.push(end);
       hiddenStarts.push(at);
       hiddenEnds.push(at + 3);
       at = at + 3;
@@ -434,9 +734,18 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       } else {
         hiddenStarts.push(at);
         hiddenEnds.push(stop);
+        reader = readToken(units, reader, at, stop, true, at >= specEnd);
         at = stop;
       }
+    } else if (regexLanguage(language) && at >= specEnd && unitIs(units, at, "/") && !reader.operand
+      && unitIs(units, Math.trunc(regexClose(units, at)), "/")) {
+      const stop = Math.trunc(flagsEnd(units, Math.trunc(regexClose(units, at)) + 1));
+      hiddenStarts.push(at);
+      hiddenEnds.push(stop);
+      reader = readToken(units, reader, at, stop, true, true);
+      at = stop;
     } else {
+      reader = readCode(units, at, reader, language, at >= specEnd);
       at = at + 1;
     }
   }
