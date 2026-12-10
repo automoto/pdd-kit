@@ -59,7 +59,7 @@ const inType = (ts, node) => {
  * Which expressions of `program` are a number (or a bigint) at run time by how they are built, whatever TypeScript's
  * types say, which casts, `any`, covariant arrays and narrowing can make lie: so the member such a key names is spelled
  * as a number (`NaN` and `Infinity` too), which no built-in object holds as a function or an accessor. Read over the
- * program's own files, the unit's and those they import:
+ * unit's files and those they import (`unitFiles`):
  *
  * - a number literal; `-`, `+`, `~`, `++` and `--` of anything; `-`, `*`, `/`, `%`, `**`, `&`, `|`, `^`, `<<`, `>>` and
  *   `>>>` of anything; `a + b` of two such numbers; such a number in parentheses, behind a cast or `!`, or in both arms
@@ -73,17 +73,44 @@ const inType = (ts, node) => {
  *   argument the unit's own calls pass are such numbers. Every mention of the function must be a direct call, by any
  *   name an import or export gives it, or as `ns.name`: any other (a value, `.call`, `new`, its module's namespace, or one
  *   that exports or re-exports it, as a value or in `ns[…]`, a named function expression's own name for itself, a spread
- *   before the parameter, a call that leaves it out without a default, a dynamic `import()` or `require` anywhere) makes
+ *   before the parameter, a call that leaves it out without a default, a dynamic `import()` or `require` in those files) makes
  *   its parameters no number. A caller outside the unit is assumed to pass the types its parameters declare.
  *
  * It is the greatest fixpoint: every candidate is a number until one of its bindings isn't, so a loop counter's
  * `i = i + 1` keeps it one. `number(expression)` answers for one expression; `causes(source)` lists the calls and
  * mentions in `source` that keep a parameter some element read is keyed by from being one, each as `{ node, kind }`.
  */
-const runtimeNumbers = (ts, program) => {
+/**
+ * The program's own files `runtimeNumbers` reads: the unit's files and every file they import, re-export or `require` by
+ * an `import x = require(…)`, however deep, as TypeScript resolves them; every own file of the program when no unit is
+ * given. lsc's program holds the whole tsconfig project, so a file that neither is in the unit nor is imported by it
+ * (another module's `import()`, a test) calls the unit's functions from outside it, and passes what their parameters
+ * declare. A dynamic `import()` or `require` call inside these files still makes every parameter no number.
+ */
+const unitFiles = (ts, program, unit) => {
+  const own = file => file !== undefined && !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file) && !program.isSourceFileDefaultLibrary(file);
+  if (unit === undefined) return program.getSourceFiles().filter(own);
+  const checker = program.getTypeChecker();
+  const reached = new Set();
+  const queue = [...unit];
+  while (queue.length) {
+    const file = queue.pop();
+    if (!own(file) || reached.has(file)) continue;
+    reached.add(file);
+    for (const statement of file.statements) {
+      const specifier = ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement) ? statement.moduleSpecifier
+        : ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference) ? statement.moduleReference.expression : undefined;
+      if (specifier === undefined) continue;
+      for (const declaration of checker.getSymbolAtLocation(specifier)?.declarations ?? []) if (ts.isSourceFile(declaration)) queue.push(declaration);
+    }
+  }
+  return program.getSourceFiles().filter(file => reached.has(file));
+};
+
+const runtimeNumbers = (ts, program, unit) => {
   const checker = program.getTypeChecker();
   const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
-  const files = program.getSourceFiles().filter(file => !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file) && !program.isSourceFileDefaultLibrary(file));
+  const files = unitFiles(ts, program, unit);
   const symbolOf = node => {
     const parent = node.parent;
     const symbol = parent && ts.isShorthandPropertyAssignment(parent) && parent.name === node ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node);
@@ -185,6 +212,19 @@ const runtimeNumbers = (ts, program) => {
     ts.forEachChild(node, mention);
   };
   for (const file of files) mention(file);
+  // Math is one object for the whole program: a file outside the unit that writes one of its members, or hands Math on
+  // as a value, can replace what the unit calls without calling the unit at all, so Math is read over every file.
+  const mathMention = node => {
+    if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
+      const symbol = symbolOf(node);
+      if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
+        const member = node.parent;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node || written(ts, member)) mathKept = false;
+      }
+    }
+    ts.forEachChild(node, mathMention);
+  };
+  for (const file of unitFiles(ts, program, undefined)) if (!files.includes(file)) mathMention(file);
   for (const [, entry] of functions) {
     for (const { index, binding } of entry.parameters) {
       if (dynamicImport || entry.escapes.length) binding.broken = true;
@@ -305,7 +345,7 @@ const literalKey = (ts, key) => {
  * - `key-function`: a mention in `source` of a function with such a parameter, or of its module's namespace, other than
  *   a direct call, so its arguments can't be read.
  */
-export function accessorProblems(ts, program, source) {
+export function accessorProblems(ts, program, source, unit) {
   const checker = program.getTypeChecker();
   const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
   const found = [];
@@ -352,7 +392,7 @@ export function accessorProblems(ts, program, source) {
     }
     return false;
   };
-  const numbers = runtimeNumbers(ts, program);
+  const numbers = runtimeNumbers(ts, program, unit);
   /** Whether `access` reads, and doesn't write, an element of a string, a tuple or TypeScript's own array by a key that is a number by how it is built, neither behind a cast, so it reads an element and no other member. */
   const numericIndex = access => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
     && every(checker.getTypeAtLocation(access.expression), indexable)

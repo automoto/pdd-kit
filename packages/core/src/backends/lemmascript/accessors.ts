@@ -62,10 +62,13 @@ export function accessorProblemsIn(file: string, unit: readonly string[] = [file
   const path = resolve(file);
   if (!existsSync(path)) return [{ detail: "can't be read for accessors and proxies" }];
   try {
-    const program = lscProgram(morph, path, unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other)));
+    const others = unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other));
+    const program = lscProgram(morph, path, others);
     const source = program.getSourceFile(path);
     if (source === undefined) return [{ detail: "can't be read for accessors and proxies" }];
-    return accessorProblems(morph.ts, program, source).map(problem => ({ line: problem.line, detail: detail(problem) }));
+    // The unit's own files, with what they import: lsc's program holds the whole tsconfig project besides.
+    const files = [source, ...others.map(other => program.getSourceFile(other))].filter(file => file !== undefined);
+    return accessorProblems(morph.ts, program, source, files).map(problem => ({ line: problem.line, detail: detail(problem) }));
   } catch (error) {
     return [{ detail: `can't be read for accessors and proxies: ${error instanceof Error ? error.message : String(error)}` }];
   }

@@ -12,12 +12,16 @@ import { needsNativeAddon } from "./support/native-addon.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so the corpus parses as lsc does.
 
-/** The accessors, proxies, property definitions and run-time keys accessors.mjs finds in `file`, one of `files` (each a path and its lines) read as one program, each as `line kind text`. */
-const problemsIn = (files: Record<string, readonly string[]>, file: string) => {
+/**
+ * The accessors, proxies, property definitions and run-time keys accessors.mjs finds in `file`, one of `files` (each a
+ * path and its lines) read as one program, each as `line kind text`; with `unit`, the unit's files among them, as
+ * accessorProblemsIn names them, else every file.
+ */
+const problemsIn = (files: Record<string, readonly string[]>, file: string, unit?: readonly string[]) => {
     const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
     for (const [path, lines] of Object.entries(files)) project.createSourceFile(path, `${lines.join("\n")}\n`);
     const program = project.getProgram().compilerObject;
-    return accessorProblems(ts, program, program.getSourceFile(file)).map(problem => `${problem.line} ${problem.kind} ${problem.text}`).sort();
+    return accessorProblems(ts, program, program.getSourceFile(file), unit?.map(path => program.getSourceFile(path))).map(problem => `${problem.line} ${problem.kind} ${problem.text}`).sort();
 };
 /** What accessors.mjs finds in a unit of one file, `lines`. */
 const problems = (lines: readonly string[]) => problemsIn({ "/unit.ts": lines }, "/unit.ts");
@@ -229,6 +233,24 @@ test("keys that are numbers by how they are built stay: loop counters, arithmeti
         "  return at(xs, 0) + at(xs, xs.length - 1) + Math.PI;",
         "}",
     ]), []);
+});
+
+test("a unit's keys are read over its own files and those they import: a dynamic import elsewhere in lsc's program, which holds the whole tsconfig project, calls the unit from outside it and leaves its parameters numbers, and one the unit imports doesn't", () => {
+    // A recursive helper keyed by its parameter, as a unit's //@ pure helpers are, called only with numbers.
+    const unit = ["export function startsFrom(xs: number[], k: number): number {", "  if (k >= xs.length) return 0;", "  return xs[k]! + startsFrom(xs, k + 1);", "}", "export function sum(xs: number[]): number {", "  return startsFrom(xs, 0);", "}"];
+    const elsewhere = ["export async function load(): Promise<unknown> {", "  return import(\"./registry\");", "}"];
+    const files = { "/unit.ts": unit, "/elsewhere.ts": elsewhere, "/registry.ts": ["export const names: string[] = [];"] };
+    assert.deepEqual(problemsIn(files, "/unit.ts", ["/unit.ts"]), [], "a module the unit doesn't import calls it from outside");
+    assert.notDeepEqual(problemsIn(files, "/unit.ts"), [], "read over the whole program, the other module's import() can reach the unit");
+    // The same dynamic import in a module the unit imports, or in the unit itself, still makes the parameter no number.
+    const imported = { "/unit.ts": ["import { load } from \"./elsewhere\";", ...unit, "export const loading = load;"], "/elsewhere.ts": elsewhere, "/registry.ts": ["export const names: string[] = [];"] };
+    assert.notDeepEqual(problemsIn(imported, "/unit.ts", ["/unit.ts"]), [], "a module the unit imports runs as part of it");
+    assert.notDeepEqual(problemsIn({ "/unit.ts": [...unit, "export const later = import(\"./unit\");"] }, "/unit.ts", ["/unit.ts"]), [], "nor in the unit itself");
+    // Math is one object for the whole program: a module the unit doesn't import that replaces Math.floor still makes
+    // Math.floor's result no number in the unit.
+    const floor = ["export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"];
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": elsewhere }, "/unit.ts", ["/unit.ts"]), [], "Math kept everywhere");
+    assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["Math.floor = (() => \"constructor\") as unknown as (x: number) => number;"] }, "/unit.ts", ["/unit.ts"]), [], "Math replaced outside the unit");
 });
 
 test("supports() refuses a unit that defines a getter, naming the line, and the report prints it with the plain-data assumption", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
