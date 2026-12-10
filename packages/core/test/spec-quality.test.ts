@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 
 import { containedFolder } from "../src/backends/contained-writes.ts";
@@ -843,7 +843,8 @@ test("a report naming a file another report named otherwise, the same file by it
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const first = given[0]!.mutation[0]!.report;
-    const alias = join(dirname(qualityFiles.spec), "Again.lean");
+    // Named as a report names a file, with /, on every system.
+    const alias = posix.join(posix.dirname(qualityFiles.spec), "Again.lean");
     await link(join(cwd, qualityFiles.spec), join(cwd, alias));
     const again = join(scratch, "spec-again.json");
     await writeFile(again, JSON.stringify(await mutationReport(cwd, "spec", [alias])));
