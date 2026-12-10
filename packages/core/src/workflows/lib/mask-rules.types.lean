@@ -24,6 +24,8 @@ structure Reader where
   objects : Array Bool
   conditionals : Array Int
   conditionalColon : Bool
+  templates : Array Int
+  templateHead : Bool
 deriving Repr, Inhabited, DecidableEq
 
 namespace Pure
@@ -177,8 +179,39 @@ def regexRule (units : Array String) (scan : Nat) (inClass : Bool) : Int :=
               regexRule units (scan + 1) false
 termination_by units.size - scan
 
+def stringAt (units : Array String) («at» : Int) (language : String) : Bool :=
+  quoteAt units «at» language ∧ ¬(regexLanguage language ∧ unitIs units «at» "`")
+
+def templateRule (units : Array String) (scan : Nat) : Offset :=
+  if scan ≥ units.size then
+    scan
+  else
+    if unitIs units scan "\\" then
+      templateRule units (scan + 2)
+    else
+      if unitIs units scan "`" ∨ pairAt units scan "$" "{" then
+        scan
+      else
+        templateRule units (scan + 1)
+termination_by units.size - scan
+
+def templateStop (units : Array String) (scan : Nat) : Offset :=
+  if scan ≥ units.size then
+    units.size
+  else
+    if pairAt units scan "$" "{" then
+      scan + 2
+    else
+      scan + 1
+
+def templateAt (units : Array String) («at» : Int) (language : String) (templates : Array Int) : Bool :=
+  regexLanguage language ∧ (unitIs units «at» "`" ∨ unitIs units «at» "}" ∧ templates.size > 0 ∧ templates[templates.size - 1]! = 0)
+
 def withBrackets (reader : Reader) (heads : Array Bool) (objects : Array Bool) (conditionals : Array Int) (conditionalColon : Bool) : Reader :=
-  { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := heads, objects := objects, conditionals := conditionals, conditionalColon := conditionalColon }
+  { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := heads, objects := objects, conditionals := conditionals, conditionalColon := conditionalColon, templates := reader.templates, templateHead := reader.templateHead }
+
+def withTemplates (reader : Reader) (templates : Array Int) (templateHead : Bool) : Reader :=
+  { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon, templates := templates, templateHead := templateHead }
 
 def wordBeforeEnd (units : Array String) («end» : Offset) : Bool :=
   «end» > 0 ∧ wordUnitAt units («end» - 1)
@@ -188,7 +221,7 @@ def readWord (units : Array String) («at» : Offset) (reader : Reader) : Reader
   if ¬(wordUnitAt units «at») ∨ lastWord ∧ reader.lastEnd = «at» then
     reader
   else
-    { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := «at», property := reader.lastEnd > 0 ∧ unitIs units (reader.lastEnd - 1) ".", wordBefore := if lastWord then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else "", heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon }
+    { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := «at», property := reader.lastEnd > 0 ∧ unitIs units (reader.lastEnd - 1) ".", wordBefore := if lastWord then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else "", heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon, templates := reader.templates, templateHead := reader.templateHead }
 
 def endsOperand (units : Array String) («at» : Offset) (reader : Reader) : Bool :=
   if wordUnitAt units «at» then
@@ -235,7 +268,7 @@ def readBrace (units : Array String) («at» : Offset) (reader : Reader) (breakS
       let label := lastEnd > 0 ∧ unitIs units (lastEnd - 1) ":" ∧ ¬(reader.conditionalColon) ∧ ¬((reader.objects).size > 0 ∧ reader.objects[(reader.objects).size - 1]!)
       let opener := lastEnd > 0 ∧ (unitIs units (lastEnd - 1) ";" ∨ unitIs units (lastEnd - 1) "{" ∨ unitIs units (lastEnd - 1) "}" ∨ unitIs units (lastEnd - 1) ")")
       let ended := (brace = "return" ∨ brace = "yield") ∧ ¬(reader.property) ∧ breakSince
-      let object := ¬(reader.operand) ∧ lastEnd > 0 ∧ ¬(opener) ∧ ¬(arrow) ∧ ¬(label) ∧ ¬(ended) ∧ brace ≠ "do" ∧ brace ≠ "else"
+      let object := reader.templateHead ∨ ¬(reader.operand) ∧ lastEnd > 0 ∧ ¬(opener) ∧ ¬(arrow) ∧ ¬(label) ∧ ¬(ended) ∧ brace ≠ "do" ∧ brace ≠ "else"
       withBrackets reader reader.heads (reader.objects ++ #[if object then true else false]) reader.conditionals reader.conditionalColon
 
 def readConditional (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
@@ -254,5 +287,13 @@ def readConditional (units : Array String) («at» : Offset) (reader : Reader) :
           withBrackets reader reader.heads reader.objects rest reader.conditionalColon
         else
           reader
+
+def readTemplateBrace (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
+  if (reader.templates).size = 0 ∨ ¬(unitIs units «at» "{" ∨ unitIs units «at» "}") then
+    reader
+  else
+    let depth := reader.templates[(reader.templates).size - 1]!
+    let rest := reader.templates.extract 0 ((reader.templates).size - 1)
+    withTemplates reader (rest ++ #[if unitIs units «at» "{" then depth + 1 else depth - 1]) reader.templateHead
 
 end Pure

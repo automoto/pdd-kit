@@ -127,6 +127,35 @@ test("in TypeScript a //@ line between two tokens changes nothing about a /, and
     }
 });
 
+// A template literal's `${…}` holds code, as TypeScript and JavaScript read it: the template's text and its `${` and `}`
+// are string, and what lies between them is code. A `{`…`}`, a string, a comment or a regex inside one doesn't end it,
+// and a template nested in one has its own text and `${…}`. Other C-like languages' backtick strings, such as Go's raw
+// strings, have no `${…}`.
+test("in TypeScript and JavaScript a template literal's ${…} is code, and its text is not", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.start);
+    const at = (text: string, ...marks: string[]) => marks.map(mark => text.indexOf(mark) + mark.search(/&&|\|\|/));
+    for (const language of ["typescript", "javascript"] as const) {
+        const plain = "const s = `x ${a || b}`;\n";
+        assert.deepEqual(logical(plain, language), at(plain, "a ||"), `${language}: the || in a \${…} is code`);
+        const text = "const s = `a || b ${c}`;\nconst t = p && q;\n";
+        assert.deepEqual(logical(text, language), at(text, "p &&"), `${language}: the || in a template's text is not code`);
+        const braces = "const s = `${f({ k: a }) || b} ${c && d} e || f`;\n";
+        assert.deepEqual(logical(braces, language), at(braces, ") ||", "c &&"), `${language}: an object's } doesn't end the \${…}`);
+        const nested = "const s = `a ${b ? `c ${d || e} f && g` : h && i} j || k`;\n";
+        assert.deepEqual(logical(nested, language), at(nested, "d ||", "h &&"), `${language}: a nested template has its own text and \${…}`);
+        const quoted = "const s = `${'}' || a} ${x /* } */ && y}`;\n";
+        assert.deepEqual(logical(quoted, language), at(quoted, "' ||", "/ &&"), `${language}: a } in a string or a comment doesn't end the \${…}`);
+        for (const regex of ["const s = `${/}/.test(a) || b}`;\n", "const s = `${ /* c */ /}/.test(a) || b}`;\n", "const s = tag`${/}/.test(a) || b}`;\n"]) {
+            assert.deepEqual(logical(regex, language), at(regex, ") ||"), `${language}: a / right after \${ opens a regex: ${regex}`);
+        }
+        for (const division of ["const q = `x` / 2 * c / 3;\n", "const q = `x` /* c */ / 2 * c / 3;\n", "const q = `${x}` / 2 * c / 3;\n", "const q = `${ {a: 1} / 2 * c / 3 }`;\n"]) {
+            assert.ok(mutantsOf(division, language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: a / after a template divides: ${division}`);
+        }
+        assert.deepEqual(logical("const s = `\\${a || b}`;\n", language), [], `${language}: an escaped \$ opens no \${…}`);
+    }
+    assert.deepEqual(logical("s := `${a || b}`\n", "c-like"), [], "a Go raw string has no ${…}");
+});
+
 test("a spec written where a comment or a string would be is mutated too: LemmaScript's //@ lines and pal-csharp's spec attributes", () => {
     const typescript = "//@ ensures \\result >= 0\nexport function abs(x: number): number { // x < 0 flips it\n  return x < 0 ? -x : x;\n}\n";
     assert.deepEqual(edits(typescript, mutantLanguage("abs.ts")!).slice(0, 3), ["relational:>=->>", "constant:0->1", "relational:<-><="]);

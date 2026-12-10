@@ -86,6 +86,8 @@ The differential bars apply only to a unit with a TLA+ model or extracted C:
 
 A pass is strong evidence, not a mathematical proof: it checks only small one-place changes, and only the inputs that ran.
 
+A file whose only code is the exact text of its strings has no site to mutate, because `mutate` changes no string's text, except a spec's. A rule that returns a fixed shell line is one example. `spec-quality` refuses such a file's `code` run with "no site to mutate", and nothing waives that refusal. The unit's evidence is then its `spec` run and hand-written code mutants that its adversarial reviewers record. Each hand-written mutant changes the text to other valid text: for example, it changes one character, swaps two lines or drops one. Each one must be killed. List the refusal and the hand-written mutants in the pull request.
+
 ## Run the checks by hand
 
 Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds.
@@ -121,6 +123,7 @@ Replace the following:
 - `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
 - The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
+- `mutate` never changes a comment or a string. In TypeScript and JavaScript, the code inside a template literal's `${…}` is code, and only the template's text is a string.
 - A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
   - TypeScript: LemmaScript's `//@` lines.
   - C#: pal-csharp's spec attributes.

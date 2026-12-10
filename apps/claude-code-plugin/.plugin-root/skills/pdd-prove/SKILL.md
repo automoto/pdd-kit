@@ -57,7 +57,10 @@ says it couldn't break the claim and what it tried. One check is always theirs: 
 host registers itself specified and proved, with each call it makes outside verification a trusted piece
 the plan states? Mutation-test the code with the backend's `mutate` tool too: a mutant that survives
 is behavior nothing pins. Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set
-once before `spec-quality`, which reads only a full run.
+once before `spec-quality`, which reads only a full run. A unit whose only code is the exact text of its strings has no
+site to mutate, since `mutate` changes no string's text but a spec's, and `spec-quality` refuses its code run. Then the
+adversaries write code mutants by hand, each changing the text to other valid text, and each must be killed. Report the
+refusal with those mutants.
 
 Start each adversary as a sub-agent when your agent has them, on a model of another family when it lets you
 choose, and give it the spec, the code and the proof, never your view of them. Without sub-agents, run each

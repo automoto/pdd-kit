@@ -309,16 +309,59 @@ method flagsEnd (units : Array String) («at» : Offset) returns (res : Offset)
       more := _branch2
     return «end»
 
+method stringAt (units : Array String) («at» : Int) (language : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.stringAt units «at» language : Prop)
+  do
+    return Pure.stringAt units «at» language
+
+method templateRule (units : Array String) (scan : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.templateRule units scan : Prop)
+  do
+    return Pure.templateRule units scan
+
+method templateStop (units : Array String) (scan : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.templateStop units scan : Prop)
+  do
+    return Pure.templateStop units scan
+
+method templateEnd (units : Array String) («at» : Offset) returns (res : Offset)
+  requires require_1: («at» < units.size : Prop)
+  ensures ensures_1: (res = Pure.templateRule units («at» + 1) : Prop)
+  ensures ensures_2: («at» + 1 ≤ res : Prop)
+  ensures ensures_3: (res ≤ units.size + 1 : Prop)
+  do
+    let mut scan : Offset := «at» + 1
+    while scan < units.size && units[scan]! ≠ "`" && !(units[scan]! = "$" && scan + 1 < units.size && units[scan + 1]! = "{")
+      invariant invariant_1: («at» + 1 ≤ scan : Prop)
+      invariant invariant_2: (scan ≤ units.size + 1 : Prop)
+      invariant invariant_3: (Pure.templateRule units scan = Pure.templateRule units («at» + 1) : Prop)
+      decreasing units.size + 1 - scan
+    do
+      if units[scan]! = "\\" then
+        scan := scan + 2
+      else
+        scan := scan + 1
+    return scan
+
+method templateAt (units : Array String) («at» : Int) (language : String) (templates : Array Int) returns (res : Bool)
+  ensures ensures_1: (res = Pure.templateAt units «at» language templates : Prop)
+  do
+    return Pure.templateAt units «at» language templates
+
 method readToken (units : Array String) (reader : Reader) (start : Offset) («end» : Offset) (operand : Bool) (reads : Bool) returns (res : Reader)
   do
     if !(reads) then
       return reader
     let _t5 ← lineBreakIn units reader.lastEnd start
-    return { lastEnd := «end», operand := operand, operandBefore := reader.operand, breakBefore := _t5, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon }
+    return { lastEnd := «end», operand := operand, operandBefore := reader.operand, breakBefore := _t5, wordStart := reader.wordStart, property := reader.property, wordBefore := reader.wordBefore, heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon, templates := reader.templates, templateHead := false }
 
 method withBrackets (reader : Reader) (heads : Array Bool) (objects : Array Bool) (conditionals : Array Int) (conditionalColon : Bool) returns (res : Reader)
   do
     return Pure.withBrackets reader heads objects conditionals conditionalColon
+
+method withTemplates (reader : Reader) (templates : Array Int) (templateHead : Bool) returns (res : Reader)
+  do
+    return Pure.withTemplates reader templates templateHead
 
 method wordBeforeEnd (units : Array String) («end» : Offset) returns (res : Bool)
   do
@@ -363,7 +406,46 @@ method readCode (units : Array String) («at» : Offset) (reader : Reader) (lang
     let _t12 ← readBrace units «at» _t13 breakSince
     let _t11 ← readConditional units «at» _t12
     let bracketed := _t11
-    return { lastEnd := «at» + 1, operand := operand, operandBefore := reader.operand, breakBefore := breakSince, wordStart := bracketed.wordStart, property := bracketed.property, wordBefore := bracketed.wordBefore, heads := bracketed.heads, objects := bracketed.objects, conditionals := bracketed.conditionals, conditionalColon := bracketed.conditionalColon }
+    return { lastEnd := «at» + 1, operand := operand, operandBefore := reader.operand, breakBefore := breakSince, wordStart := bracketed.wordStart, property := bracketed.property, wordBefore := bracketed.wordBefore, heads := bracketed.heads, objects := bracketed.objects, conditionals := bracketed.conditionals, conditionalColon := bracketed.conditionalColon, templates := bracketed.templates, templateHead := false }
+
+method readTemplateBrace (units : Array String) («at» : Offset) (reader : Reader) returns (res : Reader)
+  do
+    return Pure.readTemplateBrace units «at» reader
+
+method readCodeUnit (units : Array String) («at» : Offset) (reader : Reader) (language : String) (reads : Bool) returns (res : Reader)
+  do
+    let _t15 ← readTemplateBrace units «at» reader
+    let _t14 ← readCode units «at» _t15 language reads
+    return _t14
+
+method readTemplate (units : Array String) («at» : Offset) (scan : Offset) (reader : Reader) (language : String) (specEnd : Offset) returns (res : Reader)
+  do
+    let _t16 ← unitIs units «at» "}"
+    let closing := _t16
+    let mut _branch4 : Reader := (default : Reader)
+    if closing then
+      let _t17 ← readCode units «at» reader language («at» ≥ specEnd)
+      _branch4 := _t17
+    else
+      _branch4 := reader
+    let read := _branch4
+    let mut _branch5 : Reader := (default : Reader)
+    if closing then
+      let _t18 ← withTemplates read (reader.templates.extract 0 ((reader.templates).size - 1)) read.templateHead
+      _branch5 := _t18
+    else
+      _branch5 := reader
+    let closed := _branch5
+    let _t19 ← pairAt units scan "$" "{"
+    if _t19 then
+      let _t20 ← readCode units (scan + 1) closed language (scan + 1 ≥ specEnd)
+      let opened := _t20
+      let _t21 ← withTemplates opened (closed.templates ++ #[0]) (if scan + 1 ≥ specEnd then true else opened.templateHead)
+      return _t21
+    let _t22 ← templateStop units scan
+    let stop := _t22
+    let _t23 ← readToken units closed «at» stop true (stop - 1 ≥ specEnd)
+    return _t23
 
 method maskSpans (units : Array String) (language : String) returns (res : MaskSpans)
   ensures ensures_1: ((res.hiddenStarts).size = (res.hiddenEnds).size : Prop)
@@ -371,14 +453,14 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
   ensures ensures_3: (∀ k : Nat, k < (res.hiddenStarts).size → 0 ≤ res.hiddenStarts[k]! ∧ res.hiddenStarts[k]! < res.hiddenEnds[k]! ∧ res.hiddenEnds[k]! ≤ units.size : Prop)
   ensures ensures_4: (∀ k : Nat, k + 1 < (res.hiddenStarts).size → res.hiddenEnds[k]! ≤ res.hiddenStarts[k + 1]! : Prop)
   ensures ensures_5: (∀ p : Nat, p < units.size → (∀ k : Nat, k < (res.hiddenStarts).size → p < res.hiddenStarts[k]! ∨ res.hiddenEnds[k]! ≤ p) → ¬(Pure.opensAt units p language) : Prop)
-  ensures ensures_6: (∀ k : Nat, k < (res.hiddenStarts).size → Pure.opensAt units res.hiddenStarts[k]! language ∨ language = "csharp" ∧ (∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < res.hiddenStarts[k]! ∧ res.specEnds[j]! = res.hiddenStarts[k]! + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) ∧ (Pure.unitIs units res.hiddenStarts[k]! "\"" ∨ Pure.unitIs units res.hiddenStarts[k]! "\n") ∨ Pure.regexLanguage language ∧ Pure.unitIs units res.hiddenStarts[k]! "/" : Prop)
+  ensures ensures_6: (∀ k : Nat, k < (res.hiddenStarts).size → Pure.opensAt units res.hiddenStarts[k]! language ∨ language = "csharp" ∧ (∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < res.hiddenStarts[k]! ∧ res.specEnds[j]! = res.hiddenStarts[k]! + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) ∧ (Pure.unitIs units res.hiddenStarts[k]! "\"" ∨ Pure.unitIs units res.hiddenStarts[k]! "\n") ∨ Pure.regexLanguage language ∧ (Pure.unitIs units res.hiddenStarts[k]! "/" ∨ Pure.unitIs units res.hiddenStarts[k]! "}") : Prop)
   ensures ensures_7: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → (∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < s ∧ res.specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) → Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n" → e = s + 1 : Prop)
   ensures ensures_8: (∀ k : Nat, k < (res.hiddenStarts).size → Pure.specLineAt units res.hiddenStarts[k]! language → res.hiddenEnds[k]! = res.hiddenStarts[k]! + 3 : Prop)
   ensures ensures_9: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → Pure.lineCommentAt units s language → (e = units.size ∨ units[e]! = "\n") ∧ (∀ p : Nat, s ≤ p → p < e → units[p]! ≠ "\n") : Prop)
   ensures ensures_10: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → Pure.blockOpenAt units s language → e = Pure.blockRule units language (s + 2) 1 ∧ s + 2 ≤ e ∧ (e < units.size → Pure.blockCloseAt units (e - 2) language) ∧ (¬(Pure.nests language) → ∀ p : Nat, s + 2 ≤ p → p + 2 < e → ¬(Pure.blockCloseAt units p language)) : Prop)
   ensures ensures_11: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → Pure.tripleAt units s language → s + 3 ≤ e ∧ (e < units.size → s + 6 ≤ e ∧ units[e - 3]! = units[s]! ∧ units[e - 2]! = units[s]! ∧ units[e - 1]! = units[s]!) ∧ (∀ p : Nat, s + 3 ≤ p → p + 3 < e → ¬(units[p]! = units[s]! ∧ units[p + 1]! = units[s]! ∧ units[p + 2]! = units[s]!)) : Prop)
   ensures ensures_12: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬((∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < s ∧ res.specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → language = "csharp" → Pure.unitIs units s "\"" → Pure.specAttributeBefore units s → e = s + 1 ∧ (∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! = s) : Prop)
-  ensures ensures_13: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬((∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < s ∧ res.specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → ¬(language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
+  ensures ensures_13: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬(Pure.regexLanguage language ∧ Pure.unitIs units s "`") → ¬((∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! < s ∧ res.specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units res.specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → ¬(language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
   ensures ensures_14: (∀ k : Nat, k < (res.specStarts).size → 0 ≤ res.specStarts[k]! ∧ res.specStarts[k]! < res.specEnds[k]! ∧ res.specEnds[k]! ≤ units.size ∧ (∃ j : Nat, j < (res.hiddenStarts).size ∧ res.hiddenStarts[j]! = res.specStarts[k]!) : Prop)
   ensures ensures_15: (∀ k : Nat, ∀ s : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → Pure.specLineAt units s language ∨ language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s : Prop)
   ensures ensures_16: (∀ k : Nat, k + 1 < (res.specStarts).size → res.specStarts[k]! < res.specStarts[k + 1]! : Prop)
@@ -386,7 +468,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
   ensures ensures_18: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → Pure.specLineAt units s language → (e = units.size ∨ units[e]! = "\n") ∧ (∀ p : Nat, s ≤ p → p < e → units[p]! ≠ "\n") : Prop)
   ensures ensures_19: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → ¬(Pure.specLineAt units s language) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
   ensures ensures_20: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → ¬(Pure.specLineAt units s language) → e < units.size → ∃ j : Nat, j < (res.hiddenStarts).size ∧ res.hiddenStarts[j]! ≤ e - 1 ∧ e - 1 < res.hiddenEnds[j]! : Prop)
-  ensures ensures_21: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.opensAt units s language) → Pure.regexLanguage language → Pure.unitIs units s "/" ∧ Pure.regexRule units (s + 1) false < e ∧ Pure.unitIs units (Pure.regexRule units (s + 1) false) "/" ∧ (∀ p : Nat, Pure.regexRule units (s + 1) false < p → p < e → Pure.wordUnitAt units p) ∧ (e = units.size ∨ ¬(Pure.wordUnitAt units e)) : Prop)
+  ensures ensures_21: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → ¬(Pure.opensAt units s language) → Pure.regexLanguage language → ¬(Pure.unitIs units s "}") → Pure.unitIs units s "/" ∧ Pure.regexRule units (s + 1) false < e ∧ Pure.unitIs units (Pure.regexRule units (s + 1) false) "/" ∧ (∀ p : Nat, Pure.regexRule units (s + 1) false < p → p < e → Pure.wordUnitAt units p) ∧ (e = units.size ∨ ¬(Pure.wordUnitAt units e)) : Prop)
+  ensures ensures_22: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.hiddenStarts).size → s = res.hiddenStarts[k]! → e = res.hiddenEnds[k]! → Pure.regexLanguage language → Pure.unitIs units s "`" ∨ Pure.unitIs units s "}" → e = Pure.templateStop units (Pure.templateRule units (s + 1)) : Prop)
   do
     let mut hiddenStarts : Array Int := #[]
     let mut hiddenEnds : Array Int := #[]
@@ -395,7 +478,7 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
     let mut «at» : Offset := 0
     let mut specStringEnd : Int := 0 - 1
     let mut specEnd : Offset := 0
-    let mut reader : Reader := { lastEnd := 0, operand := false, operandBefore := false, breakBefore := false, wordStart := 0, property := false, wordBefore := "", heads := #[], objects := #[], conditionals := #[0], conditionalColon := false }
+    let mut reader : Reader := { lastEnd := 0, operand := false, operandBefore := false, breakBefore := false, wordStart := 0, property := false, wordBefore := "", heads := #[], objects := #[], conditionals := #[0], conditionalColon := false, templates := #[], templateHead := false }
     while «at» < units.size
       invariant invariant_1: («at» ≤ units.size : Prop)
       invariant invariant_2: (hiddenStarts.size = hiddenEnds.size : Prop)
@@ -404,14 +487,14 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
       invariant invariant_5: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → s < e ∧ e ≤ «at» : Prop)
       invariant invariant_6: (∀ k : Nat, k + 1 < hiddenStarts.size → hiddenEnds[k]! ≤ hiddenStarts[k + 1]! : Prop)
       invariant invariant_7: (∀ p : Nat, p < «at» → (∀ k : Nat, k < hiddenStarts.size → p < hiddenStarts[k]! ∨ hiddenEnds[k]! ≤ p) → ¬(Pure.opensAt units p language) : Prop)
-      invariant invariant_8: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → Pure.opensAt units s language ∨ language = "csharp" ∧ (∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n") ∨ Pure.regexLanguage language ∧ Pure.unitIs units s "/" : Prop)
+      invariant invariant_8: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → Pure.opensAt units s language ∨ language = "csharp" ∧ (∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n") ∨ Pure.regexLanguage language ∧ (Pure.unitIs units s "/" ∨ Pure.unitIs units s "}") : Prop)
       invariant invariant_9: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → (∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) → Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n" → e = s + 1 : Prop)
       invariant invariant_10: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → Pure.specLineAt units s language → e = s + 3 ∧ (∃ j : Nat, j < specStarts.size ∧ specStarts[j]! = s) : Prop)
       invariant invariant_11: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → Pure.lineCommentAt units s language → (e = units.size ∨ units[e]! = "\n") ∧ (∀ p : Nat, s ≤ p → p < e → units[p]! ≠ "\n") : Prop)
       invariant invariant_12: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → Pure.blockOpenAt units s language → e = Pure.blockRule units language (s + 2) 1 ∧ s + 2 ≤ e ∧ (e < units.size → Pure.blockCloseAt units (e - 2) language) ∧ (¬(Pure.nests language) → ∀ p : Nat, s + 2 ≤ p → p + 2 < e → ¬(Pure.blockCloseAt units p language)) : Prop)
       invariant invariant_13: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → Pure.tripleAt units s language → s + 3 ≤ e ∧ (e < units.size → s + 6 ≤ e ∧ units[e - 3]! = units[s]! ∧ units[e - 2]! = units[s]! ∧ units[e - 1]! = units[s]!) ∧ (∀ p : Nat, s + 3 ≤ p → p + 3 < e → ¬(units[p]! = units[s]! ∧ units[p + 1]! = units[s]! ∧ units[p + 2]! = units[s]!)) : Prop)
       invariant invariant_14: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬((∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → language = "csharp" → Pure.unitIs units s "\"" → Pure.specAttributeBefore units s → e = s + 1 ∧ (∃ j : Nat, j < specStarts.size ∧ specStarts[j]! = s) : Prop)
-      invariant invariant_15: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬((∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → ¬(language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
+      invariant invariant_15: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.specLineAt units s language) → ¬(Pure.lineCommentAt units s language) → ¬(Pure.blockOpenAt units s language) → ¬(Pure.tripleAt units s language) → Pure.quoteAt units s language → ¬(Pure.regexLanguage language ∧ Pure.unitIs units s "`") → ¬((∃ j : Nat, j < specStarts.size ∧ specStarts[j]! < s ∧ specEnds[j]! = s + 1 ∧ ¬(Pure.specLineAt units specStarts[j]! language)) ∧ (Pure.unitIs units s "\"" ∨ Pure.unitIs units s "\n")) → ¬(language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
       invariant invariant_16: (∀ k : Nat, k < specStarts.size → 0 ≤ specStarts[k]! ∧ specStarts[k]! < specEnds[k]! : Prop)
       invariant invariant_17: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → e ≤ units.size ∧ s < «at» ∧ (∃ j : Nat, j < hiddenStarts.size ∧ hiddenStarts[j]! = s) : Prop)
       invariant invariant_18: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → Pure.specLineAt units s language ∨ language = "csharp" ∧ Pure.unitIs units s "\"" ∧ Pure.specAttributeBefore units s : Prop)
@@ -423,7 +506,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
       invariant invariant_24: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → «at» < e → e < units.size → specStringEnd = e - 1 : Prop)
       invariant invariant_25: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → e < units.size → e ≤ «at» → ∃ j : Nat, j < hiddenStarts.size ∧ hiddenStarts[j]! ≤ e - 1 ∧ e - 1 < hiddenEnds[j]! : Prop)
       invariant invariant_26: (∀ k : Nat, k < hiddenStarts.size → hiddenEnds[k]! ≤ «at» : Prop)
-      invariant invariant_27: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.opensAt units s language) → Pure.regexLanguage language → Pure.unitIs units s "/" ∧ Pure.regexRule units (s + 1) false < e ∧ Pure.unitIs units (Pure.regexRule units (s + 1) false) "/" ∧ (∀ p : Nat, Pure.regexRule units (s + 1) false < p → p < e → Pure.wordUnitAt units p) ∧ (e = units.size ∨ ¬(Pure.wordUnitAt units e)) : Prop)
+      invariant invariant_27: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → ¬(Pure.opensAt units s language) → Pure.regexLanguage language → ¬(Pure.unitIs units s "}") → Pure.unitIs units s "/" ∧ Pure.regexRule units (s + 1) false < e ∧ Pure.unitIs units (Pure.regexRule units (s + 1) false) "/" ∧ (∀ p : Nat, Pure.regexRule units (s + 1) false < p → p < e → Pure.wordUnitAt units p) ∧ (e = units.size ∨ ¬(Pure.wordUnitAt units e)) : Prop)
+      invariant invariant_28: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < hiddenStarts.size → s = hiddenStarts[k]! → e = hiddenEnds[k]! → Pure.regexLanguage language → Pure.unitIs units s "`" ∨ Pure.unitIs units s "}" → e = Pure.templateStop units (Pure.templateRule units (s + 1)) : Prop)
       decreasing units.size - «at»
     do
       if «at» = specStringEnd then
@@ -431,10 +515,10 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
         hiddenEnds := Array.push hiddenEnds («at» + 1)
         «at» := «at» + 1
       else
-        let _t14 ← specLineAt units «at» language
-        if _t14 then
-          let _t15 ← lineEnd units «at»
-          let «end» := _t15
+        let _t24 ← specLineAt units «at» language
+        if _t24 then
+          let _t25 ← lineEnd units «at»
+          let «end» := _t25
           specEnd := «end»
           specStarts := Array.push specStarts «at»
           specEnds := Array.push specEnds «end»
@@ -442,41 +526,41 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
           hiddenEnds := Array.push hiddenEnds («at» + 3)
           «at» := «at» + 3
         else
-          let _t16 ← lineCommentAt units «at» language
-          if _t16 then
-            let _t17 ← lineEnd units «at»
-            let lineStop := _t17
+          let _t26 ← lineCommentAt units «at» language
+          if _t26 then
+            let _t27 ← lineEnd units «at»
+            let lineStop := _t27
             hiddenStarts := Array.push hiddenStarts «at»
             hiddenEnds := Array.push hiddenEnds lineStop
             «at» := lineStop
           else
-            let _t18 ← blockOpenAt units «at» language
-            if _t18 then
-              let _t19 ← blockEnd units «at» language
-              let blockStop := _t19
+            let _t28 ← blockOpenAt units «at» language
+            if _t28 then
+              let _t29 ← blockEnd units «at» language
+              let blockStop := _t29
               hiddenStarts := Array.push hiddenStarts «at»
               hiddenEnds := Array.push hiddenEnds blockStop
               «at» := blockStop
             else
-              let _t20 ← tripleAt units «at» language
-              if _t20 then
-                let _t21 ← tripleEnd units «at»
-                let tripleStop := _t21
+              let _t30 ← tripleAt units «at» language
+              if _t30 then
+                let _t31 ← tripleEnd units «at»
+                let tripleStop := _t31
                 hiddenStarts := Array.push hiddenStarts «at»
                 hiddenEnds := Array.push hiddenEnds tripleStop
                 «at» := tripleStop
               else
-                let _t22 ← quoteAt units «at» language
-                if _t22 then
-                  let _t23 ← quoteEnd units «at»
-                  let scan := _t23
+                let _t32 ← stringAt units «at» language
+                if _t32 then
+                  let _t33 ← quoteEnd units «at»
+                  let scan := _t33
                   let stop := if scan < units.size then scan + 1 else units.size
-                  let _t24 ← unitIs units «at» "\""
-                  let mut _branch4 : Bool := _t24 && language = "csharp"
-                  if _branch4 then
-                    let _t25 ← specAttributeBefore units «at»
-                    _branch4 := _t25
-                  if _branch4 then
+                  let _t34 ← unitIs units «at» "\""
+                  let mut _branch6 : Bool := _t34 && language = "csharp"
+                  if _branch6 then
+                    let _t35 ← specAttributeBefore units «at»
+                    _branch6 := _t35
+                  if _branch6 then
                     specStarts := Array.push specStarts «at»
                     specEnds := Array.push specEnds stop
                     hiddenStarts := Array.push hiddenStarts «at»
@@ -489,116 +573,127 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
                     reader ← readToken units reader «at» stop true («at» ≥ specEnd)
                     «at» := stop
                 else
-                  let _t26 ← regexLanguage language
-                  let mut _branch5 : Bool := _t26 && «at» ≥ specEnd
-                  if _branch5 then
-                    let _t27 ← unitIs units «at» "/"
-                    _branch5 := _t27
-                  let mut _branch6 : Bool := _branch5 && !(reader.operand)
-                  if _branch6 then
-                    let _t29 ← regexClose units «at»
-                    let _t28 ← unitIs units _t29 "/"
-                    _branch6 := _t28
-                  if _branch6 then
-                    let _t31 ← regexClose units «at»
-                    let _t30 ← flagsEnd units (_t31 + 1)
-                    let stop := _t30
+                  let _t36 ← regexLanguage language
+                  let mut _branch7 : Bool := _t36 && «at» ≥ specEnd
+                  if _branch7 then
+                    let _t37 ← unitIs units «at» "/"
+                    _branch7 := _t37
+                  let mut _branch8 : Bool := _branch7 && !(reader.operand)
+                  if _branch8 then
+                    let _t39 ← regexClose units «at»
+                    let _t38 ← unitIs units _t39 "/"
+                    _branch8 := _t38
+                  if _branch8 then
+                    let _t41 ← regexClose units «at»
+                    let _t40 ← flagsEnd units (_t41 + 1)
+                    let stop := _t40
                     hiddenStarts := Array.push hiddenStarts «at»
                     hiddenEnds := Array.push hiddenEnds stop
                     reader ← readToken units reader «at» stop true true
                     «at» := stop
                   else
-                    reader ← readCode units «at» reader language («at» ≥ specEnd)
-                    «at» := «at» + 1
+                    let _t42 ← templateAt units «at» language reader.templates
+                    if _t42 then
+                      let _t43 ← templateEnd units «at»
+                      let templateScan := _t43
+                      let _t44 ← templateStop units templateScan
+                      let templateStopAt := _t44
+                      hiddenStarts := Array.push hiddenStarts «at»
+                      hiddenEnds := Array.push hiddenEnds templateStopAt
+                      reader ← readTemplate units «at» templateScan reader language specEnd
+                      «at» := templateStopAt
+                    else
+                      reader ← readCodeUnit units «at» reader language («at» ≥ specEnd)
+                      «at» := «at» + 1
     return { hiddenStarts := hiddenStarts, hiddenEnds := hiddenEnds, specStarts := specStarts, specEnds := specEnds }
 
 method spotLineCommentStopsAtLineEnd  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t32 ← maskSpans #["a", "/", "/", "b", "\n", "c"] "c-like"
-    let spans := _t32
+    let _t45 ← maskSpans #["a", "/", "/", "b", "\n", "c"] "c-like"
+    let spans := _t45
     return spans.hiddenEnds[0]!
 
 method spotSpecLineHidesItsMarker  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t33 ← maskSpans #["/", "/", "@", "x", "\n", "y"] "typescript"
-    let spans := _t33
+    let _t46 ← maskSpans #["/", "/", "@", "x", "\n", "y"] "typescript"
+    let spans := _t46
     return spans.hiddenEnds[0]!
 
 method spotSpecLineIsSpecToItsEnd  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t34 ← maskSpans #["/", "/", "@", "x", "\n", "y"] "typescript"
-    let spans := _t34
+    let _t47 ← maskSpans #["/", "/", "@", "x", "\n", "y"] "typescript"
+    let spans := _t47
     return spans.specEnds[0]!
 
 method spotSingleQuotedStringRunsToItsQuote  returns (res : Int)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t35 ← maskSpans #["'", "\"", "/", "*", "'", "x"] "typescript"
-    let spans := _t35
+    let _t48 ← maskSpans #["'", "\"", "/", "*", "'", "x"] "typescript"
+    let spans := _t48
     return spans.hiddenEnds[0]!
 
 method spotJavaScriptSingleQuotedStringRunsToItsQuote  returns (res : Int)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t36 ← maskSpans #["'", "\"", "/", "*", "'", "x"] "javascript"
-    let spans := _t36
+    let _t49 ← maskSpans #["'", "\"", "/", "*", "'", "x"] "javascript"
+    let spans := _t49
     return spans.hiddenEnds[0]!
 
 method spotEscapedQuoteStaysInTheString  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t37 ← maskSpans #["\"", "\\", "\"", "\"", "x"] "c-like"
-    let spans := _t37
+    let _t50 ← maskSpans #["\"", "\\", "\"", "\"", "x"] "c-like"
+    let spans := _t50
     return spans.hiddenEnds[0]!
 
 method spotBlockCommentClosesAtItsFirstClose  returns (res : Int)
   ensures ensures_1: (res = 6 : Prop)
   do
-    let _t38 ← maskSpans #["/", "*", "/", "*", "*", "/", "*", "/"] "c-like"
-    let spans := _t38
+    let _t51 ← maskSpans #["/", "*", "/", "*", "*", "/", "*", "/"] "c-like"
+    let spans := _t51
     return spans.hiddenEnds[0]!
 
 method spotNestedCommentClosesAtItsMatch  returns (res : Int)
   ensures ensures_1: (res = 8 : Prop)
   do
-    let _t39 ← maskSpans #["/", "-", "/", "-", "-", "/", "-", "/", "x"] "lean"
-    let spans := _t39
+    let _t52 ← maskSpans #["/", "-", "/", "-", "-", "/", "-", "/", "x"] "lean"
+    let spans := _t52
     return spans.hiddenEnds[0]!
 
 method spotTripleQuotedStringClosesAtItsFirstTriple  returns (res : Int)
   ensures ensures_1: (res = 7 : Prop)
   do
-    let _t40 ← maskSpans #["'", "'", "'", "#", "'", "'", "'", "#", "'", "'", "'"] "python"
-    let spans := _t40
+    let _t53 ← maskSpans #["'", "'", "'", "#", "'", "'", "'", "#", "'", "'", "'"] "python"
+    let spans := _t53
     return spans.hiddenEnds[0]!
 
 method spotOrdinaryCSharpStringIsNoSpec  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t41 ← maskSpans #["\"", "x", "\""] "csharp"
-    let spans := _t41
+    let _t54 ← maskSpans #["\"", "x", "\""] "csharp"
+    let spans := _t54
     return (spans.specStarts).size
 
 method spotAttributeStringIsSpec  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t42 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
-    let spans := _t42
+    let _t55 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
+    let spans := _t55
     return (spans.specStarts).size
 
 method spotAttributeClosingQuoteHiddenAlone  returns (res : Int)
   ensures ensures_1: (res = 13 : Prop)
   do
-    let _t43 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
-    let spans := _t43
+    let _t56 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
+    let spans := _t56
     return spans.hiddenEnds[1]!
 
 method spotOpenAttributeStringHidesItsLineBreak  returns (res : Int)
   ensures ensures_1: (res = 13 : Prop)
   do
-    let _t44 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\n", "y"] "csharp"
-    let spans := _t44
+    let _t57 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\n", "y"] "csharp"
+    let spans := _t57
     return spans.hiddenEnds[1]!

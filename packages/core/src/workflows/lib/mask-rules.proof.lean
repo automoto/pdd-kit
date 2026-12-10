@@ -167,6 +167,52 @@ theorem exit_facts {u : Array String} {scan : Nat} {c : Bool}
   · right
     by_cases h2 : scan + 1 < u.size <;> cases c <;> simp_all <;> tauto
 
+
+theorem tr_end (u : Array String) (scan : Nat) (h : u.size ≤ scan) : Pure.templateRule u scan = scan := by
+  rw [Pure.templateRule]; simp [h]
+
+theorem tr_esc (u : Array String) (scan : Nat) (hs : scan < u.size) (hb : u[scan]! = "\\") :
+    Pure.templateRule u scan = Pure.templateRule u (scan + 2) := by
+  rw [Pure.templateRule]; simp_all [show ¬ u.size ≤ scan by omega, Pure.unitIs]
+
+theorem tr_tick (u : Array String) (scan : Nat) (hs : scan < u.size) (ht : u[scan]! = "`") :
+    Pure.templateRule u scan = scan := by
+  rw [Pure.templateRule]; simp_all [show ¬ u.size ≤ scan by omega, Pure.unitIs]
+
+theorem tr_open (u : Array String) (scan : Nat) (hs : scan + 1 < u.size) (hd : u[scan]! = "$") (hb : u[scan + 1]! = "{") :
+    Pure.templateRule u scan = scan := by
+  rw [Pure.templateRule]; simp_all [show ¬ u.size ≤ scan by omega, Pure.unitIs, Pure.pairAt]; omega
+
+theorem tr_plain (u : Array String) (scan : Nat) (hs : scan < u.size) (hb : ¬u[scan]! = "\\") (ht : ¬u[scan]! = "`")
+    (ho : ¬(u[scan]! = "$" ∧ scan + 1 < u.size ∧ u[scan + 1]! = "{")) :
+    Pure.templateRule u scan = Pure.templateRule u (scan + 1) := by
+  rw [Pure.templateRule]
+  by_cases h1 : scan + 1 < u.size
+  · simp_all [show ¬ u.size ≤ scan by omega, Pure.unitIs, Pure.pairAt]
+  · simp_all [show ¬ u.size ≤ scan by omega, Pure.unitIs, Pure.pairAt]
+
+theorem t_loop_facts {u : Array String} {scan : Nat}
+    (h : (decide (scan < u.size) && decide ¬u[scan]! = "`" &&
+        !(decide (u[scan]! = "$") && decide (scan + 1 < u.size) && decide (u[scan + 1]! = "{"))) = true) :
+    scan < u.size ∧ ¬u[scan]! = "`" ∧ ¬(u[scan]! = "$" ∧ scan + 1 < u.size ∧ u[scan + 1]! = "{") := by
+  generalize u[scan]! = x at h ⊢
+  generalize u[scan + 1]! = y at h ⊢
+  by_cases hd : x = "$" <;> by_cases h2 : scan + 1 < u.size <;> by_cases hy : y = "{" <;> simp_all
+
+theorem t_exit_facts {u : Array String} {scan : Nat}
+    (h : ¬(decide (scan < u.size) && decide ¬u[scan]! = "`" &&
+        !(decide (u[scan]! = "$") && decide (scan + 1 < u.size) && decide (u[scan + 1]! = "{"))) = true) :
+    u.size ≤ scan ∨ u[scan]! = "`" ∨ (u[scan]! = "$" ∧ scan + 1 < u.size ∧ u[scan + 1]! = "{") := by
+  generalize u[scan]! = x at h ⊢
+  generalize u[scan + 1]! = y at h ⊢
+  by_cases h1 : u.size ≤ scan
+  · exact Or.inl h1
+  · right
+    by_cases hx : x = "`"
+    · exact Or.inl hx
+    · right
+      by_cases hd : x = "$" <;> by_cases h2 : scan + 1 < u.size <;> by_cases hy : y = "{" <;> simp_all
+
 end MaskRulesProof
 
 open MaskRulesProof
@@ -461,6 +507,36 @@ prove_correct flagsEnd by
   all_goals try (by_cases h : «end» < units.size
                  · exact Or.inr (fun hw => h_done_with (invariant_4.2 ⟨h, hw⟩))
                  · exact Or.inl (by omega))
+
+prove_correct stringAt by
+  velvet_vcgen [stringAt] with finish [Pure.stringAt]
+
+prove_correct templateRule by
+  velvet_vcgen [templateRule] with finish [Pure.templateRule]
+
+prove_correct templateStop by
+  velvet_vcgen [templateStop] with finish [Pure.templateStop]
+
+prove_correct templateEnd by
+  velvet_vcgen [templateEnd] with expose_names
+  all_goals try (first | assumption | omega | (simp; done))
+  all_goals try (have hl := t_loop_facts h_loop)
+  all_goals try (have hx := t_exit_facts h_done_with)
+  all_goals try (simp only at *)
+  case ensures_1 =>
+    rw [← invariant_3]
+    rcases hx with h | h | ⟨hd, hs1, hb⟩
+    · simp [tr_end _ _ h]
+    · have hs : scan < units.size := get_lt h (by decide)
+      simp [tr_tick _ _ hs h]
+    · simp [tr_open _ _ hs1 hd hb]
+  all_goals try omega
+  all_goals try (rw [← invariant_3]; first
+    | exact (tr_esc _ _ hl.1 (by simpa using if_cond)).symm
+    | exact (tr_plain _ _ hl.1 (by simpa using if_cond) hl.2.1 hl.2.2).symm)
+
+prove_correct templateAt by
+  velvet_vcgen [templateAt] with finish [Pure.templateAt]
 
 namespace MaskSpansProof
 
@@ -838,6 +914,158 @@ prove_correct readCode by
   velvet_vcgen [readCode] with expose_names
   all_goals try (first | assumption | omega | (simp; done))
 
+prove_correct withTemplates by
+  velvet_vcgen [withTemplates] with expose_names
+  all_goals try (first | assumption | omega | (simp; done))
+
+prove_correct readTemplateBrace by
+  velvet_vcgen [readTemplateBrace] with expose_names
+  all_goals try (first | assumption | omega | (simp; done))
+
+prove_correct readCodeUnit by
+  velvet_vcgen [readCodeUnit] with expose_names
+  all_goals try (first | assumption | omega | (simp; done))
+
+prove_correct readTemplate by
+  velvet_vcgen [readTemplate] with expose_names
+  all_goals try (first | assumption | omega | (simp; done))
+
+namespace MaskSpansProof
+
+theorem tr_ge (u : Array String) : ∀ (k scan : Nat), u.size + 2 - scan ≤ k → scan ≤ Pure.templateRule u scan := by
+  intro k
+  induction k with
+  | zero =>
+    intro scan h
+    rw [Pure.templateRule]; simp [show u.size ≤ scan by omega]
+  | succ k ih =>
+    intro scan h
+    rw [Pure.templateRule]
+    split_ifs
+    · exact le_refl _
+    · have := ih (scan + 2) (by omega); omega
+    · exact le_refl _
+    · have := ih (scan + 1) (by omega); omega
+
+theorem tstop_cases (u : Array String) (r : Nat) :
+    (u.size ≤ r ∧ (Pure.templateStop u r : Nat) = u.size) ∨
+    (r + 1 < u.size ∧ (Pure.templateStop u r : Nat) = r + 2) ∨
+    (r < u.size ∧ (Pure.templateStop u r : Nat) = r + 1) := by
+  unfold Pure.templateStop
+  split_ifs with h1 h2
+  · exact Or.inl ⟨h1, rfl⟩
+  · simp [Pure.pairAt, Pure.unitIs] at h2
+    exact Or.inr (Or.inl ⟨by omega, rfl⟩)
+  · exact Or.inr (Or.inr ⟨by omega, rfl⟩)
+
+theorem tstop_gt (u : Array String) (a : Nat) (ha : a < u.size) :
+    ∃ t : Nat, Pure.templateStop u (Pure.templateRule u (a + 1)) = t ∧ a < t ∧ t ≤ u.size := by
+  have hge := tr_ge u (u.size + 2) (a + 1) (by omega)
+  refine ⟨_, rfl, ?_⟩
+  rcases tstop_cases u (Pure.templateRule u (a + 1)) with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h2] <;> constructor <;> omega
+
+theorem template_facts {u : Array String} {a : Nat} {l : String} {t : Array Int}
+    (h : Pure.templateAt u (↑a) l t = true) :
+    Pure.regexLanguage l = true ∧ a < u.size ∧ (u[a]! = "`" ∨ u[a]! = "}") := by
+  simp only [Pure.templateAt, Pure.unitIs, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+  obtain ⟨hr, h | ⟨h, _⟩⟩ := h
+  · exact ⟨hr, by omega, Or.inl h.2.2⟩
+  · exact ⟨hr, by omega, Or.inr h.2.2⟩
+
+theorem regex_not_csharp {l : String} (h : Pure.regexLanguage l = true) : l ≠ "csharp" := by
+  intro hc; subst hc; simp [Pure.regexLanguage] at h
+
+/-- A template's start opens a string, a backtick's, or is the `}` that ends a `${…}`. -/
+theorem template_start {u : Array String} {a : Nat} {l : String} {t : Array Int}
+    (h : Pure.templateAt u (↑a) l t = true) :
+    Pure.opensAt u (↑a) l = true ∨ Pure.unitIs u (↑a) "}" = true := by
+  obtain ⟨hr, ha, hu⟩ := template_facts h
+  rcases hu with hu | hu
+  · left
+    have hcl : l = "typescript" ∨ l = "javascript" := by simpa [Pure.regexLanguage] using hr
+    have hq : Pure.quoteAt u (↑a) l = true := by
+      simp only [Pure.quoteAt, Pure.cLike, Pure.unitIs, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Int.toNat_natCast]
+      exact Or.inr (Or.inl ⟨by rcases hcl with hcl | hcl <;> simp [hcl], by omega, by omega, hu⟩)
+    simp [Pure.opensAt, hq]
+  · right; simp [Pure.unitIs]; exact ⟨ha, hu⟩
+
+/-- A template's start is quoteAt only as a TypeScript or JavaScript backtick. -/
+theorem template_quote {u : Array String} {a : Nat} {l : String} {t : Array Int}
+    (h : Pure.templateAt u (↑a) l t = true) (hq : Pure.quoteAt u (↑a) l = true) :
+    Pure.regexLanguage l = true ∧ Pure.unitIs u (↑a) "`" = true := by
+  obtain ⟨hr, ha, hu⟩ := template_facts h
+  refine ⟨hr, ?_⟩
+  rcases hu with hu | hu
+  · simp [Pure.unitIs]; exact ⟨ha, hu⟩
+  · exfalso
+    simp only [Pure.quoteAt, Pure.cLike, Pure.unitIs, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Int.toNat_natCast] at hq
+    rw [hu] at hq
+    simp at hq
+
+theorem stringAt_quote {u : Array String} {a : Int} {l : String} (h : Pure.stringAt u a l = true) :
+    Pure.quoteAt u a l = true := by
+  simp only [Pure.stringAt, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1
+
+theorem not_quote_of {u : Array String} {a : Nat} {l : String} {t : Array Int} (h : ¬Pure.stringAt u (↑a) l = true)
+    (ht : ¬Pure.templateAt u (↑a) l t = true) : ¬Pure.quoteAt u (↑a) l = true := by
+  intro hq
+  apply h
+  simp only [Pure.stringAt, Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨hq, fun ⟨hr, hb⟩ => ht ?_⟩
+  simp only [Pure.templateAt, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+  exact ⟨hr, Or.inl hb⟩
+
+theorem slash_of {u : Array String} {a : Int} {b : Bool} (h : (Pure.unitIs u a "/" && b) = true) :
+    Pure.unitIs u a "/" = true := by
+  revert h; cases Pure.unitIs u a "/" <;> simp
+
+theorem slash_not_quote {u : Array String} {a : Int} {l : String} (h : Pure.unitIs u a "/" = true) :
+    ¬Pure.quoteAt u a l = true := by
+  intro hq
+  simp only [Pure.quoteAt, Pure.cLike, Pure.unitIs, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hq h
+  obtain ⟨_, _, h⟩ := h
+  rcases hq with ⟨_, _, hq⟩ | ⟨_, _, _, hq⟩ | ⟨⟨_, _, hq⟩, _⟩ <;> rw [h] at hq <;> simp at hq
+
+theorem slash_not_template {u : Array String} {a : Nat} {l : String} {t : Array Int} (h : Pure.unitIs u (↑a) "/" = true) :
+    ¬Pure.templateAt u (↑a) l t = true := by
+  intro ht
+  obtain ⟨_, _, hu⟩ := template_facts ht
+  simp only [Pure.unitIs, decide_eq_true_eq, Int.toNat_natCast] at h
+  rcases hu with hu | hu <;> rw [hu] at h <;> simp at h
+
+/-- A backtick or a `}` opens no `//@`, comment, triple or regex, and in TypeScript or JavaScript no one-line string. -/
+theorem tick_brace_not {u : Array String} {a : Nat} {l : String}
+    (ht : Pure.unitIs u (↑a) "`" = true ∨ Pure.unitIs u (↑a) "}" = true) (hr : Pure.regexLanguage l = true) :
+    ¬Pure.specLineAt u (↑a) l = true ∧ ¬Pure.lineCommentAt u (↑a) l = true ∧ ¬Pure.blockOpenAt u (↑a) l = true ∧
+      ¬Pure.tripleAt u (↑a) l = true ∧ ¬Pure.stringAt u (↑a) l = true ∧ ¬Pure.unitIs u (↑a) "/" = true := by
+  have ha : a < u.size := by rcases ht with h | h <;> simp [Pure.unitIs] at h <;> omega
+  have hc : u[a]! = "`" ∨ u[a]! = "}" := by
+    rcases ht with h | h <;> simp only [Pure.unitIs, decide_eq_true_eq, Int.toNat_natCast] at h
+    · exact Or.inl h.2.2
+    · exact Or.inr h.2.2
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · simp only [Pure.specLineAt, Pure.pairAt, Pure.unitIs, Bool.and_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp at h
+  · simp only [Pure.lineCommentAt, Pure.pairAt, Pure.unitIs, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp at h
+  · simp only [Pure.blockOpenAt, Pure.cLike, Pure.pairAt, Pure.unitIs, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp at h
+  · simp only [Pure.tripleAt, Pure.pairAt, Pure.unitIs, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp at h
+  · simp only [Pure.stringAt, Pure.quoteAt, Pure.cLike, Pure.unitIs, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp_all
+  · simp only [Pure.unitIs, decide_eq_true_eq, Int.toNat_natCast] at h
+    rcases hc with hc | hc <;> rw [hc] at h <;> simp at h
+
+theorem template_not_closer {u : Array String} {a : Nat} {l : String} {t : Array Int}
+    (h : Pure.templateAt u (↑a) l t = true) : ¬(Pure.unitIs u (↑a) "\"" = true ∨ Pure.unitIs u (↑a) "\n" = true) := by
+  obtain ⟨_, _, hu⟩ := template_facts h
+  rintro (hc | hc) <;> simp only [Pure.unitIs, decide_eq_true_eq, Int.toNat_natCast] at hc <;>
+    rcases hu with hu | hu <;> rw [hu] at hc <;> simp at hc
+
+end MaskSpansProof
+
 set_option hygiene false in
 /-- Where the span just pushed ends, past its start: each branch's own reason. -/
 macro "new_end_gt" : tactic => `(tactic| first
@@ -873,6 +1101,17 @@ prove_correct maskSpans by
   all_goals subst_vars
   all_goals try simp only [nc] at *
   all_goals try simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_6
+  -- No template starts at a `/`, so the template branch's path through a `/` that opens no regex is unreachable.
+  all_goals try (exact absurd if_cond_9 (slash_not_template (slash_of if_cond_7)))
+  -- A string the one-line rule reads is a quote; where no branch read one, and at a `/`, none is.
+  all_goals try (have hstr := if_cond_5; replace if_cond_5 := stringAt_quote if_cond_5)
+  all_goals try (replace if_cond_5 := not_quote_of if_cond_5 if_cond_9)
+  all_goals try (replace if_cond_5 := slash_not_quote (l := language) (slash_of if_cond_7))
+  -- A template's text ends past its start and at most at the end.
+  all_goals try (
+    have htemp : Pure.templateAt units (↑«at») language reader.templates = true := if_cond_9
+    obtain ⟨tstop, hts, htg1, htg2⟩ := tstop_gt units «at» h_loop
+    rw [← hts] at htg1 htg2)
   all_goals try (
     have hstop : (a_5 < units.size ∧ (if a_5 < units.size then a_5 + 1 else units.size) = a_5 + 1) ∨
         (¬a_5 < units.size ∧ (if a_5 < units.size then a_5 + 1 else units.size) = units.size) := by
@@ -927,7 +1166,10 @@ prove_correct maskSpans by
         | (obtain ⟨hq, _⟩ := if_cond_6
            have hr : Pure.unitIs units (↑s) "/" = true := by
              revert if_cond_7; cases Pure.unitIs units (↑s) "/" <;> simp
-           exact Or.inr (Or.inr ⟨hq, hr⟩)))
+           exact Or.inr (Or.inr ⟨hq, Or.inl hr⟩))
+        | (rcases template_start htemp with h | h
+           · exact Or.inl h
+           · exact Or.inr (Or.inr ⟨(template_facts htemp).1, Or.inr h⟩)))
   repeat (case invariant_9 =>
     refine kse_push' invariant_2 invariant_9 (fun k s e hk hs he h => ?_) (fun s e hs he => ?_)
     · first
@@ -939,6 +1181,7 @@ prove_correct maskSpans by
       intro hc hu
       first
         | omega
+        | exact absurd hu (template_not_closer htemp)
         | (have hgt : ((s : Nat) : Int) < ↑e := by rw [he]; new_end_gt
            by_contra hne
            have hle : e ≤ units.size := by first | omega | (have := (specLine_facts if_cond_1).1; omega)
@@ -1011,16 +1254,18 @@ prove_correct maskSpans by
         | (b1_facts; exact absurd ⟨hclo, hunit⟩ h6)
         | exact absurd h5 if_cond_5
         | exact absurd h9 if_cond_7
-        | exact (if_cond_6 ⟨h8, h7⟩).elim)
+        | exact (if_cond_6 ⟨h8, h7⟩).elim
+        | exact absurd h7 (regex_not_csharp (template_facts htemp).1))
   repeat (case invariant_15 =>
     refine kse_push' invariant_2 invariant_15 (fun k s e hk hs he h => ?_) (fun s e hs he => ?_)
     · first
         | exact h
-        | (intro h1 h2 h3 h4 h5 h6 h7
-           exact h h1 h2 h3 h4 h5 (fun ⟨hc, hu⟩ => h6 ⟨closer_push invariant_3 hc, hu⟩) h7)
+        | (intro h1 h2 h3 h4 h5 ht h6 h7
+           exact h h1 h2 h3 h4 h5 ht (fun ⟨hc, hu⟩ => h6 ⟨closer_push invariant_3 hc, hu⟩) h7)
     · new_intro
-      intro h1 h2 h3 h4 h5 h6 h7
+      intro h1 h2 h3 h4 h5 ht h6 h7
       first
+        | exact absurd (template_quote htemp h5) ht
         | (have he' : e = stop := by exact_mod_cast he
            subst he'
            refine ⟨fun q hq1 hq2 hq3 => ensures_4 q hq1 (by omega) hq3, fun hlt => ?_⟩
@@ -1155,8 +1400,9 @@ prove_correct maskSpans by
   repeat (case invariant_27 =>
     refine kse_push' invariant_2 invariant_27 (fun k s e hk hs he h => h) (fun s e hs he => ?_)
     new_intro
-    intro hno hr
+    intro hno hr hnb
     first
+      | exact absurd hr (fun _ => (template_start htemp).elim hno hnb)
       | (exfalso; apply hno; rw [opensAt_iff]
          first
            | exact Or.inl if_cond_1
@@ -1174,6 +1420,22 @@ prove_correct maskSpans by
          rcases ensures_4 with h | h
          · exact Or.inl h
          · exact Or.inr h)
+      | (b1_facts; subst hl; simp [Pure.regexLanguage] at hr))
+  repeat (case invariant_28 =>
+    refine kse_push' invariant_2 invariant_28 (fun k s e hk hs he h => h) (fun s e hs he => ?_)
+    new_intro
+    intro hr ht
+    first
+      | exact_mod_cast he
+      | (exfalso
+         have hn := tick_brace_not ht hr
+         first
+           | exact hn.1 if_cond_1
+           | exact hn.2.1 if_cond_2
+           | exact hn.2.2.1 if_cond_3
+           | exact hn.2.2.2.1 if_cond_4
+           | exact hn.2.2.2.2.1 hstr
+           | exact hn.2.2.2.2.2 (slash_of if_cond_7))
       | (b1_facts; subst hl; simp [Pure.regexLanguage] at hr))
   case ensures_20 =>
     intro k s e hk hs he h1 h2
@@ -1238,12 +1500,13 @@ theorem start_has_opener {u : Array String} {l : String} {H HE S SE : Array Int}
     (h6 : ∀ k < H.size, Pure.opensAt u H[k]! l = true ∨ l = "csharp" ∧
       (∃ j < S.size, S[j]! < H[k]! ∧ SE[j]! = H[k]! + 1 ∧ ¬Pure.specLineAt u S[j]! l = true) ∧
         (Pure.unitIs u H[k]! "\"" = true ∨ Pure.unitIs u H[k]! "\n" = true) ∨
-      Pure.regexLanguage l = true ∧ Pure.unitIs u H[k]! "/" = true)
+      Pure.regexLanguage l = true ∧ (Pure.unitIs u H[k]! "/" = true ∨ Pure.unitIs u H[k]! "}" = true))
     (h14 : ∀ k < S.size, 0 ≤ S[k]! ∧ S[k]! < SE[k]! ∧ SE[k]! ≤ ↑u.size ∧ ∃ j < H.size, H[j]! = S[k]!)
     (h15 : ∀ k s : Nat, k < S.size → ↑s = S[k]! → Pure.specLineAt u (↑s) l = true ∨
       l = "csharp" ∧ Pure.unitIs u (↑s) "\"" = true ∧ Pure.specAttributeBefore u s = true)
     (k : Nat) (hk : k < H.size) : ∃ t : Nat, (t : Int) ≤ H[k]! ∧
-      (Pure.opensAt u (↑t) l = true ∨ Pure.regexLanguage l = true ∧ Pure.unitIs u (↑t) "/" = true) := by
+      (Pure.opensAt u (↑t) l = true ∨ Pure.regexLanguage l = true ∧
+        (Pure.unitIs u (↑t) "/" = true ∨ Pure.unitIs u (↑t) "}" = true)) := by
   have h0 := (h3 k hk).1
   rcases h6 k hk with h | ⟨_, ⟨j, hj, h1, _, _⟩, _⟩ | ⟨hr, hu⟩
   · exact ⟨H[k]!.toNat, by omega, Or.inl (by rwa [Int.toNat_of_nonneg h0])⟩
@@ -1263,12 +1526,13 @@ theorem first_start {u : Array String} {l : String} {H HE S SE : Array Int}
     (h6 : ∀ k < H.size, Pure.opensAt u H[k]! l = true ∨ l = "csharp" ∧
       (∃ j < S.size, S[j]! < H[k]! ∧ SE[j]! = H[k]! + 1 ∧ ¬Pure.specLineAt u S[j]! l = true) ∧
         (Pure.unitIs u H[k]! "\"" = true ∨ Pure.unitIs u H[k]! "\n" = true) ∨
-      Pure.regexLanguage l = true ∧ Pure.unitIs u H[k]! "/" = true)
+      Pure.regexLanguage l = true ∧ (Pure.unitIs u H[k]! "/" = true ∨ Pure.unitIs u H[k]! "}" = true))
     (h14 : ∀ k < S.size, 0 ≤ S[k]! ∧ S[k]! < SE[k]! ∧ SE[k]! ≤ ↑u.size ∧ ∃ j < H.size, H[j]! = S[k]!)
     (h15 : ∀ k s : Nat, k < S.size → ↑s = S[k]! → Pure.specLineAt u (↑s) l = true ∨
       l = "csharp" ∧ Pure.unitIs u (↑s) "\"" = true ∧ Pure.specAttributeBefore u s = true)
     (p : Nat) (hp : p < u.size) (hop : Pure.opensAt u (↑p) l = true)
-    (hnone : ∀ q : Nat, q < p → ¬(Pure.opensAt u (↑q) l = true ∨ Pure.regexLanguage l = true ∧ Pure.unitIs u (↑q) "/" = true)) :
+    (hnone : ∀ q : Nat, q < p → ¬(Pure.opensAt u (↑q) l = true ∨ Pure.regexLanguage l = true ∧
+      (Pure.unitIs u (↑q) "/" = true ∨ Pure.unitIs u (↑q) "}" = true))) :
     0 < H.size ∧ H[0]! = ↑p := by
   have hcov : ∃ k < H.size, H[k]! ≤ ↑p ∧ (↑p : Int) < HE[k]! := by
     by_contra hc
@@ -1394,7 +1658,7 @@ prove_correct spotSingleQuotedStringRunsToItsQuote by
     (by decide)
   have hb := ensures_3 0 hsz
   obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
-    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
   have key : a.hiddenEnds[0]!.toNat = 5 := by
     generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
@@ -1414,7 +1678,7 @@ prove_correct spotJavaScriptSingleQuotedStringRunsToItsQuote by
     (by decide)
   have hb := ensures_3 0 hsz
   obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
-    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
   have key : a.hiddenEnds[0]!.toNat = 5 := by
     generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
@@ -1434,7 +1698,7 @@ prove_correct spotEscapedQuoteStaysInTheString by
     (by decide)
   have hb := ensures_3 0 hsz
   obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
-    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
   have key : a.hiddenEnds[0]!.toNat = 4 := by
     generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2

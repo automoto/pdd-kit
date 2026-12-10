@@ -9,9 +9,9 @@ import { codeMask, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 // surrogate as one; the units are compared only with each other and with ASCII and BMP literals. This test runs the
 // scanner in Node against the regex scanner it replaced, kept below as it was on main, on text built from astral
 // characters, lone and out-of-order surrogates, line terminators, escapes and every language's openers and closers.
-// The intended differences: in TypeScript and JavaScript a single-quoted string is a string, as `"…"` is, and a regular
-// expression is hidden like one. The regular expressions are read here as the other pdd-kit repository's mutants.ts reads
-// them, so the two decide every `/` alike.
+// The intended differences: in TypeScript and JavaScript a single-quoted string is a string, as `"…"` is, a regular
+// expression is hidden like one, and a template literal's `${…}` is code. The regular expressions and template literals
+// are read here by an independent implementation of the same rule, so the two must decide every `/`, backtick and `}` alike.
 
 const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|Decreases)\(\s*$/;
 
@@ -70,10 +70,12 @@ interface Slashes {
   conditionals: number[];
   /** Whether the `:` at `last` is a conditional's. */
   conditionalColon: boolean;
+  /** Whether the code at `last` is the `{` of a template literal's `${`, which an expression follows, so a `{` right after it opens an object literal. */
+  templateHead: boolean;
 }
 
 function newSlashes(): Slashes {
-  return { last: -1, operand: false, operandBefore: false, breakBefore: false, breakSince: false, wordStart: -1, property: false, wordBefore: "", heads: [], objects: [], conditionals: [0], conditionalColon: false };
+  return { last: -1, operand: false, operandBefore: false, breakBefore: false, breakSince: false, wordStart: -1, property: false, wordBefore: "", heads: [], objects: [], conditionals: [0], conditionalColon: false, templateHead: false };
 }
 
 /** The code ends a token at `last` whose kind decides `operand`. */
@@ -83,6 +85,7 @@ function slashToken(slashes: Slashes, last: number, operand: boolean): void {
   slashes.operand = operand;
   slashes.breakSince = false;
   slashes.last = last;
+  slashes.templateHead = false;
 }
 
 /** A string or a regex ends at `last`: an operand. */
@@ -124,7 +127,7 @@ function readSlashCode(slashes: Slashes, text: string, at: number): void {
     const label = before === ":" && !slashes.conditionalColon && !(slashes.objects[slashes.objects.length - 1] ?? false);
     // A line break after return or yield ends the statement, so a `{` on the next line opens a block.
     const ended = (word === "return" || word === "yield") && !slashes.property && slashes.breakSince;
-    slashes.objects.push(!slashes.operand && before !== "" && !";{})".includes(before) && !arrow && !label && !ended && word !== "do" && word !== "else");
+    slashes.objects.push(slashes.templateHead || (!slashes.operand && before !== "" && !";{})".includes(before) && !arrow && !label && !ended && word !== "do" && word !== "else"));
   }
   // A conditional's `?` is neither `?.` (unless a digit follows, as in `a?.5:b`) nor part of `??`.
   const open = slashes.conditionals.length - 1;
@@ -176,6 +179,8 @@ function regexMasks(text: string, language: MutantLanguage): { code: boolean[]; 
   const slashes = newSlashes();
   let at = 0;
   let specStringEnd = -1;
+  /** For each template literal whose `${…}` the scan is inside, innermost last: how many `{` its code has open. */
+  const braces: number[] = [];
   while (at < text.length) {
     if (at === specStringEnd) {
       hide(at, at + 1);
@@ -219,6 +224,26 @@ function regexMasks(text: string, language: MutantLanguage): { code: boolean[]; 
     }
     const char = text[at]!;
     const readsSlashes = regexes && !spec[at];
+    if (regexes && (char === "`" || (char === "}" && braces.at(-1) === 0))) {
+      if (char === "}") {
+        braces.pop();
+        if (readsSlashes) readSlashCode(slashes, text, at);
+      }
+      let scan = at + 1;
+      while (scan < text.length && text[scan] !== "`" && !(text[scan] === "$" && text[scan + 1] === "{")) scan += text[scan] === "\\" ? 2 : 1;
+      const opens = scan < text.length && text[scan] === "$";
+      const end = Math.min(opens ? scan + 2 : scan + 1, text.length);
+      hide(at, end);
+      if (opens) braces.push(0);
+      if (regexes && !spec[end - 1]) {
+        if (opens) {
+          readSlashCode(slashes, text, end - 1);
+          slashes.templateHead = true;
+        } else slashLiteral(slashes, end - 1);
+      }
+      at = end;
+      continue;
+    }
     if (readsSlashes && char === "/" && !slashes.operand) {
       const end = regexEnd(text, at);
       if (end !== undefined) {
@@ -244,6 +269,8 @@ function regexMasks(text: string, language: MutantLanguage): { code: boolean[]; 
       at = scan + 1;
       continue;
     }
+    if (braces.length && char === "{") braces[braces.length - 1]!++;
+    if (braces.length && char === "}") braces[braces.length - 1]!--;
     if (readsSlashes && /\s/.test(char)) slashGap(slashes, text, at, at + 1);
     else if (readsSlashes) readSlashCode(slashes, text, at);
     at++;
@@ -266,7 +293,7 @@ const languages: MutantLanguage[] = ["c-like", "typescript", "javascript", "csha
 const pieces = ["//", "//@", "/*", "*/", "/-", "-/", "--", "(*", "*)", "\\*", "#", "\"", "'", "`", "\\", "\\\\", "\n", "\r", "\u2028", "\u2029",
   " ", "\t", "\u00a0", "\u3000", "x", "1", "u", "{", "}", "x41", "1F600", "'''", "\"\"\"", "[Requires(", "[Ensures(", ", LoopInvariant(  ",
   "[Invariant(", ",Decreases(", "(", ")", "😀", "\uD83D", "\uDE00", "\uDE00\uD83D", "\uD800", "é", "e\u0301", "||", "<", "+",
-  "/", "/", "[", "]", "if", "while ", "for", "await ", "return ", "typeof", ".", "++", "--", ";", "=", "g", "/* c */", "//@ x\n", ":", "{", "}", "=>", "do ", "?", "?.", "??", "case ", "yield"];
+  "/", "/", "[", "]", "if", "while ", "for", "await ", "return ", "typeof", ".", "++", "--", ";", "=", "g", "/* c */", "//@ x\n", ":", "{", "}", "=>", "do ", "?", "?.", "??", "case ", "yield", "${", "${", "`", "$"];
 
 /** A seeded run of small whole numbers, so every case is the same on each run. */
 function numbers(seed: number): (below: number) => number {
@@ -333,4 +360,21 @@ test("in TypeScript a quote or a comment opener inside single quotes stays in th
   const line2 = text.indexOf("p || q");
   assert.equal(code.slice(line2, line2 + 6).every(Boolean), true, "line 2 is code");
   assert.equal(code.slice(text.indexOf("'"), text.lastIndexOf("'") + 1).some(Boolean), false, "the whole string is masked");
+});
+
+test("a template literal's text, ${ and } are hidden and its ${…} code isn't, as the reference scanner reads them", () => {
+  const cases = [
+    "const s = `x ${a || b}`;", "const s = `a || b ${c}`; p && q", "`${f({ k: a }) || b} ${c && d} e || f`",
+    "`a ${b ? `c ${d || e} f && g` : h && i} j || k`", "`${'}' || a} ${x /* } */ && y}`", "`${/}/.test(a) || b}`",
+    "`${ /* c */ /}/.test(a) || b}`", "tag`${/}/.test(a) || b}`", "`x` / 2 * c / 3", "`x` /* c */ / 2 * c / 3",
+    "`${x}` / 2 * c / 3", "`${ {a: 1} / 2 * c / 3 }`", "`\\${a || b}`", "`${a\n|| b}`\n/x/", "`${", "`${a", "`a\\", "}`",
+    "//@ ensures `${a}` || b\n`${ {} / x / y }`", "`${`${`${ {} }`}`}` / 2 * c / 3", "return `a\n${ {} / x / y }`",
+  ];
+  for (const text of cases) {
+    for (const language of languages) {
+      const expected = regexMasks(text, language);
+      assert.deepEqual(spanMasks(text, language).code, expected.code, `${language} code ${JSON.stringify(text)}`);
+      assert.deepEqual(codeMask(text, language), expected.code, `${language} codeMask ${JSON.stringify(text)}`);
+    }
+  }
 });
