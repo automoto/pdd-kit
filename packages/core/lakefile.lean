@@ -67,6 +67,11 @@ lean_lib NullFile where
   srcDir := "src"
   roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
 
+-- src/plans/outline-rules.ts and its tests
+lean_lib OutlineRules where
+  srcDir := "src/plans"
+  roots := #[`«outline-rules.types», `«outline-rules.def», `«outline-rules.spec», `«outline-rules.proof», `«outline-rules.test.def»]
+
 -- src/backends/verus/platform-rules.ts and its tests
 lean_lib PlatformRules where
   srcDir := "src/backends/verus"
