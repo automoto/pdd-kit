@@ -3,7 +3,37 @@ import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
 import { posixPathText, windowsPathText } from "./backends/path-folders.ts";
-import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
+import { absolutePathFolders, pathName, programOnPath, qualified } from "./backends/path-program.ts";
+import { shProgram } from "./backends/sh.ts";
+
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
+
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+
+/**
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else.
+ */
+export function launchArgs(file: string, args: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): { args: string[]; env: NodeJS.ProcessEnv } {
+  const script = args[1];
+  const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+  if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase()) return { args: [...args], env };
+  const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+  return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+}
 
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 export const notOnPath = (program: string) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
@@ -73,14 +103,6 @@ export function resolveProgram(command: string, env: NodeJS.ProcessEnv = process
   const path = pathName(env, platform);
   const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
   return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform) as ResolvedProgram | undefined;
-}
-
-/**
- * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
- */
-function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
 
 /**
@@ -191,16 +213,17 @@ type NoShell = { shell?: false; argv0?: undefined; windowsVerbatimArguments?: un
 
 /**
  * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
- * Windows' quoting as {@link invocation} decided it. A shell, a different argv[0] or a caller's own quoting is refused,
- * since each would change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
  */
 function prepared<Options extends { env?: NodeJS.ProcessEnv; shell?: boolean | string; argv0?: string; windowsVerbatimArguments?: boolean }>(program: ResolvedProgram, args: readonly string[], options: Options): { file: string; args: string[]; options: Omit<Options, "env" | "shell" | "windowsVerbatimArguments"> & { env: NodeJS.ProcessEnv; shell: false; windowsVerbatimArguments: boolean } } {
   if (options.shell) throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
   if (options.argv0 !== undefined) throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
   if (options.windowsVerbatimArguments !== undefined) throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
-  const env = programEnvironment(options.env ?? process.env, process.platform);
-  const started = invocation(program, args, env);
-  return { file: started.file, args: started.args, options: { ...options, env, shell: false, windowsVerbatimArguments: started.verbatim } };
+  const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+  const started = invocation(program, launch.args, launch.env);
+  return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
 }
 
 /** child_process.spawn of `program`, by its absolute path, in the environment {@link programEnvironment} gives it, never through a shell. */

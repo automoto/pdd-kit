@@ -11,7 +11,8 @@ import { promisify } from "node:util";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
+import { programAt } from "../src/program-launch.ts";
+import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -83,7 +84,9 @@ test("an install's command gets its arguments as written, also on Windows, where
             // A shell and npm by their bare names, which on Windows only Git for Windows' sh and its search find, and a
             // program named like a shell by its full path, with / on Windows too, which starts as that file.
             { argv: ["npm", "--version"] },
-            { argv: ["sh", "-c", "echo 1.2.3 > tool"] },
+            // With a comment longer than the 8,191 characters Git for Windows' sh keeps of its command line before it: a script
+            // cut short there would write no version, and the install would fail.
+            { argv: ["sh", "-c", `# ${"x".repeat(9_000)}\necho 1.2.3 > tool`] },
             { argv: [named, "-e", "require('node:fs').writeFileSync('named.json', JSON.stringify(process.argv.slice(1)))", "x"] },
         ],
         hosts: ["widgets.example.org"],
@@ -91,6 +94,17 @@ test("an install's command gets its arguments as written, also on Windows, where
     }, signal());
     assert.deepEqual(JSON.parse(await readFile(join(home, "args.json"), "utf8")), args);
     assert.deepEqual(JSON.parse(await readFile(join(home, "named.json"), "utf8")), ["x"]);
+});
+
+// The gate starts the install's sh itself, so an sh -c script longer than Git for Windows' sh keeps from its command
+// line, 8,191 characters, must reach it in its environment, as launchArgs gives it, never as an argument.
+test("on Windows an install's sh -c script longer than 8,191 characters reaches the sh behind the job's gate whole, through its environment", () => {
+    const gitSh = "C:\\Program Files\\Git\\bin\\sh.exe";
+    const script = `# ${"x".repeat(9_000)}\necho 1.2.3 > tool`;
+    const command = gatedCommand(["sh", "-c", script, "sh"], programAt(gitSh, "win32"), gitSh, { ProgramFiles: "C:\\Program Files", Path: "C:\\Windows\\System32" }, "win32", path => path === gitSh);
+    assert.equal(command.argv.some(arg => arg.includes(script)), false, "the script is on no command line");
+    assert.equal(command.env.PDD_KIT_SH_SCRIPT, script);
+    assert.deepEqual(command.argv.slice(3), ["--", "0", gitSh, "-c", 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"', "sh"], "the gate starts that sh, which runs the script");
 });
 
 test("an install into a tool's folder that was there already leaves it unmarked, and keeps what was in it", async t => {

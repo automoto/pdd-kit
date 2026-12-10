@@ -2932,14 +2932,22 @@ return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWi
 const module_backends_path_program = (() => {
 const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
 /**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env, platform) {
+    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
+/**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
- * Never a relative or empty entry, which names a folder the command runs in.
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
  */
 function absolutePathFolders(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return posixAbsoluteFolders(env.PATH ?? "");
-    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+    const key = pathName(env, platform);
     return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 /**
@@ -2985,13 +2993,91 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { qualified, windowsPathFolders, absolutePathFolders, programOnPath, absolutePathLines };
+return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
+})();
+
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { absolutePathFolders, qualified } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of absolutePathFolders(env, platform)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
 })();
 
 // program-launch.ts
 const module_program_launch = (() => {
 const { posixPathText, windowsPathText } = module_backends_path_folders;
-const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
+const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
+const { shProgram } = module_backends_sh;
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else.
+ */
+function launchArgs(file, args, env, platform = process.platform, exists) {
+    const script = args[1];
+    const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+    if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase())
+        return { args: [...args], env };
+    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+}
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
 /**
@@ -3050,13 +3136,6 @@ function resolveProgram(command, env = process.env, platform = process.platform)
     const path = pathName(env, platform);
     const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
     return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
-}
-/**
- * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
- */
-function pathName(env, platform) {
-    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
 /**
  * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
@@ -3159,8 +3238,9 @@ function invocation(program, args, env = process.env, platform = process.platfor
 }
 /**
  * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
- * Windows' quoting as {@link invocation} decided it. A shell, a different argv[0] or a caller's own quoting is refused,
- * since each would change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
  */
 function prepared(program, args, options) {
     if (options.shell)
@@ -3169,9 +3249,9 @@ function prepared(program, args, options) {
         throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
     if (options.windowsVerbatimArguments !== undefined)
         throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
-    const env = programEnvironment(options.env ?? process.env, process.platform);
-    const started = invocation(program, args, env);
-    return { file: started.file, args: started.args, options: { ...options, env, shell: false, windowsVerbatimArguments: started.verbatim } };
+    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+    const started = invocation(program, launch.args, launch.env);
+    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
 }
 function spawnProgram(program, args, options = {}) {
     const started = prepared(program, args, options);
@@ -3190,7 +3270,7 @@ function execProgramSync(program, args, options = {}) {
     const started = prepared(program, args, options);
     return execFileSync(started.file, started.args, started.options);
 }
-return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
 // backends/new-file.ts
@@ -9279,55 +9359,6 @@ function readDotnetSdks(listing) {
     return { records, unread };
 }
 return { readDotnetSdks };
-})();
-
-// backends/sh.ts
-const module_backends_sh = (() => {
-const { qualified, windowsPathFolders } = module_backends_path_program;
-/**
- * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
- * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
- */
-const posixSh = "/bin/sh";
-/**
- * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
- * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
- * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
- * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
- * none.
- */
-function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
-    if (platform !== "win32")
-        return posixSh;
-    const roots = [];
-    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
-        if (!exists(win32.join(folder, "git.exe")))
-            continue;
-        const parent = win32.dirname(folder);
-        const name = win32.basename(folder).toLowerCase();
-        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
-            roots.push(win32.dirname(parent));
-        else if (name === "cmd" || name === "bin")
-            roots.push(parent);
-    }
-    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
-        if (programs)
-            roots.push(win32.join(programs, "Git"));
-    if (env.LOCALAPPDATA)
-        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
-    for (const root of roots.filter(qualified)) {
-        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
-            if (exists(sh))
-                return sh;
-    }
-    return undefined;
-}
-/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
-function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
-    const sh = shProgram(platform, env, exists);
-    return sh === undefined ? undefined : [sh, "-c", line];
-}
-return { posixSh, shProgram, shArgv };
 })();
 
 // backends/pulse-csharp/setup.ts

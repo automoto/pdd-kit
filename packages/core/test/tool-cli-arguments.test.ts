@@ -10,9 +10,10 @@ import { test, type TestContext } from "node:test";
 import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
 import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { registry } from "../src/backends/registry.ts";
-import { shArgv } from "../src/backends/sh.ts";
+import { shArgv, shProgram } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
+import { programAt, spawnProgramSync } from "../src/program-launch.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
@@ -1024,6 +1025,14 @@ test("pulse-c's own check takes as a source a C file that includes the unit's he
   assert.ok(runs.some(run => run.endsWith("[src/ring.c]") && !run.includes("ring_spots")), "src/ring.c is translated as the header's source");
 });
 
+/**
+ * Runs a backend's argv, an sh script, as pdd-kit runs a backend's own command line: in the sh `shProgram` selects,
+ * through the door every program starts by, which on Windows gives Git for Windows' sh the script whole (`launchArgs`).
+ */
+function launched(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+  return spawnProgramSync(programAt(shProgram(process.platform, env)!), argv.slice(1), { cwd, encoding: "utf8", env });
+}
+
 // PAL compiles each file with the flags of the nearest compilation database above it, as clang's autoDetectFromSource
 // finds one, in the folder its command runs in: the header check's preprocessor does too, so a header found only through
 // a database's -I is one PAL reads.
@@ -1043,7 +1052,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
   git(project, "add", "src");
   git(project, "commit", "-q", "-m", "init");
   const check = (registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] })).argv;
-  const run = () => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  const run = () => launched(check, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
   const without = run();
   assert.notEqual(without.status, 0, "with no database, nothing finds gen/ring.h");
   // Its command runs in build/, as a build folder's database has it, so its -I and its file are from there.
@@ -1055,7 +1064,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
   await writeFile(join(project, "-ring2.c"), "#include \"ring.h\"\nint inc2(int x) { return x + 2; }\n");
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([join(project, "src", "ring.c"), join(project, "-ring2.c")].map(file => ({ directory: join(project, "build"), file, arguments: ["cc", "-I", "../gen", "-c", file] }))));
   const dashed = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "-ring2.c::inc2", files: ["-ring2.c", "gen/ring.h"] }).argv;
-  const dashedRun = spawnSync(dashed[0]!, dashed.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  const dashedRun = launched(dashed, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
   assert.equal(dashedRun.status, 0, `${dashedRun.stdout}${dashedRun.stderr}`);
   // A database with no single command for the file is one PAL refuses, and so does the check.
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: project, file: "src/other.c", arguments: ["cc", "-c", "src/other.c"] }]));
@@ -1067,7 +1076,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-c", join(project, "src", "ring.c")] }]));
   for (const spelled of ["src/./ring.c", "././src/ring.c", "src//ring.c", `${project}/src/./ring.c`]) {
     const argv = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: `${spelled}::inc`, files: [spelled, "gen/ring.h"] }).argv;
-    const ran = spawnSync(argv[0]!, argv.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+    const ran = launched(argv, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
     assert.equal(ran.status, 0, `${spelled}: ${ran.stdout}${ran.stderr}`);
   }
   // A command that names the file from its own folder, as ../src/ring.c, is one clang compiles under that name, and PAL
@@ -1110,7 +1119,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
   assert.equal(existsSync(clangLog), false, "no clang runs on a compile_flags.txt the check refuses");
   // And so with no header to probe: the check reads the database of every source before PAL runs.
   const headerless = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c"] }).argv;
-  const noHeader = spawnSync(headerless[0]!, headerless.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  const noHeader = launched(headerless, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
   assert.notEqual(noHeader.status, 0, "an argument file in compile_flags.txt stops a check with no header to probe");
   assert.match(noHeader.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
   assert.equal(existsSync(clangLog), false, "no clang runs on it");
@@ -1295,7 +1304,7 @@ test("pulse-c's header check puts a database's -include before PAL's spec header
   git(project, "add", "src");
   git(project, "commit", "-q", "-m", "init");
   const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] }).argv;
-  const ran = spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "", PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH}` } });
+  const ran = launched(check, project, { ...process.env, PDD_KIT_PAL_HOME: "", PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH}` });
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
   assert.deepEqual((await readdir(join(project, "build"))).sort(), ["clang-23", "prefix.h"], "no dependency file in the build's folder");
 });
@@ -1321,7 +1330,7 @@ test("pulse-c's header check reads a compilation database as PAL's clang does: c
   git(project, "commit", "-q", "-m", "init");
   const run = (header: string) => {
     const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", header] }).argv;
-    return spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+    return launched(check, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
   };
   const ring = join(project, "src", "ring.c");
   // compile_flags.txt: a flag a line, the whitespace around it trimmed and a blank line left out.

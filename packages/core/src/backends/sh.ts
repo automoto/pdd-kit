@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
-import { qualified, windowsPathFolders } from "./path-program.ts";
+import { absolutePathFolders, qualified } from "./path-program.ts";
 
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
@@ -12,14 +12,15 @@ export const posixSh = "/bin/sh";
 /**
  * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
  * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
- * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
- * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
- * none.
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
  */
 export function shProgram(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = existsSync): string | undefined {
   if (platform !== "win32") return posixSh;
   const roots: string[] = [];
-  for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
+  for (const folder of absolutePathFolders(env, platform)) {
     if (!exists(win32.join(folder, "git.exe"))) continue;
     const parent = win32.dirname(folder);
     const name = win32.basename(folder).toLowerCase();

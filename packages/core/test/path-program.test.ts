@@ -11,7 +11,8 @@ import { pathToFileURL } from "node:url";
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
 import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
 import { qualified } from "../src/backends/path-program.ts";
-import { childEnv, commandProgram } from "../src/program-launch.ts";
+import { shProgram } from "../src/backends/sh.ts";
+import { childEnv, commandProgram, launchArgs, programAt, programEnvironment, spawnProgramSync } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -59,6 +60,39 @@ test("a command's first word starts the program a path names, from the folder th
   assert.equal(viaLink, `${join(root, "link")}/../tool`, "the path as written, never normalized");
   assert.equal(realpathSync.native(viaLink!), join(root, "real", "tool"), "which the file system reads by following the link, then ..");
   assert.equal(commandProgram("tools/", "/work", {}, "linux"), "/work/tools/", "a trailing / still names a folder");
+});
+
+// Git for Windows' sh reads a quoted word of its command line as a glob pattern, which keeps 8,191 characters and one
+// backslash of each two. A Windows launch gives the sh pdd-kit selects the script in its environment instead. Here a
+// comment longer than that comes first, so a script cut short would print nothing and exit 0. Elsewhere this system's
+// sh runs the launch Git for Windows' sh would get.
+test("on Windows, the sh pdd-kit selects gets an sh -c script whole, and runs it with the $0, arguments and environment it has elsewhere", { skip: shProgram() === undefined && "no sh" }, () => {
+  const sh = shProgram()!;
+  const git = { ProgramFiles: "C:\\Program Files" };
+  const gitSh = "C:\\Program Files\\Git\\bin\\sh.exe";
+  const atGit = (path: string) => path === gitSh;
+  const script = `# ${"x".repeat(9_000)}\nprintf '%s\\n' "$0" "$@" "\${PDD_KIT_SH_SCRIPT-unset}" 'a\\\\b'\nexit 7`;
+  const args = ["-c", script, "name", "a b", "c"];
+  const env = { ...process.env, pdd_kit_sh_script: "echo another" };
+  const launch = process.platform === "win32" ? launchArgs(sh, args, env) : launchArgs(gitSh, args, { ...env, ...git }, "win32", atGit);
+  assert.deepEqual(Object.keys(launch.env).filter(name => name.toUpperCase() === "PDD_KIT_SH_SCRIPT"), ["PDD_KIT_SH_SCRIPT"], "Windows reads a variable's name in any case: the script's is the only one");
+  // Started through the door every program starts by: on Windows it hands the script over itself, as launchArgs does
+  // above; elsewhere it starts this system's sh with what Git for Windows' sh would get.
+  const ran = process.platform === "win32" ? spawnProgramSync(programAt(sh), args, { encoding: "utf8", env }) : spawnProgramSync(programAt(sh), launch.args, { encoding: "utf8", env: launch.env });
+  assert.equal(ran.stderr, "");
+  assert.equal(ran.stdout, "name\na b\nc\nunset\na\\\\b\n");
+  assert.equal(ran.status, 7);
+  // Only the sh pdd-kit selects gets the script so, by its path in any case; any other program keeps its arguments.
+  assert.equal(launchArgs("c:\\program files\\git\\bin\\SH.EXE", ["-c", "x"], git, "win32", atGit).env.PDD_KIT_SH_SCRIPT, "x");
+  for (const file of ["C:\\tools\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "C:\\Program Files\\Git\\bin\\bash.exe", "sh.exe"]) {
+    assert.deepEqual(launchArgs(file, ["-c", "x"], git, "win32", atGit), { args: ["-c", "x"], env: git }, file);
+  }
+  assert.deepEqual(launchArgs("/bin/sh", ["-c", "x"], {}, "linux"), { args: ["-c", "x"], env: {} }, "elsewhere a launch is as given");
+  // With PATH spelled two ways, each naming a Git, the sh selected for a launch is the one its environment names.
+  const twoGits = { Path: "C:\\GitA\\cmd", PATH: "C:\\GitB\\cmd" };
+  const inEither = (path: string) => /^C:\\Git[AB]\\(cmd\\git|bin\\sh)\.exe$/.test(path);
+  const selected = shProgram("win32", twoGits, inEither)!;
+  assert.equal(launchArgs(selected, ["-c", "x"], programEnvironment(twoGits, "win32"), "win32", inEither).env.PDD_KIT_SH_SCRIPT, "x", selected);
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

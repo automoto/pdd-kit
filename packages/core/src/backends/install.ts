@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
-import { commandProgram, invocation, programAt, programEnvironment, spawnProgramSync, type ResolvedProgram } from "../program-launch.ts";
+import { commandProgram, invocation, launchArgs, programAt, programEnvironment, spawnProgramSync, type ResolvedProgram } from "../program-launch.ts";
 import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
@@ -478,6 +478,20 @@ function gateFile(program: string, sh: string | undefined, cwd: string, env: Nod
 }
 
 /**
+ * What an install's command `argv` starts as on Windows, behind the gate that waits for the install's job, and the
+ * environment it starts in: `jobGate`, which starts `file`, the program `gateFile` found, as the door would, an `sh -c`
+ * script to the sh pdd-kit selects in its environment as `launchArgs` gives it, which the gate's Node passes on whole,
+ * since Git for Windows' sh cuts a script on its command line at 8,191 characters; or, for one only a shell finds, `sh`,
+ * Git for Windows' sh, with every argument excluded from its rewriting of paths.
+ */
+export function gatedCommand(argv: readonly string[], file: ResolvedProgram | undefined, sh: string | undefined, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): { argv: string[]; env: NodeJS.ProcessEnv } {
+  if (file === undefined) return { argv: [sh!, "-c", shGate, "sh", ...argv], env: { ...env, MSYS2_ARG_CONV_EXCL: "*" } };
+  const launch = launchArgs(file, argv.slice(1), programEnvironment(env, platform), platform, exists);
+  const started = invocation(file, launch.args, launch.env, platform);
+  return { argv: [process.execPath, "-e", jobGate, "--", started.verbatim ? "1" : "0", started.file, ...started.args], env: launch.env };
+}
+
+/**
  * Takes the lock of installing `tool`: an exclusive lock, which the system holds, on the file `<version>.lock` in
  * `recordsFolder`, made when it isn't there and never removed or moved, since another install may be waiting on it.
  * While another install holds it, this one tries it again every lockRetryMs, and returns `"installed"` as soon as
@@ -756,12 +770,8 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
           throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its command ${argv[0]} is no program file PATH names, and Git for Windows' sh, whose search would look for it, isn't here, so it didn't start. Install Git for Windows, or put ${argv[0]} on PATH, then run this again.`);
         }
         // The gate starts the command as the door would: its program file, or cmd.exe for a .cmd file, and Windows' quoting.
-        const started = file === undefined ? undefined : invocation(file, argv.slice(1), programEnvironment(options.env ?? process.env));
-        const gated = !windows ? argv
-          : started !== undefined ? [process.execPath, "-e", jobGate, "--", started.verbatim ? "1" : "0", started.file, ...started.args]
-          : [sh!, "-c", shGate, "sh", ...argv];
-        const env = windows && file === undefined ? { ...options.env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" } : options.env;
-        result = await runProcess(gated, { ...options, env, ...windows ? { gate } : { inherit: [writers] } });
+        const command = windows ? gatedCommand(argv, file, sh, options.env ?? process.env) : { argv: [...argv], env: options.env };
+        result = await runProcess(command.argv, { ...options, env: command.env, ...windows ? { gate } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";
