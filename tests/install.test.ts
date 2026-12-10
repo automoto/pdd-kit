@@ -42,14 +42,17 @@ esac`;
  * $LOOKUP_FAILS no lookup reaches GitHub. The list of releases, newest first, is $RELEASE_LIST, and release files
  * come from $RELEASES/<tag>. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh
  * attestation verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth
- * status can't confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation
- * verify with --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
+ * status can't confirm, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has no gh auth token, as a gh
+ * before 2.17. It refuses to run for any host but github.com. gh attestation verify with --bundle checks the bundle
+ * offline: it passes only for the release's own one, which says "attested".
  */
 const fakeGh = `
 [ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
 case "$1 $2" in
   "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
-  "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
+  "auth token")
+    [ -z "$GH_NO_AUTH_TOKEN" ] || { echo 'unknown command "token" for "gh auth"' >&2; exit 1; }
+    [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
   "api --include")
     [ "$3 $4 $5" = "repos/githubnext/pdd-kit/releases/latest --jq .tag_name" ] || exit 2
     [ -z "$LOOKUP_FAILS" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
@@ -344,6 +347,26 @@ test("a gh that holds a sign-in gh auth status can't confirm still checks build 
   assert.equal(status, 1);
   assert.match(out, /has no build provenance from githubnext\/pdd-kit that gh can verify/);
   assert.ok(!existsSync(refused.app));
+});
+
+test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
+  // Without the sign-in, a private repository's releases answer 404.
+  const w = world();
+  const { status, out } = w.pipe(["--minimal"], { GH_STATUS_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz ")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.startsWith("curl ")), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe(["--minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz ")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.startsWith("curl ")), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
 });
 
 test("a gh that isn't signed in checks build provenance with the release's attestation bundle, and refuses a bundle that doesn't verify or match SHA256SUMS", { skip }, () => {

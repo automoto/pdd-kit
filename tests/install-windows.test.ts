@@ -16,9 +16,11 @@ const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-install
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
- * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, the latest
- * stable release is $LATEST, answered with its status line as `gh api --include` prints it, or none, a 404, when $LATEST
- * is empty; $LATEST_NO_TAG answers 200 with no tag, and with $LOOKUP_FAILS no lookup reaches GitHub.
+ * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, though with
+ * $GH_STATUS_FAILS gh auth status can't confirm it, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has
+ * no gh auth token, as a gh before 2.17. The latest stable release is $LATEST, answered with its status line as `gh api
+ * --include` prints it, or none, a 404, when $LATEST is empty; $LATEST_NO_TAG answers 200 with no tag, and with
+ * $LOOKUP_FAILS no lookup reaches GitHub.
  * The list of releases, newest first, is $RELEASE_LIST, and release files come from $RELEASES\<tag>; npm leaves the
  * marker `npm ci` leaves.
  */
@@ -28,6 +30,8 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, write
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
+if (name === "gh" && args[0] === "auth" && args[1] === "status" && process.env.GH_STATUS_FAILS) process.exit(1);
+if (name === "gh" && args[0] === "auth" && args[1] === "token" && process.env.GH_NO_AUTH_TOKEN) { console.error('unknown command "token" for "gh auth"'); process.exit(1); }
 if (name === "gh" && args[0] === "api" && process.env.LOOKUP_FAILS) { console.error("error connecting to api.github.com"); process.exit(1); }
 if (name === "gh" && args.join(" ") === "api --include repos/githubnext/pdd-kit/releases/latest --jq .tag_name") {
   if (process.env.LATEST_NO_TAG) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n");
@@ -270,6 +274,24 @@ test("with a gh too old to check build provenance it installs the release, and s
   const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: $env:GH_HOST = 'github.com'; gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip; gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0");
   assert.equal(squeezed(out).split(warning).length - 1, 2, out);
   assert.ok(!w.calls().some(call => /^gh attestation verify .*\.zip /.test(call)), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
+  // Without the sign-in, a private repository's releases answer 404.
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { GH_STATUS_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 

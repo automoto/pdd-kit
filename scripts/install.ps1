@@ -120,11 +120,15 @@ function Assert-Node {
 }
 
 # Whether gh is signed in; it sets $Programs.Gh, the gh this installer signs in with: a signed-in gh looks up and
-# downloads releases with that sign-in.
+# downloads releases with that sign-in. gh auth token looks the sign-in up where gh keeps it and asks GitHub nothing, so
+# a moment's trouble reaching GitHub never sends the installer down the path without it, where a private repository's
+# releases can't be found. A gh before 2.17 has no gh auth token, so gh auth status, which asks GitHub, decides for it.
 function Test-GhSignedIn {
   $ErrorActionPreference = 'Continue'
   $Programs.Gh = Find-AbsoluteCommand 'gh'
   if (-not $Programs.Gh) { return $false }
+  $null | & $Programs.Gh auth token --hostname github.com *> $null
+  if ($LASTEXITCODE -eq 0) { return $true }
   $null | & $Programs.Gh auth status --hostname github.com *> $null
   return $LASTEXITCODE -eq 0
 }

@@ -159,10 +159,15 @@ absolute_command() {
 }
 
 # The gh this installer signs in with, set by gh_signed_in: a signed-in gh looks up and downloads releases with that
-# sign-in.
+# sign-in. gh auth token looks the sign-in up where gh keeps it and asks GitHub nothing, so a moment's trouble reaching
+# GitHub never sends the installer down the path without it, where a private repository's releases can't be found. A gh
+# before 2.17 has no gh auth token, so gh auth status, which asks GitHub, decides for it.
 GH=""
 gh_signed_in() {
-  GH="$(absolute_command gh)" && "$GH" auth status --hostname github.com >/dev/null 2>&1 </dev/null
+  GH="$(absolute_command gh)" && {
+    "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null ||
+      "$GH" auth status --hostname github.com >/dev/null 2>&1 </dev/null
+  }
 }
 
 # The checkout this script belongs to, when it runs from one.
