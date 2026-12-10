@@ -1140,28 +1140,375 @@ function readLeanCommands(stdout) {
 return { readLeanCommands };
 })();
 
-// backends/path-program.ts
-const module_backends_path_program = (() => {
+// backends/path-folders.ts
+const module_backends_path_folders = (() => {
+/**
+ * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
+ * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
+ * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
+ * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
+ * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
+ * spaces) is one code unit.
+ */
+/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
+}
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type end nat
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (!isTrimSpace(text.slice(start, start + 1)))
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (!isTrimSpace(text.slice(end - 1, end)))
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
+//@ pure
+function keptFolder(folders, folder) {
+    if (trimSpec(folder) === "")
+        return folders;
+    return [...folders, trimSpec(folder)];
+}
+/**
+ * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
+ * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
+ * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
+ */
+//@ pure
+function readWindowsFrom(path, i, quoted, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return keptFolder(folders, folder);
+    const c = path.slice(i, i + 1);
+    if (c === "\"")
+        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
+    if (c === ";" && !quoted)
+        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
+    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
+}
 /** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
 function windowsPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
     const folders = [];
     let folder = "";
     let quoted = false;
-    for (const character of path) {
-        if (character === "\"")
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === "\"")
             quoted = !quoted;
-        else if (character === ";" && !quoted) {
+        else if (c === ";" && !quoted) {
+            const kept = trimmed(folder);
+            if (kept !== "")
+                folders.push(kept);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    const last = trimmed(folder);
+    if (last !== "")
+        folders.push(last);
+    return folders;
+}
+/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
+//@ pure
+function readPosixFrom(path, i, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return [...folders, folder];
+    const c = path.slice(i, i + 1);
+    if (c === ":")
+        return readPosixFrom(path, i + 1, "", [...folders, folder]);
+    return readPosixFrom(path, i + 1, folder + c, folders);
+}
+/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
+function posixPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readPosixFrom(path, 0, "", [])
+    const folders = [];
+    let folder = "";
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === ":") {
             folders.push(folder);
             folder = "";
         }
         else
-            folder += character;
+            folder = folder + c;
+        i = i + 1;
     }
     folders.push(folder);
-    return folders.map(entry => entry.trim()).filter(Boolean);
+    return folders;
+}
+/** Whether `c` is a separator in a Windows path: `\` or `/`. */
+function isSeparator(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === "\\" || c === "/")
+    return c === "\\" || c === "/";
+}
+/** Whether `c` is one ASCII letter, a drive's name. */
+function isDriveLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
+    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
 }
 /** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
-const qualified = (path) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path);
+function qualified(path) {
+    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
+    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
+        return true;
+    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
+        return false;
+    const rest = path.slice(2, path.length);
+    const backslash = rest.indexOf("\\");
+    const slash = rest.indexOf("/");
+    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
+    if (first < 1)
+        return false;
+    const share = rest.slice(first + 1, first + 2);
+    return share !== "" && !isSeparator(share);
+}
+/** Whether a POSIX folder is absolute: it starts with `/`. */
+function rooted(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> folder.slice(0, 1) === "/"
+    return folder.slice(0, 1) === "/";
+}
+/** The folders of `folders` that name their drive or share, in their order. */
+//@ pure
+function keptQualified(folders) {
+    return folders.filter(qualified);
+}
+/** The folders of `folders` that start with `/`, in their order. */
+//@ pure
+function keptRooted(folders) {
+    return folders.filter(rooted);
+}
+/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
+function windowsAbsoluteFolders(path) {
+    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
+    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
+    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
+    return windowsPathFolders(path).filter(qualified);
+}
+/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
+function posixAbsoluteFolders(path) {
+    // Note: the POSIX side of the PATH rule.
+    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
+    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
+    return posixPathFolders(path).filter(rooted);
+}
+/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
+function plainFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
+    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
+}
+/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
+function quotedFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
+    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
+}
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
+//@ pure
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
+}
+/**
+ * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
+ * and the folders joined by `;`. An encoding rule for a child's PATH; no shipped code writes a child's PATH with it yet.
+ */
+function windowsPathText(folders) {
+    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
+    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === windowsText(folders)
+    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
+}
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
+//@ pure
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
+}
+/**
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. An encoding rule for a child's
+ * PATH; no shipped code writes a child's PATH with it yet. An empty list encodes to `""`: a caller with no admissible
+ * folder left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ */
+function posixPathText(folders) {
+    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
+    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === posixText(folders)
+    return folders.join(":");
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
+// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
+// pdd_spot: Windows PATH's folders come out in PATH's order.
+//@ ensures \result === ["C:\\a", "D:\\b"]
+function spotWindowsOrder() {
+    return windowsAbsoluteFolders("C:\\a;D:\\b");
+}
+// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
+//@ ensures \result === ["D:\\x;y", "C:\\z"]
+function spotQuotedSemicolon() {
+    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
+}
+// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
+//@ ensures \result.length === 0
+function spotRelativeDropped() {
+    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
+}
+// pdd_spot: a server and share folder is taken.
+//@ ensures \result === ["\\\\server\\share\\bin"]
+function spotShareKept() {
+    return windowsAbsoluteFolders("\\\\server\\share\\bin");
+}
+// pdd_spot: a folder is read without the spaces around it.
+//@ ensures \result === ["C:\\a"]
+function spotFolderTrimmed() {
+    return windowsPathFolders(" C:\\a ;");
+}
+// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
+//@ ensures \result === "a b"
+function spotTrimmed() {
+    return trimmed("\t a b \n");
+}
+// pdd_spot: a drive with a forward slash is qualified.
+//@ ensures \result === true
+function spotDriveSlash() {
+    return qualified("C:/x");
+}
+// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
+//@ ensures \result === false
+function spotDriveRelative() {
+    return qualified("C:x");
+}
+// pdd_spot: a server with no share isn't qualified.
+//@ ensures \result === false
+function spotServerOnly() {
+    return qualified("\\\\server");
+}
+// pdd_spot: a server whose share is empty isn't qualified.
+//@ ensures \result === false
+function spotShareEmpty() {
+    return qualified("//server//x");
+}
+// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
+//@ ensures \result === ["/usr/bin", "/opt/a b "]
+function spotPosixFolders() {
+    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
+}
+// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
+//@ ensures \result === ["a", ""]
+function spotPosixTrailingColon() {
+    return posixPathFolders("a:");
+}
+// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotWindowsText() {
+    return windowsPathText(["C:\\a", "D:\\x;y"]);
+}
+// pdd_spot: what the Windows writer writes reads back as the same folders.
+//@ ensures \result === ["C:\\a", "D:\\x;y"]
+function spotWindowsRoundTrip() {
+    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
+}
+// pdd_spot: the POSIX writer joins the folders with :.
+//@ ensures \result === "/a:/b"
+function spotPosixText() {
+    return posixPathText(["/a", "/b"]);
+}
+// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
+//@ ensures \result === ["/a", "/b c"]
+function spotPosixRoundTrip() {
+    return posixPathFolders(posixPathText(["/a", "/b c"]));
+}
+// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
+//@ ensures \result === ["/a"]
+function spotPosixOneFolder() {
+    return posixPathFolders(posixPathText(["/a"]));
+}
+// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
+//@ ensures \result === ""
+function spotPosixEmpty() {
+    return posixPathText([]);
+}
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
+})();
+
+// backends/path-program.ts
+const module_backends_path_program = (() => {
+const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
  * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
@@ -1169,9 +1516,9 @@ const qualified = (path) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\
  */
 function absolutePathFolders(env = process.env, platform = process.platform) {
     if (platform !== "win32")
-        return (env.PATH ?? "").split(":").filter(folder => folder.startsWith("/"));
+        return posixAbsoluteFolders(env.PATH ?? "");
     const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
-    return windowsPathFolders(key === undefined ? "" : env[key] ?? "").filter(qualified);
+    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 /**
  * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
@@ -1216,7 +1563,7 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, absolutePathLines };
+return { qualified, windowsPathFolders, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
 // program-launch.ts

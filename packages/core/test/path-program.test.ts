@@ -9,6 +9,8 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
+import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
+import { qualified } from "../src/backends/path-program.ts";
 import { childEnv, launchFile } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
@@ -135,4 +137,63 @@ test("the shell lines keep only PATH's absolute folders, in order, and stop befo
     assert.equal(git.status, 0, git.stderr);
     assert.match(git.stdout, /^git version /, "the git of an absolute folder runs instead");
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const seeded = (seed: number) => (n: number): number => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) % n;
+};
+
+test("trimmed takes off exactly what JavaScript's trim does, for every one of the 65,536 code units at either end", () => {
+  for (let unit = 0; unit < 0x10000; unit++) {
+    const c = String.fromCharCode(unit);
+    for (const text of [c, `${c}x${c}`, `${c}${c}x y${c}`]) assert.equal(trimmed(text), text.trim(), `code unit ${unit.toString(16)}`);
+  }
+  assert.equal(trimmed(" ".repeat(1_000_000)), "", "a million spaces, in a loop, not a recursion");
+});
+
+test("the PATH rule agrees with its contracts on generated PATHs, with characters outside the BMP and lone surrogates", () => {
+  const random = seeded(0x9a7f01de);
+  const separator = (c: string) => c === "\\" || c === "/";
+  const driveOrShare = (path: string): boolean => {
+    if (/^[A-Za-z]$/.test(path.slice(0, 1)) && path.slice(1, 2) === ":" && separator(path.slice(2, 3))) return true;
+    if (!separator(path.slice(0, 1)) || !separator(path.slice(1, 2))) return false;
+    for (let j = 3; j < path.length; j++) {
+      if (!separator(path.slice(j, j + 1))) continue;
+      const between = [...path.slice(2, j)].every(c => !separator(c));
+      return between && path.slice(j + 1, j + 2) !== "" && !separator(path.slice(j + 1, j + 2));
+    }
+    return false;
+  };
+  const pieces = ["C:\\bin", "z:/a b", "\\\\server\\share", "C:", "Z:", "\\\\", "\\", "//", "/", "server", "a b", ";", ";", "\"", "\"", ".", "tools", " ", "\t", "\u00a0", "\u3000", "\ufeff", "\u2028", "\u{1f600}", "\ud800", "x\udfff", ":", "\u212a"];
+  let kept = 0;
+  for (let i = 0; i < 2_000; i++) {
+    const path = Array.from({ length: random(10) }, () => pieces[random(pieces.length)]!).join("");
+    const read = readWindowsFrom(path, 0, false, "", []);
+    assert.deepEqual(windowsPathFolders(path), read, JSON.stringify(path));
+    assert.equal(qualified(path), driveOrShare(path), `qualified: ${JSON.stringify(path)}`);
+    const absolute = absolutePathFolders({ Path: path }, "win32");
+    assert.deepEqual(absolute, read.filter(folder => driveOrShare(folder)), JSON.stringify(path));
+    assert.deepEqual(absolutePathFolders({ PATH: path }, "linux"), readPosixFrom(path, 0, "", []).filter(folder => folder.startsWith("/")), JSON.stringify(path));
+    assert.deepEqual(readPosixFrom(path, 0, "", []), path.split(":"), JSON.stringify(path));
+    kept += absolute.length;
+  }
+  assert.ok(kept > 300, `drive and share folders drawn often: ${kept}`);
+  assert.deepEqual(windowsPathFolders(";".repeat(1_000_000)), [], "a million separators, in a loop, not a recursion");
+  assert.equal(absolutePathFolders({ PATH: "/a:".repeat(200_000) }, "linux").length, 200_000);
+});
+
+test("a child's PATH written from absolute folders reads back as exactly those folders, in their order", () => {
+  const random = seeded(0x51de0aa7);
+  const windowsFolders = ["C:\\bin", "D:\\with;semicolon", "\\\\server\\share\\bin", "C:/a b", "E:\\x;y;z", "C:\\\u{1f600}", "C:\\\ud800"];
+  const posixFolders = ["/usr/bin", "/opt/a b", "/x;y", "/\u{1f600}", "/\ud800"];
+  for (let i = 0; i < 1_000; i++) {
+    const windows = Array.from({ length: random(6) }, () => windowsFolders[random(windowsFolders.length)]!);
+    assert.deepEqual(absolutePathFolders({ PATH: windowsPathText(windows) }, "win32"), windows, JSON.stringify(windows));
+    const posix = Array.from({ length: random(6) }, () => posixFolders[random(posixFolders.length)]!);
+    assert.deepEqual(absolutePathFolders({ PATH: posixPathText(posix) }, "linux"), posix, JSON.stringify(posix));
+    if (posix.length > 0) assert.deepEqual(readPosixFrom(posixPathText(posix), 0, "", []), posix, "unfiltered, nothing else");
+  }
 });

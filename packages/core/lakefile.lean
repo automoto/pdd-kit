@@ -76,6 +76,11 @@ lean_lib OutlineRules where
   srcDir := "src/plans"
   roots := #[`«outline-rules.types», `«outline-rules.def», `«outline-rules.spec», `«outline-rules.proof», `«outline-rules.test.def»]
 
+-- src/backends/path-folders.ts and its tests
+lean_lib PathFolders where
+  srcDir := "src/backends"
+  roots := #[`«path-folders.types», `«path-folders.def», `«path-folders.spec», `«path-folders.proof», `«path-folders.test.def»]
+
 -- src/path-rules.ts and its tests
 lean_lib PathRules where
   srcDir := "src"

@@ -1,24 +1,8 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } from "./path-folders.ts";
 
-/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
-export function windowsPathFolders(path: string): string[] {
-  const folders: string[] = [];
-  let folder = "";
-  let quoted = false;
-  for (const character of path) {
-    if (character === "\"") quoted = !quoted;
-    else if (character === ";" && !quoted) {
-      folders.push(folder);
-      folder = "";
-    } else folder += character;
-  }
-  folders.push(folder);
-  return folders.map(entry => entry.trim()).filter(Boolean);
-}
-
-/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
-export const qualified = (path: string) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path);
+export { qualified, windowsPathFolders };
 
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
@@ -26,9 +10,9 @@ export const qualified = (path: string) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\
  * Never a relative or empty entry, which names a folder the command runs in.
  */
 export function absolutePathFolders(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
-  if (platform !== "win32") return (env.PATH ?? "").split(":").filter(folder => folder.startsWith("/"));
+  if (platform !== "win32") return posixAbsoluteFolders(env.PATH ?? "");
   const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
-  return windowsPathFolders(key === undefined ? "" : env[key] ?? "").filter(qualified);
+  return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 
 /**
