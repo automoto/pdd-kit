@@ -10,7 +10,8 @@ import { ToolInstallStop } from "../install.ts";
 import { UsageError } from "../tool-help.ts";
 import { specModuleName } from "./account.ts";
 import { bundleVersion } from "./environment.ts";
-import { closingBracket, maskRust } from "./rusttext.ts";
+import { closingBracket } from "./rust-text-rules.ts";
+import { maskRust } from "./rusttext.ts";
 import { pinnedVerus } from "./support.ts";
 
 const quickTimeoutMs = 120_000;

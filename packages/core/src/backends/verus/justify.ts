@@ -12,7 +12,8 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
-import { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt, type RustComment } from "./rusttext.ts";
+import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
+import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
 

@@ -20,6 +20,11 @@ lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
 
+-- src/backends/verus/ascii-rules.ts and its tests
+lean_lib AsciiRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«ascii-rules.types», `«ascii-rules.def», `«ascii-rules.spec», `«ascii-rules.proof», `«ascii-rules.test.def»]
+
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
@@ -168,6 +173,11 @@ lean_lib RegistryCheckRules where
 lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
+
+-- src/backends/verus/rust-text-rules.ts and its tests
+lean_lib RustTextRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«rust-text-rules.types», `«rust-text-rules.def», `«rust-text-rules.spec», `«rust-text-rules.proof», `«rust-text-rules.test.def»]
 
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where

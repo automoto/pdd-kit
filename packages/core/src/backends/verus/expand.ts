@@ -10,7 +10,8 @@
  */
 import { readFile } from "node:fs/promises";
 
-import { attributes, closingBracket, maskRust, wordEndingAt } from "./rusttext.ts";
+import { closingBracket } from "./rust-text-rules.ts";
+import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { rustName, type RustName } from "./vir.ts";
 
 /**

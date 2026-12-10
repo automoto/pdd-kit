@@ -16,13 +16,13 @@ import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
  * `pdd-kit tool verus trust` runs: TypeScript's own compiler emits account.ts and the modules it imports as JavaScript,
  * and this joins them, in the order they import each other, into one module that keeps each in a scope of its own.
  *
- *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust,ascii,rusttext,derives,justify,expand,unzip,system,platform-rules}.ts
+ *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust,ascii,ascii-rules,rusttext,rust-text-rules,derives,justify,expand,unzip,system,platform-rules}.ts
  *   or src/readers/verus-run.ts
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../shell-words", "platform-rules", "system", "unzip", "rusttext", "derives", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand", "../../readers/verus-run", "account"];
+export const verusGateModules = ["../../shell-words", "platform-rules", "system", "unzip", "rust-text-rules", "rusttext", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand", "../../readers/verus-run", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;

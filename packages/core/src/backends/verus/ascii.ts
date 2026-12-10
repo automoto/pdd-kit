@@ -5,6 +5,7 @@
  * renamed: a word in a char or string literal or a comment (`'é'`, `"café"`, `// café`) is text, not an identifier, and
  * the copy keeps it as the source writes it.
  */
+import { readBack, toStandInPoints } from "./ascii-rules.ts";
 import { maskRust } from "./rusttext.ts";
 
 const identifier = /[\p{ID_Start}_][\p{ID_Continue}]*/gu;
@@ -25,8 +26,14 @@ export function asciiStandIns(texts: readonly string[]): Map<string, string> {
     return standIns;
 }
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const whole = (name: string) => new RegExp(`(?<![\\p{ID_Continue}])${escape(name)}(?![\\p{ID_Continue}])`, "gu");
+const identifierStart = /^[\p{ID_Start}_]$/u;
+const identifierPart = /^\p{ID_Continue}$/u;
+
+/** The distinct code points of `points` that can start an identifier, and those that can continue one. */
+function identifierTables(points: readonly string[]): { startChars: string[]; partChars: string[] } {
+    const distinct = [...new Set(points)];
+    return { startChars: distinct.filter(point => identifierStart.test(point)), partChars: distinct.filter(point => identifierPart.test(point)) };
+}
 
 /**
  * Rust source `text` with each identifier of its code in `standIns` replaced by its stand-in, whole identifiers only;
@@ -34,21 +41,25 @@ const whole = (name: string) => new RegExp(`(?<![\\p{ID_Continue}])${escape(name
  */
 export function toStandIns(text: string, standIns: ReadonlyMap<string, string>): string {
     const { code } = maskRust(text);
-    const pieces: string[] = [];
+    const points = Array.from(text);
+    const masked: boolean[] = [];
     let at = 0;
-    for (const match of code.matchAll(identifier)) {
-        const standIn = standIns.get(match[0]);
-        if (standIn === undefined) continue;
-        pieces.push(text.slice(at, match.index), standIn);
-        at = match.index! + match[0].length;
+    for (const point of points) {
+        masked.push(code.slice(at, at + point.length) !== point);
+        at += point.length;
     }
-    pieces.push(text.slice(at));
-    return pieces.join("");
+    const { startChars, partChars } = identifierTables(points);
+    const keys = [...standIns.keys()];
+    const names = keys.map(name => Array.from(name));
+    const index = new Map(keys.map((name, place) => [name, place]));
+    const replaced = toStandInPoints(points, masked, startChars, partChars, names, index, [...standIns.values()].map(standIn => Array.from(standIn)));
+    return replaced.join("");
 }
 
 /** `text` with each stand-in replaced by the identifier it stands for. */
 export function fromStandIns(text: string, standIns: ReadonlyMap<string, string>): string {
-    let out = text;
-    for (const [name, standIn] of standIns) out = out.replace(whole(standIn), name);
-    return out;
+    const points = Array.from(text);
+    const names = [...standIns.keys()].map(name => Array.from(name));
+    const { partChars } = identifierTables([...points, ...names.flat()]);
+    return readBack(points, partChars, names, [...standIns.values()].map(standIn => Array.from(standIn))).join("");
 }

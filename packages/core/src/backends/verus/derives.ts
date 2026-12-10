@@ -7,7 +7,8 @@
  * The record is rustc's debug output, read line by line by its indentation: anything else in it reads as no record, and
  * no derive is credited.
  */
-import { closingBracket, maskRust } from "./rusttext.ts";
+import { closingBracket } from "./rust-text-rules.ts";
+import { maskRust } from "./rusttext.ts";
 
 /** A place in a source file as rustc prints a span: the file as rustc names it, the first line and column and the line and column past the end (columns count characters from 1), and whether the code itself wrote it, rather than a macro (the root syntax context, `#0`). */
 export type RustSpan = { file: string; from: readonly [number, number]; to: readonly [number, number]; root: boolean };

@@ -262,7 +262,7 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/verus/rusttext.ts",
     "symbol": "maskRust",
-    "count": 2,
+    "count": 1,
     "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
   },
   {
