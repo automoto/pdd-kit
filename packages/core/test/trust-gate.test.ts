@@ -2382,7 +2382,8 @@ test("a gate that holds other text is stale on its own text: the audit program b
   await writeFile(join(folder, "trust-gate.mjs"), "// pdd-kit trust gate for: lemmascript\n");
   // A pipe with no writer where the audit program goes: reading it would wait for a writer that never comes, so the check
   // runs in a process of its own, which a reading stopped by the deadline ends.
-  spawnSync("mkfifo", [join(folder, "PddKitAudit.lean")]);
+  const made = spawnSync("mkfifo", [join(folder, "PddKitAudit.lean")], { encoding: "utf8" });
+  assert.equal(made.status, 0, `mkfifo made no pipe: ${made.error ?? made.stderr}`);
   const check = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", folder, "--check"], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
   assert.equal(check.signal, null, "the check waited on the audit program");
   assert.equal(check.status, 1, `${check.stdout}${check.stderr}`);
