@@ -156,6 +156,19 @@ test("in TypeScript and JavaScript a template literal's ${…} is code, and its 
     assert.deepEqual(logical("s := `${a || b}`\n", "c-like"), [], "a Go raw string has no ${…}");
 });
 
+test("a + beside a string literal joins strings, so no mutant turns it into a -, which neither TypeScript nor Lean's String reads", () => {
+    const typescript = '//@ ensures \\result === "run " + zip + " -d " + into\nexport function line(zip: string, into: string): string {\n  return "run " + zip + " -d " + into;\n}\n';
+    assert.deepEqual(edits(typescript, mutantLanguage("unzip-rules.ts")!), ["relational:===->!=="]);
+    assert.deepEqual(edits("const s = 'a' + x + `b${y}` + z;\n", mutantLanguage("s.ts")!), []);
+    assert.deepEqual(edits("const s = 'a' + x;\n", mutantLanguage("s.mjs")!), [], "JavaScript's single quotes delimit strings too");
+    assert.deepEqual(edits("var y := x' + 1;\n", mutantLanguage("a.dfy")!), ["arithmetic:+->-", "constant:1->2", "constant:1->0"], "a primed name's ' is no quote");
+    assert.deepEqual(edits('const n = "ab".length + 1 + x + "cd".length;\n', mutantLanguage("n.ts")!), [
+        "arithmetic:+->-", "constant:1->2", "constant:1->0", "arithmetic:+->-", "arithmetic:+->-",
+    ], "a + whose operands are a string's length adds numbers");
+    assert.deepEqual(edits('string s = "a" + x; int n = x + 1;\n', mutantLanguage("S.cs")!), ["arithmetic:+->-", "constant:1->2", "constant:1->0"]);
+    assert.deepEqual(edits('out += "x"; n += 1;\n', mutantLanguage("o.ts")!), ["increment:+=->-=", "constant:1->2", "constant:1->0"], "so is a += of a string");
+});
+
 test("a spec written where a comment or a string would be is mutated too: LemmaScript's //@ lines and pal-csharp's spec attributes", () => {
     const typescript = "//@ ensures \\result >= 0\nexport function abs(x: number): number { // x < 0 flips it\n  return x < 0 ? -x : x;\n}\n";
     assert.deepEqual(edits(typescript, mutantLanguage("abs.ts")!).slice(0, 3), ["relational:>=->>", "constant:0->1", "relational:<-><="]);
