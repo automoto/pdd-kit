@@ -153,11 +153,15 @@ export async function fakeCommands(kind: string, file: string, required: string,
   return { code: 0, stdout: out.join("\n"), stderr: "" };
 }
 
-/** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
-export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
+/**
+ * A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base
+ * name. `lake build` answers `build`, a clean build by default.
+ */
+export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute; build?: { code: number | null; stdout: string; stderr: string } }): Run {
   return async (run, cwd) => {
     const argv = asLsc(run);
     const [tool, command] = argv;
+    if (tool === pinnedLake() && command === "build") return answers.build ?? { code: 0, stdout: "Build completed successfully.", stderr: "" };
     if (tool === "lsc" && command === "gen") {
       const refute = answers.refute ?? {};
       if (refute.gen !== undefined) return { ...refute.gen, stdout: "" };

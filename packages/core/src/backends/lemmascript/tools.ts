@@ -136,10 +136,10 @@ const report: BackendTool = {
 };
 
 const trustHelp: ToolHelp = {
-  summary: "Runs the LemmaScript trust gate over TypeScript files and their built Lean proofs.",
+  summary: "Runs the LemmaScript trust gate over TypeScript files and their Lean proofs, which it builds first.",
   usage: "pdd-kit tool lemmascript trust [--audit <PddKitAudit.lean>] [--root <dir>] <file.ts>…",
   details: [
-    "Checks that every function lsc extracts has a proved `<f>.spec` theorem in Lean's kernel audit, rejects unapproved `//@ skip`/`//@ verify`, `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and non-standard axioms, requires `// TRUSTED: <why>` directly above every extern or opaque import (with no stray TRUSTED comments), blocks non-test imports of refuted SPOT files, and fails a refuted SPOT that Lean proves with its `//@ skip` off (`NOT REFUTED`). Prints `trust account: justified` only when every check passes.",
+    "Builds each file's Lean modules with the pinned lake in its Lake package first, and fails when that build fails or a declaration uses `sorry`, so Lean's audit never reads the `.olean` files an earlier build left. Then checks that every function lsc extracts has a proved `<f>.spec` theorem in Lean's kernel audit, rejects unapproved `//@ skip`/`//@ verify`, `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and non-standard axioms, requires `// TRUSTED: <why>` directly above every extern or opaque import (with no stray TRUSTED comments), blocks non-test imports of refuted SPOT files, and fails a refuted SPOT that Lean proves with its `//@ skip` off (`NOT REFUTED`). Prints `trust account: justified` only when every check passes.",
   ],
   arguments: [
     { term: "<file.ts>…", description: "One or more verified TypeScript files to audit." },

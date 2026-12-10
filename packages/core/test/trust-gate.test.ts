@@ -1375,7 +1375,40 @@ test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolcha
   }
   const pinned = await gate();
   assert.equal(pinned.ok, true, pinned.text);
-  assert.equal(lakeRuns.length, 1);
+  assert.deepEqual(lakeRuns.map(argv => argv[1]), ["build", "env"], "the pinned lake builds the modules, then runs the audit");
+});
+
+test("LemmaScript: each Lake package's modules are built before Lean's audit reads them, and a build that fails or uses sorry leaves the package's files unaudited and the account unjustified", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+    "src/a.ts": "//@ ensures \\result >= x\nexport function a(x: number): number {\n  return x + 1;\n}\n",
+    "src/a.def.lean": "", "src/a.proof.lean": "",
+    "src/b.ts": "//@ ensures \\result >= x\nexport function b(x: number): number {\n  return x + 2;\n}\n",
+    "src/b.types.lean": "", "src/b.def.lean": "", "src/b.proof.lean": "",
+  });
+  const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] }, "b.ts": { functions: [fn("b")], externs: [] } }, audit: { a: provedAudit("a", "a"), b: provedAudit("b", "b") } };
+  const gate = async (build?: { code: number | null; stdout: string; stderr: string }) => {
+    const lakeRuns: string[][] = [];
+    const run: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
+    return { ...await lemmascriptTrust({ files: [join(root, "src/a.ts"), join(root, "src/b.ts")], root, auditProgram: "PddKitAudit.lean", run }), lakeRuns };
+  };
+  const built = await gate();
+  assert.equal(built.ok, true, built.text);
+  assert.deepEqual(built.lakeRuns.map(argv => argv.slice(1)), [
+    ["build", "+«a.def»", "+«a.proof»", "+«b.types»", "+«b.def»", "+«b.proof»"],
+    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
+    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
+  ], "one build of the package's modules, then each file's audit");
+
+  const broken = await gate({ code: 1, stdout: "✖ [3/5] Building «b.proof»\nerror: ././src/b.proof.lean:6:2: unsolved goals\nx : Int\n⊢ False\nerror: build failed", stderr: "" });
+  assert.equal(broken.ok, false);
+  for (const file of ["a", "b"]) assert.match(broken.text, new RegExp(`^PROBLEM {4}Lean's audit of src/${file}\\.ts didn't run: lake build of its Lake package's modules exited 1: error: \\./\\./src/b\\.proof\\.lean:6:2: unsolved goals, and the audit would read the \\.olean files an earlier build left$`, "m"), broken.text);
+  assert.doesNotMatch(broken.text, /^proved /m, "no file is audited from what an earlier build left");
+  assert.deepEqual(broken.lakeRuns.map(argv => argv[1]), ["build"], "the audit never runs");
+
+  const sorried = await gate({ code: 0, stdout: "⚠ [4/5] Built «b.proof»\nwarning: ././src/b.proof.lean:4:8: declaration uses 'sorry'\nBuild completed successfully.", stderr: "" });
+  assert.equal(sorried.ok, false);
+  assert.match(sorried.text, /^PROBLEM {4}Lean's audit of src\/b\.ts didn't run: lake build of its Lake package's modules reports a declaration that uses sorry, and the audit would read/m, sorried.text);
 });
 
 test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a *.test.ts, and fails once anything outside the tests imports its file, as TypeScript resolves .tsx, .js and re-exports", { skip: needsTypeScript }, async t => {

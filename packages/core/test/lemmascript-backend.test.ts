@@ -1459,6 +1459,15 @@ const real = (() => {
 // The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
 if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
 
+// The shared setup gives this file a tools folder of its own, empty, and the trust gate runs the pinned lsc from there,
+// never one on PATH: the folder gets a link to the installed package the lsc on PATH comes from.
+if (real === false) {
+    let installed = dirname(realpathSync(execFileSync("sh", ["-c", "command -v lsc"], { encoding: "utf8" }).trim()));
+    while (!existsSync(join(installed, "node_modules", "lemmascript", "package.json")) && dirname(installed) !== installed) installed = dirname(installed);
+    await mkdir(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
+    await symlink(installed, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+}
+
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
 async function fixture(modules: readonly string[], files: Record<string, string>, lemmascriptCheckout: string = checkout!): Promise<string> {
     const cwd = temporary("pdd-kit-real-lemmascript-");
@@ -2454,10 +2463,37 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
         const twinFails = await account();
         assert.match(twinFails.text, /^refuted {4}refuteListed {2}src\/pddlisted\.test\.ts:10 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m, twinFails.text);
         assert.equal(twinFails.ok, true, twinFails.text);
-        // A command Lean can't elaborate stops the reading, which reads the file with what each command declares.
+        // A command Lean can't elaborate fails the build the gate runs first, so neither the audit nor the refuted SPOTs'
+        // check reads the modules an earlier build left.
         await writeFile(join(cwd, "src", "pddlisted.test.proof.lean"), "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem broken : 1 = 2 := rfl\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n");
         const broken = await account();
-        assert.match(broken.text, /^PROBLEM {4}the refuted SPOTs of src\/pddlisted\.test\.ts can't be checked: Lean stops reading src\/pddlisted\.test\.proof\.lean:5: Type mismatch$/m, broken.text);
+        assert.match(broken.text, /^PROBLEM {4}Lean's audit of src\/pddlisted\.test\.ts didn't run: lake build of its Lake package's modules exited 1: error: .*pddlisted\.test\.proof\.lean:5:\d+: /m, broken.text);
+        assert.doesNotMatch(broken.text, /^(?:refuted|NOT REFUTED|proved) /m, broken.text);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: the trust gate builds a file's modules before Lean's audit reads them, so a proof broken or left open after a good build is refused, never audited from the .olean files that build left", { skip: real, timeout: 1_800_000 }, async () => {
+    const cwd = await fixture(["pddstale.def", "pddstale.proof"], { "pddstale.ts": clamp });
+    try {
+        execFileSync("lsc", ["gen", "--backend=lean", "src/pddstale.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
+        await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "velvet_vcgen [clamp] with finish"));
+        execFileSync("lake", ["build"], { cwd, stdio: "ignore", timeout: 1_200_000 });
+        const account = () => lemmascriptTrust({ files: [join(cwd, "src", "pddstale.ts")], root: cwd, auditProgram: leanAuditProgram });
+        const good = await account();
+        assert.equal(good.ok, true, good.text);
+        assert.match(good.text, /^proved {5}clamp {2}src\/pddstale\.ts {2}«pddstale\.proof» proves clamp\.spec/m, good.text);
+        // The same proof, broken after the build: the .olean files still hold the proved theorem.
+        await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "exact absurd rfl (by decide : ¬ (1 : Nat) = 1)"));
+        const broken = await account();
+        assert.equal(broken.ok, false, broken.text);
+        assert.match(broken.text, /^PROBLEM {4}Lean's audit of src\/pddstale\.ts didn't run: lake build of its Lake package's modules exited 1: error: .*pddstale\.proof\.lean:\d+:\d+: /m, broken.text);
+        assert.doesNotMatch(broken.text, /^proved /m, broken.text);
+        await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "sorry"));
+        const open = await account();
+        assert.equal(open.ok, false, open.text);
+        assert.match(open.text, /^PROBLEM {4}Lean's audit of src\/pddstale\.ts didn't run: lake build of its Lake package's modules reports a declaration that uses sorry/m, open.text);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

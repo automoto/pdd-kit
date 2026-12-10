@@ -2,9 +2,11 @@
  * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
  * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
  * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
- * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
- * replays every constant through the kernel), and fails on
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
  *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
  * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
@@ -350,6 +352,57 @@ export async function lakePackage(file: string, root: string): Promise<string | 
 
 const leanParts = ["types", "def", "spec", "proof"] as const;
 
+/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
+async function leanModules(file: string): Promise<string[]> {
+  const base = file.replace(/\.[cm]?ts$/, "");
+  const modules: string[] = [];
+  for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
+  return modules;
+}
+
+/** A file's proof as the gate built it: its Lake package, the pinned Lean there, and its modules, which that build made. */
+type BuiltProof = { pkg: string; lean: { lake: string; lean: string; env: NodeJS.ProcessEnv }; modules: string[] };
+
+/**
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
+ */
+async function buildProofs(files: readonly string[], root: string, run: Run, env: NodeJS.ProcessEnv, show: (path: string) => string): Promise<Map<string, BuiltProof | { problem: string }>> {
+  const proofs = new Map<string, BuiltProof | { problem: string }>();
+  const packages = new Map<string, { problem: string } | { lean: BuiltProof["lean"]; files: { file: string; modules: string[] }[] }>();
+  for (const file of files) {
+    const pkg = await lakePackage(file, root);
+    if (pkg === undefined) { proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` }); continue; }
+    if (!packages.has(pkg)) {
+      const lean = await pinnedLeanEnvironment(pkg, env);
+      packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+    }
+    const plan = packages.get(pkg)!;
+    if ("problem" in plan) proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+    else plan.files.push({ file, modules: await leanModules(file) });
+  }
+  for (const [pkg, plan] of packages) {
+    if ("problem" in plan) continue;
+    const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+    let why: string | undefined;
+    if (modules.length) {
+      const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+      const output = `${build.stdout}\n${build.stderr}`;
+      const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+      if (build.code !== 0) why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+      else if (/declaration uses .?sorry/.test(output)) why = "reports a declaration that uses sorry";
+    }
+    for (const { file, modules: built } of plan.files) {
+      proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+        : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+    }
+  }
+  return proofs;
+}
+
 export type LemmascriptTrustOptions = {
   /** The TypeScript files to check, absolute. */
   files: readonly string[];
@@ -556,21 +609,20 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   lines.push(...trust.lines);
   problems += trust.problems;
 
-  // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
-  // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
-  // side, at most `jobs` at once, and their lines come out in the files' order.
+  // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+  // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+  // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+  // in the files' order.
+  const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
   const accounts = await eachAtMost(files, options.jobs ?? 1, async file => {
     const account = { lines: [] as string[], problems: 0 };
     const failed = (line: string) => { account.problems++; account.lines.push(line); };
     const report = extracted.get(file);
-    if (report === undefined) return account;
-    const pkg = await lakePackage(file, root);
-    if (pkg === undefined) { failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`); return account; }
+    const proof = proofs.get(file);
+    if (report === undefined || proof === undefined) return account;
+    if ("problem" in proof) { failed(proof.problem); return account; }
+    const { pkg, lean, modules } = proof;
     const base = file.replace(/\.[cm]?ts$/, "");
-    const modules: string[] = [];
-    for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
-    const lean = await pinnedLeanEnvironment(pkg, env);
-    if ("problem" in lean) { failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`); return account; }
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);

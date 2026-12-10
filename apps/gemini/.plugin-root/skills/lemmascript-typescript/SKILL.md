@@ -137,8 +137,9 @@ The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trus
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
-`//@ skip` off, and no `//@ verify` that leaves a function out;
-Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
+`//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
+runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
+constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
 gate also checks, which proves it there over the types the importing file's Lean gives it, with no TRUSTED comment anywhere
