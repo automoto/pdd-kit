@@ -28,6 +28,10 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "lake exe cache get", cwd: ".pdd-kit/vendor/LemmaScript" },
       why: "Mathlib's prebuilt files for the pinned commit: a speed-up, not a check",
+    }, {
+      before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
+      add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5" },
+      why: "five runners share the units, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
     }],
   },
   "proofs-verus": {

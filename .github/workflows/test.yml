@@ -384,10 +384,16 @@ jobs:
       - name: Install lsc and the TLA+ tools on musl, with the network
         run: docker run --rm -e PDD_KIT_MUSL_NETWORK=1 -v "$PWD:/repo" -w /repo "$IMAGE" sh -c 'apk add --no-cache curl && node --test --test-force-exit --test-name-pattern "lsc and the TLA" packages/core/test/musl-installs.test.ts'
 
+  # Five runners share the units, each proving its part with every unit that part imports, directly or through other
+  # modules, so its trust gate finds every proof they rest on. `proofs (LemmaScript)` passes only when all five pass.
   proofs-lemmascript:
-    name: proofs (LemmaScript)
+    name: proofs (LemmaScript, ${{ matrix.shard }}/5)
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         shell: bash
@@ -581,6 +587,11 @@ jobs:
         working-directory: .pdd-kit/vendor/LemmaScript
         run: lake exe cache get
 
+      # A speed-up, not a check: the steps below find the units by `git ls-files '*.def.lean'`, so this runner's part
+      # stays in git's index and the others' generated files leave it, in this checkout only.
+      - name: Keep this runner's part of the units
+        run: node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5
+
       - name: 'Regenerate each committed .def.lean and fail on any difference from the committed generated files'
         run: |
           /bin/sh -c 'set -eu
@@ -724,6 +735,21 @@ jobs:
           [ "$named" = leanprover/lean4:v4.34.0 ] || { here="$(pwd | command -p tr -d '\''[:cntrl:]'\'')"; if command -p printf '\''%s\n'\'' "$named" | command -p grep -Eqx '\''leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'\''; then command -p printf '\''%s\n'\'' "$here/lean-toolchain names $named, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; else command -p printf '\''%s\n'\'' "$here/lean-toolchain doesn'\''t name leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; fi; exit 1; }
           ); done
           [ "$#" = 0 ] || node .github/pdd-kit/trust-gate.mjs lemmascript --audit .github/pdd-kit/PddKitAudit.lean "$@"'
+
+  # Passes only when every LemmaScript runner passes; it runs even when one fails, so it never shows as skipped.
+  proofs-lemmascript-result:
+    name: proofs (LemmaScript)
+    needs: proofs-lemmascript
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every LemmaScript runner passed
+        env:
+          RUNNERS: ${{ needs.proofs-lemmascript.result }}
+        run: |
+          echo "LemmaScript runners: $RUNNERS"
+          [ "$RUNNERS" = success ]
 
   proofs-verus:
     name: proofs (Verus)

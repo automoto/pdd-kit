@@ -108,11 +108,9 @@ function exportTarget(exports: unknown, subpath: string): string | undefined {
   return undefined;
 }
 
-/** The dependency graph: each code file's imports, resolved to tracked files, and the tracked files it names. */
-export function graph(repository: Repository): Map<string, Set<string>> {
+/** Each code file's imports, re-exports and loads, resolved to tracked files. */
+export function imports(repository: Repository): Map<string, Set<string>> {
   const tracked = new Set(repository.files);
-  const byName = new Map<string, string[]>();
-  for (const path of repository.files) byName.set(basename(path), [...(byName.get(basename(path)) ?? []), path]);
   const packages = workspaces(repository);
   const resolve = (from: string, specifier: string): string[] => {
     if (specifier.startsWith(".")) {
@@ -131,11 +129,19 @@ export function graph(repository: Repository): Map<string, Set<string>> {
   const edges = new Map<string, Set<string>>();
   for (const path of repository.files) {
     if (!code.test(path)) continue;
+    edges.set(path, new Set(specifiers(repository.read(path)).flatMap(specifier => resolve(path, specifier))));
+  }
+  return edges;
+}
+
+/** The dependency graph: each code file's imports, resolved to tracked files, and the tracked files it names. */
+export function graph(repository: Repository): Map<string, Set<string>> {
+  const byName = new Map<string, string[]>();
+  for (const path of repository.files) byName.set(basename(path), [...(byName.get(basename(path)) ?? []), path]);
+  const edges = imports(repository);
+  for (const [path, out] of edges) {
     const text = repository.read(path);
-    const out = new Set<string>();
-    for (const specifier of specifiers(text)) for (const target of resolve(path, specifier)) out.add(target);
     for (const word of testSide(path) ? mentions(text) : quotedMentions(text)) for (const target of byName.get(word) ?? []) if (target !== path) out.add(target);
-    edges.set(path, out);
   }
   return edges;
 }
