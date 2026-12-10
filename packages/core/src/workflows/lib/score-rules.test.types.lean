@@ -183,6 +183,15 @@ def spotNoSitesRefused  : CountProblem :=
 def spotOneUnjudgedMutantRefused  : CountProblem :=
   countProblem 12 1 0 1 1
 
+def spotNoMutantRunIsTooFew  : CountProblem :=
+  countProblem 12 0 0 0 10
+
+def spotNothingWantedNothingRunPasses  : CountProblem :=
+  countProblem 12 0 0 0 0
+
+def spotUnviableWithNoMutantRefused  : CountProblem :=
+  countProblem 12 0 0 1 0
+
 def spotHalfUnviableAllowed  : Bool :=
   countProblem 20 10 5 5 5 = CountProblem.none ∧ countProblem 20 10 5 5 6 = CountProblem.«too-few»
 

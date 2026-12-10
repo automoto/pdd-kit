@@ -194,6 +194,27 @@ export function spotOneUnjudgedMutantRefused(): CountProblem {
 }
 test("spotOneUnjudgedMutantRefused", () => assert.equal(spotOneUnjudgedMutantRefused(), "none-judged"));
 
+// pdd_spot: a kind no mutant ran for, with sites to mutate, is too few.
+//@ ensures \result === "too-few"
+export function spotNoMutantRunIsTooFew(): CountProblem {
+  return countProblem(12, 0, 0, 0, 10);
+}
+test("spotNoMutantRunIsTooFew", () => assert.equal(spotNoMutantRunIsTooFew(), "too-few"));
+
+// pdd_spot: a kind that wants no mutant passes with none run.
+//@ ensures \result === "none"
+export function spotNothingWantedNothingRunPasses(): CountProblem {
+  return countProblem(12, 0, 0, 0, 0);
+}
+test("spotNothingWantedNothingRunPasses", () => assert.equal(spotNothingWantedNothingRunPasses(), "none"));
+
+// pdd_spot: an unviable count above the mutants run, which the gate never counts, is still refused as too many unviable.
+//@ ensures \result === "too-many-unviable"
+export function spotUnviableWithNoMutantRefused(): CountProblem {
+  return countProblem(12, 0, 0, 1, 0);
+}
+test("spotUnviableWithNoMutantRefused", () => assert.equal(spotUnviableWithNoMutantRefused(), "too-many-unviable"));
+
 // pdd_spot: exactly half unviable isn't more than half: 5 of 10 with 5 judged passes when 5 are wanted, and is too few when 6 are.
 //@ ensures \result === true
 export function spotHalfUnviableAllowed(): boolean {

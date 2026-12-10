@@ -147,3 +147,12 @@ prove_correct spotMoreUnviableThanSitesWantsNone by
   all_goals
     have h := (mutantsWanted_spec 20 2 3 (by decide)).2.2 (by decide)
     simp_all [Pure.spotMoreUnviableThanSitesWantsNone]
+
+prove_correct spotNoMutantRunIsTooFew by
+  velvet_vcgen [spotNoMutantRunIsTooFew] with finish [Pure.spotNoMutantRunIsTooFew]
+
+prove_correct spotNothingWantedNothingRunPasses by
+  velvet_vcgen [spotNothingWantedNothingRunPasses] with finish [Pure.spotNothingWantedNothingRunPasses]
+
+prove_correct spotUnviableWithNoMutantRefused by
+  velvet_vcgen [spotUnviableWithNoMutantRefused] with finish [Pure.spotUnviableWithNoMutantRefused]

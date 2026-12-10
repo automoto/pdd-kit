@@ -126,6 +126,21 @@ method spotOneUnjudgedMutantRefused  returns (res : CountProblem)
   do
     return Pure.spotOneUnjudgedMutantRefused
 
+method spotNoMutantRunIsTooFew  returns (res : CountProblem)
+  ensures ensures_1: (res = CountProblem.«too-few» : Prop)
+  do
+    return Pure.spotNoMutantRunIsTooFew
+
+method spotNothingWantedNothingRunPasses  returns (res : CountProblem)
+  ensures ensures_1: (res = CountProblem.none : Prop)
+  do
+    return Pure.spotNothingWantedNothingRunPasses
+
+method spotUnviableWithNoMutantRefused  returns (res : CountProblem)
+  ensures ensures_1: (res = CountProblem.«too-many-unviable» : Prop)
+  do
+    return Pure.spotUnviableWithNoMutantRefused
+
 method spotHalfUnviableAllowed  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
