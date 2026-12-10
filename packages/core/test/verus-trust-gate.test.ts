@@ -875,6 +875,7 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
 // an error count beside a success, a run a signal ended, an error elsewhere or in another file, rejects nothing. A
 // `let pdd_refute` is a variable, never a refuted test.
 test("a refuted test is refuted only by a failing run whose own target's error points inside it, and only its own #[cfg] on a #[test] names one", async t => {
+    const windowsRun = process.platform === "win32";
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "src", "lib.rs"), [
         "#[cfg(pdd_refute = \"rejected\")]", "#[test]", "fn a() { assert(false); }",
@@ -889,7 +890,7 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
     const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
-        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
+        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: windowsRun ? { out: errorAt(9), exit: 127 } : { out: errorAt(9), exit: 0, signal: true },
         elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
         // A clean run whose VIR log declares the test's function verifies it; one that declares only a function of its
         // name elsewhere says nothing of it.
@@ -900,8 +901,10 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
-    // Windows has no signals: a process another ends exits with a code of the ender's choosing, which the run is read by.
-    if (process.platform !== "win32") assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    // A run that judged nothing, though its error points inside the test, is never credited: on POSIX one a signal ended;
+    // on Windows, which has no signals (a process another ends exits with a code of the ender's choosing, such as 1, as a
+    // failure does), one that couldn't run.
+    assert.match(run.out, windowsRun ? /^NOT REFUTED interrupted: [^\n]*the run exited 127, a program that couldn't run/m : /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
