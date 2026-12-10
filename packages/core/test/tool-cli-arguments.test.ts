@@ -1074,8 +1074,8 @@ test("pulse-c's own check reads a header found only through a compilation databa
   // PAL makes its input absolute as Rust's std::path::absolute does, with no `.` part and no repeated slash, so a database
   // that names the file by its absolute path is the one PAL reads for each such spelling of it, and so is the check.
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-c", join(project, "src", "ring.c")] }]));
-  // The check's shell reads an absolute path as POSIX writes one, so on Windows the file is spelled from the project only.
-  for (const spelled of ["src/./ring.c", "././src/ring.c", "src//ring.c", ...process.platform === "win32" ? [] : [`${project}/src/./ring.c`]]) {
+  // On Windows also by its drive path, with \ for each separator, as the check's shell reads one with cygpath.
+  for (const spelled of ["src/./ring.c", "././src/ring.c", "src//ring.c", `${project}/src/./ring.c`, ...process.platform === "win32" ? [`${project}\\src\\.\\ring.c`] : []]) {
     const argv = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: `${spelled}::inc`, files: [spelled, "gen/ring.h"] }).argv;
     const ran = launched(argv, project, { ...process.env, PDD_KIT_PAL_HOME: "" });
     assert.equal(ran.status, 0, `${spelled}: ${ran.stdout}${ran.stderr}`);
