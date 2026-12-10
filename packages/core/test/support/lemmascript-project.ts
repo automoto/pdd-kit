@@ -118,7 +118,7 @@ export const clampAudit = [
 ].join("\n");
 
 /** A TypeScript package set up for the LemmaScript backend: its Lake package at its root beside package.json, `files`, and the fake lsc's answers. The default project holds clamp.ts with its generated and hand-written Lean files. */
-export async function lemmascriptProject(options: { files?: Record<string, string>; units?: Record<string, FakeUnit>; version?: string } = {}): Promise<string> {
+export async function lemmascriptProject(options: { files?: Record<string, string>; units?: Record<string, FakeUnit>; version?: string; extractMillis?: number } = {}): Promise<string> {
   const cwd = temporary("pdd-kit-lemmascript-project-");
   const files: Record<string, string> = {
     "package.json": "{ \"name\": \"fixture\", \"type\": \"module\" }\n",
@@ -131,7 +131,7 @@ export async function lemmascriptProject(options: { files?: Record<string, strin
     ...options.files,
   };
   const units: Record<string, FakeUnit> = options.units ?? { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } } };
-  files["lsc-fake.json"] = JSON.stringify({ version: options.version ?? "0.6.19", files: units });
+  files["lsc-fake.json"] = JSON.stringify({ version: options.version ?? "0.6.19", files: units, ...options.extractMillis === undefined ? {} : { extractMillis: options.extractMillis } });
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(cwd, path)), { recursive: true });
     await writeFile(join(cwd, path), content);

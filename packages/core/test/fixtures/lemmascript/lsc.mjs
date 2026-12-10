@@ -1,6 +1,7 @@
 // A fake `lsc` for the LemmaScript backend's tests. It answers from lsc-fake.json in its working directory:
 // { "version": "0.6.19", "files": { "<path relative to cwd>": { "report": {...}, "refuse": "<message>", "gen": { "<path>": "<content>" }, "info": {...}, "claims": {...}, "warn": { "extract|gen|claimcheck": "<message>" } } } }
-// and logs each call's arguments to lsc-calls.log beside it.
+// and logs each call's arguments to lsc-calls.log beside it. With "extractMillis", each extract takes that long and logs
+// `ended extract <file>` when it ends.
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -21,7 +22,10 @@ if (command === "version") {
     process.exit(1);
   }
   if (entry.warn?.extract) console.error(`WARNING: ${entry.warn.extract}`);
+  // An extract that takes extractMillis, logged again when it ends, so a test sees which extracts ran at once.
+  if (config.extractMillis) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config.extractMillis);
   console.log(JSON.stringify(entry.report));
+  if (config.extractMillis) appendFileSync(join(cwd, "lsc-calls.log"), `ended extract ${file}\n`);
 } else if (command === "gen" && rest.includes("--backend=lean")) {
   if (entry?.refuse) {
     console.error(`ERROR: ${entry.refuse}`);

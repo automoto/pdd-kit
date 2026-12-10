@@ -989,7 +989,51 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             assert.match(out.join(""), /\$ \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
-            assert.match(out.join(""), /Name one TypeScript file/);
+            assert.match(out.join(""), /Name the TypeScript files of one unit/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("pdd-kit tool lemmascript report reads the files named as one unit, as the check and trust do: a function one imports from another, which proves it, is no module state, and each file's report starts with its name", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const origin = ["//@ ensures \\result === (port > 0)", "export function isOnLoopback(port: number): boolean {", "  return port > 0;", "}", ""].join("\n");
+    const remote = ["import { isOnLoopback } from \"./origin.ts\";", "", "//@ ensures \\result === (port > 0)", "export function isRemote(port: number): boolean {", "  return isOnLoopback(port);", "}", ""].join("\n");
+    const fn = (name: string) => ({ ...clampReport.functions[0]!, name, requires: [], ensures: [] });
+    const cwd = await lemmascriptProject({
+        files: { "src/origin.ts": origin, "src/remote.ts": remote },
+        units: { "src/origin.ts": { report: { functions: [fn("isOnLoopback")], externs: [] }, gen: {} }, "src/remote.ts": { report: { functions: [fn("isRemote")], externs: [] }, gen: {} } },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const report = async (...files: string[]) => {
+                const out: string[] = [];
+                assert.equal(await runTool("lemmascript", "report", files, { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+                return out.join("");
+            };
+            const alone = await report("src/remote.ts");
+            assert.match(alone, /^MODULE STATE src\/remote\.ts:4: `isRemote` mentions `isOnLoopback`, imported on line 1 from `\.\/origin\.ts`/m, "named alone, the core's import carries a contract nothing here proves");
+            assert.doesNotMatch(alone, /^== /m, "one file's report has no header");
+            const both = await report("src/remote.ts", "src/origin.ts");
+            assert.doesNotMatch(both, /^MODULE STATE /m, "named with the file that defines it, the import is that file's proved function");
+            assert.match(both, /^lsc 0\.6\.19\n== src\/remote\.ts\n[\s\S]*\n== src\/origin\.ts\n/, "lsc's version once, then each file's report under its name");
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("pdd-kit tool lemmascript report runs one lsc extract at a time, each file of the unit once, however many files the unit holds", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const names = ["a", "b", "c", "d", "e", "f"];
+    const fn = (name: string) => ({ ...clampReport.functions[0]!, name, requires: [], ensures: [] });
+    const cwd = await lemmascriptProject({
+        extractMillis: 300,
+        files: Object.fromEntries(names.map(name => [`src/${name}.ts`, `//@ ensures \\result === x\nexport function ${name}(x: number): number {\n  return x;\n}\n`])),
+        units: Object.fromEntries(names.map(name => [`src/${name}.ts`, { report: { functions: [fn(name)], externs: [] }, gen: {} }])),
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", names.map(name => `src/${name}.ts`), { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            // Each call as the fake logs it, the file by its path in the project: the fake runs in the project's real folder.
+            const extracts = (await readFile(join(cwd, "lsc-calls.log"), "utf8")).split("\n").filter(line => /^(?:ended )?extract /.test(line)).map(line => line.replace(/ \S*\/(src\/\w+\.ts)$/, " $1"));
+            assert.deepEqual(extracts, names.flatMap(name => [`extract src/${name}.ts`, `ended extract src/${name}.ts`]), "each extract ends before the next starts, and no file is extracted twice");
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });

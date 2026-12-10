@@ -61,7 +61,7 @@ test("knowledge refuses options it doesn't have", async () => {
 
 test("a tool missing the files or modules it needs exits 2 and says how to see its help", async () => {
   const cases: [string[], RegExp][] = [
-    [["lemmascript", "report"], /^Name one TypeScript file: pdd-kit tool lemmascript report /],
+    [["lemmascript", "report"], /^Name the TypeScript files of one unit: pdd-kit tool lemmascript report /],
     [["pulse-c", "report"], /^Name the C files to check: pdd-kit tool pulse-c report /],
     [["pulse-c", "survey"], /^Name the C files to survey: pdd-kit tool pulse-c survey /],
     [["pulse-csharp", "report"], /^Name the C# files to check: pdd-kit tool pulse-csharp report /],

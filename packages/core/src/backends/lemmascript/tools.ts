@@ -14,6 +14,7 @@ import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { changeProblems } from "./mutations.ts";
+import type { ExtractedFunction } from "./mutations.mjs";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
@@ -29,13 +30,14 @@ async function projectRoot(cwd: string, signal: AbortSignal): Promise<string> {
 }
 
 const reportHelp: ToolHelp = {
-  summary: "Runs lsc on a TypeScript file and reports specs, warnings, drift, and soundness checks.",
-  usage: "pdd-kit tool lemmascript report [--axioms] <file.ts>",
+  summary: "Runs lsc on a unit's TypeScript files and reports specs, warnings, drift, and soundness checks.",
+  usage: "pdd-kit tool lemmascript report [--axioms] <file.ts>...",
   details: [
     "Prints lsc extract functions and clauses, lsc warnings, non-literal default parameters, claimcheck gaps, generated-file drift against committed Lean, //@ trust markers, mutable closure captures, module-scope state, union reads and bindings outside the allowlist lsc translates soundly, hand-written Lean markers, and which functions have prove_correct.",
+    "The files named make one unit, as the backend's check and `trust` read them: a function one of them imports from another is checked in that file, not reported as module-scope state. A SPOT file's code file beside it is in the unit too. With more than one file, each file's report starts with `== <file.ts>`.",
   ],
   arguments: [
-    { term: "<file.ts>", description: "The TypeScript source file to inspect." },
+    { term: "<file.ts>...", description: "The TypeScript files of one unit to inspect." },
   ],
   options: [
     { term: "--axioms", description: "If set, also runs Lean's axiom audit on the built modules beside the file." },
@@ -55,85 +57,111 @@ const report: BackendTool = {
   async run(args, signal) {
     const cwd = process.cwd();
     const names = args.filter(argument => !argument.startsWith("--"));
-    if (names.length !== 1) throw new UsageError("Name one TypeScript file: pdd-kit tool lemmascript report [--axioms] <file.ts>");
-    const file = resolve(cwd, names[0]!);
-    const shown = names[0]!;
+    if (!names.length) throw new UsageError("Name the TypeScript files of one unit: pdd-kit tool lemmascript report [--axioms] <file.ts>...");
+    // The unit the files make together, as the backend's check reads it: each file named, and a SPOT file's code file
+    // beside it. An import from a file of the unit is checked there, not taken as state this file depends on.
+    const named = names.map(name => resolve(cwd, name));
+    const besides = await Promise.all(named.map(async file => {
+      const code = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
+      return code !== file && await read(code) !== undefined ? [code] : [];
+    }));
+    const unit = [...new Set([...named, ...besides.flat()])];
     const lines: string[] = [];
     // The pinned lsc in pdd-kit's tools folder, installed there first when it isn't, as resolution does.
     await pinnedLsc(signal);
     const version = await runLsc(["version"], cwd, signal, 60_000);
     if (!version.ok && version.why.includes("could not start")) throw new Error(`The pinned lsc didn't start: ${version.why}.`);
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
-    // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
-    // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.
-    const pkg = await lakePackage(file, await projectRoot(cwd, signal));
-    const lean = pkg === undefined ? await pinnedLeanInstalled() : await pinnedLeanEnvironment(pkg);
-    const lakeVersion = "problem" in lean ? undefined : await runProcess([lean.lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal, env: lean.env });
-    lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]!
-      : "problem" in lean ? `PROBLEM lake didn't run: ${lean.problem}`
-      : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
-
-    const extracted = await lscExtract(file, cwd, signal);
-    if ("problem" in extracted) lines.push(`PROBLEM ${extracted.problem}`);
-    else {
-      lines.push(`lsc extract reads ${extracted.report.functions.length} function(s) into its model:`);
-      for (const entry of extracted.report.functions) lines.push(`  ${shown}:${entry.line} ${entry.name}(${entry.params.map(param => `${param.name}: ${param.tsType}`).join(", ")}): ${entry.returnType}  requires ${JSON.stringify(entry.requires)}  ensures ${JSON.stringify(entry.ensures)}`);
-      if (extracted.report.externs.length) lines.push(`externs (bodies not verified): ${extracted.report.externs.map(entry => entry.qualified).join(", ")}`);
-      for (const problem of defaultProblems(extracted.report)) lines.push(`DEFAULT ${shown}:${problem.line}: ${problem.detail}`);
-      for (const warning of extracted.warnings) lines.push(`WARNING from lsc extract: ${warning}`);
+    const extracts = new Map<string, Awaited<ReturnType<typeof lscExtract>>>();
+    const extractOf = async (file: string) => {
+      if (!extracts.has(file)) extracts.set(file, await lscExtract(file, cwd, signal));
+      return extracts.get(file)!;
+    };
+    // The functions lsc extracts from each file of the unit, which the check reads, once for the whole report: one lsc
+    // run at a time, each file once, however many files the unit holds.
+    const translated = new Map<string, readonly ExtractedFunction[]>();
+    for (const file of unit) {
+      const extracted = await extractOf(file);
+      translated.set(file, "problem" in extracted ? [] : extracted.report.functions);
     }
-    const generated = await generateLean(file, cwd, signal);
-    lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
-    for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
-    if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(shown, cwd, signal)) {
-      for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files, signal)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
-    }
-    const drift = driftOf(generated);
-    lines.push(drift.length ? `DIFFERS from the committed files: ${drift.join(", ")} (a generated file was edited, or the source changed since it was generated)` : "The generated files are what the project holds.");
-    const claims = await runLsc(["claimcheck", file, "--claims-only"], cwd, signal);
-    if (claims.ok) {
-      try {
-        const gaps = (JSON.parse(claims.stdout) as { gaps?: { specId: string; reason: string }[] }).gaps ?? [];
-        lines.push(gaps.length ? `claimcheck gaps: a //@ contract with no formal clause behind it:\n${gaps.map(gap => `  ${gap.specId}: ${gap.reason}`).join("\n")}` : "claimcheck --claims-only reports no gap.");
-      } catch { lines.push(`claimcheck --claims-only printed no JSON: ${tail(claims.stdout, 300)}`); }
-      for (const warning of claims.warnings) lines.push(`WARNING from lsc claimcheck: ${warning}`);
-    } else lines.push(`PROBLEM ${claims.command} failed: ${claims.why}`);
-
-    const source = await read(file);
-    if (source === undefined) lines.push(`PROBLEM ${shown} can't be read`);
-    else for (const marker of tsMarkers(source)) lines.push(`TS ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
-    const codeBesideSpots = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
-    const unit = codeBesideSpots !== file && await read(codeBesideSpots) !== undefined ? [file, codeBesideSpots] : [file];
-    for (const problem of accessorProblemsIn(file, unit)) lines.push(`ACCESSOR ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
-    lines.push(`ASSUMES ${plainDataAssumption}.`);
-    for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
-    // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
-    const beside = unit.length > 1 ? await lscExtract(codeBesideSpots, cwd, signal) : undefined;
-    const translated = new Map([[file, "problem" in extracted ? [] : extracted.report.functions]]);
-    if (beside !== undefined) translated.set(codeBesideSpots, "problem" in beside ? [] : beside.report.functions);
-    for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
-
-    const base = join(dirname(file), basename(file, extname(file)));
-    const proof = await read(`${base}.proof.lean`);
-    for (const part of ["spec", "proof"]) {
-      const text = part === "proof" ? proof : await read(`${base}.${part}.lean`);
-      if (text === undefined) lines.push(`${basename(base)}.${part}.lean: not there`);
-      else for (const marker of leanMarkers(text)) lines.push(`Lean ${basename(base)}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
-    }
-    if (!("problem" in extracted)) {
-      for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${basename(base)}.proof.lean has no prove_correct ${entry.name}`);
-    }
-    if (args.includes("--axioms")) {
-      const stem = basename(base);
-      const present = (await Promise.all(["types", "def", "spec", "proof"].map(async part => await read(`${base}.${part}.lean`) === undefined ? undefined : `«${stem}.${part}»`))).filter((module): module is string => module !== undefined);
-      lines.push(...pkg === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
-        : !present.length ? [`No Lean modules beside ${shown}, so no axiom audit.`]
-        : "problem" in lean ? [`PROBLEM no axiom audit: ${lean.problem}`]
-        : await describeAxioms(pkg, present, signal));
+    for (const [index, shown] of names.entries()) {
+      if (names.length > 1) lines.push(`== ${shown}`);
+      lines.push(...await reportFile(named[index]!, shown, unit, translated, extractOf, args.includes("--axioms"), cwd, signal));
     }
     return lines.join("\n");
   },
 };
+
+/**
+ * The report on one file of `unit`, the files the backend's check reads together, after the lsc version line, with
+ * `translated` the functions lsc extracts from each of them.
+ */
+async function reportFile(file: string, shown: string, unit: readonly string[], translated: ReadonlyMap<string, readonly ExtractedFunction[]>, extractOf: (file: string) => ReturnType<typeof lscExtract>, axioms: boolean, cwd: string, signal: AbortSignal): Promise<string[]> {
+  const lines: string[] = [];
+  // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
+  // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.
+  const pkg = await lakePackage(file, await projectRoot(cwd, signal));
+  const lean = pkg === undefined ? await pinnedLeanInstalled() : await pinnedLeanEnvironment(pkg);
+  const lakeVersion = "problem" in lean ? undefined : await runProcess([lean.lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal, env: lean.env });
+  lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]!
+    : "problem" in lean ? `PROBLEM lake didn't run: ${lean.problem}`
+    : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
+
+  const extracted = await extractOf(file);
+  if ("problem" in extracted) lines.push(`PROBLEM ${extracted.problem}`);
+  else {
+    lines.push(`lsc extract reads ${extracted.report.functions.length} function(s) into its model:`);
+    for (const entry of extracted.report.functions) lines.push(`  ${shown}:${entry.line} ${entry.name}(${entry.params.map(param => `${param.name}: ${param.tsType}`).join(", ")}): ${entry.returnType}  requires ${JSON.stringify(entry.requires)}  ensures ${JSON.stringify(entry.ensures)}`);
+    if (extracted.report.externs.length) lines.push(`externs (bodies not verified): ${extracted.report.externs.map(entry => entry.qualified).join(", ")}`);
+    for (const problem of defaultProblems(extracted.report)) lines.push(`DEFAULT ${shown}:${problem.line}: ${problem.detail}`);
+    for (const warning of extracted.warnings) lines.push(`WARNING from lsc extract: ${warning}`);
+  }
+  const generated = await generateLean(file, cwd, signal);
+  lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
+  for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
+  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(shown, cwd, signal)) {
+    for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files, signal)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  }
+  const drift = driftOf(generated);
+  lines.push(drift.length ? `DIFFERS from the committed files: ${drift.join(", ")} (a generated file was edited, or the source changed since it was generated)` : "The generated files are what the project holds.");
+  const claims = await runLsc(["claimcheck", file, "--claims-only"], cwd, signal);
+  if (claims.ok) {
+    try {
+      const gaps = (JSON.parse(claims.stdout) as { gaps?: { specId: string; reason: string }[] }).gaps ?? [];
+      lines.push(gaps.length ? `claimcheck gaps: a //@ contract with no formal clause behind it:\n${gaps.map(gap => `  ${gap.specId}: ${gap.reason}`).join("\n")}` : "claimcheck --claims-only reports no gap.");
+    } catch { lines.push(`claimcheck --claims-only printed no JSON: ${tail(claims.stdout, 300)}`); }
+    for (const warning of claims.warnings) lines.push(`WARNING from lsc claimcheck: ${warning}`);
+  } else lines.push(`PROBLEM ${claims.command} failed: ${claims.why}`);
+
+  const source = await read(file);
+  if (source === undefined) lines.push(`PROBLEM ${shown} can't be read`);
+  else for (const marker of tsMarkers(source)) lines.push(`TS ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
+  for (const problem of accessorProblemsIn(file, unit)) lines.push(`ACCESSOR ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  lines.push(`ASSUMES ${plainDataAssumption}.`);
+  for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
+  // A call to a function lsc leaves out of a file of the unit is refused.
+  for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+
+  const base = join(dirname(file), basename(file, extname(file)));
+  const proof = await read(`${base}.proof.lean`);
+  for (const part of ["spec", "proof"]) {
+    const text = part === "proof" ? proof : await read(`${base}.${part}.lean`);
+    if (text === undefined) lines.push(`${basename(base)}.${part}.lean: not there`);
+    else for (const marker of leanMarkers(text)) lines.push(`Lean ${basename(base)}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
+  }
+  if (!("problem" in extracted)) {
+    for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${basename(base)}.proof.lean has no prove_correct ${entry.name}`);
+  }
+  if (axioms) {
+    const stem = basename(base);
+    const present = (await Promise.all(["types", "def", "spec", "proof"].map(async part => await read(`${base}.${part}.lean`) === undefined ? undefined : `«${stem}.${part}»`))).filter((module): module is string => module !== undefined);
+    lines.push(...pkg === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
+      : !present.length ? [`No Lean modules beside ${shown}, so no axiom audit.`]
+      : "problem" in lean ? [`PROBLEM no axiom audit: ${lean.problem}`]
+      : await describeAxioms(pkg, present, signal));
+  }
+  return lines;
+}
 
 const trustHelp: ToolHelp = {
   summary: "Runs the LemmaScript trust gate over TypeScript files and their Lean proofs, which it builds first.",
