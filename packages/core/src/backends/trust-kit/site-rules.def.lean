@@ -73,7 +73,7 @@ method blockStart (inBlock : Array Bool) (line : Nat) returns (res : Int)
   ensures ensures_4: (res = 1 ∨ ¬(inBlock[(res - 2).toNat]!) : Prop)
   do
     let mut top : Nat := line
-    while top > 1 && inBlock[top - 2]!
+    while top > 1 && inBlock[top - 2]! = true
       invariant invariant_1: (top ≥ 1 : Prop)
       invariant invariant_2: (top ≤ line : Prop)
       invariant invariant_3: (∀ k : Int, k ≥ top → k < line → inBlock[(k - 1).toNat]! : Prop)

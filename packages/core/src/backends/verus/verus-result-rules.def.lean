@@ -64,7 +64,8 @@ method functionResults (entries : Array FunctionEntry) returns (res : Array Func
     do
       let entry := entries[i]!
       if verdicts.contains entry.name then
-        verdicts := verdicts.insert entry.name (verdicts.get! entry.name && entry.success)
+        let _known_val := verdicts[entry.name]!
+        verdicts := verdicts.insert entry.name (_known_val && entry.success)
       else
         names := Array.push names entry.name
         verdicts := verdicts.insert entry.name entry.success
@@ -78,7 +79,8 @@ method functionResults (entries : Array FunctionEntry) returns (res : Array Func
       invariant invariant_11: (∀ m : Nat, m < k → ((results[m]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (results[m]!).name → (entries[j]!).success)) : Prop)
       decreasing names.size - k
     do
-      results := Array.push results { name := names[k]!, verified := verdicts.get! names[k]! }
+      let verdict := verdicts.get? names[k]!
+      results := Array.push results { name := names[k]!, verified := (if _h0 : ((match verdict with | .some _ => true | .none => false)) = true then (((verdict).get (by grind))) else false) }
       k := k + 1
     return results
 

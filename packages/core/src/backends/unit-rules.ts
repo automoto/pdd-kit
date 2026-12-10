@@ -653,12 +653,6 @@ export function spotFirstOfEqualFolders(): number {
   return folderSetting(["lib/sum.c"], ["lib/", "lib"]);
 }
 
-// pdd_spot: an emoji is two UTF-16 code units, as wide as two ASCII letters, so the first of the two keys wins.
-//@ ensures \result === 0
-export function spotAstralWidth(): number {
-  return folderSetting(["\u{1F600}/a.ts", "ab/b.ts"], ["\u{1F600}", "ab"]);
-}
-
 // pdd_spot: a key that is only slashes names no folder.
 //@ ensures \result === 0 - 1
 export function spotSlashesNoFolder(): number {

@@ -95,7 +95,8 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
     //@ invariant forall(m: nat, m < names.length ==> (verdicts.get(names[m]) <==> forall(j: nat, j < i && entries[j].name === names[m] ==> entries[j].success)))
     //@ decreases entries.length - i
     const entry = entries[i]!;
-    if (verdicts.has(entry.name)) verdicts.set(entry.name, verdicts.get(entry.name)! && entry.success);
+    const known = verdicts.get(entry.name);
+    if (known !== undefined) verdicts.set(entry.name, known && entry.success);
     else {
       names.push(entry.name);
       verdicts.set(entry.name, entry.success);
@@ -110,7 +111,8 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
     //@ invariant forall(m: nat, m < k ==> results[m].name === names[m])
     //@ invariant forall(m: nat, m < k ==> (results[m].verified <==> forall(j: nat, j < entries.length && entries[j].name === results[m].name ==> entries[j].success)))
     //@ decreases names.length - k
-    results.push({ name: names[k]!, verified: verdicts.get(names[k]!)! });
+    const verdict = verdicts.get(names[k]!);
+    results.push({ name: names[k]!, verified: verdict !== undefined && verdict });
     k = k + 1;
   }
   return results;

@@ -113,6 +113,9 @@ test("folderSetting meets its contract on astral characters and lone surrogates"
       }
     }
   }
+  // An emoji is two UTF-16 code units, as wide as two ASCII letters, so the first of the two keys wins. Lean's String
+  // counts it as one character, outside the faithful subset's plane, so this is checked here and not by a SPOT.
+  assert.equal(folderSetting(["\u{1F600}/a.ts", "ab/b.ts"], ["\u{1F600}", "ab"]), 0);
 });
 
 test("widthOf counts a string's UTF-16 code units, as length does, so keyWidth is a key's length without its trailing slashes", () => {

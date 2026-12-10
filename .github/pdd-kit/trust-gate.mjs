@@ -1158,7 +1158,7 @@ function blockStart(inBlock, line) {
     //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
     //@ ensures \result === 1 || !inBlock[\result - 2]
     let top = line;
-    while (top > 1 && inBlock[top - 2]) {
+    while (top > 1 && inBlock[top - 2] === true) {
         //@ invariant top >= 1 && top <= line
         //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
         //@ decreases top

@@ -475,24 +475,6 @@ prove_correct spotCapitalAKept by
   simp (config := { decide := true }) [hw, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_3
 
-prove_correct spotAstralWidth by
-  velvet_vcgen [spotAstralWidth] with (expose_names; try finish)
-  have f0 : Pure.folderKey "😀" { toList := ["😀/a.ts", "ab/b.ts"] } = true := by
-    simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e0 : Pure.keyWidth "😀" = 2 := by
-    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
-  have h40 := ensures_4 0 (by decide)
-  have h50 := ensures_5 0
-  have f1 : Pure.folderKey "ab" { toList := ["😀/a.ts", "ab/b.ts"] } = true := by
-    simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e1 : Pure.keyWidth "ab" = 2 := by
-    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
-  have h41 := ensures_4 1 (by decide)
-  have h51 := ensures_5 1
-  simp at ensures_1 ensures_2
-  have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
-  rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢
-
 prove_correct spotCapitalOfTwoCharacters by
   velvet_vcgen [spotCapitalOfTwoCharacters] with (expose_names; try finish)
   decide

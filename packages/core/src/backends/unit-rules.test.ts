@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import {
   spotAnchorCut,
   spotAnchorWithoutSecondL,
-  spotAstralWidth,
   spotBareColonKept,
   spotCapitalAKept,
   spotCapitalOfTwoCharacters,
@@ -254,13 +253,6 @@ export function refuteLastOfEqualFoldersWins(): number {
   return spotFirstOfEqualFolders();
 }
 
-// pdd_refute: astral_key_counted_as_one
-//@ skip
-//@ ensures \result === 1
-export function refuteAstralKeyCountedAsOne(): number {
-  return spotAstralWidth();
-}
-
 // pdd_refute: slashes_name_a_folder
 //@ skip
 //@ ensures \result === 0
@@ -326,7 +318,6 @@ test("spotNameFirst", () => assert.equal(spotNameFirst(), 0));
 test("spotDeepestFolder", () => assert.equal(spotDeepestFolder(), 1));
 test("spotWholeFolderNames", () => assert.equal(spotWholeFolderNames(), 1));
 test("spotFirstOfEqualFolders", () => assert.equal(spotFirstOfEqualFolders(), 0));
-test("spotAstralWidth", () => assert.equal(spotAstralWidth(), 0));
 test("spotSlashesNoFolder", () => assert.equal(spotSlashesNoFolder(), -1));
 test("spotModuleWords", () => assert.equal(spotModuleWords(), "SendAChatMessage"));
 test("spotLeadingDigit", () => assert.equal(spotLeadingDigit(), "U2pcCommit"));

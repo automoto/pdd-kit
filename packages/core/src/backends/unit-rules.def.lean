@@ -557,41 +557,35 @@ method spotFirstOfEqualFolders  returns (res : Int)
     let _t45 ← folderSetting #["lib/sum.c"] #["lib/", "lib"]
     return _t45
 
-method spotAstralWidth  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t46 ← folderSetting #["😀/a.ts", "ab/b.ts"] #["😀", "ab"]
-    return _t46
-
 method spotSlashesNoFolder  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t47 ← folderSetting #["/lib/sum.c"] #["/", "//"]
-    return _t47
+    let _t46 ← folderSetting #["/lib/sum.c"] #["/", "//"]
+    return _t46
 
 method spotModuleWords  returns (res : String)
   ensures ensures_1: (res = "SendAChatMessage" : Prop)
   do
-    let _t48 ← tlaModuleName "send a Chat message"
-    return _t48
+    let _t47 ← tlaModuleName "send a Chat message"
+    return _t47
 
 method spotLeadingDigit  returns (res : String)
   ensures ensures_1: (res = "U2pcCommit" : Prop)
   do
-    let _t49 ← tlaModuleName "2pc commit"
-    return _t49
+    let _t48 ← tlaModuleName "2pc commit"
+    return _t48
 
 method spotNoWord  returns (res : String)
   ensures ensures_1: (res = "Unit" : Prop)
   do
-    let _t50 ← tlaModuleName "--"
-    return _t50
+    let _t49 ← tlaModuleName "--"
+    return _t49
 
 method spotCapitalAKept  returns (res : String)
   ensures ensures_1: (res = "AToZ" : Prop)
   do
-    let _t51 ← tlaModuleName "A to Z"
-    return _t51
+    let _t50 ← tlaModuleName "A to Z"
+    return _t50
 
 method spotCapitalOfTwoCharacters  returns (res : String)
   ensures ensures_1: (res = "ab" : Prop)
@@ -601,5 +595,5 @@ method spotCapitalOfTwoCharacters  returns (res : String)
 method spotNonAsciiSplits  returns (res : String)
   ensures ensures_1: (res = "CafAuLait" : Prop)
   do
-    let _t52 ← tlaModuleName "café au lait"
-    return _t52
+    let _t51 ← tlaModuleName "café au lait"
+    return _t51
