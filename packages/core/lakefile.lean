@@ -154,6 +154,11 @@ lean_lib ShellWords where
   srcDir := "src"
   roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
 
+-- src/backends/trust-kit/site-rules.ts and its tests
+lean_lib SiteRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«site-rules.types», `«site-rules.def», `«site-rules.spec», `«site-rules.proof», `«site-rules.test.types», `«site-rules.test.def», `«site-rules.test.proof»]
+
 -- src/backends/source-rules.ts and its tests
 lean_lib SourceRules where
   srcDir := "src/backends"
