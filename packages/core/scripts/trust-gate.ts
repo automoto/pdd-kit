@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { trustGateBody } from "../src/backends/trust-kit/file.ts";
+import { refuseRedeclared } from "./gate-scopes.ts";
 
 /**
  * Writes src/backends/trust-kit/body.mjs, the code of the trust-gate.mjs a project commits, from the code `pdd-kit tool
@@ -25,7 +26,8 @@ export const trustGateEntry = "backends/trust-kit/main.js";
  * One module from the JavaScript the compiler emitted, keyed by path relative to src/ with `/`: the modules `entry`
  * imports, however deep, each wrapped in a function whose result holds its exports, after every module it imports, and
  * the entry's exports bound as `trustGateModule`. It stops on an import that is neither a Node module nor an emitted
- * file, and reads `\r\n` as `\n`, as a compiler on Windows writes it.
+ * file, and on a name one scope of the result declares twice (`refuseRedeclared`), and reads `\r\n` as `\n`, as a
+ * compiler on Windows writes it.
  */
 export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: string = trustGateEntry): string {
   const order: string[] = [];
@@ -64,7 +66,9 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
   };
   visit(entry);
   const head = [...nodeImports].sort(([a], [b]) => a.localeCompare(b)).map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`).join("\n");
-  return `${head}\n\n${order.map(path => bodies.get(path)).join("\n")}\nconst trustGateModule = ${variable(entry)};\n`;
+  const bundle = `${head}\n\n${order.map(path => bodies.get(path)).join("\n")}\nconst trustGateModule = ${variable(entry)};\n`;
+  refuseRedeclared(bundle);
+  return bundle;
 }
 
 /** Every file under `dir`, keyed by its path relative to `dir` with `/`. */

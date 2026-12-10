@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { ts } from "ts-morph";
 
 import { verusGateBody } from "../src/backends/trust-kit/file.ts";
+import { refuseRedeclared } from "./gate-scopes.ts";
 import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 
 /**
@@ -38,7 +39,8 @@ const nodeVariable = (module: string) => `node_${module.slice("node:".length).re
  * a Node module it imports is imported once as a namespace and read from there, and an import of another module reads
  * that module's result, which must come first. So no module's name can reach another's, and the last module's result,
  * `verusGateModule`, is what the gate calls. Each module is read with TypeScript's parser; an import or export the join can't carry
- * exactly, or a name of the gate's own (`module_…`, `node_…`), stops it.
+ * exactly, or a name of the gate's own (`module_…`, `node_…`), stops it, and so does a name one scope of the result
+ * declares twice (`refuseRedeclared`).
  */
 export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: readonly string[] = verusGateModules): string {
   const expected = modules.map(name => `${name}.js`);
@@ -149,7 +151,9 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
   }
   const last = modules[modules.length - 1]!;
   const head = [...nodeModules].sort().map(module => `import * as ${nodeVariable(module)} from "${module}";`).join("\n");
-  return `${head}\n\n${bodies.join("\n")}\nconst verusGateModule = ${moduleVariable(last)};\n`;
+  const joined = `${head}\n\n${bodies.join("\n")}\nconst verusGateModule = ${moduleVariable(last)};\n`;
+  refuseRedeclared(joined);
+  return joined;
 }
 
 /** The Verus body of trust-gate.mjs, as the compiler emits it from the sources today. */
