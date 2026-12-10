@@ -178,10 +178,13 @@ export const pulseCLayout = {
 } as const satisfies ProjectLayout;
 
 /**
- * The platforms pulse-c installs on: those the pinned F* has a build for (`fstarBuilds`) where PAL's Clang install
- * works, that is a Linux, where {@link llvmInstall} installs Clang from apt.
+ * The F* builds pulse-c installs: those of the pinned F* (`fstarBuilds`) for a platform where PAL's Clang install works,
+ * that is a Linux, where {@link llvmInstall} installs Clang from apt.
  */
-const pulseCPlatforms = Object.keys(fstarBuilds).filter(platform => platform.startsWith("linux-"));
+const pulseCBuilds = Object.fromEntries(Object.entries(fstarBuilds).filter(([platform]) => platform.startsWith("linux-")));
+
+/** The platforms pulse-c installs on: those of {@link pulseCBuilds}. */
+const pulseCPlatforms = Object.keys(pulseCBuilds);
 
 /** pulse-c's toolchain, as its refusal names it. */
 const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang ${palLlvmMajor} from apt)`;
@@ -190,9 +193,10 @@ const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang 
  * Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and
  * holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. It's pulse-c's first install, so on a machine pulse-c doesn't
  * install on (see pulseCPlatforms), such as Windows, where F* has a build but Clang has no apt, it stops first, before
- * anything is downloaded.
+ * anything is downloaded. It picks the archive from pulse-c's builds alone, so a later look at the machine that says
+ * otherwise, such as a uname on PATH, finds no archive for it either and stops there.
  */
-const fstarInstall = fstarInstallCommand(fstarBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
+const fstarInstall = fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are

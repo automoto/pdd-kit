@@ -140,6 +140,31 @@ test("pulse-c's first install step stops on Windows, where PAL's Clang 23 has no
   }
 });
 
+test("pulse-c's first install step decides on one platform: where the guard's lookup says Linux and PATH's uname says Windows, it fetches nothing", { skip: posix ? false : "an sh test" }, () => {
+  for (const command of [pulseC.ci.install[0]!.run, pulseC.setup.install[0]!]) {
+    const root = temporary("pdd-kit-pulse-c-lookups-");
+    try {
+      const bin = join(root, "bin");
+      const log = join(root, "fetched");
+      spawnSync("mkdir", [bin]);
+      for (const program of ["curl", "wget"]) {
+        writeFileSync(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\nexit 7\n`);
+        chmodSync(join(bin, program), 0o755);
+      }
+      writeFileSync(join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo MINGW64_NT-10.0-26100 ;; -m) echo x86_64 ;; esac\n");
+      chmodSync(join(bin, "uname"), 0o755);
+      // The guard's own lookup, the system's uname and ldd, says Linux with glibc; the uname PATH names says Windows.
+      const script = command.argv.at(-1)!.replaceAll("system_program curl", "command -v curl").replaceAll(systemLine, "system='Linux-x86_64'");
+      const ran = spawnSync("sh", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), PDD_KIT_TOOLS_HOME: join(root, "tools") } });
+      assert.equal(ran.status, 1, ran.stderr);
+      assert.match(ran.stderr, /has no build for this machine \(MINGW64_NT-10\.0-26100-x86_64\), so nothing was installed: pdd-kit installs it on linux-x64 with glibc$/m);
+      assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", "", "nothing was fetched");
+    } finally {
+      removeTestFolder(root);
+    }
+  }
+});
+
 test("a pin that gains a musl build installs it with no other change where the pin names its file: F*'s archive and rustup-init; a Verus digest alone names no bundle, so none is guessed", { skip: posix ? false : "an sh test" }, () => {
   const musl = "a".repeat(64);
   // Verus names a bundle by its platform, and pdd-kit doesn't know what it would name a musl one: the glibc one's name is
