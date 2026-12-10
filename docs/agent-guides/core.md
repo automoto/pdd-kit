@@ -65,7 +65,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
 | LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin` |
 | PAL | `src/backends/pulse-c/pal.ts` | `palPin` |
-| pal-csharp | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar` |
+| pal-csharp, its .NET SDK and opam | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsSdkPin`, `opamPin` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
 

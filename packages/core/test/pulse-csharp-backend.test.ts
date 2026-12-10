@@ -131,7 +131,7 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
     assert.match(palcsSmoke.argv[2]!, /fstar\.exe" --cache_checked_modules/);
-    assert.ok(!JSON.stringify(csharp.setup.install).includes("sha256sum"), "setup records nothing for a gate to read");
+    assert.ok(!JSON.stringify(csharp.setup.install).includes("sha256sum \"$p\""), "setup records nothing for a gate to read");
 });
 
 test("the runner commands translate with palcs and check every module with F*, printing diagnostics whatever palcs exits with", { skip: skipOnWindows }, async t => {
