@@ -125,15 +125,19 @@ Find the check's name on the pull request, and open its **Details** to read the 
 <details>
 <summary>Each check, what it runs, and its local command</summary>
 
+A pull request runs only the test files that its change can affect. Those are files that import a changed file, directly or transitively, or name one such as a script or skill. Tests that list a folder's files always run. A change that no test reaches runs every test file.
+
+Changes to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module, or test support files run every test file. Pushes to `main`, the merge queue, and nightly runs execute every file before any change reaches `main`. The `plan the test runs` job lists the chosen files.
+
 A pull request runs these checks:
 
 | Check | What it runs | Run it locally |
 | --- | --- | --- |
-| `test (ubuntu-latest)` | `npm ci`, the native build, the type check, ShellCheck and `npm test`, then an install of the newest release | The commands in [Run the tests](#run-the-tests) |
-| `test (ubuntu-latest, newest Node)` | The same build, type check and `npm test` on the newest Node release, since `engines` in `package.json` lets people run any later Node. A pull request can merge while it fails, for now | The commands in [Run the tests](#run-the-tests), with the newest Node |
-| `test (macos-latest)` | The same build, type check and `npm test` on macOS. A pull request can merge while it fails, for now | On macOS: the commands in [Run the tests](#run-the-tests) |
+| `test (ubuntu-latest)` | Passes when every `test (ubuntu-latest, N/TOTAL)` runner passes. Each runner runs `npm ci`, the native build, the type check and its part of the test files; the first also runs ShellCheck, checks the committed trust gate and installs the newest release | The commands in [Run the tests](#run-the-tests) |
+| `test (ubuntu-latest, newest Node, N/TOTAL)` | The same build, type check and part of the test files on the newest Node release, since `engines` in `package.json` lets people run any later Node. A pull request can merge while it fails, for now | The commands in [Run the tests](#run-the-tests), with the newest Node |
+| `test (macos-latest, N/TOTAL)` | The same build, type check and part of the test files on macOS. A pull request can merge while it fails, for now | On macOS: the commands in [Run the tests](#run-the-tests) |
 | `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
-| `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
+| `install (windows-latest)` | Passes when every `install (windows-latest, …)` runner passes. Six runners share the Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts by test; one more installs the newest release and tests the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
 | `musl installs (Alpine, RUNNER)` | In an Alpine Linux container on x64 and on arm64, with no network: the install of each proof tool with no build for musl stops before it downloads anything. Then, with the network: `lsc` and the TLA+ tools install. A pull request can merge while it fails, for now | With Docker: `docker run --rm --network none -v "$PWD:/repo" -w /repo node:24-alpine node --test --test-force-exit packages/core/test/musl-installs.test.ts` |
 | `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
 | `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |

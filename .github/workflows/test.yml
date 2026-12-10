@@ -25,23 +25,50 @@ permissions:
   attestations: read
 
 jobs:
+  # The test files this run tests, and the runners that share them. A pull request tests the files that import a file
+  # it changes, directly or through other modules, or that name one; a change to the dependencies, TypeScript's
+  # settings, CI, the native module or test support tests every file, and so do pushes to main, the merge queue and the
+  # nightly run. A file no test reaches is still typechecked.
+  plan:
+    name: plan the test runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      ubuntu: ${{ steps.plan.outputs.ubuntu }}
+      more: ${{ steps.plan.outputs.more }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its first parent, main, so the plan can list the files it changes.
+          fetch-depth: 2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Choose the test files and the runners that share them
+        id: plan
+        run: node .github/scripts/test-plan.ts
+
+  # The suite on Linux with Node 24, spread over runners. The required check `test (ubuntu-latest)` is the job below
+  # that passes only when every one of them passes.
   test:
-    name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }})
+    name: test (ubuntu-latest, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-        node: ["24"]
-        # package.json's engines lets people run any later Node, so the suite runs on the newest release too.
-        include:
-          - os: ubuntu-latest
-            node: current
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+        include: ${{ fromJSON(needs.plan.outputs.ubuntu) }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -99,33 +126,66 @@ jobs:
           if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
 
       - name: Lint shell scripts
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         run: |
           shopt -s nullglob
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
+      # This runner's part of the test files the plan chose, by position in the list.
       - name: Test
-        run: npm test
+        env:
+          TESTS: ${{ needs.plan.outputs.tests }}
+        run: node .github/scripts/test-shard.ts --by-file ${{ matrix.shard }}/${{ matrix.shards }}
 
       # The proof jobs below run this repository's own copy of the trust gate in .github/pdd-kit, which must be the one
       # this checkout's pdd-kit writes.
       - name: Check the committed trust gate
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         run: |
           node bin/pdd-kit.mjs tool lemmascript trust-gate --check
           node bin/pdd-kit.mjs tool verus trust-gate --check
 
       # The install jobs install the newest release on macOS and Windows.
       - name: Install the newest release with this checkout's installer
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         env:
           PDD_KIT_RELEASE_TEST: "1"
           GH_TOKEN: ${{ github.token }}
         run: node --test --test-force-exit tests/release-install.test.ts
 
-  # The installers on the other platforms: install.ps1 and install.cmd on Windows, install.sh under macOS's bash 3.2.
-  # On Windows also the plugins' launcher and the .cmd scripts that start it.
+
+  # The suite with the newest Node and on macOS, and on Windows every night and when run by hand, which a pull request
+  # doesn't until the suite passes there. Each runs the test job's steps.
+  test-more:
+    name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.more) }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+    defaults:
+      run:
+        shell: bash
+    steps: *test-steps
+
+  # The required check: it runs even when a runner fails or is cancelled, since a skipped required check counts as passed.
+  test-result:
+    name: test (ubuntu-latest)
+    needs: [plan, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that the plan and every test runner passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RUNNERS: ${{ needs.test.result }}
+        run: |
+          echo "plan: $PLAN; test runners: $RUNNERS"
+          [ "$PLAN" = success ] && [ "$RUNNERS" = success ]
 
   # Clippy holds the native module to its folder handle. packages/natives/clippy.toml names each std::fs function that
   # changes a file or folder by its path, following any link on the way. The shipped code changes files only in
@@ -186,17 +246,25 @@ jobs:
         working-directory: packages/natives
         run: ${{ matrix.clippy }} --locked --workspace --target ${{ matrix.target }} -- -A clippy::all -D clippy::disallowed_methods
 
+  # The installers on the other platforms: install.ps1 and install.cmd on Windows, install.sh under macOS's bash 3.2.
+  # On Windows also the plugins' launcher and the .cmd scripts that start it. Windows' installer tests take minutes
+  # each, so six runners share them by test, and a seventh installs the newest release and tests the Atomic and Pi
+  # packages. The required check `install (windows-latest)` is the job below that passes only when all of them pass.
   install:
-    name: install (${{ matrix.os }})
+    name: install (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            tests: tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts
-          - os: macos-latest
-            tests: tests/install.test.ts
+          - { os: windows-latest, part: 1/6, tests: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts }
+          - { os: windows-latest, part: 2/6, tests: *windows-tests }
+          - { os: windows-latest, part: 3/6, tests: *windows-tests }
+          - { os: windows-latest, part: 4/6, tests: *windows-tests }
+          - { os: windows-latest, part: 5/6, tests: *windows-tests }
+          - { os: windows-latest, part: 6/6, tests: *windows-tests }
+          - { os: windows-latest, part: newest release, release: true }
+          - { os: macos-latest, tests: tests/install.test.ts, release: true }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -223,10 +291,14 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
+      # A runner's part of the installer tests, by top-level test; the last part also runs any test the others weren't
+      # given, so none is left out.
       - name: Test the installers
-        run: node --test --test-force-exit ${{ matrix.tests }}
+        if: matrix.tests
+        run: node .github/scripts/test-shard.ts --by-name ${{ contains(matrix.part, '/') && matrix.part || '1/1' }} ${{ matrix.tests }}
 
       - name: Install the newest release with this checkout's installer
+        if: matrix.release
         env:
           PDD_KIT_RELEASE_TEST: "1"
           GH_TOKEN: ${{ github.token }}
@@ -236,11 +308,27 @@ jobs:
       # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test is left out
       # here; the test job builds it and runs that test on Linux.
       - name: Test the Atomic and Pi packages
+        if: matrix.release
         shell: bash
         run: |
           npm ci --no-audit --no-fund
           node --test --test-force-exit --test-skip-pattern="^ast_grep finds" \
             apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts
+
+  # The required check: it runs even when a runner fails or is cancelled, since a skipped required check counts as passed.
+  install-windows:
+    name: install (windows-latest)
+    needs: install
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every install runner passed
+        env:
+          RUNNERS: ${{ needs.install.result }}
+        run: |
+          echo "install runners: $RUNNERS"
+          [ "$RUNNERS" = success ]
 
   # PDD Kit's proofs of itself: the LemmaScript proofs of core's and setup's rules, the Verus proofs of the natives
   # kernel, and the TLA+ model of pdd-kit mcp's roots exchange. Each job runs pdd-kit's own CI steps for its backend, as
