@@ -36,6 +36,11 @@ lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
 
+-- src/backends/registry-check-rules.ts and its tests
+lean_lib RegistryCheckRules where
+  srcDir := "src/backends"
+  roots := #[`«registry-check-rules.types», `«registry-check-rules.def», `«registry-check-rules.proof», `«registry-check-rules.test.types», `«registry-check-rules.test.def», `«registry-check-rules.test.proof»]
+
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { normalizeLanguage } from "../workflows/lib/divergence-probes.ts";
 import { isUnitPackage, modelRoot, unitSource } from "./layout.ts";
+import { folderProblems, isBackendFolder, registryFaults, skillProblems, subjectNamed, type BackendFacts, type FolderFacts, type SkillFacts } from "./registry-check-rules.ts";
 import { inPlaceFirst, subjectModel } from "./route-rules.ts";
 import type { BackendId, ProofBackend, UnitSubject } from "./types.ts";
 
@@ -34,7 +35,8 @@ const subjectWhy: Readonly<Record<UnitSubject, string>> = {
 /** A unit's subject from what a plan wrote, `Protocol`, `pure function` or `stateful_or_async` alike; undefined for none or for a word that names no subject. */
 export function unitSubjectOf(text: string | undefined): UnitSubject | undefined {
     const word = (text ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-");
-    return unitSubjects.find(subject => subject === word);
+    const subject = subjectNamed(word, [...unitSubjects]);
+    return subject === "" ? undefined : subject as UnitSubject;
 }
 
 /**
@@ -73,41 +75,24 @@ export function isProofBackend(value: unknown): value is ProofBackend {
 
 /**
  * What is wrong with a list of backends: a repeated id, a language two backends claim, a claim that is no language key,
- * or a layout out of its place. A model backend keeps everything in its own folder, models/<id>; an in-place backend has
- * none: its spec is on the unit's own source and everything else in the unit's own crate or package.
+ * or a layout out of its place. A model backend's root is models/<id> and every place it names starts with models/<id>/;
+ * an in-place backend has no folder: its spec is on the unit's own source and every other place starts with the unit's
+ * own crate or package. Places are compared as the layout writes them, never normalized or resolved.
  */
 export function registryProblems(backends: readonly ProofBackend[]): string[] {
-  const problems: string[] = [];
-  const ids = new Set<string>();
-  const claims = new Map<string, string>();
-  for (const backend of backends) {
-    if (ids.has(backend.id)) problems.push(`two backends use the id ${backend.id}`);
-    ids.add(backend.id);
-    const { layout } = backend.setup;
-    const paths = [layout.model, layout.env, layout.specModule, layout.spots, layout.clients, layout.trust, layout.crosscheck];
-    if (isUnitPackage(layout.root)) {
-      if (layout.spec !== unitSource) problems.push(`${backend.id} proves code in place but puts its spec in ${layout.spec}, not on the unit's own source`);
-      for (const path of paths) {
-        if (path !== undefined && !path.startsWith(layout.root)) problems.push(`${backend.id} puts ${path} outside the unit's own ${layout.root}`);
-      }
-    } else {
-      const root = modelRoot(backend.id);
-      if (layout.root !== root) problems.push(`${backend.id} keeps its files in ${layout.root}, not ${root}`);
-      for (const path of [layout.spec, ...paths]) {
-        if (path !== undefined && !path.startsWith(`${root}/`)) problems.push(`${backend.id} puts ${path} outside ${root}`);
-      }
-    }
-    for (const language of new Set(backend.languages)) {
-      const normalized = normalizeLanguage(language);
-      if (normalized !== language) {
-        problems.push(`${backend.id} claims ${language}, which is not a language key${normalized === undefined ? "" : `; it normalizes to ${normalized}`}`);
-      }
-      const owner = claims.get(language);
-      if (owner === undefined) claims.set(language, backend.id);
-      else problems.push(`${owner} and ${backend.id} both claim ${language}`);
-    }
-  }
-  return problems;
+  return registryFaults(backends.map(backendFacts), unitSource);
+}
+
+/** A backend as the registry check reads it: its layout's places in order, and each language it claims once, with its key. */
+function backendFacts(backend: ProofBackend): BackendFacts {
+  const { layout } = backend.setup;
+  const places = [layout.model, layout.env, layout.specModule, layout.spots, layout.clients, layout.trust, layout.crosscheck]
+    .filter(place => place !== undefined);
+  const claims = [...new Set(backend.languages)].map(name => {
+    const key = normalizeLanguage(name);
+    return { name, normalizes: key !== undefined, key: key ?? "" };
+  });
+  return { id: backend.id, inPlace: isUnitPackage(layout.root), root: layout.root, modelRoot: modelRoot(backend.id), spec: layout.spec, places, claims };
 }
 
 /**
@@ -117,37 +102,33 @@ export function registryProblems(backends: readonly ProofBackend[]): string[] {
  */
 export async function backendFolderProblems(root: string, registered: readonly ProofBackend[]): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true });
-  const folders = entries.filter(entry => entry.isDirectory() && !entry.name.endsWith(kitSuffix)).map(entry => entry.name).sort();
-  const problems: string[] = [];
+  const folders = entries.filter(entry => isBackendFolder(entry.name, entry.isDirectory(), kitSuffix)).map(entry => entry.name).sort();
+  const facts: FolderFacts[] = [];
   for (const folder of folders) {
-    const name = backendExportName(folder);
+    const exportName = backendExportName(folder);
     const index = join(root, folder, "index.ts");
-    if (!await access(index).then(() => true, () => false)) {
-      problems.push(`${folder}/ has no index.ts`);
-      continue;
-    }
-    const exported: unknown = (await import(pathToFileURL(index).href) as Record<string, unknown>)[name];
-    if (!isProofBackend(exported)) {
-      problems.push(`${folder}/index.ts doesn't export a ProofBackend named ${name}`);
-      continue;
-    }
-    if (exported.id !== folder) problems.push(`${folder}/index.ts exports ${name} with the id ${exported.id}, not ${folder}`);
-    if (!registered.includes(exported)) problems.push(`the registry doesn't list ${name} from ${folder}/index.ts`);
+    const hasIndex = await access(index).then(() => true, () => false);
+    const exported: unknown = hasIndex ? (await import(pathToFileURL(index).href) as Record<string, unknown>)[exportName] : undefined;
+    const backend = isProofBackend(exported) ? exported : undefined;
+    facts.push({
+      name: folder,
+      exportName,
+      hasIndex,
+      exportsBackend: backend !== undefined,
+      exportedId: backend?.id ?? "",
+      listed: backend !== undefined && registered.includes(backend),
+    });
   }
-  for (const backend of registered) {
-    if (!folders.includes(backend.id)) problems.push(`the registry lists ${backend.id}, which has no folder of its own`);
-  }
-  return problems;
+  return folderProblems(facts, registered.map(backend => backend.id));
 }
 
 /** Each skill a backend names that isn't a `<name>/SKILL.md` under `skillsRoot`. */
 export async function missingSkills(backends: readonly ProofBackend[], skillsRoot: string): Promise<string[]> {
-  const problems: string[] = [];
+  const skills: SkillFacts[] = [];
   for (const backend of backends) {
     for (const skill of backend.skills) {
-      const file = join(skillsRoot, skill, "SKILL.md");
-      if (!await access(file).then(() => true, () => false)) problems.push(`${backend.id} names the skill ${skill}, and ${skill}/SKILL.md doesn't exist`);
+      skills.push({ backend: backend.id, skill, present: await access(join(skillsRoot, skill, "SKILL.md")).then(() => true, () => false) });
     }
   }
-  return problems;
+  return skillProblems(skills);
 }
