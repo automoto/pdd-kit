@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { aroundIndex, aroundLookup, deriveEntries, derivingExpansion, readHygiene, readSpan, recordFreeTokens, rustTokens, unmarkedOffset, type Placed } from "../src/backends/verus/derives.ts";
+import { aroundIndex, aroundLookup, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, rustTokens, unmarkedOffset, type Placed } from "../src/backends/verus/derives.ts";
 import { implsIn, implTraitWritten } from "../src/backends/verus/expand.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { assertLinearTime } from "./support/linear-time.ts";
@@ -114,32 +114,7 @@ test("an expansion printed with rustc's record reads, impl by impl, as the same 
     assert.deepEqual(rustTokens("fn r#type<'a>(x: &'a u8) -> f64 { 1.5f64 + x.0 as f64 } // done"), ["fn", "r#type", "<", "'a", ">", "(", "x", ":", "&", "'a", "u8", ")", "->", "f64", "{", "1.5f64", "+", "x", ".", "0", "as", "f64", "}"]);
 });
 
-test("an offset in a text with marks put in it reads back as the offset of the same character in the text without them, and one inside a mark as none", () => {
-    const original = "abcdefghij";
-    const marks = [{ at: 0, length: 2 }, { at: 3, length: 3 }, { at: 3, length: 1 }, { at: 10, length: 2 }];
-    // The marked text, built one piece at a time, with where each of its characters came from.
-    let marked = "";
-    const from: (number | undefined)[] = [];
-    for (let at = 0; at <= original.length; at++) {
-        for (const mark of marks.filter(found => found.at === at)) {
-            marked += "#".repeat(mark.length);
-            from.push(...Array(mark.length).fill(undefined));
-        }
-        if (at < original.length) {
-            marked += original[at];
-            from.push(at);
-        }
-    }
-    assert.equal(marked, "##abc####defghij##");
-    const back = unmarkedOffset(marks);
-    assert.deepEqual([...marked].map((_, offset) => back(offset)), from);
-    assert.equal(back(marked.length), original.length, "the end of the marked text reads back as the end of the text");
-});
-
-test("rustc's spans read with their file, lines, columns and whether the code wrote them, and anything that isn't rustc's record reads as none", async () => {
-    assert.deepEqual(readSpan("C:\\work\\src\\lib.rs:3:14: 3:19 (#0)"), { file: "C:\\work\\src\\lib.rs", from: [3, 14], to: [3, 19], root: true });
-    assert.deepEqual(readSpan("src/lib.rs:22:42: 22:47 (#9)"), { file: "src/lib.rs", from: [22, 42], to: [22, 47], root: false });
-    assert.equal(readSpan("no-location (#0)"), undefined);
+test("anything that isn't rustc's record reads as none", async () => {
     const output = await printed();
     assert.equal(readHygiene(output.slice(0, output.indexOf("HygieneData {"))), undefined, "no record");
     assert.equal(readHygiene(output.slice(0, output.indexOf("    syntax_context_data: ["))), undefined, "a record cut short");

@@ -12425,8 +12425,757 @@ function wordEndingAt(code, end) {
 return { maskRust, attributes, wordEndingAt };
 })();
 
+// derive-rules.ts
+const module_backends_verus_derive_rules = (() => {
+/**
+ * The rules the derive account reads rustc's record and a source's derives by, apart from the I/O and maps around them
+ * so that they are proved with LemmaScript: where a derive's list opens and what each of its entries says, which
+ * syntax context an impl's `automatically_derived` names, how a span and a local expansion read, which token a record's
+ * comparison drops, which place lies around a stretch, and where an offset in a marked text came from. The proofs read
+ * strings as Unicode characters and Node reads them as UTF-16 code units. The rules compare characters only with ASCII
+ * or with one-character texts JavaScript's `\s` matches, all of them below U+FFFF. So on a well-formed string the two
+ * readings find the same characters at the same character boundaries, each giving offsets in its own units: in
+ * `😀 derive (X)` the `(` is at 10 in UTF-16 code units and at 9 in characters. The tests check lone surrogates in Node.
+ * A syntax context and an expansion's number come back as their digits, which the caller reads with `Number` as
+ * before; every other number is an offset, a length or an index, whole and below 2^53 where Node counts them exactly.
+ */
+/** Whether `c` is one character JavaScript's `\s` matches: a white space or a line terminator, all that `trim` removes. */
+//@ pure
+function isSpace(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpace(c)
+    return c.length === 1 && " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is one ASCII letter, digit or `_`, a character `\w` matches. */
+//@ pure
+function isAsciiWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isAsciiWordChar(c)
+    return c.length === 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** The value of `c` as a decimal digit, or -1 when it is none of 0 to 9. */
+//@ pure
+function digitOf(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === digitOf(c)
+    if (c.length !== 1)
+        return 0 - 1;
+    return "0123456789".indexOf(c);
+}
+/** Where the spaces from `i` of `text` end: the first offset from `i` on that holds no space, or the length of `text`. */
+//@ pure
+function spacesEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return spacesEnd(text, i + 1);
+}
+/** Where the digits from `i` of `text` end: the first offset from `i` on that holds no digit, or the length of `text`. */
+//@ pure
+function digitsEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (digitOf(text.slice(i, i + 1)) < 0)
+        return i;
+    return digitsEnd(text, i + 1);
+}
+/** The first offset from `i` that holds no space, read with a loop. */
+function skipSpaces(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === spacesEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    while (more) {
+        //@ invariant spacesEnd(text, i) === spacesEnd(text, pos)
+        //@ invariant more === (pos < text.length && isSpace(text.slice(pos, pos + 1)))
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    }
+    return pos;
+}
+/** The first offset from `i` that holds no digit, read with a loop. */
+function skipDigits(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === digitsEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    while (more) {
+        //@ invariant digitsEnd(text, i) === digitsEnd(text, pos)
+        //@ invariant more === (pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0)
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    }
+    return pos;
+}
+/** Whether the word `derive` starts at `i` of `text`, with no letter, digit or `_` right before or after it. */
+//@ pure
+function deriveWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === deriveWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 6) === "derive" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i))) && !isAsciiWordChar(text.slice(i + 6, i + 7));
+}
+/** Where the list of a `derive` at `at` of masked Rust `text` opens: the `(` after the word and any spaces, or -1. */
+function deriveListOpen(text, at) {
+    //@ type at nat
+    // A derive's list opens at the ( right after the word derive and any spaces, where no letter, digit or _ touches the word
+    //@ ensures deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(" ==> \result === spacesEnd(text, at + 6)
+    //@ ensures !(deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(") ==> \result === 0 - 1
+    if (!deriveWordAt(text, at))
+        return 0 - 1;
+    const paren = skipSpaces(text, at + 6);
+    if (text.slice(paren, paren + 1) !== "(")
+        return 0 - 1;
+    return paren;
+}
+/** The characters of `text` from `from` to `to` that aren't spaces, in order. */
+//@ pure
+function withoutSpaces(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return "";
+    const c = text.slice(to - 1, to);
+    if (isSpace(c))
+        return withoutSpaces(text, from, to - 1);
+    return withoutSpaces(text, from, to - 1) + c;
+}
+/** The first offset from `i` before `to` that holds no space in `text`, or `to` when there is none. */
+//@ pure
+function firstNonSpace(text, i, to) {
+    //@ type i nat
+    //@ type to nat
+    //@ decreases to - i
+    if (i >= to)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return firstNonSpace(text, i + 1, to);
+}
+/** Where the spaces that end the stretch of `text` from `from` to `to` start: past its last character that isn't one. */
+//@ pure
+function spacesStart(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return to;
+    if (!isSpace(text.slice(to - 1, to)))
+        return to;
+    return spacesStart(text, from, to - 1);
+}
+/** Where the last of `path`'s pieces starts, splitting it at `::` from the left as `split` does, looking from `i` with the piece that starts at `start`. */
+//@ pure
+function lastPieceFrom(path, i, start) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return start;
+    if (path.slice(i, i + 2) === "::")
+        return lastPieceFrom(path, i + 2, i + 2);
+    return lastPieceFrom(path, i + 1, start);
+}
+/**
+ * The derive written from `from` to `to` of masked Rust `text`, between two commas of a `derive(…)` list or a comma and
+ * the list's end: its path with the spaces left out, the piece of it after its last `::`, and where it starts and ends.
+ * A stretch of spaces alone reads as an empty path.
+ */
+function entryAt(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ type pos nat
+    //@ type start nat
+    //@ type back nat
+    //@ type i nat
+    //@ requires from <= to
+    // A derive's entry is its path with the spaces left out, the piece of it after its last ::, and where its first and last characters that aren't spaces are
+    //@ ensures \result.path === withoutSpaces(text, from, to)
+    //@ ensures \result.name === \result.path.slice(lastPieceFrom(\result.path, 0, 0), \result.path.length)
+    //@ ensures \result.start === firstNonSpace(text, from, to)
+    //@ ensures \result.end === spacesStart(text, from, to)
+    let path = "";
+    let pos = from;
+    while (pos < to) {
+        //@ invariant from <= pos && pos <= to
+        //@ invariant path === withoutSpaces(text, from, pos)
+        //@ decreases to - pos
+        const c = text.slice(pos, pos + 1);
+        if (!isSpace(c))
+            path = path + c;
+        pos = pos + 1;
+    }
+    let start = from;
+    let more = start < to && isSpace(text.slice(start, start + 1));
+    while (more) {
+        //@ invariant firstNonSpace(text, from, to) === firstNonSpace(text, start, to)
+        //@ invariant more === (start < to && isSpace(text.slice(start, start + 1)))
+        //@ decreases to - start
+        start = start + 1;
+        more = start < to && isSpace(text.slice(start, start + 1));
+    }
+    let back = to;
+    let less = back > from && isSpace(text.slice(back - 1, back));
+    while (less) {
+        //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
+        //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
+        //@ decreases back
+        back = back - 1;
+        less = back > from && isSpace(text.slice(back - 1, back));
+    }
+    let piece = 0;
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant lastPieceFrom(path, 0, 0) === lastPieceFrom(path, i, piece)
+        //@ decreases path.length - i
+        if (path.slice(i, i + 2) === "::") {
+            piece = i + 2;
+            i = i + 2;
+        }
+        else
+            i = i + 1;
+    }
+    return { path: path, name: path.slice(piece, path.length), start: start, end: back };
+}
+/** Whether the word `automatically_derived` starts at `i` of `text`, with no letter, digit or `_` right before it. */
+//@ pure
+function derivedWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 21) === "automatically_derived" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i)));
+}
+/**
+ * What follows the word `automatically_derived`, read from `i` of `text` in `state` with the context's digits so far in
+ * `digits`, as rustc's record writes it: spaces, `/*`, spaces, digits, `#`, the context's digits, spaces, `*\/`, spaces
+ * and `]`. The context's digits, or "" when the text from `i` isn't that shape. The states: 0 spaces before the `/`, 1
+ * the `*`, 2 spaces before the digits, 3 the digits before the `#`, 4 the context's first digit, 5 its digits, 6 spaces
+ * before the `*`, 7 the `/`, 8 spaces before the `]`.
+ */
+//@ pure
+function contextFrom(text, i, state, digits) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return "";
+    const c = text.slice(i, i + 1);
+    const digit = digitOf(c);
+    const space = isSpace(c);
+    if (state === 0 && space)
+        return contextFrom(text, i + 1, 0, digits);
+    if (state === 0 && c === "/")
+        return contextFrom(text, i + 1, 1, digits);
+    if (state === 1 && c === "*")
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && space)
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && c === "#")
+        return contextFrom(text, i + 1, 4, digits);
+    if (state === 4 && digit >= 0)
+        return contextFrom(text, i + 1, 5, c);
+    if (state === 5 && digit >= 0)
+        return contextFrom(text, i + 1, 5, digits + c);
+    if (state === 5 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 5 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 6 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 6 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 7 && c === "/")
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && space)
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && c === "]")
+        return digits;
+    return "";
+}
+/** The digits of the syntax context the word `automatically_derived` at `i` of `text` names, as contextFrom reads what follows it, or "". */
+//@ pure
+function derivedContextAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedContextAt(text, i)
+    //@ type i nat
+    if (!derivedWordAt(text, i))
+        return "";
+    return contextFrom(text, i + 21, 0, "");
+}
+/** The context at `i`, as derivedContextAt says, read with a loop so that a long text can't exhaust the stack. */
+function readDerivedContextAt(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === derivedContextAt(text, i)
+    if (!derivedWordAt(text, i))
+        return "";
+    let state = 0;
+    let digits = "";
+    let done = false;
+    let result = "";
+    let pos = i + 21;
+    while (pos < text.length && !done) {
+        //@ invariant contextFrom(text, i + 21, 0, "") === (done ? result : contextFrom(text, pos, state, digits))
+        //@ decreases text.length - pos
+        const c = text.slice(pos, pos + 1);
+        const digit = digitOf(c);
+        const space = isSpace(c);
+        if (state === 0 && space)
+            state = 0;
+        else if (state === 0 && c === "/")
+            state = 1;
+        else if (state === 1 && c === "*")
+            state = 2;
+        else if (state === 2 && space)
+            state = 2;
+        else if (state === 2 && digit >= 0)
+            state = 3;
+        else if (state === 3 && digit >= 0)
+            state = 3;
+        else if (state === 3 && c === "#")
+            state = 4;
+        else if (state === 4 && digit >= 0) {
+            state = 5;
+            digits = c;
+        }
+        else if (state === 5 && digit >= 0)
+            digits = digits + c;
+        else if (state === 5 && space)
+            state = 6;
+        else if (state === 5 && c === "*")
+            state = 7;
+        else if (state === 6 && space)
+            state = 6;
+        else if (state === 6 && c === "*")
+            state = 7;
+        else if (state === 7 && c === "/")
+            state = 8;
+        else if (state === 8 && space)
+            state = 8;
+        else if (state === 8 && c === "]") {
+            result = digits;
+            done = true;
+        }
+        else {
+            result = "";
+            done = true;
+        }
+        pos = pos + 1;
+    }
+    if (!done)
+        return "";
+    return result;
+}
+/** The digits of the syntax context an impl's attributes name after their first `automatically_derived` in that shape, or "". */
+function derivedContext(attributes) {
+    //@ type pos nat
+    // An impl's derive is read from the context's digits after the first automatically_derived its attributes write as automatically_derived /* n#c */ ], c
+    //@ ensures \result !== "" ==> exists(i: nat, i < attributes.length && derivedContextAt(attributes, i) === \result && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+    //@ ensures \result === "" ==> forall(j: nat, j < attributes.length ==> derivedContextAt(attributes, j) === "")
+    let found = "";
+    let pos = 0;
+    while (pos < attributes.length && found === "") {
+        //@ invariant pos <= attributes.length
+        //@ invariant found !== "" ==> exists(i: nat, i < pos && derivedContextAt(attributes, i) === found && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+        //@ invariant found === "" ==> forall(j: nat, j < pos ==> derivedContextAt(attributes, j) === "")
+        //@ decreases attributes.length - pos
+        found = readDerivedContextAt(attributes, pos);
+        pos = pos + 1;
+    }
+    return found;
+}
+/** Whether `text` is one or more decimal digits. */
+//@ pure
+function allDigits(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === allDigits(text)
+    return text.length > 0 && digitsEnd(text, 0) === text.length;
+}
+/** Whether `c` ends a line for a regular expression's `.`: a line feed, a carriage return, or U+2028 or U+2029. */
+//@ pure
+function isLineEnd(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Where the run of digits that ends at `to` of `text` starts: the run is all digits, and the character before it, if any, isn't one. */
+function digitRunStart(text, to) {
+    //@ type d nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span back from its end.
+    //@ ensures 0 <= \result && \result <= to
+    //@ ensures forall(k: nat, \result <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+    //@ ensures \result === 0 || digitOf(text.slice(\result - 1, \result)) < 0
+    let d = 0;
+    let more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    while (more) {
+        //@ invariant d <= to
+        //@ invariant forall(k: nat, to - d <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+        //@ invariant more === (d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0)
+        //@ decreases text.length - d
+        d = d + 1;
+        more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    }
+    return to - d;
+}
+/** Whether the first `to` characters of `text` hold no line end. */
+function oneLineUpTo(text, to) {
+    //@ type j nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span's file.
+    //@ ensures \result === forall(k: nat, k < to ==> !isLineEnd(text.slice(k, k + 1)))
+    let oneLine = true;
+    let j = 0;
+    while (j < to) {
+        //@ invariant j <= to
+        //@ invariant oneLine === forall(k: nat, k < j ==> !isLineEnd(text.slice(k, k + 1)))
+        //@ decreases text.length - j
+        if (isLineEnd(text.slice(j, j + 1)))
+            oneLine = false;
+        j = j + 1;
+    }
+    return oneLine;
+}
+/**
+ * `text`, trimmed, read as rustc prints a span, `file:line:column: line:column (#context)`, from its end back: the
+ * file is everything before the colon its four numbers follow.
+ */
+function readSpanText(text) {
+    //@ type n nat
+    // A span reads exactly when the text is file:line:column: line:column (#context) with each number and the context digits and the file one line, and then reads as those
+    //@ ensures \result.ok ==> text === \result.file + ":" + \result.fromLine + ":" + \result.fromColumn + ": " + \result.toLine + ":" + \result.toColumn + " (#" + \result.context + ")"
+    //@ ensures \result.ok ==> allDigits(\result.fromLine) && allDigits(\result.fromColumn) && allDigits(\result.toLine) && allDigits(\result.toColumn) && allDigits(\result.context)
+    //@ ensures \result.ok ==> \result.file.length > 0 && forall(k: nat, k < \result.file.length ==> !isLineEnd(\result.file.slice(k, k + 1)))
+    //@ ensures forall(file: string, forall(a: string, forall(b: string, forall(c: string, forall(d: string, forall(x: string, text === file + ":" + a + ":" + b + ": " + c + ":" + d + " (#" + x + ")" && file.length > 0 && forall(k: nat, k < file.length ==> !isLineEnd(file.slice(k, k + 1))) && allDigits(a) && allDigits(b) && allDigits(c) && allDigits(d) && allDigits(x) ==> \result.ok && \result.file === file && \result.fromLine === a && \result.fromColumn === b && \result.toLine === c && \result.toColumn === d && \result.context === x))))))
+    const none = { ok: false, file: "", fromLine: "", fromColumn: "", toLine: "", toColumn: "", context: "" };
+    const n = text.length;
+    if (n < 1 || text.slice(n - 1, n) !== ")")
+        return none;
+    const c0 = digitRunStart(text, n - 1);
+    if (c0 === n - 1 || c0 < 3 || text.slice(c0 - 3, c0) !== " (#")
+        return none;
+    const t0 = digitRunStart(text, c0 - 3);
+    if (t0 === c0 - 3 || t0 < 1 || text.slice(t0 - 1, t0) !== ":")
+        return none;
+    const l0 = digitRunStart(text, t0 - 1);
+    if (l0 === t0 - 1 || l0 < 2 || text.slice(l0 - 2, l0) !== ": ")
+        return none;
+    const f0 = digitRunStart(text, l0 - 2);
+    if (f0 === l0 - 2 || f0 < 1 || text.slice(f0 - 1, f0) !== ":")
+        return none;
+    const e0 = digitRunStart(text, f0 - 1);
+    if (e0 === f0 - 1 || e0 < 2 || text.slice(e0 - 1, e0) !== ":")
+        return none;
+    if (!oneLineUpTo(text, e0 - 1))
+        return none;
+    return { ok: true, file: text.slice(0, e0 - 1), fromLine: text.slice(e0, f0 - 1), fromColumn: text.slice(f0, l0 - 2), toLine: text.slice(l0, t0 - 1), toColumn: text.slice(t0, c0 - 3), context: text.slice(c0, n - 1) };
+}
+/** The digits of a local expansion's number as rustc prints its id, `crate0::{{expn12}}` with no spaces around it, or "" for another crate's. */
+function localExpansionOf(text) {
+    //@ type n nat
+    // A local expansion's number is read only from crate0::{{expn digits }}, as those digits, and any other id reads as none
+    //@ ensures \result === (text.length > 16 && text.slice(0, 14) === "crate0::{{expn" && text.slice(text.length - 2, text.length) === "}}" && allDigits(text.slice(14, text.length - 2)) ? text.slice(14, text.length - 2) : "")
+    const n = text.length;
+    if (n <= 16 || text.slice(0, 14) !== "crate0::{{expn" || text.slice(n - 2, n) !== "}}")
+        return "";
+    const digits = text.slice(14, n - 2);
+    if (skipDigits(digits, 0) !== digits.length)
+        return "";
+    return digits;
+}
+/** Whether the token at `i` of `tokens` is kept when an expansion is compared: all but a comma right before a closing brace. */
+//@ pure
+function keptToken(tokens, i) {
+    //@ type i nat
+    // An expansion is compared token by token, leaving out only a comma right before a closing brace
+    //@ ensures \result === !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}")
+    return !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}");
+}
+/** How many of the first `n` of `starts` are at or before `offset`. */
+//@ pure
+function countAtOrBefore(starts, offset, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (starts[n - 1] <= offset)
+        return countAtOrBefore(starts, offset, n - 1) + 1;
+    return countAtOrBefore(starts, offset, n - 1);
+}
+/** How many of `starts`, which never decrease, are at or before `offset`, found by a binary search. */
+function countStartsUpTo(starts, offset) {
+    //@ type low nat
+    //@ type high nat
+    //@ type middle nat
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // Note: the count the lookups below read, found in log time.
+    //@ ensures \result >= 0 && \result <= starts.length
+    //@ ensures forall(j: nat, j < \result ==> starts[j] <= offset)
+    //@ ensures forall(j: nat, \result <= j && j < starts.length ==> starts[j] > offset)
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+        //@ invariant low <= high && high <= starts.length
+        //@ invariant forall(j: nat, j < low ==> starts[j] <= offset)
+        //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
+        //@ decreases high - low
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle] <= offset)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+/**
+ * For each place, in the order of their starts, the index of the place among it and those before it that differs and
+ * ends last, the first of those that end last, or -1 when none of them differs.
+ */
+function furthestDiffering(ends, differs) {
+    //@ type k nat
+    //@ requires ends.length === differs.length
+    // Note: what the lookup of a place around a stretch reads, built once.
+    //@ ensures \result.length === ends.length
+    //@ ensures forall(k: nat, k < ends.length ==> \result[k] >= 0 - 1 && \result[k] <= k)
+    //@ ensures forall(k: nat, k < ends.length && \result[k] >= 0 ==> differs[\result[k]])
+    //@ ensures forall(k: nat, forall(j: nat, j <= k && k < ends.length && differs[j] ==> \result[k] >= 0 && ends[j] <= ends[\result[k]]))
+    //@ ensures forall(k: nat, forall(j: nat, k < ends.length && j < \result[k] && differs[j] ==> ends[j] < ends[\result[k]]))
+    const result = [];
+    let best = 0 - 1;
+    let k = 0;
+    while (k < ends.length) {
+        //@ invariant k <= ends.length && result.length === k
+        //@ invariant best >= 0 - 1 && best < k
+        //@ invariant best >= 0 ==> differs[best]
+        //@ invariant forall(j: nat, j < k && differs[j] ==> best >= 0 && ends[j] <= ends[best])
+        //@ invariant forall(j: nat, j < best && differs[j] ==> ends[j] < ends[best])
+        //@ invariant forall(i: nat, i < k ==> result[i] >= 0 - 1 && result[i] <= i)
+        //@ invariant forall(i: nat, i < k && result[i] >= 0 ==> differs[result[i]])
+        //@ invariant forall(i: nat, forall(j: nat, j <= i && i < k && differs[j] ==> result[i] >= 0 && ends[j] <= ends[result[i]]))
+        //@ invariant forall(i: nat, forall(j: nat, i < k && j < result[i] && differs[j] ==> ends[j] < ends[result[i]]))
+        //@ decreases ends.length - k
+        if (differs[k] && (best < 0 || ends[k] > ends[best]))
+            best = k;
+        result.push(best);
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * Among places whose `starts` never decrease, with `furthest` from furthestDiffering, the index of one that differs and
+ * lies around the stretch from `start` to `end`, starting at or before `start` and ending at or after `end`, or -1.
+ */
+function aroundOf(starts, ends, differs, furthest, start, end) {
+    //@ requires ends.length === starts.length && differs.length === starts.length && furthest.length === starts.length
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    //@ requires forall(k: nat, k < starts.length ==> furthest[k] >= 0 - 1 && furthest[k] <= k)
+    //@ requires forall(k: nat, k < starts.length && furthest[k] >= 0 ==> differs[furthest[k]])
+    //@ requires forall(k: nat, forall(j: nat, j <= k && k < starts.length && differs[j] ==> furthest[k] >= 0 && ends[j] <= ends[furthest[k]]))
+    // A place lies around a stretch exactly when one that differs starts at or before the stretch's start and ends at or after its end
+    //@ ensures \result >= 0 - 1
+    //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
+    //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
+    const count = countStartsUpTo(starts, start);
+    if (count === 0)
+        return 0 - 1;
+    const best = furthest[count - 1];
+    // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
+    if (best < 0 || ends[best - 0] < end)
+        return 0 - 1;
+    return best;
+}
+/** The sum of the first `k` of `lengths`. */
+//@ pure
+function lengthsBefore(lengths, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return 0;
+    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+}
+/** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
+function markedStarts(ats, lengths) {
+    //@ type k nat
+    //@ requires ats.length === lengths.length
+    // Note: what the lookup of an offset in a marked text reads, built once.
+    //@ ensures \result.length === ats.length
+    //@ ensures forall(k: nat, k < ats.length ==> \result[k] === ats[k] + lengthsBefore(lengths, k))
+    const result = [];
+    let shift = 0;
+    let k = 0;
+    while (k < ats.length) {
+        //@ invariant k <= ats.length && result.length === k
+        //@ invariant shift === lengthsBefore(lengths, k)
+        //@ invariant forall(i: nat, i < k ==> result[i] === ats[i] + lengthsBefore(lengths, i))
+        //@ decreases ats.length - k
+        result.push(ats[k] + shift);
+        shift = shift + lengths[k];
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * For marks put in a text, `ats` and `lengths` in the order of `ats`, with `starts` from markedStarts, the offset in the
+ * text without the marks of `offset` in the text with them, or none when it falls inside a mark.
+ */
+function unmarkedAt(ats, lengths, starts, offset) {
+    //@ requires lengths.length === ats.length && starts.length === ats.length
+    //@ requires forall(k: nat, k < ats.length ==> starts[k] === ats[k] + lengthsBefore(lengths, k))
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // An offset in a marked text reads back as itself less the lengths of the marks that start at or before it, or as none when it is inside the last of them
+    //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
+    //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
+    const count = countStartsUpTo(starts, offset);
+    if (count === 0)
+        return { inside: false, offset: offset };
+    const last = count - 1;
+    if (offset < starts[last] + lengths[last])
+        return { inside: true, offset: 0 };
+    return { inside: false, offset: offset - (starts[last] - ats[last]) - lengths[last] };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by derive-rules.test.ts.
+// They sit here, beside the helpers their contracts name: lsc writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in derive-rules.test.ts can't build.
+// pdd_spot: a text that isn't one character is no digit.
+//@ ensures \result === 0 - 1
+function spotEmptyIsNoDigit() {
+    return digitOf("");
+}
+// pdd_spot: a derive's list opens at the ( after the word and its spaces.
+//@ ensures \result === 9
+function spotListOpensAfterSpaces() {
+    return deriveListOpen("#[derive (Clone)]", 2);
+}
+// pdd_spot: a word that only ends in derive opens no list.
+//@ ensures \result === 0 - 1
+function spotLongerWordOpensNone() {
+    return deriveListOpen("#[my_derive(Clone)]", 5);
+}
+// pdd_spot: a word character right before derive at 1 keeps it from being the word.
+//@ ensures \result === 0 - 1
+function spotWordCharBeforeOpensNone() {
+    return deriveListOpen("_derive(A)", 1);
+}
+// pdd_spot: the word derive with no ( after it opens no list.
+//@ ensures \result === 0 - 1
+function spotDeriveWithoutListOpensNone() {
+    return deriveListOpen("derive = 1", 0);
+}
+// pdd_spot: an entry's path leaves its spaces out, and its name is the piece after the last ::.
+//@ ensures \result.path === "core::cmp::Eq" && \result.name === "Eq" && \result.start === 1 && \result.end === 18
+function spotEntryPathAndName() {
+    return entryAt(" core :: cmp :: Eq ", 0, 19);
+}
+// pdd_spot: a path split at :: from the left, as split does, keeps the third colon in its last piece.
+//@ ensures \result.name === ":b"
+function spotTripleColonName() {
+    return entryAt("a:::b", 0, 5);
+}
+// pdd_spot: automatically_derived's comment names the syntax context after its #.
+//@ ensures \result === "4"
+function spotDerivedContext() {
+    return derivedContext("#[automatically_derived /* 442#4 */]");
+}
+// pdd_spot: a longer word that ends in automatically_derived names no context.
+//@ ensures \result === ""
+function spotPrefixedWordNamesNone() {
+    return derivedContext("#[not_automatically_derived /* 1#2 */]");
+}
+// pdd_spot: automatically_derived with no comment names no context.
+//@ ensures \result === ""
+function spotNoCommentNamesNone() {
+    return derivedContext("#[automatically_derived]");
+}
+// pdd_spot: a span reads its file, numbers and context from the end back.
+//@ ensures \result.ok && \result.file === "src/lib.rs" && \result.fromLine === "22" && \result.toColumn === "47" && \result.context === "9"
+function spotSpanRead() {
+    return readSpanText("src/lib.rs:22:42: 22:47 (#9)");
+}
+// pdd_spot: a file whose name holds colons keeps them.
+//@ ensures \result.ok && \result.file === "C:/w/a:b.rs"
+function spotSpanFileWithColons() {
+    return readSpanText("C:/w/a:b.rs:3:14: 3:19 (#0)");
+}
+// pdd_spot: a text with no numbers reads as no span.
+//@ ensures !\result.ok
+function spotNoSpan() {
+    return readSpanText("no-location (#0)");
+}
+// pdd_spot: a local expansion's id reads as its number's digits.
+//@ ensures \result === "12"
+function spotLocalExpansion() {
+    return localExpansionOf("crate0::{{expn12}}");
+}
+// pdd_spot: another crate's expansion reads as none.
+//@ ensures \result === ""
+function spotOtherCrateExpansion() {
+    return localExpansionOf("crate1::{{expn12}}");
+}
+// pdd_spot: a comma right before a closing brace is left out.
+//@ ensures \result === false
+function spotCommaBeforeBraceDropped() {
+    return keptToken(["x", ",", "}"], 1);
+}
+// pdd_spot: a comma before anything else is kept.
+//@ ensures \result === true
+function spotCommaBeforeParenKept() {
+    return keptToken([",", ")"], 0);
+}
+// pdd_spot: a place that differs and lies around the stretch is found.
+//@ ensures \result === 1
+function spotPlaceAround() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 4);
+}
+// pdd_spot: of places that differ and end alike, the first is the one that ends last.
+//@ ensures \result === 0
+function spotEarliestOfEqualEnds() {
+    const furthest = furthestDiffering([5, 5], [true, true]);
+    return furthest[1];
+}
+// pdd_spot: a place around the stretch that doesn't differ is never found.
+//@ ensures \result === 0 - 1
+function spotSamePlaceNotFound() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 5);
+}
+// pdd_spot: an offset after marks reads back less their lengths.
+//@ ensures !\result.inside && \result.offset === 3
+function spotOffsetAfterMarks() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 9);
+}
+// pdd_spot: an offset inside a mark reads back as none.
+//@ ensures \result.inside
+function spotOffsetInsideMark() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 6);
+}
+return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotEmptyIsNoDigit, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotWordCharBeforeOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
+})();
+
 // derives.ts
 const module_backends_verus_derives = (() => {
+const { aroundOf, deriveListOpen, derivedContext, entryAt, furthestDiffering, keptToken, localExpansionOf, markedStarts, readSpanText, unmarkedAt } = module_backends_verus_derive_rules;
 const { closingBracket } = module_backends_verus_rust_text_rules;
 const { maskRust } = module_backends_verus_rusttext;
 /**
@@ -12440,15 +13189,15 @@ const { maskRust } = module_backends_verus_rusttext;
  */
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 function readSpan(text) {
-    const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
-    if (!found)
+    const span = readSpanText(text.trim());
+    if (!span.ok)
         return undefined;
-    return { file: found[1], from: [Number(found[2]), Number(found[3])], to: [Number(found[4]), Number(found[5])], root: found[6] === "0" };
+    return { file: span.file, from: [Number(span.fromLine), Number(span.fromColumn)], to: [Number(span.toLine), Number(span.toColumn)], root: span.context === "0" };
 }
 /** The number of a local expansion as rustc prints its id (`crate0::{{expn12}}`), or none for another crate's. */
 const localExpansion = (text) => {
-    const found = /^crate0::\{\{expn(\d+)\}\}$/.exec(text.trim());
-    return found ? Number(found[1]) : undefined;
+    const found = localExpansionOf(text.trim());
+    return found === "" ? undefined : Number(found);
 };
 /** The leading spaces of a line. */
 const indentOf = (line) => line.length - line.trimStart().length;
@@ -12552,8 +13301,8 @@ function readHygiene(output) {
  * impl's attributes (`#[automatically_derived /* 442#4 *\/]`): the derive that wrote the impl.
  */
 function derivingExpansion(attributes, record) {
-    const context = /\bautomatically_derived\s*\/\*\s*\d+#(\d+)\s*\*\/\s*\]/.exec(attributes)?.[1];
-    const made = context === undefined ? undefined : record.contexts[Number(context)];
+    const context = derivedContext(attributes);
+    const made = context === "" ? undefined : record.contexts[Number(context)];
     return made === undefined ? undefined : record.expansions[made];
 }
 /**
@@ -12564,20 +13313,15 @@ function deriveEntries(code, from, to) {
     const entries = [];
     const attributes = code.slice(from, to);
     for (let found = attributes.indexOf("derive"); found >= 0; found = attributes.indexOf("derive", found + 6)) {
-        if (/[A-Za-z0-9_]/.test(attributes[found - 1] ?? "") || /[A-Za-z0-9_]/.test(attributes[found + 6] ?? ""))
-            continue;
-        let open = found + 6;
-        while (/\s/.test(attributes[open] ?? ""))
-            open++;
-        if (attributes[open] !== "(")
+        const open = deriveListOpen(attributes, found);
+        if (open < 0)
             continue;
         const close = closingBracket(attributes, open);
         let at = open + 1;
         for (const entry of attributes.slice(open + 1, close - 1).split(",")) {
-            const lead = entry.length - entry.trimStart().length;
-            const path = entry.replace(/\s+/g, "");
-            if (path)
-                entries.push({ path, name: path.split("::").at(-1), start: from + at + lead, end: from + at + entry.trimEnd().length });
+            const read = entryAt(attributes, at, at + entry.length);
+            if (read.path)
+                entries.push({ path: read.path, name: read.name, start: from + read.start, end: from + read.end });
             at += entry.length + 1;
         }
     }
@@ -12590,26 +13334,13 @@ function deriveEntries(code, from, to) {
  */
 function aroundLookup(places, differs) {
     const sorted = [...places].sort((a, b) => a.start - b.start);
-    // For each prefix of the places by start, the one that differs and ends last.
-    const furthest = [];
-    let best;
-    for (const place of sorted) {
-        if (differs(place.value) && (best === undefined || place.end > best.end))
-            best = place;
-        furthest.push(best);
-    }
+    const starts = sorted.map(place => place.start);
+    const ends = sorted.map(place => place.end);
+    const flags = sorted.map(place => differs(place.value));
+    const furthest = furthestDiffering(ends, flags);
     return (start, end) => {
-        let low = 0;
-        let high = sorted.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (sorted[middle].start <= start)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        const found = low === 0 ? undefined : furthest[low - 1];
-        return found !== undefined && found.end >= end ? found : undefined;
+        const found = aroundOf(starts, ends, flags, furthest, start, end);
+        return found < 0 ? undefined : sorted[found];
     };
 }
 /**
@@ -12683,7 +13414,7 @@ function rustTokens(text) {
  */
 function recordFreeTokens(text) {
     const found = rustTokens(text);
-    return found.filter((token, index) => !(token === "," && found[index + 1] === "}")).join("\u0000");
+    return found.filter((_, index) => keptToken(found, index)).join("\u0000");
 }
 /**
  * For a text with `marks` put in it (each at the offset `at` of the text before any mark was put in, `length`
@@ -12691,29 +13422,12 @@ function recordFreeTokens(text) {
  * marks of an offset in the text with them, or none for an offset inside a mark. Each answer is one binary search.
  */
 function unmarkedOffset(marks) {
-    const starts = [];
-    const before = [];
-    let shift = 0;
-    for (const mark of marks) {
-        starts.push(mark.at + shift);
-        before.push(shift);
-        shift += mark.length;
-    }
+    const ats = marks.map(mark => mark.at);
+    const lengths = marks.map(mark => mark.length);
+    const starts = markedStarts(ats, lengths);
     return offset => {
-        let low = 0;
-        let high = starts.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (starts[middle] <= offset)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        if (low === 0)
-            return offset;
-        const last = low - 1;
-        const end = starts[last] + marks[last].length;
-        return offset < end ? undefined : offset - before[last] - marks[last].length;
+        const back = unmarkedAt(ats, lengths, starts, offset);
+        return back.inside ? undefined : back.offset;
     };
 }
 return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };

@@ -72,6 +72,11 @@ lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
 
+-- src/backends/verus/derive-rules.ts and its tests
+lean_lib DeriveRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"

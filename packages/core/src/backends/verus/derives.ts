@@ -7,6 +7,7 @@
  * The record is rustc's debug output, read line by line by its indentation: anything else in it reads as no record, and
  * no derive is credited.
  */
+import { aroundOf, deriveListOpen, derivedContext, entryAt, furthestDiffering, keptToken, localExpansionOf, markedStarts, readSpanText, unmarkedAt } from "./derive-rules.ts";
 import { closingBracket } from "./rust-text-rules.ts";
 import { maskRust } from "./rusttext.ts";
 
@@ -26,15 +27,15 @@ export type HygieneRecord = { expansions: readonly (Expansion | undefined)[]; co
 
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 export function readSpan(text: string): RustSpan | undefined {
-  const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
-  if (!found) return undefined;
-  return { file: found[1]!, from: [Number(found[2]), Number(found[3])], to: [Number(found[4]), Number(found[5])], root: found[6] === "0" };
+  const span = readSpanText(text.trim());
+  if (!span.ok) return undefined;
+  return { file: span.file, from: [Number(span.fromLine), Number(span.fromColumn)], to: [Number(span.toLine), Number(span.toColumn)], root: span.context === "0" };
 }
 
 /** The number of a local expansion as rustc prints its id (`crate0::{{expn12}}`), or none for another crate's. */
 const localExpansion = (text: string) => {
-  const found = /^crate0::\{\{expn(\d+)\}\}$/.exec(text.trim());
-  return found ? Number(found[1]) : undefined;
+  const found = localExpansionOf(text.trim());
+  return found === "" ? undefined : Number(found);
 };
 
 /** The leading spaces of a line. */
@@ -133,8 +134,8 @@ export function readHygiene(output: string): HygieneRecord | undefined {
  * impl's attributes (`#[automatically_derived /* 442#4 *\/]`): the derive that wrote the impl.
  */
 export function derivingExpansion(attributes: string, record: HygieneRecord): Expansion | undefined {
-  const context = /\bautomatically_derived\s*\/\*\s*\d+#(\d+)\s*\*\/\s*\]/.exec(attributes)?.[1];
-  const made = context === undefined ? undefined : record.contexts[Number(context)];
+  const context = derivedContext(attributes);
+  const made = context === "" ? undefined : record.contexts[Number(context)];
   return made === undefined ? undefined : record.expansions[made];
 }
 
@@ -152,16 +153,13 @@ export function deriveEntries(code: string, from: number, to: number): DeriveEnt
   const entries: DeriveEntry[] = [];
   const attributes = code.slice(from, to);
   for (let found = attributes.indexOf("derive"); found >= 0; found = attributes.indexOf("derive", found + 6)) {
-    if (/[A-Za-z0-9_]/.test(attributes[found - 1] ?? "") || /[A-Za-z0-9_]/.test(attributes[found + 6] ?? "")) continue;
-    let open = found + 6;
-    while (/\s/.test(attributes[open] ?? "")) open++;
-    if (attributes[open] !== "(") continue;
+    const open = deriveListOpen(attributes, found);
+    if (open < 0) continue;
     const close = closingBracket(attributes, open);
     let at = open + 1;
     for (const entry of attributes.slice(open + 1, close - 1).split(",")) {
-      const lead = entry.length - entry.trimStart().length;
-      const path = entry.replace(/\s+/g, "");
-      if (path) entries.push({ path, name: path.split("::").at(-1)!, start: from + at + lead, end: from + at + entry.trimEnd().length });
+      const read = entryAt(attributes, at, at + entry.length);
+      if (read.path) entries.push({ path: read.path, name: read.name, start: from + read.start, end: from + read.end });
       at += entry.length + 1;
     }
   }
@@ -178,23 +176,13 @@ export type Placed<T> = { start: number; end: number; value: T };
  */
 export function aroundLookup<T>(places: readonly Placed<T>[], differs: (value: T) => boolean): (start: number, end: number) => Placed<T> | undefined {
   const sorted = [...places].sort((a, b) => a.start - b.start);
-  // For each prefix of the places by start, the one that differs and ends last.
-  const furthest: (Placed<T> | undefined)[] = [];
-  let best: Placed<T> | undefined;
-  for (const place of sorted) {
-    if (differs(place.value) && (best === undefined || place.end > best.end)) best = place;
-    furthest.push(best);
-  }
+  const starts = sorted.map(place => place.start);
+  const ends = sorted.map(place => place.end);
+  const flags = sorted.map(place => differs(place.value));
+  const furthest = furthestDiffering(ends, flags);
   return (start, end) => {
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (sorted[middle]!.start <= start) low = middle + 1;
-      else high = middle;
-    }
-    const found = low === 0 ? undefined : furthest[low - 1];
-    return found !== undefined && found.end >= end ? found : undefined;
+    const found = aroundOf(starts, ends, flags, furthest, start, end);
+    return found < 0 ? undefined : sorted[found];
   };
 }
 
@@ -266,7 +254,7 @@ export function rustTokens(text: string): string[] {
  */
 export function recordFreeTokens(text: string): string {
   const found = rustTokens(text);
-  return found.filter((token, index) => !(token === "," && found[index + 1] === "}")).join("\u0000");
+  return found.filter((_, index) => keptToken(found, index)).join("\u0000");
 }
 
 /**
@@ -275,25 +263,11 @@ export function recordFreeTokens(text: string): string {
  * marks of an offset in the text with them, or none for an offset inside a mark. Each answer is one binary search.
  */
 export function unmarkedOffset(marks: readonly { at: number; length: number }[]): (offset: number) => number | undefined {
-  const starts: number[] = [];
-  const before: number[] = [];
-  let shift = 0;
-  for (const mark of marks) {
-    starts.push(mark.at + shift);
-    before.push(shift);
-    shift += mark.length;
-  }
+  const ats = marks.map(mark => mark.at);
+  const lengths = marks.map(mark => mark.length);
+  const starts = markedStarts(ats, lengths);
   return offset => {
-    let low = 0;
-    let high = starts.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (starts[middle]! <= offset) low = middle + 1;
-      else high = middle;
-    }
-    if (low === 0) return offset;
-    const last = low - 1;
-    const end = starts[last]! + marks[last]!.length;
-    return offset < end ? undefined : offset - before[last]! - marks[last]!.length;
+    const back = unmarkedAt(ats, lengths, starts, offset);
+    return back.inside ? undefined : back.offset;
   };
 }
