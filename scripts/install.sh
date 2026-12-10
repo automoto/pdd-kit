@@ -185,8 +185,21 @@ own_app() {
   [ ! -L "$MANAGED_APP" ] && [ -d "$MANAGED_APP" ] && { [ -f "$MANAGED_APP/$RELEASE_MARK" ] || [ -f "$MANAGED_APP/$CLONE_MARK" ]; }
 }
 
-# This machine's name in release file names, or nothing when no release is built for it: FreeBSD, for one. Linux with
-# musl, such as Alpine, has a release of its own, named with -musl.
+# The processor of the node that runs PDD Kit, as Node names it: x64, arm64 or another. The native module a release
+# carries loads into that node, so it, not uname -m, picks the build: a terminal that Rosetta runs on an ARM64 Mac says
+# x86_64, while its node can run on ARM64.
+# Asks the node that the pdd-kit command runs, the first in an absolute PATH folder, never a shell function or alias of
+# that name. Fails when it can't say, so a probe that fails is never read as an answer.
+node_arch() {
+  local node arch
+  node="$(absolute_command node)" || return 1
+  arch="$("$node" -p process.arch 2>/dev/null </dev/null)" || return 1
+  printf '%s\n' "$arch"
+}
+
+# This machine's name in release file names, for a node on processor $1, or nothing when no release is built for it:
+# FreeBSD, for one, or a node for a processor no release is built for. Linux with musl, such as Alpine, has a release of
+# its own, named with -musl.
 platform_name() {
   local os arch libc=""
   case "$(uname -s)" in
@@ -198,9 +211,9 @@ platform_name() {
     Darwin) os=darwin ;;
     *) return 0 ;;
   esac
-  case "$(uname -m)" in
-    x86_64 | amd64) arch=x64 ;;
-    aarch64 | arm64) arch=arm64 ;;
+  case "$1" in
+    x64) arch=x64 ;;
+    arm64) arch=arm64 ;;
     *) return 0 ;;
   esac
   printf '%s-%s%s\n' "$os" "$arch" "$libc"
@@ -507,16 +520,18 @@ path_advice() {
 
 main() {
   check_node
-  local app checkout platform tag
+  local app checkout platform processor tag
   if checkout="$(checkout_root)"; then
     app="$checkout"
     say "Installing PDD Kit from the checkout $checkout"
     build_checkout "$checkout"
   else
     app="$MANAGED_APP"
-    platform="$(platform_name)"
+    processor="$(node_arch)" ||
+      die "Could not ask node which processor it runs on (node -p process.arch failed), so nothing was installed."
+    platform="$(platform_name "$processor")"
     [ -n "$platform" ] ||
-      die "No release of PDD Kit is built for this machine ($(uname -s) $(uname -m)), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
+      die "No release of PDD Kit is built for this machine ($(uname -s), with a node for $processor), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
     release_tag
     install_release "$tag" "$platform"
   fi

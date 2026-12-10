@@ -118,7 +118,7 @@ On Windows, run `scripts\install.cmd` in the checkout. The installer never updat
 The installer does these steps:
 
 1. It finds the latest stable release, or the release that you name. If there is no stable release, or you use `--prerelease`, it finds the newest release. It tells you when that release is a prerelease.
-1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build.
+1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build. The build is the one for the processor that your Node.js runs on, because the native module loads into Node.js.
 1. If the GitHub CLI is installed, it verifies build provenance with `gh attestation verify`, through GitHub or the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
 1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
 1. It records each file that it installs. A later update or uninstall removes only those files.

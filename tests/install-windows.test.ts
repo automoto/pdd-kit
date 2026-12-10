@@ -128,6 +128,9 @@ function world(checkoutName = "pdd-kit") {
   }
   const fake = join(root, "fake.mjs");
   writeFileSync(fake, fakeScript);
+  // A node.exe that says it runs on another processor, as one on Windows on ARM64 does: the installer picks the build by it.
+  const archPreload = join(root, "node-arch.cjs");
+  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   for (const name of ["gh", "npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
   const calls = join(root, "calls.log");
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
@@ -135,7 +138,6 @@ function world(checkoutName = "pdd-kit") {
     SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
     ComSpec: process.env.ComSpec ?? join(system, "cmd.exe"),
     PATHEXT: process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD",
-    PROCESSOR_ARCHITECTURE: "AMD64",
     TEMP: root,
     TMP: root,
     USERPROFILE: home,
@@ -148,6 +150,9 @@ function world(checkoutName = "pdd-kit") {
     RELEASES: releases,
     LATEST: "v0.3.0",
     RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
+    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
+    FAKE_NODE_ARCH: "x64",
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -175,6 +180,8 @@ function world(checkoutName = "pdd-kit") {
     pddKit: (cwd: string, path: string, ...args: string[]) =>
       runCmd(command, args, { cwd, env: { ...env(), PATH: path } }).stdout.trim(),
     env,
+    /** The environment that makes every node.exe the installer starts say it runs on processor `arch`. */
+    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
   };
 }
 
@@ -211,7 +218,7 @@ test("installs the latest release, puts the command first on the user's PATH, an
 
 test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1([], w.nodeArch("arm64"));
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
@@ -496,12 +503,21 @@ test("a 200 answer with no release tag, or an odd one, stops the install, never 
   }
 });
 
+test("stops before any release request when node.exe can't say which processor it runs on, even after printing one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("fail"));
+  assert.equal(status, 1, out);
+  assert.match(out.replace(/\r?\n/g, " "), /Could not ask .*node\.exe which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "x86" });
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("ia32"));
   assert.equal(status, 1, out);
   assert.ok(
-    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows x86), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
+    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows, with a node.exe for ia32), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
     out,
   );
   assert.ok(!w.calls().some(call => call.startsWith("gh ")), w.calls().join("\n"));
@@ -512,7 +528,7 @@ test("says a release that has no build for this machine has none, and installs n
   const w = world();
   const sums = join(w.releases, "v0.3.0", "SHA256SUMS");
   writeFileSync(sums, readFileSync(sums, "utf8").split("\n").filter(line => !line.includes("win32-arm64")).join("\n"));
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("arm64"));
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(win32-arm64\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-win32-arm64.zip")), w.calls().join("\n"));
