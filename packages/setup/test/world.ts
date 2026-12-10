@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,10 @@ export const apps = (name: string) => join(app, "apps", name);
 /** The folder an agent loads as the plugin, as setup picks it: apps/<name>/.plugin-root when it exists. */
 export const pluginRoot = (name: string) => (existsSync(join(apps(name), ".plugin-root")) ? join(apps(name), ".plugin-root") : apps(name));
 
-/** Each fake agent records its calls in calls.log, and keeps what is added to it the way the real agent shows it. */
+/**
+ * Each fake agent records its calls in calls.log, and keeps what is added to it the way the real agent shows it. Kiro
+ * CLI's fake writes a power of its own, or, with kiro-exact in the state folder, copies the power's folder exactly.
+ */
 const fakes: Record<string, string> = {
   atomic: "",
   pi: `case "$*" in remove*) [ -f "$STATE/pi" ] || { echo "No matching package found for $2" >&2; exit 1; } ;; install*) touch "$STATE/pi" ;; esac`,
@@ -59,17 +63,31 @@ esac`,
   "kiro-cli": `
 power="$HOME/.kiro/powers/installed/pdd-kit"
 case "$*" in
-  "powers install "*) mkdir -p "$power" && echo '{"name":"pdd-kit","repository":"https://github.com/githubnext/pdd-kit"}' > "$power/plugin.json" ;;
-  "powers uninstall pdd-kit") rm -rf "$power" ;;
+  "powers install "*)
+    killed before-powers-install
+    if [ -f "$STATE/fail-powers-install" ]; then exit 1; fi
+    if [ -f "$STATE/kiro-exact" ]; then rm -rf "$power" && mkdir -p "$(dirname "$power")" && cp -R "$3" "$power"
+    else mkdir -p "$power" && echo '{"name":"pdd-kit","repository":"https://github.com/githubnext/pdd-kit","version":"'"$(cat "$STATE/kiro-version" 2>/dev/null)"'"}' > "$power/plugin.json"; fi
+    killed powers-install ;;
+  "powers uninstall pdd-kit") rm -rf "$power"; killed powers-uninstall ;;
 esac`,
   opencode: "",
   amp: `
 settings="$XDG_CONFIG_HOME/amp/settings.json"
 case "$*" in
-  "mcp add pldb "*) mkdir -p "$(dirname "$settings")" && echo '{"amp.mcpServers":{"pldb":{"url":"'"$4"'"}}}' > "$settings" ;;
-  "mcp remove pldb") echo '{}' > "$settings" ;;
+  "mcp add pldb "*) killed before-mcp-add; mkdir -p "$(dirname "$settings")" && echo '{"amp.mcpServers":{"pldb":{"url":"'"$4"'"}}}' > "$settings"; killed mcp-add ;;
+  "mcp remove pldb") killed before-mcp-remove; echo '{}' > "$settings" ;;
 esac`,
 };
+
+/**
+ * \`killed <step>\`: when the test asked for it with \`killAfter\`, the fake agent kills the setup or uninstall that ran it,
+ * at once, as a person closing the terminal or a crash would, right where it calls this.
+ */
+const killed = `killed() { if [ -f "$STATE/kill-$1" ]; then rm -f "$STATE/kill-$1"; kill -9 "$PPID"; exit 0; fi; }`;
+
+/** The driver a killed run runs in: setup or uninstall in a process of its own, so killing it leaves the test running. */
+const driver = join(import.meta.dirname, "run-in-child.ts");
 
 let worlds = 0;
 /** A temporary HOME with the pdd-kit command installed, and fake agents on a PATH that holds no real one. */
@@ -81,7 +99,7 @@ export function world(names = Object.keys(fakes)) {
   for (const folder of [home, bin, state, join(home, ".local", "bin")]) mkdirSync(folder, { recursive: true });
   writeFileSync(join(home, ".local", "bin", "pdd-kit"), "#!/bin/sh\n");
   for (const name of names) {
-    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$STATE/calls.log"\n${fakes[name]}\nexit 0\n`);
+    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$STATE/calls.log"\n${killed}\n${fakes[name]}\nexit 0\n`);
     chmodSync(join(bin, name), 0o755);
   }
   const env: NodeJS.ProcessEnv = { HOME: home, XDG_CONFIG_HOME: join(home, ".config"), PATH: `${bin}:/usr/bin:/bin`, STATE: state };
@@ -102,6 +120,13 @@ export function world(names = Object.keys(fakes)) {
     const status = await runUninstall(args, io, env, "linux");
     return { status, out };
   };
-  return { root, home, bin, state, env, calls, setup, uninstall };
+  /** Asks the fake agents to kill the run that calls them at \`step\` (see \`killed\` above). */
+  const killAfter = (step: string) => writeFileSync(join(state, `kill-${step}`), "");
+  /** Runs setup or uninstall in a child process, which a fake agent may kill; its exit status and the signal that ended it. */
+  const inChild = (command: "setup" | "uninstall", ...args: string[]) => {
+    const ran = spawnSync(process.execPath, [driver, command, ...args], { env: { ...process.env, PDD_KIT_TEST_ENV: JSON.stringify(env) }, encoding: "utf8" });
+    return { status: ran.status, signal: ran.signal, out: `${ran.stdout}${ran.stderr}` };
+  };
+  return { root, home, bin, state, env, calls, setup, uninstall, killAfter, inChild };
 }
 

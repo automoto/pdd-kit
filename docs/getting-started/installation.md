@@ -184,6 +184,7 @@ In the following table, [`PDD_KIT_DIR`](../reference/glossary.md#pdd_kit_dir) is
 Setup updates what it added before. Run `pdd-kit setup` again in these cases:
 
 - You installed another agent.
+- Setup stopped partway, for example because you closed the terminal. The next run finishes what it started.
 - You want to add or update PDD Kit in some agents only. Run `pdd-kit setup --agents claude,codex`. Setup then changes only those agents, and leaves the others as they are.
 
 To see what setup would change, run `pdd-kit setup --dry-run`.
@@ -209,6 +210,8 @@ pdd-kit uninstall
 
 Uninstall first lists what it removes, with sizes, and what it keeps. Then you type `yes` to confirm. After the uninstall, restart your agents.
 
+If uninstall stops partway, for example because you closed the terminal, run `pdd-kit uninstall` again. If it stopped after it removed the `pdd-kit` command, run the installer again, then `pdd-kit uninstall`.
+
 Uninstall removes these items:
 
 - Each agent's integration that points to this copy of PDD Kit, also one that you added by hand.
@@ -227,6 +230,7 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - Files that the installer did not put in `~/.pdd-kit/app`, or that changed.
 - A checkout that you installed from, or a copy that an older installer made without a file record.
 - Plugins, extensions, servers and settings from other sources.
+- Kiro CLI's power and Amp's `pldb` server, if uninstall can't first update `~/.pdd-kit/setup.json`. This happens when the file changed while uninstall asked, or when `~/.pdd-kit` is a link. Uninstall says which, and stops before it removes the `pdd-kit` command. Run it again. If `~/.pdd-kit` is a link, make it a folder first.
 - Your [plans](../reference/glossary.md#plan), which stay in your projects.
 
 Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder.
