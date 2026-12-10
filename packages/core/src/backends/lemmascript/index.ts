@@ -314,10 +314,10 @@ function refutedSpotsStep(unit: Pick<Unit, "source" | "files">): CheckStep {
   const files = unitFiles(unit);
   return {
     describe: "each refuted SPOT (// pdd_refute:) with its //@ skip off, which Lean must not prove",
-    run: async (root, env, signal) => {
+    run: async (root, env, signal, onLeftRunning) => {
       const run: Run = async (argv, cwd, runEnv) => {
         try {
-          const result = await runProcess(argv, { cwd, signal, env: runEnv ?? env });
+          const result = await runProcess(argv, { cwd, signal, env: runEnv ?? env, onLeftRunning });
           return { code: result.exit_code, stdout: result.stdout, stderr: `${result.stderr}${result.error ?? ""}` };
         } catch (error) {
           if (signal.aborted) throw error;

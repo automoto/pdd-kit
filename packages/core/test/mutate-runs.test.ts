@@ -10,7 +10,7 @@ import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
-import { isSafeProcessGroupId } from "../src/process-group.ts";
+import { isSafeProcessGroupId, isValidPositivePid } from "../src/process-group.ts";
 import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
 
@@ -392,6 +392,42 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
             (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(outside)} is outside the project ${root}`),
         );
     } finally { await rm(outside, { force: true }); }
+});
+
+// A check holds its worker's folders from before it starts until it is known to have ended everything it started: an
+// in-use-<worker>-<k> file in --work says so. A run that finds one left behind, by a check whose processes may still
+// run or by a run that ended first, goes on in that worker's next folders.
+test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", posix, async () => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { appendFileSync, existsSync } from "node:fs";\nimport { basename } from "node:path";\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + existsSync(${JSON.stringify(join(work, "in-use-1-2"))}) + "\\n");\n`);
+    await mkdir(work);
+    await writeFile(join(work, "in-use-1-1"), "");
+    await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const lines = (await readFile(log, "utf8")).trim().split("\n");
+    assert.ok(lines.length > 1 && lines.every(line => line === "tree-1-2 true"), lines.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")), ["in-use-1-1"]);
+});
+
+// A check that ends by itself is judged by its exit, but what it left running in its process group may still write in
+// its worker's folders: the worker goes on in new ones, and the in-use file of the ones left stays for later runs.
+test("a check that ends by itself leaving a process in its group keeps its outcome, and its worker goes on in new folders", posix, async t => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { spawn } from "node:child_process";\nimport { appendFileSync } from "node:fs";\nimport { basename } from "node:path";\nconst left = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + left.pid + "\\n");\nleft.unref();\n`);
+    t.after(async () => {
+        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) {
+            const pid = Number(line.split(" ")[1]);
+            if (isValidPositivePid(pid)) try { process.kill(pid); } catch {}
+        }
+    });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const folders = (await readFile(log, "utf8")).trim().split("\n").map(line => line.split(" ")[0]);
+    assert.deepEqual(folders, ["tree-1", "tree-1-1", "tree-1-2"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" survived")), outcomes.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")).sort(), ["in-use-1-0", "in-use-1-1", "in-use-1-2"]);
 });
 
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {

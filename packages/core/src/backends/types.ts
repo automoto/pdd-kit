@@ -103,7 +103,8 @@ export interface BackendCommands {
  */
 export interface CheckStep {
   describe: string;
-  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal): Promise<{ exitCode: number | null; output: string }>;
+  /** `onLeftRunning` is told what runProcess tells it of each program the step starts: what that started may still run. */
+  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal, onLeftRunning?: (why: string) => void): Promise<{ exitCode: number | null; output: string }>;
 }
 
 /**

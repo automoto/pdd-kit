@@ -241,6 +241,25 @@ export declare function installSession(): number
  */
 export declare function installSessionLive(id: number): boolean
 
+/** How many processes are in the command's job `id`, on Windows: one leaves it once it has exited. 0 elsewhere. */
+export declare function processJobActive(id: number): number
+
+/**
+ * Closes the command's job `id`, on Windows. With `keep`, what it holds runs on, as what a command started does on
+ * POSIX once the command has ended; without, Windows ends it. Nothing elsewhere.
+ */
+export declare function processJobClose(id: number, keep: boolean): void
+
+/** Ends every process in the command's job `id`, on Windows, without waiting for them to end; nothing elsewhere. */
+export declare function processJobEnd(id: number): void
+
+/**
+ * Puts process `pid`, a command pdd-kit started a moment ago, in a job object of its own, on Windows: its id. The job
+ * takes every process the command starts after, and ends what it holds once its last handle closes, as when pdd-kit's
+ * own process ends. Throws when Windows won't put the process in a job, as when a job it is in forbids it. Elsewhere 0.
+ */
+export declare function processJobStart(pid: number): number
+
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {
   /** The system's error code as Node names it: `EACCES`, `EPERM` or `EROFS`. */
