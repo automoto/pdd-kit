@@ -17,6 +17,7 @@ import {
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { containedFolder } from "./contained-writes.ts";
+import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -463,10 +464,7 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.left_running !== undefined ? "error"
-        : result.timed_out ? "timeout"
-        : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
-            : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
+    checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
 const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
@@ -899,10 +897,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
-        const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
+        const workers = workerCount(jobs, tried.length, reusable.size);
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
-        const clean = (result: Result) => settled(result.outcome);
         /**
          * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
@@ -955,7 +952,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
-            for (let position = next++; position < tried.length && position < stopAt && !timeUp.signal.aborted; position = next++) {
+            // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
+            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -973,12 +971,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
         const reportedPositions = () => {
-            const positions: number[] = [];
-            for (let position = 0; position < tried.length && results.has(position); position++) {
-                positions.push(position);
-                if (iterating && results.get(position)!.outcome === "survived") break;
-            }
-            return positions;
+            const has = tried.map((_, position) => results.has(position));
+            const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
+            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
         };
         let rerun = 0;
         try {
@@ -988,7 +983,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (workers > 1) {
                 for (const position of reportedPositions()) {
                     if (position > stopAt) break;
-                    if (clean(results.get(position)!)) continue;
+                    if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
+                    // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
+                    signal.throwIfAborted();
                     const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
                     if (result === undefined) {
                         results.delete(position);
@@ -998,6 +995,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                     await record(position, result);
                 }
             }
+            // The caller's cancel fails the run whenever it came before this point, even while no check ran to reject it,
+            // so a cancelled run writes no report. A cancel that comes after it leaves the report to be written.
+            signal.throwIfAborted();
         } finally {
             clearTimeout(timer);
         }
@@ -1014,7 +1014,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
-        const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
+        const reason = stoppedReason(reported.length, order.length, survivors.length, timeUp.signal.aborted);
+        const stopped = reason === "none" ? undefined : reason;
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,

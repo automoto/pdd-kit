@@ -1,0 +1,12 @@
+export const traceEnd: string;
+export function tlcResult(stdout: string): { kind: "pass" | "counterexample" | "unchecked" | "error"; violated: string };
+export function verdictOf(stdout: string): "agrees" | "disagrees" | "error";
+export function runVerdict(run: { stdout: string; stderr: string; code: number | null; signal: string | null }): { verdict: "agrees" | "disagrees" | "error"; detail: string };
+export function wholeSetting(text: string | undefined, fallback: number, least: number): number | undefined;
+export function settingsProblem(settings: { recordOnly: boolean; recorded: string | undefined }): string;
+export function plannedVerdicts(verdicts: string[], planned: number): string[];
+export function exitCodeOf(run: { recordOnly: boolean; verdicts: string[]; errors: number }): number;
+export function summaryLine(run: { recordOnly: boolean; cases: number; edgeCases: number; recorded: number; verdicts: string[]; errors: number; examples: unknown[] }): string;
+export function wellFormedEntry(entry: unknown): boolean;
+export function tlaEntry(entry: unknown): string;
+export function savedRunProblem(saved: unknown, expected: { N: number; Planned: number; Iterating: boolean; Budgeted: boolean; jobs: number }): string;

@@ -127,6 +127,11 @@ lean_lib MutantRules where
   srcDir := "src/workflows/lib"
   roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
 
+-- src/backends/mutate-job-rules.ts and its tests
+lean_lib MutateJobRules where
+  srcDir := "src/backends"
+  roots := #[`«mutate-job-rules.types», `«mutate-job-rules.def», `«mutate-job-rules.proof», `«mutate-job-rules.test.types», `«mutate-job-rules.test.def», `«mutate-job-rules.test.proof»]
+
 -- src/readers/nm-line.ts and its tests
 lean_lib NmLine where
   srcDir := "src/readers"

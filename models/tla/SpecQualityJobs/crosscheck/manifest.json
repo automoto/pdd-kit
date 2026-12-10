@@ -1,0 +1,18 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "coverage": ["node", "coverage.mjs"],
+  "files": [
+    "packages/core/src/backends/spec-quality-tools.ts",
+    "packages/core/src/backends/mutate-job-rules.ts",
+    "packages/core/src/backends/tla/replay-rules.ts",
+    "packages/core/src/workflows/lib/processes.ts",
+    "packages/core/bin/pdd-kit.mjs",
+    "models/tla/SpecQualityJobs/SpecQualityJobs.tla",
+    "models/tla/SpecQualityJobs/crosscheck/TraceSpecQualityJobs.tla",
+    "models/tla/SpecQualityJobs/crosscheck/replay.mjs",
+    "models/tla/SpecQualityJobs/crosscheck/check.sh",
+    "models/tla/SpecQualityJobs/crosscheck/verdict.mjs",
+    "models/tla/SpecQualityJobs/crosscheck/coverage.mjs",
+    "models/tla/McpRoots/crosscheck/coverage.mjs"
+  ]
+}
