@@ -47,6 +47,8 @@ export function operatorFirsts(operators: string[], keys: number[]): number[] {
       //@ invariant k <= firsts.length
       //@ invariant seen ==> exists(m: nat, m < k && operators[firsts[m]] === operators[i])
       //@ invariant !seen ==> forall(m: nat, m < k ==> operators[firsts[m]] !== operators[i])
+      //@ invariant i < operators.length
+      //@ invariant forall(m: nat, m < firsts.length ==> 0 <= firsts[m] && firsts[m] < operators.length)
       //@ decreases firsts.length - k
       if (operators[Math.trunc(firsts[k]!)] === operators[i]) seen = true;
     }
@@ -124,6 +126,8 @@ export function restByInsertion(firsts: number[], keys: number[]): number[] {
       while (at < rest.length && keys[Math.trunc(rest[at]!)]! <= keys[i]!) {
         //@ invariant at <= rest.length
         //@ invariant forall(p: nat, p < at ==> keys[rest[p]] <= keys[i])
+        //@ invariant i < keys.length
+        //@ invariant forall(p: nat, p < rest.length ==> 0 <= rest[p] && rest[p] < keys.length)
         //@ decreases rest.length - at
         at = at + 1;
       }
@@ -154,6 +158,7 @@ export function restByKey(firsts: number[], keys: number[], byKey: number[]): nu
     //@ invariant forall(m: nat, m < rest.length ==> exists(p: nat, p < k && byKey[p] === rest[m]) && !(rest[m] in firsts))
     //@ invariant forall(p: nat, p < k && !(byKey[p] in firsts) ==> byKey[p] in rest)
     //@ invariant forall(a: nat, forall(b: nat, a < b && b < rest.length ==> keys[rest[a]] < keys[rest[b]] || (keys[rest[a]] === keys[rest[b]] && rest[a] < rest[b])))
+    //@ invariant forall(m: nat, m < rest.length ==> 0 <= rest[m] && rest[m] < keys.length)
     //@ decreases byKey.length - k
     if (!firsts.includes(byKey[k]!)) rest.push(byKey[k]!);
   }

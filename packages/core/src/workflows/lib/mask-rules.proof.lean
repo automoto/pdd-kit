@@ -233,14 +233,12 @@ prove_correct tripleEnd by
     · omega
   · intro p hp1 hp2
     apply invariant_3 p hp1
-    split_ifs at hp2 with hs
-    · omega
-    · omega
+    all_goals split_ifs at hp2 with hs <;> omega
   · omega
   · omega
-  · intro p hp1 hp2
+  · intro p hp1 hp2 hp3
     by_cases hps : p < scan
-    · exact invariant_3 p hp1 hps
+    · exact invariant_3 p hp1 hps hp3
     · obtain rfl : p = scan := by omega
       intro hm
       simp [hm.1, hm.2.1, hm.2.2] at h_loop
@@ -364,6 +362,20 @@ theorem bounds_push {a b : Array Int} {x y : Int} (hab : a.size = b.size)
   rcases Nat.lt_or_ge k a.size with h1 | h1
   · rw [push_lt x h1, push_lt y (by omega)]; exact h k h1
   · rw [push_at x (by omega), push_at y (by omega)]; exact ⟨hx, hxy⟩
+
+/-- Every span's end stays at or before the scan: a pushed span ends there, and the scan only moves on. -/
+theorem ends_push {a b : Array Int} {x y c d : Int} (hab : a.size = b.size)
+    (h : ∀ k < a.size, b[k]! ≤ c) (hcd : c ≤ d) (hy : y ≤ d) :
+    ∀ k < (a.push x).size, (b.push y)[k]! ≤ d := by
+  intro k hk
+  rw [Array.size_push] at hk
+  rcases Nat.lt_or_ge k a.size with h1 | h1
+  · rw [push_lt y (by omega)]; exact le_trans (h k h1) hcd
+  · rw [push_at y (by omega)]; exact hy
+
+theorem ends_mono {a b : Array Int} {c d : Int} (h : ∀ k < a.size, b[k]! ≤ c) (hcd : c ≤ d) :
+    ∀ k < a.size, b[k]! ≤ d :=
+  fun k hk => le_trans (h k hk) hcd
 
 theorem sorted_push {a b : Array Int} {x y : Int} (hab : a.size = b.size)
     (h : ∀ k : Nat, k + 1 < a.size → b[k]! ≤ a[k + 1]!) (hlast : ∀ k < a.size, b[k]! ≤ x) :
@@ -694,6 +706,10 @@ prove_correct maskSpans by
          · have : ((«at» : Nat) : Int) < ↑e := by rw [he]; new_end_gt
            omega)
       | (refine kse_mono invariant_5 (fun s e h => ⟨h.1, ?_⟩); omega))
+  repeat (case invariant_26 =>
+    first
+      | exact ends_push invariant_2 invariant_26 (by omega) (by omega)
+      | (exact ends_mono invariant_26 (by omega)))
   repeat (case invariant_6 =>
     refine sorted_push invariant_2 invariant_6 (fun k hk => ?_)
     have h1 := kse_at invariant_4 invariant_5 k hk

@@ -321,14 +321,14 @@ prove_correct operatorFirsts by
       exact ⟨p, by omega, he⟩
     · obtain rfl : k = firsts.size := by omega
       rw [push_getElem!_size, Int.toNat_natCast]
-      exact ⟨i, by omega, invariant_15.symm⟩
+      exact ⟨i, by omega, invariant_17.symm⟩
   -- Every operator read so far has an entry: index i's is the new one.
   · intro p hp
     by_cases hpi : p < i
     · obtain ⟨k, hk, he⟩ := invariant_4 p hpi
       exact ⟨k, by simp; omega, by rw [push_getElem!_lt _ _ hk]; exact he⟩
     · obtain rfl : p = i := by omega
-      exact ⟨firsts.size, by simp, by rw [push_getElem!_size, Int.toNat_natCast]; exact invariant_15⟩
+      exact ⟨firsts.size, by simp, by rw [push_getElem!_size, Int.toNat_natCast]; exact invariant_17⟩
   -- No two entries share an operator: index i's operator first appears at i, after every earlier entry's.
   · intro k m hk hm he
     simp only [Array.size_push] at hk hm
@@ -340,10 +340,10 @@ prove_correct operatorFirsts by
     · rw [push_getElem!_lt _ _ hks, push_getElem!_lt _ _ hms] at he
       exact invariant_5 k m hks hms he
     · obtain rfl : m = firsts.size := by omega
-      rw [push_getElem!_lt _ _ hks, push_getElem!_size, Int.toNat_natCast, invariant_15] at he
+      rw [push_getElem!_lt _ _ hks, push_getElem!_size, Int.toNat_natCast, invariant_17] at he
       exact absurd he (hold k hks)
     · obtain rfl : k = firsts.size := by omega
-      rw [push_getElem!_lt _ _ hms, push_getElem!_size, Int.toNat_natCast, invariant_15] at he
+      rw [push_getElem!_lt _ _ hms, push_getElem!_size, Int.toNat_natCast, invariant_17] at he
       exact absurd he.symm (hold m hms)
     · omega
   -- Each entry has its operator's smallest key, the earliest index among equal keys.
@@ -354,10 +354,10 @@ prove_correct operatorFirsts by
       exact invariant_6 k q hks hq he
     · obtain rfl : k = firsts.size := by omega
       rw [push_getElem!_size, Int.toNat_natCast] at he ⊢
-      rw [invariant_15] at he
+      rw [invariant_17] at he
       by_cases hqi : q < i
       · exact absurd he (hfresh _ hqi)
-      · rcases invariant_16 q (by omega) (by omega) he with h | ⟨h1, h2⟩
+      · rcases invariant_18 q (by omega) (by omega) he with h | ⟨h1, h2⟩
         · left; exact h
         · right; exact ⟨h1, by exact_mod_cast h2⟩
   -- Entries come in the order their operators first appear.
@@ -367,7 +367,7 @@ prove_correct operatorFirsts by
     · rw [push_getElem!_lt _ _ (by omega : k < firsts.size), push_getElem!_lt _ _ hms]
       exact invariant_7 k m hkm hms
     · obtain rfl : m = firsts.size := by omega
-      rw [push_getElem!_lt _ _ hkm, push_getElem!_size, Int.toNat_natCast, invariant_15]
+      rw [push_getElem!_lt _ _ hkm, push_getElem!_size, Int.toNat_natCast, invariant_17]
       obtain ⟨p, hp, hpe⟩ := invariant_3 k hkm
       exact ⟨p, by omega, hpe, fun j hj heq => hfresh _ (by omega) heq⟩
   -- A smaller key of the same operator becomes the best.
@@ -377,7 +377,7 @@ prove_correct operatorFirsts by
     obtain ⟨_, hlt⟩ := if_cond_1
     intro q hq1 hq2 he
     by_cases hqj : q < j
-    · rcases invariant_16 q hq1 hqj he with h | ⟨h1, _⟩
+    · rcases invariant_18 q hq1 hqj he with h | ⟨h1, _⟩
       · left; omega
       · left; omega
     · obtain rfl : q = j := by omega
@@ -386,7 +386,7 @@ prove_correct operatorFirsts by
   -- Any other index of the operator keeps the best as it was.
   · intro q hq1 hq2 he
     by_cases hqj : q < j
-    · exact invariant_16 q hq1 hqj he
+    · exact invariant_18 q hq1 hqj he
     · obtain rfl : q = j := by omega
       have hnot : ¬ (keys[q]! < keys[best]!) := by
         intro hlt
@@ -477,6 +477,8 @@ prove_correct sortedByKey by
 prove_correct restByInsertion by
   velvet_vcgen [restByInsertion] with expose_names
   all_goals try (first | assumption | omega | (simp; done))
+  -- The search starts where i is read and every entry is below it.
+  all_goals try (intro p hp; obtain ⟨h0, h1, -⟩ := invariant_4 p hp; exact ⟨h0, lt_trans h1 (by exact_mod_cast h_loop)⟩)
   -- At the end every index below keys.length has been read.
   · intro k hk
     obtain ⟨h0, h1, h2⟩ := invariant_4 k hk
@@ -635,6 +637,15 @@ prove_correct restByKey by
       obtain ⟨⟨p, hp, hpe⟩, _⟩ := invariant_3 x hxy
       rw [← hpe]
       exact ensures_4 ha p k hp h_loop
+  -- The rest's entries stay indices: the one taken is byKey's entry k, which the check bounds.
+  · intro m hm
+    simp only [Array.size_push] at hm
+    by_cases hms : m < rest.size
+    · rw [push_getElem!_lt _ _ hms]
+      exact invariant_6 m hms
+    · obtain rfl : m = rest.size := by omega
+      rw [push_getElem!_size]
+      exact ensures_2 ha k h_loop
   -- Skipping an entry firsts holds keeps every other read entry in the rest.
   · intro m hm
     obtain ⟨⟨p, hp, hpe⟩, hn⟩ := invariant_3 m hm
