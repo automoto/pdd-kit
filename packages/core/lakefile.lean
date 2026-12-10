@@ -45,6 +45,11 @@ lean_lib NullFile where
   srcDir := "src"
   roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
 
+-- src/backends/option-rules.ts and its tests
+lean_lib OptionRules where
+  srcDir := "src/backends"
+  roots := #[`«option-rules.types», `«option-rules.def», `«option-rules.proof», `«option-rules.test.def»]
+
 -- src/plans/outline-rules.ts and its tests
 lean_lib OutlineRules where
   srcDir := "src/plans"
