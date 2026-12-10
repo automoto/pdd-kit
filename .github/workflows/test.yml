@@ -53,6 +53,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       - name: Choose the test files and the runners that share them
         id: plan
@@ -85,6 +87,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -342,6 +346,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -420,6 +426,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -498,6 +506,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -572,6 +582,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -1035,6 +1047,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -1139,6 +1153,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.

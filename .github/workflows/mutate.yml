@@ -85,6 +85,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       - name: Install Rust
         if: steps.kind.outputs.run == 'true'
