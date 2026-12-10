@@ -230,6 +230,9 @@ export const ocamlInstall: Command = {
     ].join("\n")],
 };
 
+/** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
+
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
     argv: [posixSh, "-c", [
@@ -241,7 +244,7 @@ export const palcsInstall: Command = {
         `d=${palcsCheckout}`,
         // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
         // none of them reaches git here.
-        "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+        sh`unset ${gitRepositoryVariables}`.text,
         // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
         // write there, is a link that could take a write elsewhere.
         `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
@@ -250,11 +253,14 @@ export const palcsInstall: Command = {
         `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
         // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
         // stays: git ignores it, and a clone refuses a folder that isn't empty.
-        `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
-        // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
-        // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
-        `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
-        `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
+        `[ -d "$d/.git" ] || git init --quiet "$d"`,
+        // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
+        // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
+        // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+        // as `--path-format=absolute` (git 2.31 on) would print it.
+        `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+        'git_own "$d"',
+        `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         ...fstarBuiltLines,
@@ -266,10 +272,13 @@ export const palcsInstall: Command = {
         "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
         "fi",
-        // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+        // FSTAR_SRC, which would name another build folder, and git's variables are unset after opam's environment, which
+        // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
         "unset FSTAR_SRC",
+        sh`unset ${gitRepositoryVariables}`.text,
         // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
         ...absolutePathLines,
+        '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
         // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
         // change its hash.
