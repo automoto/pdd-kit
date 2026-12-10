@@ -103,7 +103,7 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 
 ## Trust gates
 
-`trust-kit/` builds the one file that a project commits, `.github/pdd-kit/trust-gate.mjs`. `pdd-kit tool BACKEND trust-gate` writes it with the code of only the backends that the project uses. `trust-gate --check` compares the committed file with the file that this PDD Kit writes. The gate's code is generated into two committed files: `packages/core/src/backends/trust-kit/body.mjs`, and `packages/core/src/backends/verus/trust-gate-body.mjs` for the Verus account. The Verus account files are `account.ts`, `vir.ts`, `trust.ts`, `ascii.ts`, `rusttext.ts`, `derives.ts`, `justify.ts`, and `expand.ts`, in `packages/core/src/backends/verus/`. After a change to `trust-kit/`, to an account file, or to a module that they import, run these commands from the repository root:
+`trust-kit/` builds the one file that a project commits, `.github/pdd-kit/trust-gate.mjs`. `pdd-kit tool BACKEND trust-gate` writes it with the code of only the backends that the project uses. `trust-gate --check` compares the committed file with the file that this PDD Kit writes. The gate's code is generated into two committed files: `packages/core/src/backends/trust-kit/body.mjs`, and `packages/core/src/backends/verus/trust-gate-body.mjs` for the Verus account. The Verus account files are `account.ts`, `vir.ts`, `vir-rules.ts`, `trust.ts`, `ascii.ts`, `rusttext.ts`, `derives.ts`, `justify.ts`, and `expand.ts`, in `packages/core/src/backends/verus/`. After a change to `trust-kit/`, to an account file, or to a module that they import, run these commands from the repository root:
 
 ```bash
 node packages/core/scripts/trust-gate.ts

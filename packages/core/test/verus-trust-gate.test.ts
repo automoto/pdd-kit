@@ -313,7 +313,7 @@ test("every command the account runs, from the tool and from the committed scrip
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
     // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
     // accountRunner, which trustAccount and checkTrust hand it to.
-    const sources = await Promise.all(["ascii", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
+    const sources = await Promise.all(["ascii", "vir-rules", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";

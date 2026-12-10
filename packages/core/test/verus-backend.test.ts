@@ -844,6 +844,18 @@ console.log(readVirLog(text).functions.length);`;
     assert.equal(result.stdout.trim(), "2000", result.stderr.slice(-2000));
 });
 
+test("the VIR reader reads one 5 MB form in the same 256 MB heap: a form's tokens are lists of numbers, given back as its nodes are built", () => {
+    // 150,000 calls in one function's body, about 5 MB as one form. The reader holds the form's tokens, then its nodes,
+    // never both whole. This child's heap holds such a form of about 6.5 MB, and held one of 8.4 MB with the regular
+    // expressions the reader replaced.
+    const script = `import { readVirLog } from ${JSON.stringify(new URL("../src/backends/verus/vir.ts", import.meta.url).href)};
+const body = "(Block " + '(Call (Fun :path app::f) :x "a b")'.repeat(150000) + ")";
+const text = '(@ "src/lib.rs:1:1: 1:2 (#0)" (Function :name (Fun :path big::m::f) :owning_module big::m :mode Exec :proxy None :require () :ensure () :item_kind (ItemKind Function) :attrs (FunctionAttrs :is_external_body false) :body ' + body + '))\\n(arch_word_bits (ArchWordBits Either32Or64))\\n';
+console.log(readVirLog(text).functions.length);`;
+    const result = spawnSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "--eval", script], { encoding: "utf8" });
+    assert.equal(result.stdout.trim(), "1", result.stderr.slice(-2000));
+});
+
 test("two logs of the same code differ in nothing logDrift sees when an attribute elsewhere shifted rustc's closure numbers, and in what it names when a form changed", () => {
     const form = (name: string, first: number, second: number, mode = "Exec") => `(@ "src/lib.rs:${first}:1: 1:2 (#0)" (Function :name (Fun :path app::${name}) :owning_module app :mode ${mode} :ret (Typ AnonymousClosure () (Typ Bool) (ClosureKind Fn) ${first}) :arg (Typ AnonymousClosure () (Typ Bool) (ClosureKind Fn) ${second})))\n`;
     const end = "(arch_word_bits (ArchWordBits Either32Or64))\n";

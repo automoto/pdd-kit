@@ -15,83 +15,86 @@
  * form, a string escape or a path segment that release never writes, or a function that lacks a field the reader needs.
  */
 
+import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan } from "./vir-rules.ts";
+
 export type VirNode = { t: "atom"; s: string } | { t: "str"; s: string } | { t: "list"; i: VirNode[] };
 
 export class VirLogError extends Error {}
 
-/**
- * A quoted string of the log as it was before Verus escaped it (`air::printer::escape`): `\\` is a backslash, `\n` a
- * newline and `\u{…}` the character of that hexadecimal code, which is how a quote, a tab or a character outside
- * ASCII is written; undefined for any other escape, which `air::printer::unescape` refuses too.
- */
-function unescape(text: string): string | undefined {
-  let out = "";
-  for (let at = 0; at < text.length; at++) {
-    if (text[at] !== "\\") {
-      out += text[at];
-      continue;
-    }
-    const next = text[++at];
-    if (next === "\\") out += "\\";
-    else if (next === "n") out += "\n";
-    else if (next === "u" && text[at + 1] === "{") {
-      const end = text.indexOf("}", at + 2);
-      const hex = end === -1 ? "" : text.slice(at + 2, end);
-      const code = Number.parseInt(hex, 16);
-      if (!/^[0-9a-f]+$/i.test(hex) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return undefined;
-      out += String.fromCodePoint(code);
-      at = end;
-    } else return undefined;
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text: string, start: number, end: number): string | undefined {
+  const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
+  if (!ok) return undefined;
+  let value = texts[0]!;
+  for (const [index, code] of codes.entries()) value += String.fromCodePoint(code) + texts[index + 1]!;
+  return value;
+}
+
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+
+/** Why the log can't be read where `scan` stopped, in words. */
+function formProblem(text: string, scan: VirFormScan): string {
+  switch (scan.problem) {
+    case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
+    case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+    case "string-end": return `a string that starts at offset ${scan.at} never ends`;
+    case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+    default: return "a form is never closed";
   }
-  return out;
 }
 
 /**
  * Each top-level form of the S-expressions in `text`, a `(…)` list of atoms, quoted strings (unescaped) and lists, handed
  * to `onForm` as soon as it closes and kept nowhere else, so the log of a large crate is never held as one tree: the
  * shared crate of a large workspace can write a 152 MB log, whose whole tree a CI runner's Node heap doesn't hold.
+ * readVirForm decides where each form ends and what its tokens are, and refuses a log the pinned Verus never writes:
+ * an unbalanced or unterminated form, a string holding a character Verus writes escaped or an escape it never writes,
+ * or an atom that is empty or holds a control character.
  */
 export function eachVirForm(text: string, onForm: (form: VirNode) => void): void {
-  const stack: VirNode[][] = [[]];
-  const delimiter = /[\s()"]/;
-  const add = (node: VirNode) => stack.length === 1 ? onForm(node) : stack.at(-1)!.push(node);
   let index = 0;
   while (index < text.length) {
-    const char = text[index]!;
-    if (char === " " || char === "\n" || char === "\t" || char === "\r") index++;
-    else if (char === "(") {
-      stack.push([]);
-      index++;
-    } else if (char === ")") {
-      const items = stack.pop()!;
-      if (!stack.length) throw new VirLogError(`an unbalanced ) at offset ${index}`);
-      add({ t: "list", i: items });
-      index++;
-    } else if (char === "\"") {
-      let end = index + 1;
-      while (end < text.length && text[end] !== "\"") {
-        // `air::printer::escape` writes a string's characters as printable ASCII and spaces, and escapes every other.
-        const code = text.charCodeAt(end);
-        if (code < 0x20 || code > 0x7e) throw new VirLogError(`the string that starts at offset ${index} holds ${JSON.stringify(text[end])} at offset ${end}, a character Verus writes escaped`);
-        end += text[end] === "\\" ? 2 : 1;
+    const scan = readVirForm(text, index);
+    if (scan.problem !== "") {
+      // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+      for (const [k, kind] of scan.kinds.entries()) {
+        if (kind === "str" && stringValue(text, scan.starts[k]!, scan.ends[k]!) === undefined) throw escapeProblem(text, scan.starts[k]!, scan.ends[k]!);
       }
-      if (end >= text.length) throw new VirLogError(`a string that starts at offset ${index} never ends`);
-      const value = unescape(text.slice(index + 1, end));
-      if (value === undefined) throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${text.slice(index, Math.min(end + 1, index + 200))}`);
-      add({ t: "str", s: value });
-      index = end + 1;
-    } else {
-      let end = index;
-      while (end < text.length && !delimiter.test(text[end]!)) end++;
-      // Verus separates atoms with spaces and newlines only, and writes no control character outside a string: any other
-      // character is a log this reader can't trust, and is refused rather than read as an empty atom or skipped.
-      const atom = text.slice(index, end);
-      if (!atom || /[\u0000-\u001f\u007f]/.test(atom)) throw new VirLogError(`${JSON.stringify(atom ? atom.match(/[\u0000-\u001f\u007f]/)![0] : char)} at offset ${index} is a character Verus never writes outside a string`);
-      add({ t: "atom", s: atom });
-      index = end;
+      throw new VirLogError(formProblem(text, scan));
+    }
+    if (!scan.kinds.length) return;
+    onForm(formNode(text, scan));
+    index = scan.next;
+  }
+}
+
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text: string, scan: VirFormScan): VirNode {
+  const { kinds, starts, ends } = scan;
+  scan.depths.length = 0;
+  const stack: VirNode[][] = [[]];
+  let refused: VirLogError | undefined;
+  for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+    const start = starts.pop()!;
+    const end = ends.pop()!;
+    if (kind === ")") stack.push([]);
+    else if (kind === "(") {
+      const items = stack.pop()!.reverse();
+      stack.at(-1)!.push({ t: "list", i: items });
+    } else if (kind === "atom") stack.at(-1)!.push({ t: "atom", s: text.slice(start, end) });
+    else {
+      const value = stringValue(text, start, end);
+      if (value === undefined) refused = escapeProblem(text, start, end);
+      stack.at(-1)!.push({ t: "str", s: value ?? "" });
     }
   }
-  if (stack.length !== 1) throw new VirLogError("a form is never closed");
+  if (refused) throw refused;
+  return stack[0]![0]!;
 }
 
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */
@@ -142,18 +145,15 @@ export type VirPath = { krate: string; segments: VirSegment[] };
  * segment that starts with a mark and isn't that mark's shape fails, so a path is never misread.
  */
 export function readVirPath(text: string): VirPath {
-  const at = text.indexOf("::");
-  if (at <= 0) throw new VirLogError(`a path that names no crate: ${text}`);
-  const rest = text.slice(at + 2);
-  const segments = rest === "" ? [] : rest.split("::").map((segment): VirSegment => {
-    const marked = /^(?:t%|([tv])dis%([1-9][0-9]*)%)(.+)$/s.exec(segment);
-    if (marked) return { namespace: marked[1] === "v" ? "value" : "type", name: marked[3]!, disambiguator: Number(marked[2] ?? 0) };
-    const unnamed = /^(?:ctor%(?:[1-9][0-9]*)?|impl&%[0-9]+|(foreign_mod)%[0-9]+|opaque%[0-9]+|closure%[0-9]+|anon_const%[0-9]+)$/.exec(segment);
-    if (unnamed) return { namespace: undefined, text: segment, foreign: unnamed[1] !== undefined };
-    if (segment === "" || /^(?:t%|tdis%|vdis%|ctor%|impl&%|foreign_mod%|opaque%|closure%|anon_const%)/.test(segment)) throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
-    return { namespace: "value", name: segment, disambiguator: 0 };
+  const parts = readVirPathParts(text);
+  if (!parts.crate) throw new VirLogError(`a path that names no crate: ${text}`);
+  const segments = parts.segments.map((segment): VirSegment => {
+    const read = readVirSegment(segment);
+    if (read.kind === "bad") throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
+    if (read.kind === "unnamed") return { namespace: undefined, text: read.name, foreign: read.foreign };
+    return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
   });
-  return { krate: text.slice(0, at), segments };
+  return { krate: parts.krate, segments };
 }
 
 /**
