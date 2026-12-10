@@ -62,6 +62,12 @@ async function extractRewrite(project: string, target: Unit, text: string, run: 
     return { c, text: await readFile(c, "utf8") };
 }
 
+/**
+ * The top-level assumptions F* says it admits in `output`. F* prints its warnings plainly, or, with GITHUB_ACTIONS set, as
+ * GitHub Actions annotations, which write a carriage return and a line feed as %0D and %0A.
+ */
+const admittedAssumptions = (output: string) => [...output.replace(/%0D/g, "\r").replace(/%0A/g, "\n").matchAll(/Admitting a top-level assumption (\S+)/g)].map(match => match[1]);
+
 interface Fakes { root: string; project: string; pal: string; fstarRoot: string; palLog: string }
 
 /** A fake toolchain for one test: fstar.exe and krml first on PATH, a PAL checkout whose `pal` is the fake, and PDD_KIT_PAL_HOME naming it. PATH, PDD_KIT_PAL_HOME and the working directory are restored after the test. */
@@ -477,6 +483,15 @@ test("F*'s JSON output reads as lines: verified modules, errors, the escape hatc
     ]);
 });
 
+test("F*'s admitted assumptions read the same whether F* prints its warnings plainly or, with GITHUB_ACTIONS set, as GitHub Actions annotations", () => {
+    // What the pinned F* prints for an assumed fact with --report_assumes warn, without and with GITHUB_ACTIONS=true.
+    const plain = "* Warning 335 at Probe.fst(3,0-3,31):\n  - Admitting a top-level assumption Probe.Ax\n\nVerified module: Probe\n";
+    const annotated = "::warning file=Probe.fst,line=3,endLine=3::(335) * Warning 335 at Probe.fst(3,0-3,31):%0A  - Admitting a top-level assumption Probe.Ax%0A\nVerified module: Probe\n";
+    assert.deepEqual(admittedAssumptions(plain), ["Probe.Ax"]);
+    assert.deepEqual(admittedAssumptions(annotated), ["Probe.Ax"], "the annotation's %0A is a line break, not part of the name");
+    assert.deepEqual(admittedAssumptions(annotated.replaceAll("%0A", "%0D%0A")), ["Probe.Ax"], "a carriage return before it too");
+});
+
 test("the C scan names raw Pulse, escape names, compiler conditionals, redefined pal.h macros, C2PULSE defined by a line that starts #define or by -DC2PULSE anywhere, weak symbols, assembly, main's precondition and hidden characters, and ignores comments", () => {
     const source = [
         "#include \"pal.h\"",
@@ -580,7 +595,7 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     assert.match(failed.out, /Failed to prove/);
     const admitted = await check(cheat);
     assert.equal(admitted.code, 0, "F* verifies a false contract behind _ghost_stmt(admit()) and says nothing");
-    assert.deepEqual([...admitted.out.matchAll(/Admitting a top-level assumption (\S+)/g)].map(match => match[1]), ["Func_inc.Palow_little_endian", "Func_inc.Palow_ptr_64", "Func_inc.Palow_max_align"], "F* reports PAL's three target facts and nothing for the admit()");
+    assert.deepEqual(admittedAssumptions(admitted.out), ["Func_inc.Palow_little_endian", "Func_inc.Palow_ptr_64", "Func_inc.Palow_max_align"], "F* reports PAL's three target facts and nothing for the admit()");
 
     const cwd = process.cwd();
     process.chdir(project);
