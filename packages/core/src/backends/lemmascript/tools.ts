@@ -8,7 +8,7 @@ import { leanMarkers } from "../lean-kit/markers.ts";
 import { programOnPath } from "../path-program.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
-import { justifiedLine } from "../trust-kit/ledger.ts";
+import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";

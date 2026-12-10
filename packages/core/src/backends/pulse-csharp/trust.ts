@@ -43,7 +43,7 @@ import { escapeReport, scanFStarSource, tacticAdmit } from "../fstar-kit/report.
 import { readFStarOutput } from "../../readers/fstar.ts";
 import { readSourceRanges } from "../../readers/palcs-ranges.ts";
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
-import { TrustLedger } from "../trust-kit/ledger.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";

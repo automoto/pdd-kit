@@ -10,7 +10,7 @@ import { pinnedToolHome, toolsHome } from "../install.ts";
 import { scaffoldCrate } from "./scaffold.ts";
 import { buildEnvironment, cargoPackages, configEntries, filesWithExpect, missingVerus, noFiles, trustAccount, type RunCommand } from "./account.ts";
 import { trustGateAdvice, trustGateFolderOf, trustGateState } from "../trust-kit/file.ts";
-import { justifiedLine } from "../trust-kit/ledger.ts";
+import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool } from "../trust-kit/tools.ts";
 import { describeReports, functionResults, jsonObjectTexts, type FunctionEntry } from "./verus-result-rules.ts";
 

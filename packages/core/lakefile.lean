@@ -35,9 +35,9 @@ lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
 
--- src/backends/trust-kit/ledger-rules.ts and its tests
+-- src/trust/ledger-rules.ts and its tests
 lean_lib LedgerRules where
-  srcDir := "src/backends/trust-kit"
+  srcDir := "src/trust"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
 
 -- src/mcp/protocol-rules.ts and its tests

@@ -5469,8 +5469,8 @@ function readSourceRanges(text) {
 return { readSourceRanges };
 })();
 
-// backends/trust-kit/ledger-rules.ts
-const module_backends_trust_kit_ledger_rules = (() => {
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
 /**
  * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
  * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
@@ -5588,8 +5588,8 @@ function justified(ledger) {
 return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
 })();
 
-// backends/trust-kit/ledger.ts
-const module_backends_trust_kit_ledger = (() => {
+// trust/ledger.ts
+const module_trust_ledger = (() => {
 /**
  * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
  * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
@@ -5600,7 +5600,7 @@ const module_backends_trust_kit_ledger = (() => {
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
-const { accountedFor, hasMatch, justified, problemCount } = module_backends_trust_kit_ledger_rules;
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
@@ -6116,7 +6116,7 @@ const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit
 const { readFStarOutput } = module_readers_fstar;
 const { readSourceRanges } = module_readers_palcs_ranges;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
-const { TrustLedger } = module_backends_trust_kit_ledger;
+const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;

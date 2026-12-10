@@ -7,7 +7,7 @@ import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
-import { justifiedLine } from "../trust-kit/ledger.ts";
+import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { cMarkers } from "./markers.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";

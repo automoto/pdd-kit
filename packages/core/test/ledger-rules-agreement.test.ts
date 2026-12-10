@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { justified, problemCount, type Ledger, type TrustFact } from "../src/backends/trust-kit/ledger-rules.ts";
+import { justified, problemCount, type Ledger, type TrustFact } from "../src/trust/ledger-rules.ts";
 
 /** Names a caller can pass: empty, plain, differing only past the BMP, and lone surrogates of either half. */
 const names = ["", "a", "a.ts", "\u{1F600}", "\u{1F601}", "\uD83D", "\uDE00", "\uDE00\uD83D"];

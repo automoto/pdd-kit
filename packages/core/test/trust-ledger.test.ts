@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TrustLedger } from "../src/backends/trust-kit/ledger.ts";
+import { TrustLedger } from "../src/trust/ledger.ts";
 
 test("an account whose every source gave obligations, each with evidence of its kind and key, ends justified", () => {
   const ledger = new TrustLedger();
