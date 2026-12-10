@@ -100,6 +100,10 @@ test("pdd-kit tool tla differential takes the harness's replay summary, and refu
   };
   const replayed = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 4, verdicts: ["agrees", "agrees", "agrees", "agrees"], errors: 0, examples: [] }));
   assert.deepEqual([replayed.cases, replayed.disagreements, replayed.errors], [3, 0, []]);
+  // A trace TLC gave no verdict on is a disagreement the summary counts, and no trace TLC judged, so it isn't credited.
+  const unjudged = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 4, verdicts: ["agrees", "disagrees", "agrees", "error"], errors: 1, examples: [] }));
+  assert.deepEqual([unjudged.cases, unjudged.disagreements], [3, 2]);
+  assert.ok(unjudged.errors.some(error => /judged 3 traces, not all 4/.test(error)), JSON.stringify(unjudged.errors));
   for (const line of [summaryLine({ recordOnly: true, cases: 3, edgeCases: 1, recorded: 4, verdicts: [], errors: 0, examples: [] }), summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 0, verdicts: [], errors: 0, examples: [] })]) {
     const refused = await run(line);
     assert.ok(refused.errors.some(error => /names no whole, non-negative cases, edge_cases and disagreements/.test(error)), `${line}: ${JSON.stringify(refused.errors)}`);
@@ -204,4 +208,23 @@ test("the McpRoots harness writes a trace for TLC only from events of the fixed 
   assert.equal(savedRunProblem(run, script), "");
   assert.match(savedRunProblem({ ...run, log: [{ k: "init", roots: false }, { k: "request", r: "1 /\\ FALSE" }, { k: "close" }, { k: "end" }] }, script), /can't read/);
   assert.match(savedRunProblem({ ...run, log: [{ k: "init", roots: false }, { k: "close", by: "x" }, { k: "end" }] }, script), /can't read/);
+});
+
+test("pdd-kit tool tla differential credits a replay summary only when it says TLC judged every trace: replayed must be a whole number equal to cases plus edge_cases", async t => {
+  const harness = temporary("pdd-kit-replay-complete-");
+  t.after(() => rmSync(harness, { recursive: true, force: true }));
+  const run = async (summary: Record<string, unknown>) => {
+    writeFileSync(join(harness, "print.mjs"), `console.log(${JSON.stringify(JSON.stringify(summary))});\n`);
+    writeFileSync(join(harness, "manifest.json"), JSON.stringify({ replay: ["node", "print.mjs"] }));
+    const out = join(harness, `report-${Math.random().toString(36).slice(2)}.json`);
+    await runTool("tla", "differential", [harness, "--out", out, "--cases", "3"], { out: () => {}, err: () => {} }, AbortSignal.timeout(60_000));
+    return JSON.parse(readFileSync(out, "utf8")) as { errors: string[] };
+  };
+  const whole = { cases: 3, edge_cases: 1, disagreements: 0, examples: [] };
+  assert.deepEqual((await run({ ...whole, replayed: 4 })).errors, [], "a summary whose replayed covers every case and edge case is credited");
+  for (const replayed of [undefined, 3, 0, 5, -1, 3.5, "4"]) {
+    const summary = replayed === undefined ? whole : { ...whole, replayed };
+    const { errors } = await run(summary);
+    assert.ok(errors.some(error => /replayed/.test(error)), `${JSON.stringify(summary)} was credited: ${JSON.stringify(errors)}`);
+  }
 });

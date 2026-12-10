@@ -1,7 +1,8 @@
 // Trace replay for models/tla/McpRoots: drives the real `pdd-kit mcp` with seeded client scripts, records what it
 // read and wrote, and asks TLC whether McpRoots can read and write the same in the same order (TraceMcpRoots.tla).
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}; a run that only
-// records prints {"recording_only", "recorded", "errors"} instead, which no differential takes for a replay.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "replayed", "examples"}, where
+// replayed counts the traces TLC judged; a run that only records prints {"recording_only", "recorded", "errors"} instead,
+// which no differential takes for a replay.
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

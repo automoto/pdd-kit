@@ -1108,7 +1108,7 @@ const differentialHelp = (backend: string): ToolHelp => {
         summary: differentialSummary,
         usage: `pdd-kit tool ${backend} differential <harness> --out <report.json> [options]`,
         details: [
-            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line. An optional coverage command reports real-code line coverage (0 to 100).",
+            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line, which counts as a replay only when its replayed equals cases plus edge_cases. An optional coverage command reports real-code line coverage (0 to 100).",
         ],
         arguments: [
             { term: "<harness>", description: "Path to the unit's crosscheck directory (containing manifest.json) or directly to its manifest.json." },
@@ -1210,15 +1210,19 @@ const differential: BackendTool = {
             const replayed = await run(manifest.replay!, "", "replay");
             const last = lines(replayed.stdout).at(-1);
             try {
-                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; examples?: unknown };
+                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; replayed?: unknown; examples?: unknown };
                 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
                 caseCount = whole(summary.cases) ? summary.cases : 0;
                 edgeCount = whole(summary.edge_cases) ? summary.edge_cases : 0;
                 disagreements = whole(summary.disagreements) ? summary.disagreements : 0;
                 if (!whole(summary.cases) || !whole(summary.disagreements) || (summary.edge_cases !== undefined && !whole(summary.edge_cases))) errors.push("replay's last line names no whole, non-negative cases, edge_cases and disagreements");
+                // A replay is evidence only over the traces TLC judged, so the summary must say it judged every one.
+                else if (!whole(summary.replayed) || summary.replayed !== caseCount + edgeCount) {
+                    errors.push(`replay's last line says TLC judged ${whole(summary.replayed) ? summary.replayed : "no number of"} traces, not all ${caseCount + edgeCount} (cases plus edge_cases): name them as "replayed"`);
+                }
                 if (Array.isArray(summary.examples)) for (const example of summary.examples.slice(0, 5)) examples.push({ input: JSON.stringify(example), original: "", model: "" });
             } catch {
-                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\"}");
+                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\",\"replayed\"}");
             }
         }
         let coverage: number | null = null;

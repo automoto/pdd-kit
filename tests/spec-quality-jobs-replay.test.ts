@@ -54,8 +54,12 @@ test("pdd-kit tool tla differential takes the replay's summary, and refuses the 
     await runTool("tla", "differential", [folder, "--out", out, "--cases", "3"], { out: () => {}, err: () => {} }, AbortSignal.timeout(60_000));
     return JSON.parse(readFileSync(out, "utf8")) as { cases: number; edge_cases: number; disagreements: number; errors: string[] };
   };
-  const replayed = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 4, verdicts: ["agrees", "agrees", "disagrees", "error"], errors: 1, examples: [] }));
-  assert.deepEqual([replayed.cases, replayed.edge_cases, replayed.disagreements, replayed.errors], [3, 1, 2, []], "a trace that didn't agree counts as a disagreement");
+  const replayed = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 4, verdicts: ["agrees", "agrees", "disagrees", "agrees"], errors: 0, examples: [] }));
+  assert.deepEqual([replayed.cases, replayed.edge_cases, replayed.disagreements, replayed.errors], [3, 1, 1, []], "a trace TLC judged as disagreeing counts as a disagreement");
+  // A trace TLC gave no verdict on is a disagreement the summary counts, and no trace TLC judged, so it isn't credited.
+  const unjudged = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 4, verdicts: ["agrees", "agrees", "disagrees", "error"], errors: 1, examples: [] }));
+  assert.deepEqual([unjudged.cases, unjudged.edge_cases, unjudged.disagreements], [3, 1, 2]);
+  assert.ok(unjudged.errors.some(error => /judged 3 traces, not all 4/.test(error)), JSON.stringify(unjudged.errors));
   for (const line of [
     summaryLine({ recordOnly: true, cases: 3, edgeCases: 1, recorded: 4, verdicts: [], errors: 0, examples: [] }),
     summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, recorded: 0, verdicts: [], errors: 0, examples: [] }),

@@ -76,10 +76,12 @@ TLC whether the model can do the same thing.
    shows the installed TLC takes a `POSTCONDITION` in a configuration, a postcondition on the final level states the
    same question without the inversion.
 5. **Replay many traces.** The `replay` command in `models/tla/<Module>/crosscheck/manifest.json` runs the recording and every
-   trace check, prints each trace's result and, last, the summary line `{"cases", "edge_cases", "disagreements", "examples"}`,
-   counting each trace the model can't take as a disagreement; `pdd-kit tool tla differential` reads that line. Record
-   traces of the paths the properties are about: the failure paths, the retries, the crash and restart, not only the
-   happy path.
+   trace check, prints each trace's result and, last, the summary line `{"cases", "edge_cases", "disagreements", "replayed", "examples"}`,
+   counting each trace the model can't take as a disagreement, and a trace TLC gave no verdict on as one too.
+   `replayed` counts the traces TLC judged. `pdd-kit tool tla differential` reads that line, and credits it only when
+   `replayed` equals `cases` plus `edge_cases`. A run that only records prints a line of its own, which no differential
+   takes for a replay. Record traces of the paths the properties are about: the failure paths, the retries, the crash
+   and restart, not only the happy path.
 
 A trace the model can't take is a fidelity bug: the model is missing a behavior the code has, or the code does
 something its design doesn't allow. Either is a finding. A clean replay is evidence over the traces replayed, never a

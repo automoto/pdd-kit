@@ -64,14 +64,16 @@ export function exitCodeOf({ recordOnly, verdicts, errors }) {
 
 /**
  * The harness's last line. A replay that judged at least one trace prints the summary `pdd-kit tool tla differential`
- * reads, {"cases", "edge_cases", "disagreements", "examples"}, with the disagreements disagreementCount gives. A run that
- * only recorded (for coverage), or a replay that judged no trace, checked nothing, so it prints a line with no cases and
- * no disagreements, which the differential refuses as a replay's summary.
+ * reads, {"cases", "edge_cases", "disagreements", "replayed", "examples"}, with the disagreements disagreementCount
+ * gives and, as replayed, the traces TLC judged (agrees or disagrees), which the differential credits only when they
+ * are every case and edge case. A run that only recorded (for coverage), or a replay that judged no trace, checked
+ * nothing, so it prints a line with no cases and no disagreements, which the differential refuses as a replay's summary.
  */
 export function summaryLine({ recordOnly, cases, edgeCases, recorded, verdicts, errors, examples }) {
   if (recordOnly) return JSON.stringify({ recording_only: true, recorded, errors });
   if (verdicts.length === 0) return JSON.stringify({ replayed: 0, errors });
-  return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), examples });
+  const replayed = verdicts.filter(verdict => verdict === "agrees" || verdict === "disagrees").length;
+  return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), replayed, examples });
 }
 
 /** The events a run of `script` logs on the client's side, in order: its initialize, each notification, call, answer, error and re-initialize. A cancel depends on timing, so it isn't counted. */

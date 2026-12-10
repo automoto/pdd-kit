@@ -5,7 +5,8 @@
 // run first in the same --work, so the iteration run after it reuses its cached outcomes. It logs how the run ended, and
 // asks TLC whether SpecQualityJobs can start the same checks in the same order and end the same way
 // (TraceSpecQualityJobs.tla).
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "replayed", "examples"}, where
+// replayed counts the traces TLC judged.
 import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

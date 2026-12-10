@@ -42,7 +42,7 @@ it, move the folder to `models/tla/<Module>/` and the harness into its `crossche
 | `MC<Module>.tla` and `MC<Module>.cfg` | the model-checking module: it extends the model, instantiates the spec (with a refinement mapping when the spec has variables of its own) and names what TLC checks |
 | `<Module>Spots.tla` and `<Module>Spots.cfg` | SPOTs: small concrete behaviors stated as TLC properties on tiny constants |
 | `<Module>Clients.tla` | what the protocol's clients rely on, stated over the spec |
-| `crosscheck/manifest.json` | the trace replay: `replay`, an argv array run in that folder, records `$PDD_CASES` traces of the real code from the seed in `$PDD_SEED`, replays each into TLC, and prints, last, one JSON line `{"cases", "edge_cases", "disagreements", "examples"}` |
+| `crosscheck/manifest.json` | the trace replay: `replay`, an argv array run in that folder, records `$PDD_CASES` traces of the real code from the seed in `$PDD_SEED`, replays each into TLC, and prints, last, one JSON line `{"cases", "edge_cases", "disagreements", "replayed", "examples"}`, where `replayed`, the traces TLC judged, must equal `cases` plus `edge_cases` |
 
 Run `pdd-kit tool tla knowledge` to get the check and prove command templates. Replace `Unit` in their paths
 with the unit's module name. The check pairs each `<Name>.cfg` in the unit's folder with a `<Name>.tla` beside it.

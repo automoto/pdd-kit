@@ -2,7 +2,8 @@
 // temporary HOME, with fake Claude Code, Kiro CLI and Amp CLIs that can kill the run or fail at a named step, and with
 // the person's changes between runs. It records the disk after each run or change, and asks TLC whether SetupProtocol
 // can take the same runs and leave the same disk (TraceSetupProtocol.tla).
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "replayed", "examples"}, where
+// replayed counts the traces TLC judged.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -449,6 +450,6 @@ if (!unsaved.length && recordOnly) {
   if (notRun.length) errors.push(`${notRun.length} traces never ran: ${notRun.join(", ")}`);
   if (errors.length) console.log(`errors: ${errors.join("; ")}`);
   const ran = (scripts) => scripts.filter(script => finished.has(script.name)).length;
-  console.log(JSON.stringify({ cases: ran(generated), edge_cases: ran(edges), disagreements: disagreements + errors.length, examples }));
+  console.log(JSON.stringify({ cases: ran(generated), edge_cases: ran(edges), disagreements: disagreements + errors.length, replayed: finished.size, examples }));
   if (errors.length) process.exitCode = 1;
 }

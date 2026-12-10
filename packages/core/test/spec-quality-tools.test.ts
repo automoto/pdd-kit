@@ -156,12 +156,13 @@ test("differential reads a replay harness's own count, and refuses a manifest th
     const { root, scratch } = await project();
     const dir = join(root, "crosscheck", "Lock");
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "replay.cjs"), "console.log('replayed'); console.log(JSON.stringify({ cases: Number(process.env.PDD_CASES), edge_cases: 4, disagreements: 0 }));\n");
+    await writeFile(join(dir, "replay.cjs"), "console.log('replayed'); console.log(JSON.stringify({ cases: Number(process.env.PDD_CASES), edge_cases: 4, disagreements: 0, replayed: Number(process.env.PDD_CASES) + 4 }));\n");
     await writeFile(join(dir, "manifest.json"), JSON.stringify({ replay: [process.execPath, "replay.cjs"] }));
     const out = join(scratch, "replay.json");
     await differential.run(["crosscheck/Lock", "--out", out, "--root", root, "--seed", "7"], signal);
     const report = JSON.parse(await readFile(out, "utf8")) as DifferentialReport;
     assert.deepEqual({ mode: report.mode, cases: report.cases, edges: report.edge_cases, disagreements: report.disagreements, coverage: report.coverage }, { mode: "replay", cases: 100, edges: 4, disagreements: 0, coverage: null });
+    assert.deepEqual(report.errors, [], "a summary that says TLC judged every trace is credited");
 
     await writeFile(join(dir, "manifest.json"), JSON.stringify({ run_model: ["lake", "exe", "crosscheck"] }));
     await assert.rejects(differential.run(["crosscheck/Lock", "--out", out, "--root", root], signal), /follows neither differential protocol: name `generate`, `run_original` and `run_model`/);
