@@ -52,11 +52,29 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
       chosen = { ...read === undefined ? {} : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config)).options, allowJs: true };
       options.set(config, chosen);
     }
-    return moduleSpecifiers(ts, at, repository.read(file)).flatMap(specifier => {
+    const text = repository.read(file);
+    return [...moduleSpecifiers(ts, at, text), ...typeImportSpecifiers(ts, at, text)].flatMap(specifier => {
       const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
       return [...resolved === undefined ? [] : [inRepository(resolved)], ...workspaceFiles(specifier)].filter(path => tracked.has(path));
     });
   };
+}
+
+/**
+ * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc:
+ * TypeScript, and so lsc, reads them as it reads an import, but they are types, not import declarations or calls.
+ */
+function typeImportSpecifiers(ts: Ts, file: string, text: string): string[] {
+  const kind = ts.SyntaxKind;
+  const found: string[] = [];
+  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; jsDoc?: unknown[] }) => {
+    const literal = node.kind === kind.ImportType ? node.argument?.literal : undefined;
+    if (literal !== undefined && (literal.kind === kind.StringLiteral || literal.kind === kind.NoSubstitutionTemplateLiteral)) found.push(literal.text);
+    for (const doc of node.jsDoc ?? []) visit(doc as never);
+    ts.forEachChild(node as never, visit as never);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as never);
+  return found;
 }
 
 /** Each tracked TypeScript or JavaScript file's import targets. */

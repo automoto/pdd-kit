@@ -225,3 +225,20 @@ test("a changed TypeScript or JavaScript file that declares globally before or a
   assert.deepEqual(changes.map(change => [change.path, change.global]), [["src/removed.ts", true], ["src/added.ts", true], ["src/plain.ts", false], ["src/new.ts", false], ["README.md", false], ["src/gone.ts", false]], "the base counts unless the change added the file");
   assert.match(provesEverything([changes[0]!])!, /src\/removed\.ts declares globally/);
 });
+
+test("a change to a file a unit names only in an import type, in its code or its JSDoc, touches the unit, as lsc reads that type", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+  const tree: Record<string, string> = {
+    "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
+    "packages/core/src/shape.ts": `export type Shape = { width: number };\n`,
+    "packages/core/src/area-rules.ts": `export function area(shape: import("./shape.ts").Shape): number { return shape.width; }\n`, "packages/core/src/area-rules.def.lean": "",
+    "packages/core/src/kind.ts": `export type Kind = "a" | "b";\n`,
+    "packages/core/src/kind-rules.js": `/** @param {import("./kind.ts").Kind} kind */\nexport function isA(kind) { return kind === "a"; }\n`,
+    "packages/core/src/other-rules.ts": `export const other = 1;\n`, "packages/core/src/other-rules.def.lean": "",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const targets = gateTargets(ts!, repository, "/repository");
+  assert.deepEqual(targets("packages/core/src/area-rules.ts"), ["packages/core/src/shape.ts"]);
+  assert.deepEqual(targets("packages/core/src/kind-rules.js"), ["packages/core/src/kind.ts"], "an import type in JSDoc counts too");
+  const proved = (path: string) => Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, targets, [{ path, deleted: false }]).mine]).flat().sort();
+  assert.deepEqual(proved("packages/core/src/shape.ts"), ["packages/core/src/area-rules.def.lean"], "a change confined to the imported type's file proves the unit that names it");
+});
