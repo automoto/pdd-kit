@@ -32,12 +32,14 @@ const topLevelVersion = /^(  "version": ")([^"]+)(")/m;
 const ownDependency = /("@githubnext\/pdd-kit(?:-[a-z]+)*": ")([^"]+)(")/g;
 
 /**
- * napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time.
+ * napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time,
+ * comparing the package's version without its build metadata, and names it in the message. Each pattern must match: a
+ * loader whose comparison takes another form fails the check, so --set never changes the message alone.
  * The paths here are relative to the repository root and written with `/`, as `git ls-files` writes the manifests', so
  * every message names a file one way on every system; Node reads them on Windows too.
  */
 const loader = "packages/natives/index.js";
-const loaderVersions = [/(bindingPackageVersion !== ')([^']+)(')/g, /(expected )(\S+)( but got )/g];
+const loaderVersions = [/(__napiStripBuildMetadata\(bindingPackageVersion\) !== ')([^']+)(')/g, /(expected )(\S+)( but got )/g];
 
 const crate = "packages/natives/Cargo.toml";
 const crateLock = "packages/natives/Cargo.lock";
@@ -55,10 +57,14 @@ function versions() {
   ];
 }
 
-/** Each version the native loader's checks name, once; none at all is reported as a file with no version. */
+/** Each version the native loader's checks name, once; a pattern that matches nothing is reported as no version. */
 function loaderCheckVersions() {
-  const found = new Set(loaderVersions.flatMap(pattern => [...read(loader).matchAll(pattern)].map(match => match[2])));
-  return found.size > 0 ? [...found] : [undefined];
+  const text = read(loader);
+  const found = new Set(loaderVersions.flatMap(pattern => {
+    const named = [...text.matchAll(pattern)].map(match => match[2]);
+    return named.length > 0 ? named : [undefined];
+  }));
+  return [...found];
 }
 
 function setVersion(version) {

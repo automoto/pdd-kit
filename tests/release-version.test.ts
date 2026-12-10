@@ -33,9 +33,12 @@ function run(root: string, ...args: string[]) {
 
 const manifest = (version: string, extra = "") => `{\n  "name": "x",\n  "version": "${version}",${extra}\n  "keywords": ["a", "b"]\n}\n`;
 
-/** napi-rs's loader checks the platform package's version, as `napi build` writes it, twice per platform. */
-const loader = (version: string) =>
-  [1, 2].map(() => `        if (bindingPackageVersion !== '${version}' && process.env.NAPI_RS_ENFORCE_VERSION_CHECK && process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0') {\n          throw new Error(\`Native binding package version mismatch, expected ${version} but got \${bindingPackageVersion}. You can reinstall dependencies to fix this issue.\`)\n        }\n`).join("");
+/**
+ * napi-rs's loader checks the platform package's version, as `napi build` writes it, twice per platform: with `compare`
+ * as the version it compares, by default the package's version without its build metadata.
+ */
+const loader = (version: string, compare = "__napiStripBuildMetadata(bindingPackageVersion)") =>
+  [1, 2].map(() => `        if (${compare} !== '${version}' && process.env.NAPI_RS_ENFORCE_VERSION_CHECK && process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0') {\n          throw new Error(\`Native binding package version mismatch, expected ${version} but got \${bindingPackageVersion}. You can reinstall dependencies to fix this issue.\`)\n        }\n`).join("");
 
 const release = (version: string, plugin: string, loaderVersion = version) => ({
   "package.json": manifest(version, `\n  "dependencies": { "@githubnext/pdd-kit-core": "${version}" },`),
@@ -59,6 +62,13 @@ test("a native loader whose version check names another version fails the check"
   assert.equal(code, 1);
   assert.match(stderr, /packages\/natives\/index\.js's version check \(0\.1\.0\)/);
   assert.doesNotMatch(stderr, /\\/, "every path is written with /, on Windows too");
+});
+
+test("a native loader whose version comparison isn't the one napi build writes fails the check, so --set can't miss it", () => {
+  const root = repository({ ...release("0.2.0", "0.2.0"), "packages/natives/index.js": loader("0.2.0", "bindingPackageVersion") });
+  const { code, stderr } = run(root);
+  assert.equal(code, 1);
+  assert.match(stderr, /packages\/natives\/index\.js's version check \(no version\)/);
 });
 
 test("--set changes only the version lines, everywhere, and the check then passes", () => {
