@@ -23,7 +23,7 @@ function isQuoter(node: Node): boolean {
   }
   const file = declaration.getSourceFile().getFilePath();
   const name = Node.isVariableDeclaration(declaration) || Node.isFunctionDeclaration(declaration) ? declaration.getName() : undefined;
-  return (name === "shQuote" && file.endsWith("/shell-words.ts")) || (name === "shellQuote" && file.endsWith("/workflows/lib/processes.ts"));
+  return (name === "shQuote" && file.endsWith("/shell-words.ts")) || (name === "shellQuote" && file.endsWith("/shell-lines.ts"));
 }
 
 /** Whether `node` is the `sh` template tag of shell-lines.ts. */
@@ -291,8 +291,8 @@ guardRule(bashStartupOff, allowlist, [sourceProject, testProject]);
 
 const quoter = {
   "src/shell-words.ts": "export function shQuote(text: string): string { return \"'\" + text + \"'\"; }\n",
-  "src/workflows/lib/processes.ts": 'import { shQuote } from "../../shell-words.ts";\nexport const shellQuote = (word: string) => shQuote(word);\n',
-  "src/shell-lines.ts": "export function sh(strings: TemplateStringsArray, ...values: unknown[]): string { return strings.join(\"\"); }\n",
+  "src/workflows/lib/processes.ts": 'export { shellQuote } from "../../shell-lines.ts";\n',
+  "src/shell-lines.ts": 'import { shQuote } from "./shell-words.ts";\nexport function sh(strings: TemplateStringsArray, ...values: unknown[]): string { return strings.join(""); }\nexport const shellQuote = (word: string) => shQuote(word);\n',
 };
 
 test("SL-1 finds a line that quotes by hand or interpolates in a *Lines generator or an sh -c script, its variables followed, and leaves sh templates, messages and paths alone", () => {

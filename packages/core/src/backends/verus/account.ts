@@ -27,6 +27,7 @@ import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/pro
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { shQuote } from "../../shell-words.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "./unzip.ts";
@@ -679,8 +680,6 @@ const absoluteFiles = (crate: string, files: readonly string[]) => new Set(files
 /** The ids of the specs of code outside `verus!`, which belong in the crate's spec module. */
 const outsideSpecs = new Set(["assume_specification", "external_type_specification", "external_trait_specification"]);
 
-/** `text` as one word of a POSIX shell command: as it is when nothing in it is special to the shell, else in single quotes. */
-const shellWord = (text: string) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** Whether a package is one Verus verifies: `verify = true` under `[package.metadata.verus]`, or nothing known of it. */
 const verifies = (entry: CargoPackage) => entry.metadata === undefined || entry.metadata?.verus?.verify === true;
@@ -2654,7 +2653,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
   const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
   // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
-  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shellWord(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
   const lines: string[] = [];
   const packages = here.length ? here : workspace.filter(entry => {
     if (verifies(entry)) return true;

@@ -919,8 +919,8 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, "the gate fails");
     const real = await realpath(crate);
-    // The folder as a shell word: a Windows path, with its backslashes, quoted.
-    const realWord = process.platform === "win32" ? `'${real}'` : real;
+    // The folder as a shell word, always quoted, as the proved quoter writes it.
+    const realWord = `'${real}'`;
     assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
     assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
     await commitGate(crate);

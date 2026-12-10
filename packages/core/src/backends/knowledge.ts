@@ -1,9 +1,8 @@
+import { shellQuote as quote } from "../shell-lines.ts";
 import { asUnit } from "./resolve.ts";
 import type { Ci, Command, ProofBackend } from "./types.ts";
 
 /** What `pdd-kit tool <backend> knowledge` prints of a backend, from its own definition. It decides nothing. */
-
-const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /**
  * A folder as `cd` reads it literally: a relative one starts with `./` (unless its first part is already `.` or `..`), so

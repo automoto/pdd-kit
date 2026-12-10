@@ -1,3 +1,4 @@
+import { shQuote } from "../shell-words.ts";
 import type { BackendId, Command } from "./types.ts";
 
 /**
@@ -19,17 +20,15 @@ export const legacyRoot = (id: BackendId) => `verified/${id}`;
  */
 export const modelFolderShell = (id: BackendId) => `d=${modelRoot(id)}; [ -d "$d" ] || [ ! -d ${legacyRoot(id)} ] || d=${legacyRoot(id)}`;
 
-const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
-
 /**
  * The command that runs one entry of a unit's crosscheck harness (`field` of its manifest.json, such as `run_model`), in
  * `folder`, or in `legacy`, where the earlier layout kept it, when only that one is there.
  */
 export const crosscheckCommand = (field: string, folder: string, legacy: string): Command => ({
   argv: ["sh", "-c", [
-    `d=${shellWord(folder)}; [ -d "$d" ] || [ ! -d ${shellWord(legacy)} ] || d=${shellWord(legacy)}`,
+    `d=${shQuote(folder)}; [ -d "$d" ] || [ ! -d ${shQuote(legacy)} ] || d=${shQuote(legacy)}`,
     'cd "$d"',
-    `exec node -e ${shellWord(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
+    `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
   ].join("\n")],
 });
 

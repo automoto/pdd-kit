@@ -1,6 +1,7 @@
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { stopChildProcessGroup } from "../../process-group.ts";
-import { shQuote } from "../../shell-words.ts";
+
+export { shellQuote } from "../../shell-lines.ts";
 
 /** What one finished command did: its exit code (null when killed), its output, and whether its timeout killed it. */
 export type ProcessResult = {
@@ -184,8 +185,3 @@ export function processFailure(result: ProcessResult, timeoutMs?: number): strin
 
 /** The last `length` characters of `text`, where a failing command says why. */
 export const tail = (text: string, length = 4_000) => text.length > length ? text.slice(-length) : text;
-
-const plainWord = /^[\w@%+=:,./-]+$/;
-
-/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
-export const shellQuote = (word: string) => plainWord.test(word) ? word : shQuote(word);

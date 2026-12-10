@@ -5,6 +5,326 @@ import * as node_fs_promises from "node:fs/promises";
 import * as node_os from "node:os";
 import * as node_path from "node:path";
 
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
 // platform-rules.ts
 const module_backends_verus_platform_rules = (() => {
 /**
@@ -4842,6 +5162,7 @@ const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync,
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { shQuote } = module_shell_words;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
@@ -5499,8 +5820,6 @@ const specModulePaths = [`src/${specModuleName}.rs`, `src/${specModuleName}/`];
 const absoluteFiles = (crate, files) => new Set(files.map(file => /[\\/]$/.test(file) ? `${resolve(crate, file)}${sep}` : resolve(crate, file)));
 /** The ids of the specs of code outside `verus!`, which belong in the crate's spec module. */
 const outsideSpecs = new Set(["assume_specification", "external_type_specification", "external_trait_specification"]);
-/** `text` as one word of a POSIX shell command: as it is when nothing in it is special to the shell, else in single quotes. */
-const shellWord = (text) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** Whether a package is one Verus verifies: `verify = true` under `[package.metadata.verus]`, or nothing known of it. */
 const verifies = (entry) => entry.metadata === undefined || entry.metadata?.verus?.verify === true;
 /** The project the crate at `dir` belongs to: the nearest folder at or above it with a `.git`, or `dir` itself. */
@@ -7562,7 +7881,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shellWord(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))

@@ -8,16 +8,16 @@
   },
   {
     "rule": "SL-1",
-    "file": "packages/core/src/backends/layout.ts",
-    "symbol": "crosscheckCommand",
+    "file": "packages/core/src/backends/knowledge.ts",
+    "symbol": "shellLine",
     "count": 2,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
     "rule": "SL-1",
     "file": "packages/core/src/backends/layout.ts",
-    "symbol": "shellWord",
-    "count": 1,
+    "symbol": "crosscheckCommand",
+    "count": 2,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -324,6 +324,13 @@
   {
     "rule": "SL-1",
     "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "trustAccount",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "verusInstallLines",
     "count": 4,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
@@ -362,34 +369,6 @@
     "symbol": "formatSessionEnvironment",
     "count": 1,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
-  },
-  {
-    "rule": "SL-2",
-    "file": "packages/core/src/backends/knowledge.ts",
-    "symbol": "quote",
-    "count": 1,
-    "reason": "bundled into the committed trust gate; moves with the next gate change"
-  },
-  {
-    "rule": "SL-2",
-    "file": "packages/core/src/backends/layout.ts",
-    "symbol": "shellWord",
-    "count": 1,
-    "reason": "bundled into the committed trust gate; moves with the next gate change"
-  },
-  {
-    "rule": "SL-2",
-    "file": "packages/core/src/backends/pulse-c/build.ts",
-    "symbol": "showCommand",
-    "count": 1,
-    "reason": "bundled into the committed trust gate; moves with the next gate change"
-  },
-  {
-    "rule": "SL-2",
-    "file": "packages/core/src/backends/verus/account.ts",
-    "symbol": "shellWord",
-    "count": 1,
-    "reason": "bundled into the committed trust gate; moves with the next gate change"
   },
   {
     "rule": "SL-3",

@@ -292,3 +292,8 @@ sh.path = (path: string): ShellText => shellText(shQuote(path.startsWith("-") ? 
 
 /** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
 sh.arg = (value: string): ShellArgument => Object.freeze({ [shellArgumentBrand]: true as const, value });
+
+const plainWord = /^[\w@%+=:,./-]+$/;
+
+/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
+export const shellQuote = (word: string) => plainWord.test(word) ? word : shQuote(word);
