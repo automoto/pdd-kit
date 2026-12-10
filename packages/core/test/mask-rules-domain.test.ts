@@ -147,6 +147,26 @@ test("char literals, escapes and spec attributes at their edges mask as the rege
   }
 });
 
+test("every hex digit, every width of \\u{…} with a bad digit in each place, and every white-space unit in a spec attribute mask as the regex scanner did", () => {
+  const hex = "0123456789abcdefABCDEF";
+  const cases: string[] = [];
+  for (const digit of hex) cases.push(`'\\x${digit}1' x`, `'\\x1${digit}' x`, `'\\u{${digit}}' x`);
+  for (let width = 1; width <= 7; width++) {
+    const digits = "123456789".slice(0, width);
+    cases.push(`'\\u{${digits}}' x`, `y '\\u{${digits}}' x`);
+    for (let place = 0; place < width; place++) cases.push(`'\\u{${digits.slice(0, place)}z${digits.slice(place + 1)}}' x`);
+  }
+  for (const end of ["\n", "\r", "\u2028", "\u2029"]) cases.push(`'\\${end}' x`, `'${end}' x`);
+  const spaces = ["\t", "\n", "\u000b", "\f", "\r", " ", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005",
+    "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\ufeff", "\u200b", "x"];
+  for (const space of spaces) cases.push(`[Requires(${space}"x") y`, `[${space}Ensures("x") y`, `a,${space}Invariant(${space}"x") y`);
+  for (const text of cases) {
+    for (const language of languages) {
+      assert.deepEqual(spanMasks(text, language), regexMasks(text, language), `${language} ${JSON.stringify(text)}`);
+    }
+  }
+});
+
 test("in TypeScript a quote or a comment opener inside single quotes stays in the string", () => {
   const text = "const x = 'case \"$v\" in /*) ;; *) v= ;; esac';\nconst y = p || q;\n";
   const code = codeMask(text, "typescript");
