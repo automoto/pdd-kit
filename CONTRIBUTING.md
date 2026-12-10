@@ -93,6 +93,7 @@ Find your task in this table:
 | Change the installer, setup or uninstall | [Installing and removing](docs/agent-guides/installing.md) |
 | Cut a release | [Publish a release](docs/agent-guides/releasing.md#publish-a-release) |
 | Fix a failed check on a pull request | [Debug a failing check](#debug-a-failing-check) |
+| Run mutation testing on a proved unit | [Run mutation testing in CI](#run-mutation-testing-in-ci) |
 
 After you add or change a skill, copy it into the plugins, then test:
 
@@ -104,6 +105,18 @@ npm test
 Commit the plugins' copies with the skill. `npm test` fails while a copy differs from its skill.
 
 Every change also follows the hard rules in [AGENTS.md](AGENTS.md).
+
+### Run mutation testing in CI
+
+Mutation testing of a proved unit takes many builds, so run it on GitHub's runners. Start the `mutate` workflow on your branch, with the unit's files and the files its check reads:
+
+```bash
+gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript \
+  -f files="packages/core/src/backends/tool-mark.ts" \
+  -f inputs="packages/core/src/backends/tool-mark.test.ts" -f kinds="spec code"
+```
+
+The spec and code mutants each run on their own runner. Start one run for each unit you want tested. Each runner installs the backend's pinned tools, runs `pdd-kit tool BACKEND mutate`, and uploads its report as an artifact. To download the spec report for `pdd-kit tool BACKEND spec-quality`, run `gh run download RUN_ID -n mutate-spec`.
 
 ## Debug a failing check
 
