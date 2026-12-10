@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { access, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -3051,6 +3051,46 @@ function readDepfile(dependencies, cwd) {
 return { readDepfile };
 })();
 
+// readers/git-list.ts
+const module_readers_git_list = (() => {
+/**
+ * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
+ * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
+ * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ */
+/** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
+function readNulList(output) {
+    let text;
+    if (typeof output === "string")
+        text = output;
+    else {
+        try {
+            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output);
+        }
+        catch {
+            return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
+        }
+    }
+    if (text === "")
+        return { records: [], unread: [] };
+    const parts = text.split("\0");
+    const last = parts.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+    const records = [];
+    for (const [at, part] of parts.entries()) {
+        if (part === "")
+            unread.push(`entry ${at + 1} is empty, which git never lists`);
+        else
+            records.push(part);
+    }
+    return { records, unread };
+}
+return { readNulList };
+})();
+
 // readers/nm.ts
 const module_readers_nm = (() => {
 /**
@@ -4356,6 +4396,7 @@ const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { readDepfile } = module_readers_depfile;
+const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
@@ -4460,25 +4501,77 @@ function standardFix(pal) {
 const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
 async function repositoryCFiles(root) {
     const git = programOnPath("git");
-    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-    if (listed?.status === 0)
-        return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+    // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    if (listed?.status === 0) {
+        const read = readNulList(listed.stdout);
+        return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+    }
+    // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+    const repository = await gitRepositoryOf(root);
+    if (repository !== undefined) {
+        if (listed === undefined)
+            return `git isn't in the PATH's absolute folders, and ${repository}`;
+        const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+        return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+    }
     const found = [];
+    const unreadable = [];
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const walk = async (dir) => {
-        for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-            if (entry.name.startsWith(".") || entry.name === "node_modules")
+        // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+        const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+        for (const entry of entries) {
+            let name;
+            try {
+                name = utf8.decode(entry.name);
+            }
+            catch {
+                unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+                continue;
+            }
+            if (name.startsWith(".") || name === "node_modules")
                 continue;
             if (entry.isDirectory())
-                await walk(join(dir, entry.name));
-            else if (entry.name.endsWith(".c"))
-                found.push(join(dir, entry.name));
+                await walk(join(dir, name));
+            else if (name.endsWith(".c"))
+                found.push(join(dir, name));
         }
     };
     await walk(root);
-    return found;
+    return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root) {
+    if (process.env.GIT_DIR)
+        return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+    // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+    let real;
+    try {
+        real = realPathAsStored(root);
+    }
+    catch (error) {
+        return `whether a git repository holds ${root} can't be told, since its real path can't be found (${error.code ?? String(error)})`;
+    }
+    for (let dir = real;; dir = dirname(dir)) {
+        const marker = join(dir, ".git");
+        const absent = await lstat(marker).then(() => false, (error) => error.code === "ENOENT" || error.code === "ENOTDIR");
+        if (!absent)
+            return `${marker} makes this a git repository`;
+        if (dirname(dir) === dir)
+            return undefined;
+    }
 }
 /**
  * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
@@ -5007,7 +5100,8 @@ async function palTrust(options) {
     // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
     // can bind, whatever the C says.
     const checked = new Set();
-    const repository = links.length ? await repositoryCFiles(root) : [];
+    const listing = links.length ? await repositoryCFiles(root) : [];
+    const repository = typeof listing === "string" ? [] : listing;
     const object = (file) => show(file).replace(/\.c$/, ".o");
     const holds = (name, types) => !types.length ? `no symbol ${name}`
         : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -5018,7 +5112,7 @@ async function palTrust(options) {
             continue;
         checked.add(`${link.name}\0${link.binder}`);
         const definitions = [];
-        const unread = [];
+        const unread = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
         let mine = [];
         /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
         const prefixes = new Map();

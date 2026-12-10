@@ -47,9 +47,9 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
@@ -57,6 +57,7 @@ import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readDepfile } from "../../readers/depfile.ts";
+import { readNulList } from "../../readers/git-list.ts";
 import { symbolClass } from "../../readers/nm.ts";
 import {
   buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
@@ -195,21 +196,69 @@ const located = (tokens: CToken[], cwd: string) => tokens.map(token => token.fil
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]!] : []);
 
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
-async function repositoryCFiles(root: string): Promise<string[]> {
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
+async function repositoryCFiles(root: string): Promise<string[] | string> {
   const git = programOnPath("git");
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-  if (listed?.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+  // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+  if (listed?.status === 0) {
+    const read = readNulList(listed.stdout);
+    return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+  }
+  // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+  const repository = await gitRepositoryOf(root);
+  if (repository !== undefined) {
+    if (listed === undefined) return `git isn't in the PATH's absolute folders, and ${repository}`;
+    const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+    return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+  }
   const found: string[] = [];
+  const unreadable: string[] = [];
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const walk = async (dir: string) => {
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-      if (entry.isDirectory()) await walk(join(dir, entry.name));
-      else if (entry.name.endsWith(".c")) found.push(join(dir, entry.name));
+    // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+    const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error: NodeJS.ErrnoException) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+    for (const entry of entries) {
+      let name: string;
+      try {
+        name = utf8.decode(entry.name);
+      } catch {
+        unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+        continue;
+      }
+      if (name.startsWith(".") || name === "node_modules") continue;
+      if (entry.isDirectory()) await walk(join(dir, name));
+      else if (name.endsWith(".c")) found.push(join(dir, name));
     }
   };
   await walk(root);
-  return found;
+  return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root: string): Promise<string | undefined> {
+  if (process.env.GIT_DIR) return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+  // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+  let real: string;
+  try {
+    real = realPathAsStored(root);
+  } catch (error) {
+    return `whether a git repository holds ${root} can't be told, since its real path can't be found (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
+  }
+  for (let dir = real; ; dir = dirname(dir)) {
+    const marker = join(dir, ".git");
+    const absent = await lstat(marker).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR");
+    if (!absent) return `${marker} makes this a git repository`;
+    if (dirname(dir) === dir) return undefined;
+  }
 }
 
 /**
@@ -681,7 +730,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
   // can bind, whatever the C says.
   const checked = new Set<string>();
-  const repository = links.length ? await repositoryCFiles(root) : [];
+  const listing = links.length ? await repositoryCFiles(root) : [];
+  const repository = typeof listing === "string" ? [] : listing;
   const object = (file: string) => show(file).replace(/\.c$/, ".o");
   const holds = (name: string, types: readonly string[]) => !types.length ? `no symbol ${name}`
     : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -691,7 +741,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     if (checked.has(`${link.name}\0${link.binder}`)) continue;
     checked.add(`${link.name}\0${link.binder}`);
     const definitions: { file: string; type: string }[] = [];
-    const unread: string[] = [];
+    const unread: string[] = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
     let mine: string[] = [];
     /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
     const prefixes = new Map<string, string>();

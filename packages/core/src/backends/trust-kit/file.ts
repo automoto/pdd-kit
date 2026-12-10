@@ -7,6 +7,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
+import { readNulList } from "../../readers/git-list.ts";
 import { programOnPath } from "../path-program.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
@@ -258,9 +259,11 @@ function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
   const git = programOnPath("git");
   if (git === undefined) return [];
-  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
-  if (listed.status !== 0) return [];
-  return listed.stdout.split("\0").filter(Boolean)
+  // Read as the bytes git printed, so a name that isn't UTF-8 is unread rather than changed in the decoding.
+  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
+  const read = listed.status === 0 ? readNulList(listed.stdout) : undefined;
+  if (read === undefined || read.unread.length) return [];
+  return read.records
     .filter(manifest => /^\[package\.metadata\.verus\]/m.test((() => { try { return readFileSync(join(top, manifest), "utf8"); } catch { return ""; } })()))
     .map(manifest => dirname(manifest))
     // A folder whose name starts with a dash would read as an option: `./` keeps it the crate's folder.

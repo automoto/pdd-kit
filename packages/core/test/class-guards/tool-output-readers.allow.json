@@ -113,13 +113,6 @@
   },
   {
     "rule": "TR-1",
-    "file": "packages/core/src/backends/pulse-c/trust.ts",
-    "symbol": "repositoryCFiles",
-    "count": 1,
-    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
-  },
-  {
-    "rule": "TR-1",
     "file": "packages/core/src/backends/pulse-csharp/il.ts",
     "symbol": "ilCallees",
     "count": 1,
@@ -180,13 +173,6 @@
     "symbol": "projectGit",
     "count": 1,
     "reason": "reads the mutation runs' and git's output; moves into readers under src/readers/"
-  },
-  {
-    "rule": "TR-1",
-    "file": "packages/core/src/backends/trust-kit/file.ts",
-    "symbol": "verusCrates",
-    "count": 1,
-    "reason": "reads git's listing; moves into a git reader under src/readers/"
   },
   {
     "rule": "TR-1",
