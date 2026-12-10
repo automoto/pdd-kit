@@ -7,6 +7,8 @@ import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-nativ
 import { leavesFolder } from "../leaves-folder.ts";
 import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
+import { blankedBytes, byteSpan, byteWindow } from "./byte-rules.ts";
+export { compareBytes } from "./byte-rules.ts";
 export const DEFAULT_AST_LIMIT = 50;
 const PARSE_ERROR_DISPLAY_LIMIT = 20;
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\//i;
@@ -109,26 +111,35 @@ export function textOfBytes(text: string | Uint8Array, start: ByteOffset, end?: 
   const bytes = typeof text === "string"
     ? Buffer.from(text, "utf8")
     : Buffer.from(text.buffer, text.byteOffset, text.byteLength);
-  return bytes.subarray(Number(start), end === undefined ? undefined : Number(end)).toString("utf8");
+  const length = BigInt(bytes.length);
+  const window = byteWindow(length, start, end ?? length);
+  return bytes.subarray(Number(window.from), Number(window.to)).toString("utf8");
 }
 
 /** The offset `count` bytes after `offset`. */
 export const bytesLater = (offset: ByteOffset, count: number) => offset + BigInt(count) as ByteOffset;
 
+/** How many bytes `blankBytes` hands `blankedBytes` at once, so a long range never becomes one long array of numbers. */
+const blankChunkBytes = 1 << 20;
+
 /**
- * `text` with each byte range of `ranges` made spaces, its line breaks kept, read over its UTF-8 bytes: every other
- * byte stays where it was, so offsets the native search gave for `text` hold for the result too.
+ * `text` with each byte range of `ranges` made spaces, its line breaks kept, read over its UTF-8 bytes. When every range
+ * starts and ends between characters, as a match the native search gave for `text` does, every other byte stays where
+ * it was, so the search's offsets for `text` hold for the result too. A range that splits a character leaves bytes that
+ * decode as U+FFFD.
  */
 export function blankBytes(text: string, ranges: readonly (readonly [ByteOffset, ByteOffset])[]): string {
   const bytes = Buffer.from(text, "utf8");
+  const length = BigInt(bytes.length);
   for (const [start, end] of ranges) {
-    for (let at = Number(start); at < Number(end); at++) if (bytes[at] !== 0x0a && bytes[at] !== 0x0d) bytes[at] = 0x20;
+    const span = byteSpan(length, start, end);
+    for (let at = Number(span.from); at < Number(span.to); at += blankChunkBytes) {
+      const piece = bytes.subarray(at, Math.min(at + blankChunkBytes, Number(span.to)));
+      piece.set(blankedBytes([...piece]));
+    }
   }
   return bytes.toString("utf8");
 }
-
-/** How two byte counts order, as a sort's comparator wants: negative, zero or positive. */
-export const compareBytes = (a: bigint, b: bigint): number => a < b ? -1 : a > b ? 1 : 0;
 
 interface NativeAstGrepMatch {
   path: string;

@@ -25,6 +25,12 @@ lean_lib AttributeRules where
   srcDir := "src/backends/verus"
   roots := #[`«attribute-rules.types», `«attribute-rules.def», `«attribute-rules.spec», `«attribute-rules.proof», `«attribute-rules.test.def»]
 
+-- src/tools/byte-rules.ts and its tests
+lean_lib ByteRules where
+  srcDir := "src/tools"
+  roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
+    `«byte-rules.test.proof»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
