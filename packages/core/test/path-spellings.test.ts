@@ -31,11 +31,11 @@ import { writeStandIn } from "./support/stand-in.ts";
 // pulse-c's gate reads the build as $CC with $CPPFLAGS and $CFLAGS; here that is the system's cc with no flags.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
-// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, as the trust-gate tests do.
+// Windows has no cc. There, a stand-in cc first on PATH runs clang, as the trust-gate tests' does.
 if (process.platform === "win32") {
   const bin = temporary("pdd-kit-spellings-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
-  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec clang --target=x86_64-w64-mingw32 \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
 

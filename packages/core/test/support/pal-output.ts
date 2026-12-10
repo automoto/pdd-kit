@@ -54,14 +54,16 @@ export const testPalHeader = [
  * A stand-in for PAL's checkout under `root`: its test/pal.h, and the clang PAL was built with, which here is the
  * system's own cc, so the gate's two readings of the C differ only by what C2PULSE makes of it; but for the driver's
  * `-###`, which tells a file it compiles from an option's operand, and the AST the obligations are read from, which are
- * clang's own.
+ * clang's own. On Windows clang targets MinGW, as the tests' stand-in cc there does, so the AST is read for the target
+ * the C was preprocessed for.
  */
 export async function fakePal(root: string): Promise<string> {
   const home = join(root, ".pal");
   await mkdir(join(home, "test"), { recursive: true });
   await mkdir(join(home, "target", "llvm-23-bin"), { recursive: true });
   await writeFile(join(home, "test", "pal.h"), testPalHeader);
-  writeStandIn(join(home, "target", "llvm-23-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*|*\" -ast-dump=json \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
+  const clang = process.platform === "win32" ? "clang --target=x86_64-w64-mingw32" : "clang";
+  writeStandIn(join(home, "target", "llvm-23-bin", "clang"), `#!/bin/sh\ncase " $* " in *" -### "*|*" -ast-dump=json "*) exec ${clang} "$@";; esac\nexec cc "$@"\n`);
   return home;
 }
 

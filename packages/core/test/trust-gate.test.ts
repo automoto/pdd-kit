@@ -27,7 +27,7 @@ import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
-import { writeStandIn } from "./support/stand-in.ts";
+import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -35,12 +35,14 @@ const execFileAsync = promisify(execFile);
 // the shell running the tests sets, as the stand-in for PAL's clang is.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
-// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, whose nm reads its
-// objects, as Linux's cc and nm do.
+// Windows has no cc. There, a stand-in cc first on PATH runs clang, which the stand-in for PAL's clang runs too, so the
+// C the build preprocesses is C clang reads: MinGW's gcc puts C23 in its headers' output (stddef.h's nullptr_t), which
+// clang's default C refuses, so the account could make no AST. It targets MinGW, whose C keeps C99's inline, as Linux's
+// cc does: for its MSVC target clang emits a C inline function's body as a definition. The machine's nm reads its objects.
 if (process.platform === "win32") {
   const bin = temporary("pdd-kit-trust-gate-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
-  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec clang --target=x86_64-w64-mingw32 \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
 
@@ -1652,15 +1654,16 @@ test("LemmaScript: each Lake package's modules are built before Lean's audit rea
   const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] }, "b.ts": { functions: [fn("b")], externs: [] } }, audit: { a: provedAudit("a", "a"), b: provedAudit("b", "b") } };
   const gate = async (build?: { code: number | null; stdout: string; stderr: string }) => {
     const lakeRuns: string[][] = [];
-    const run: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
+    const run: Run = async (argv, cwd, env) => { if (/(?:^|[\\/])lake(?:\.exe)?$/.test(argv[0]!)) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
     return { ...await lemmascriptTrust({ files: [join(root, "src/a.ts"), join(root, "src/b.ts")], root, auditProgram: "PddKitAudit.lean", run }), lakeRuns };
   };
   const built = await gate();
   assert.equal(built.ok, true, built.text);
   assert.deepEqual(built.lakeRuns.map(argv => argv.slice(1)), [
     ["build", "+«a.def»", "+«a.proof»", "+«b.types»", "+«b.def»", "+«b.proof»"],
-    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
-    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
+    // Lean by the name this system gives its program: lean.exe on Windows.
+    ["env", join(dirname(pinnedLake()), programFile("lean")), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
+    ["env", join(dirname(pinnedLake()), programFile("lean")), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
   ], "one build of the package's modules, then each file's audit");
 
   const broken = await gate({ code: 1, stdout: "✖ [3/5] Building «b.proof»\nerror: ././src/b.proof.lean:6:2: unsolved goals\nx : Int\n⊢ False\nerror: build failed", stderr: "" });
