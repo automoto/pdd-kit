@@ -413,7 +413,14 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       closeSync(fd);
       // The process the stand-in npm left, by the id it wrote once it ran; none when it never ran, and the file is empty.
       const pid = Number(readFileSync(holder, { encoding: "utf8", flag: "a+" }));
-      if (pid > 0) process.kill(pid);
+      // It may have ended on its own already (ESRCH), which leaves nothing to stop.
+      if (pid > 0) {
+        try {
+          process.kill(pid);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
     }
   });
 }
