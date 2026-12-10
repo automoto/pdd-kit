@@ -16,7 +16,9 @@
  *   commit): those target facts, a global's `addr_var_`, `var_`, `acquire_var_`, `elem_off_var_` and `acquire_elem_var_`
  *   in its `Global_` module, a literal's `acquire_literal_<n>` share, and an outside function's assumed contract, the body
  *   `(* external: the contract is assumed *) assume (pure False); unreachable ()` or a `_pure` one's `assume val
- *   func_<name>`;
+ *   func_<name>`. What PAL writes excuses only the one `assume` its declaration starts with: never a second `assume` or
+ *   another mark on its line, and nothing in a file with a line end other than a line feed, which F* reads as a new
+ *   line where this gate sees none;
  * - `_pal_admit`, however a macro spelled it: an `annotate("pal-admit")` attribute anywhere in the C as PAL's
  *   preprocessor prints it (see preprocessed.ts), and an assumed contract of a function whose declaration, where PAL's
  *   output places it, has a body there;
@@ -452,8 +454,11 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       let escapes = 0;
       for (const [file, body] of [[name, text], ...fsti === undefined ? [] : [[`${module}.fsti`, fsti]]] as const) {
         const generated = body.split("\n");
+        const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
+        if (!lineFeedsOnly) fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
         for (const marker of scanFStarSource(body)) {
-          const wrote = palWrote(generated, marker.line - 1, module, origin);
+          const declaration = /^ */.exec(generated[marker.line - 1]!)![0].length;
+          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
           if (wrote === "pal") continue;
           if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
           escapes++;

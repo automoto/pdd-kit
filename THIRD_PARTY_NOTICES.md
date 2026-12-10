@@ -37,6 +37,23 @@ copies no text from them:
 | [midspiral/lemmascript](https://github.com/midspiral/lemmascript): `SPEC.md`, `SPEC_LEAN.md` and `tools/src/` | commit `736fb7ce5ef89555b566bdbcca0c8fe057fbb205` (0.6.6) | MIT, Copyright (c) 2026 midspiral |
 | [midspiral/lemmascript-claimcheck](https://github.com/midspiral/lemmascript-claimcheck): the npm package's `README.md` and `dist/` | `lemmascript-claimcheck` 0.2.1 | MIT, Copyright (c) 2026 midspiral |
 
+## Source adapted from F\*
+
+The F\* source scan follows F\*'s own lexer so that it reads generated F\* as F\* does. Two files in
+`packages/core/src/backends/fstar-kit/` come from [FStarLang/FStar](https://github.com/FStarLang/FStar). Each file keeps
+F\*'s copyright and license notice in its header and names its upstream path and commits. The trust gate that
+`pdd-kit tool <backend> trust-gate` writes carries both files, headers included. `LICENSE-FStar.txt`, in the same
+folder, holds F\*'s license, and the generated gate holds a copy of it, so a project that commits only the gate
+also has the license.
+
+| File | Upstream path | Upstream commits | What PDD Kit changed | License |
+| --- | --- | --- | --- | --- |
+| `fstar-scan-rules.ts` | `src/parser/FStarC.Parser.Lexer.fst` | `362e792b3aa882f1766b95c7450e3fe63081163d`, `b6b10e72d9cd42a56e5b09c25208de61119bf484` | Translated to TypeScript; blanks comments and strings and marks escapes instead of producing tokens | Apache-2.0, Copyright 2008-2025 Microsoft Research |
+| `fstar-unicode.ts` | `src/parser/FStarC.Parser.Unicode.fst` | `362e792b3aa882f1766b95c7450e3fe63081163d`, `b6b10e72d9cd42a56e5b09c25208de61119bf484` | Nothing: the seven range tables are copied unchanged | Apache-2.0, Copyright 2008-2025 Microsoft Research |
+
+The first commit is the F\* release that the C backend pins, and the second is the F\* source build that pal-csharp
+pins. Both files are the same at the two commits. F\* ships no `NOTICE` file.
+
 ## Tree-sitter grammars vendored in the native module
 
 The native module in `packages/natives/` compiles the following grammars from source files kept under

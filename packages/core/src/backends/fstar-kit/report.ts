@@ -1,5 +1,6 @@
 import { readFStarOutput } from "../../readers/fstar.ts";
 import type { SourceMarker } from "../types.ts";
+import { scanMarks } from "./fstar-scan-rules.ts";
 
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 export const escapeReport = 335;
@@ -59,32 +60,18 @@ export const escapeNames: readonly string[] = [
  */
 export const solverOverrides: readonly string[] = ["check_with", "set_vconfig", "z3smtopt", "z3cliopt", "set_options"];
 
-/** The options a `#set-options`, `#push-options` or `#reset-options` line may set without admitting anything: they tune the solver and unfolding. */
-const harmlessOptions = new Set(["z3rlimit", "z3rlimit_factor", "z3seed", "fuel", "ifuel", "initial_fuel", "max_fuel", "initial_ifuel", "max_ifuel", "z3refresh", "split_queries"]);
-
 /**
- * The lines of F* or Pulse source that name an escape hatch or a solver override, set an option other than a solver limit, switch to opaque
- * code (`#lang-` or a fenced block) or hold a character that makes the file read differently from how it renders. A
- * plain scan with comments and strings blanked, for generated or short files: the grammar's view is the compiler's.
+ * The lines of F* or Pulse source that name an escape hatch or a solver override where F* reads code, set an option other
+ * than a solver limit, switch to opaque code (`#lang-` or a fenced block) or hold a character that makes the file read
+ * differently from how it renders. The source is split into tokens the way F*'s lexer splits it, so a comment or a string
+ * hides only what it hides from F*: a string holding `(*` or `//`, a character literal holding a quote, `// IN F*:`, a
+ * name ending in a prime and a pragma's string with escapes in it all leave the code after them scanned. Each mark
+ * names the column of every token it is for. A plain scan for generated or short files: the grammar's view is the
+ * compiler's.
  */
-export function scanFStarSource(source: string): SourceMarker[] {
-  const blanked = source.replace(/\(\*[\s\S]*?\*\)/g, match => match.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, match => " ".repeat(match.length)).replace(/"(?:[^"\\\n]|\\.)*"/g, match => `"${" ".repeat(match.length - 2)}"`);
-  const found: SourceMarker[] = [];
-  const lines = blanked.split("\n");
+export function scanFStarSource(source: string): (SourceMarker & { columns: number[] })[] {
   const original = source.split("\n");
-  for (const [index, line] of lines.entries()) {
-    const note = (marker: string) => found.push({ line: index + 1, marker, text: original[index]!.trim().slice(0, 160) });
-    for (const name of new Set(line.match(/(?<![\w'.])(?:[A-Z][\w']*\.)*[a-z_][\w']*/g)?.map(word => word.split(".").at(-1)!) ?? [])) {
-      if (escapeNames.includes(name)) note(name);
-      else if (solverOverrides.includes(name)) note(`${name}: solver options set from inside the module`);
-    }
-    const pragma = /^\s*#(?:set|push|reset)-options\s+"([^"]*)"/.exec(original[index]!);
-    if (pragma) for (const option of pragma[1]!.match(/--[\w]+/g) ?? []) if (!harmlessOptions.has(option.slice(2))) note(`option ${option}`);
-    if (/^\s+#lang-/.test(line)) note("#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
-    if (/^\s*```/.test(line)) note("fenced block F* checks as Pulse");
-    if (/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(original[index]!)) note("hidden or non-ASCII whitespace character");
-  }
-  return found;
+  return scanMarks(source).map(mark => ({ line: mark.line, marker: mark.marker, text: original[mark.line - 1]!.trim().slice(0, 160), columns: mark.columns }));
 }
 
 /** The variables in `env` that change what F* checks or which solver answers for it, with their values: FSTAR_*, OTHERFLAGS, ADMIT, Z3*, and the dynamic loader's LD_* and DYLD_*. */

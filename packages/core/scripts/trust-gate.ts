@@ -78,6 +78,25 @@ async function filesUnder(dir: string, base = dir): Promise<Map<string, string>>
   return found;
 }
 
+/**
+ * The licenses the code in `bundle` comes under besides pdd-kit's own, each a comment holding the text of a
+ * `LICENSE-*.txt` in the folder of a module the bundle carries, as F*'s license sits beside the scan that adapts F*'s
+ * lexer, so a project that commits only trust-gate.mjs still holds them.
+ */
+async function bundledLicenses(bundle: string): Promise<string> {
+  const folders = [...new Set([...bundle.matchAll(/^\/\/ (backends\/[\w./-]+)\.ts$/gm)].map(match => posix.dirname(match[1]!)))].sort();
+  let comments = "";
+  for (const folder of folders) {
+    const names = (await readdir(join(repository, "src", ...folder.split("/")))).filter(name => /^LICENSE-[\w-]+\.txt$/.test(name)).sort();
+    for (const name of names) {
+      const text = (await readFile(join(repository, "src", ...folder.split("/"), name), "utf8")).replace(/\r\n/g, "\n").trimEnd();
+      if (text.includes("*/")) throw new Error(`src/${folder}/${name} holds "*/", which would end the comment trust-gate.mjs carries it in`);
+      comments += `\n/* src/${folder}/${name}, the license the code above from src/${folder} comes under:\n\n${text}\n*/\n`;
+    }
+  }
+  return comments;
+}
+
 /** The body trust-gate.mjs is made of, as the compiler emits it from the sources today. */
 export async function emittedTrustGateBody(): Promise<string> {
   const out = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-"));
@@ -87,7 +106,8 @@ export async function emittedTrustGateBody(): Promise<string> {
       "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
       join(repository, "src", ...trustGateEntry.replace(/\.js$/, ".ts").split("/")),
     ], { cwd: repository });
-    return bundleEmitted(await filesUnder(out));
+    const bundle = bundleEmitted(await filesUnder(out));
+    return bundle + await bundledLicenses(bundle);
   } finally {
     await rm(out, { recursive: true, force: true });
   }
