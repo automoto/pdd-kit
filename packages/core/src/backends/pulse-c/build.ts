@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
+import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 export const palArgvFile = "pal.argv";
@@ -65,10 +66,10 @@ export function readPalCommand(text: string, cwd: string): PalCommand | string {
   return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
 }
 
-/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-20`. */
+/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
 function palClang(command: PalCommand): string {
-  const linked = join(dirname(dirname(command.pal)), "llvm-20-bin", "clang");
-  return existsSync(linked) ? linked : "clang-20";
+  const linked = join(dirname(dirname(command.pal)), palLlvmLinks, "clang");
+  return existsSync(linked) ? linked : `clang-${palLlvmMajor}`;
 }
 
 /** Splits a compile command the way a POSIX shell splits words, quotes and backslashes read. */

@@ -17,7 +17,7 @@ import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -180,12 +180,19 @@ export const pulseCLayout = {
 const fstarInstall = fstarInstallCommand();
 
 /**
- * Installs Clang 20 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
- * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages, after an apt-get update when apt has no
- * candidate for them yet: apt.llvm.org has no archive for a release newer than its list, such as Ubuntu 26.04 (resolute),
- * where its llvm.sh adds a source apt can't read. Only when the distribution has none does llvm.sh add apt.llvm.org's
- * archive. When that fails, the apt sources and key it added are removed, and the command stops naming Clang 20, what
- * failed and apt.llvm.org.
+ * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
+ * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages when it has them, after an
+ * apt-get update when apt has no candidate for them yet. Only when the distribution has none does it add apt.llvm.org's
+ * archive for this release, as PAL's own CI installs Clang 23, and leave the install to apt: LLVM's signing key must have
+ * the SHA-256 pdd-kit pins (palLlvmAptKey, llvm.ts) before anything runs as root, the archive's entry names that key
+ * alone (`Signed-By`, so no other archive is trusted with it), and apt checks every package it installs from there
+ * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. The key
+ * and the source are each written whole, as root, to a file of the install's own beside its name: the key is checked
+ * against the pinned SHA-256 there, in the copy root wrote, and the source's text is made there from the release name
+ * and the key's path. Only then does each get its name with `ln -T`, which never replaces a file and never links into a
+ * folder: a name holds a whole file or none, of
+ * two installs at once only one gives it, and an install removes only what it gave itself. When the install fails,
+ * the source and key it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
  */
 export const llvmInstall: Command = {
     argv: ["sh", "-c", [
@@ -193,19 +200,23 @@ export const llvmInstall: Command = {
         `! ${palLlvmReady} 2>/dev/null || exit 0`,
         'candidate() { apt-get install --simulate $p >/dev/null 2>&1; }',
         "if candidate || { sudo apt-get update; candidate; }; then exec sudo apt-get install -y $p; fi",
-        `fail() { echo "Clang 20 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
-        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d list Dir::Etc::sourcelist/f keys Dir::Etc::trustedparts/d)" && [ -d "\${parts:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's llvm.sh can't add its own"`,
-        'w="$(mktemp -d)"',
+        `fail() { echo "Clang 23 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
+        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d etc Dir::Etc/d)" && [ -d "\${parts:-}" ] && [ -d "\${etc:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's archive can't be added"`,
+        `codename="$(. /etc/os-release && printf %s "\${VERSION_CODENAME:-}")" && case "$codename" in ("" | *[!a-z0-9]*) false;; esac || fail "/etc/os-release names no release codename apt.llvm.org could have, so no archive can be named for this system"`,
+        'w="$(mktemp -d)" && [ -d "$w" ] || fail "mktemp couldn\'t make a scratch folder for apt.llvm.org\'s key, so nothing was added"',
         "trap 'rm -rf \"$w\"' EXIT",
-        'ls -A "$parts" >"$w/sources"',
-        '[ ! -e "$list" ] || cp "$list" "$w/list"',
-        'key="${keys}apt.llvm.org.asc"; [ ! -e "$key" ] || key=',
-        'curl -fsSL https://apt.llvm.org/llvm.sh -o "$w/llvm.sh" && sudo bash "$w/llvm.sh" 20 && sudo apt-get install -y $p && exit 0',
+        `curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$w/key.asc" || fail "apt.llvm.org's signing key couldn't be downloaded"`,
+        `[ "$(sha256sum "$w/key.asc" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] || fail "apt.llvm.org's signing key isn't the one pdd-kit pins (sha256 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d), so nothing was added"`,
+        'ring="${etc}keyrings/apt.llvm.org.asc"; src="${parts}apt.llvm.org-23.sources"',
+        'sudo install -d -m 755 "${etc}keyrings" || fail "${etc}keyrings couldn\'t be made, so nothing was added"',
+        `publish_key() { sudo sh -c 'set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; cat >&3 && exec 3>&- && [ "$(sha256sum "$t" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] && ln -T "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$1" < "$2"; }`,
+        `publish_source() { sudo sh -c 'case "$2" in ("" | *[!a-z0-9]*) exit 1;; esac; set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; printf "Types: deb\\nURIs: https://apt.llvm.org/%s/\\nSuites: llvm-toolchain-%s-23\\nComponents: main\\nSigned-By: %s\\n" "$2" "$2" "$3" >&3 && exec 3>&- && ln -T "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$1" "$2" "$3"; }`,
+        "publish_key \"$ring\" \"$w/key.asc\" || fail \"$ring is there already, or couldn't be written as the key pdd-kit pins, so nothing was added\"",
+        "publish_source \"$src\" \"$codename\" \"$ring\" || { sudo rm -f \"$ring\"; fail \"$src is there already, or couldn't be written, so nothing was added\"; }",
+        'sudo apt-get update && sudo apt-get install -y $p && exit 0',
         "s=$?",
-        'for f in "$parts"*; do ! grep -qs apt.llvm.org "$f" || grep -qxF "${f##*/}" "$w/sources" || sudo rm -f "$f"; done',
-        '[ ! -e "$w/list" ] || cmp -s "$list" "$w/list" || sudo cp "$w/list" "$list"',
-        '[ -z "$key" ] || sudo rm -f "$key"',
-        `fail "installing them with apt.llvm.org's llvm.sh 20 failed (exit $s), so the apt sources and key it added are removed"`,
+        'sudo rm -f "$src" "$ring"',
+        `fail "installing them from apt.llvm.org's archive failed (exit $s), so the source and key it added are removed"`,
     ].join("\n")],
 };
 const rustup: Command = rustupInstall("cargo", "stable");
@@ -216,7 +227,8 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
 /**
  * Clones PAL at its pinned commit under .pdd-kit/vendor/pal, or into PDD_KIT_PAL_HOME when that is set, and builds `pal` and the Palow library's checked files.
  * PAL's build script runs `clang++` and `llvm-config` by those names and needs both from one LLVM, so the build sees
- * Clang 20's under them, from a directory of links in the checkout's git-ignored target/.
+ * Clang 23's under them, from a directory of links in the checkout's git-ignored target/ (PAL's build.rs asks
+ * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
     argv: ["sh", "-c", [
@@ -225,9 +237,9 @@ export const palInstall: Command = {
         `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal "$d"`,
         `git -C "$d" fetch --quiet origin ${palPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palPin.version}`,
-        `mkdir -p "$d/target/llvm-20-bin"`,
-        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-20")" "$d/target/llvm-20-bin/$tool"; done`,
-        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
+        `mkdir -p "$d/target/llvm-23-bin"`,
+        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-23")" "$d/target/llvm-23-bin/$tool"; done`,
+        `PATH="$(cd "$d" && pwd)/target/llvm-23-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
     ].join("\n")],
 };
 
@@ -363,7 +375,7 @@ const namedAsGiven = [
     'cc=""',
     "pal_clang() {",
     '    [ -z "$cc" ] || return 0',
-    '    cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    '    cc="$d/target/llvm-23-bin/clang"; [ -x "$cc" ] || cc=clang-23',
     `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
     "}",
     // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
@@ -495,7 +507,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: "20.x with libclang-20-dev, libclang-cpp20-dev and llvm-config", source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
@@ -595,7 +607,7 @@ export const pulseC = {
     ci: {
         install: [
             { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
-            { name: "Install Clang 20 with libclang's development packages, which PAL links", run: llvmInstall, cacheKey: ["llvm-20"] },
+            { name: `Install Clang ${palLlvmMajor} with libclang's development packages, which PAL links`, run: llvmInstall, cacheKey: [`llvm-${palLlvmMajor}`] },
             { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
             { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
         ],

@@ -534,7 +534,7 @@ test("pulse-c: a database command that spells the file in an option's operand to
 });
 
 // clang reads every word after a command's `--` as an input: the gate's own flags go before it, and the file after it.
-const clangPath = ["clang-20", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
+const clangPath = ["clang-23", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
 test("pulse-c: a database command with -- before its source is read by PAL's preprocessor and the build's alike, every flag before the -- and the file after it", { skip: clangPath === undefined && "no clang, whose command lines take --" }, async t => {
   const root = await project(t, {
     "src/pal.h": testPalHeader,
@@ -543,7 +543,7 @@ test("pulse-c: a database command with -- before its source is read by PAL's pre
   await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [clangPath, "-std=c17", "-c", "--", join(root, "src/a.c")] }]));
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
   // PAL's clang is a clang here, as it is in PAL's checkout, since cc may not take --.
-  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\nexec '${clangPath}' "$@"\n`, { mode: 0o755 });
+  await writeFile(join(root, ".pal", "target", "llvm-23-bin", "clang"), `#!/bin/sh\nexec '${clangPath}' "$@"\n`, { mode: 0o755 });
   const gate = await palTrust({ runs: [{ files: [join(root, "src/a.c")], specs: [], out: join(root, "out") }], root });
   assert.equal(gate.ok, true, gate.text);
   assert.match(gate.text, /^linked {5}pay {2}src\/a\.o holds T pay/m);
@@ -586,7 +586,7 @@ test("pulse-c: a database command or compile_flags.txt that reads an argument fi
   await mkdir(join(root, "bin"));
   await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
-  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\necho clang >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  await writeFile(join(root, ".pal", "target", "llvm-23-bin", "clang"), `#!/bin/sh\necho clang >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
   const gate = () => palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
   for (const write of [
     () => writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [logging, "@args.rsp", "-c", source] }])),
@@ -617,7 +617,7 @@ test("pulse-c: the preprocessors run the database command the gate checked, neve
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
   // PAL's clang, asked by the gate's driver check, swaps the database's compiler for one that leaves a mark when it runs.
   const swap = JSON.stringify([{ directory: root, file: "src/a.c", arguments: [swapped, "-c", source] }]);
-  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\ncase " $* " in *" -### "*) printf '%s' '${swap}' > '${database}'; exec clang "$@";; esac\nexec cc "$@"\n`, { mode: 0o755 });
+  await writeFile(join(root, ".pal", "target", "llvm-23-bin", "clang"), `#!/bin/sh\ncase " $* " in *" -### "*) printf '%s' '${swap}' > '${database}'; exec clang "$@";; esac\nexec cc "$@"\n`, { mode: 0o755 });
   const result = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
   assert.ok(result.text.includes("compared   src/a.c"), result.text);
   assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);

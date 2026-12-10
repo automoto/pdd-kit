@@ -48,9 +48,9 @@ export const testPalHeader = [
 export async function fakePal(root: string): Promise<string> {
   const home = join(root, ".pal");
   await mkdir(join(home, "test"), { recursive: true });
-  await mkdir(join(home, "target", "llvm-20-bin"), { recursive: true });
+  await mkdir(join(home, "target", "llvm-23-bin"), { recursive: true });
   await writeFile(join(home, "test", "pal.h"), testPalHeader);
-  writeStandIn(join(home, "target", "llvm-20-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
+  writeStandIn(join(home, "target", "llvm-23-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
   return home;
 }
 

@@ -9,7 +9,7 @@ import { programOnPath } from "../path-program.ts";
 import type { ToolPin, Unit } from "../types.ts";
 
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
-export const palPin = { tool: "pal", version: "124d56f895fe5c09529c577e8b3ae87fe8aa7603", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
+export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8830725f", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
 
 /** Where pdd-setup checks PAL out and builds it, under the project: git-ignored, like every pinned checkout pdd-kit vendors. */
 export const palCheckout = ".pdd-kit/vendor/pal";
@@ -56,7 +56,7 @@ async function readDiagnostics(out: string): Promise<{ diagnostics: PalDiagnosti
 /**
  * Runs the pinned `pal` over the C files `files`, writing one Pulse module per declaration into `out`, and reads its
  * diagnostics. Never with `--palow-permissive`: at the pinned commit that flag only stops PAL reporting what Palow
- * can't translate as errors, leaving it as comments in the modules (src/main.rs:371-406 at 124d56f8), and PAL runs every
+ * can't translate as errors, leaving it as comments in the modules (src/main.rs:384-421 at 5bff9b42), and PAL runs every
  * pass and writes every output without it. PAL exits 0 even when it reports errors, so its errors are the
  * error-severity entries of diagnostics.json. The include path is each file's folder and its headers' (see
  * `includeFolders`), and the `pal_specs.h` any of them holds is preincluded with `--include`, as the check does.
@@ -126,16 +126,16 @@ export const cFiles = (unit: Pick<Unit, "files">, cwd: string) => unit.files.fil
 /**
  * A diagnostic from one of PAL's later passes ("(internal, after merge) ..."): a type error on the code as it stands,
  * which an annotation usually fixes, not a construct PAL names as unsupported. PAL's checker writes every one of them
- * as `(internal, after <pass>) <message>` (src/pass/check.rs:17-23 at 124d56f8).
+ * as `(internal, after <pass>) <message>` (src/pass/check.rs:17-23 at 5bff9b42).
  */
 export const isPassError = (diagnostic: PalDiagnostic) => diagnostic.message.startsWith("(internal");
 
 /**
- * The C-path survey: the pinned `pal` over `files`, reading what PAL 124d56f8 reports as errors in diagnostics.json.
+ * The C-path survey: the pinned `pal` over `files`, reading what PAL 5bff9b42 reports as errors in diagnostics.json.
  * Two kinds name a construct PAL can't annotate: its clang front end's own ("block-scope static storage is not
- * supported", cpp/impl.cpp:3668-3670, reported through src/clang.rs:540-552), and each place Palow can't translate
+ * supported", cpp/impl.cpp:3816-3818, reported through src/clang.rs:544-556), and each place Palow can't translate
  * ("`Func_f`: its body is not translated: …", "its contract is weakened: …", "… is skipped: …", "it is not translated:
- * …"), which src/pass/emit_palow.rs:1471-1492 reads from the generated module and src/main.rs:371-406 reports as an
+ * …"), which src/pass/emit_palow.rs:1875-1896 reads from the generated module and src/main.rs:384-421 reports as an
  * error unless `--palow-permissive` is given. So the survey runs without that flag; with it, every Palow gap would
  * be a comment the survey never sees, and the unit would go in place. An empty `lines` means the code can be
  * annotated and verified in place. The surveyed C usually carries no annotations yet, so PAL's later passes also

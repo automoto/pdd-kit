@@ -13,8 +13,8 @@ export interface FStarPin { version: string; commit: string; z3: string }
 /**
  * The F* release pulse-c pins, with the Z3 its `--z3version` defaults to and its bundle ships. The release, not a later
  * nightly: from nightly-2026-11-05 on, Pulse lets a refined erased implicit verify a false postcondition
- * (FStarLang/FStar#4890), and PAL's generated ArrayFill helpers take such implicits. PAL 124d56f, its Palow library, its
- * smoke check and a real plan's spec and SPOTs check with this release as they did with nightly-2026-11-08.
+ * (FStarLang/FStar#4890), and PAL's generated ArrayFill helpers take such implicits. PAL 5bff9b42 builds its Palow
+ * library with this release, and its smoke check and the real-PAL tests pass with it.
  */
 export const fstarPin = { version: "2026.10.25", commit: "362e792b3aa882f1766b95c7450e3fe63081163d", z3: "5.3.0" } as const satisfies FStarPin;
 

@@ -2,7 +2,7 @@
 // mode (`permissive` with --palow-permissive, `only` with --only-function, else `normal`) into --outdir, the way PAL
 // does: one .fst and .fsti per declaration, diagnostics.json, source_range_info.json and TranslationErrors.fst. It
 // exits 0 even when it reports errors, as PAL does. A script's `gaps` are what Palow can't translate, each
-// `[line, module, why]`: as PAL 124d56f8 does (src/main.rs:371-406), the fake reports each as an error,
+// `[line, module, why]`: as PAL 5bff9b42 does (src/main.rs:384-421), the fake reports each as an error,
 // "`<module>`: <why>", unless --palow-permissive is given, which leaves them as comments in the module only. It
 // appends its argv to FAKE_PAL_LOG when that is set. A script with `crash` makes it exit 101 having written nothing, as a PAL panic does.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -142,7 +142,7 @@ test("the C-path rule: PAL when its survey is empty, extraction quoting the surv
     assert.ok((await lines(palLog)).every(argv => !argv.includes("--palow-permissive") && !argv.includes("--only-function")), "resolution runs only the survey, which runs PAL as a build does");
 });
 
-test("C with a construct Palow can't translate is a Pulse rewrite: the survey sees what PAL 124d56f8 reports only without --palow-permissive (src/main.rs:371-406)", { skip: skipOnWindows }, async t => {
+test("C with a construct Palow can't translate is a Pulse rewrite: the survey sees what PAL 5bff9b42 reports only without --palow-permissive (src/main.rs:384-421)", { skip: skipOnWindows }, async t => {
     const { project, palLog } = await fakes(t);
     // PAL's emit_palow writes an untranslated body as `admit() (* body: … *)`, and src/pass/emit_palow.rs:1471-1492
     // turns that comment into "its body is not translated: …", which src/main.rs reports as an error unless --palow-permissive.
@@ -188,7 +188,7 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
 
 test("setup pins PAL and the F* release, builds PAL from its pinned commit, and is ready when PAL translates a smoke file and F* verifies it", () => {
     assert.deepEqual(pulse.setup.pins.map(pin => pin.tool), ["pal", "fstar", "z3", "krml", "clang", "rust"]);
-    assert.equal(pulse.setup.pins[0]!.version, "124d56f895fe5c09529c577e8b3ae87fe8aa7603");
+    assert.equal(pulse.setup.pins[0]!.version, "5bff9b42a0fce69d8b991746b64f40ce8830725f");
     assert.equal(pulse.setup.pins[1]!.version, "2026.10.25");
     assert.equal(pulse.setup.layout.spec, unitSource, "the contract sits on the C function itself");
     assert.equal(pulse.setup.layout.specModule, "<library>/pal_specs.h");
@@ -201,6 +201,8 @@ test("setup pins PAL and the F* release, builds PAL from its pinned commit, and 
     assert.match(script, /git clone https:\/\/github\.com\/FStarLang\/pal "\$d"/);
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palPin.version}`), "PAL at its pinned commit");
     assert.match(script, /make -C "\$d" rust lib/);
+    assert.ok(script.includes('for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-23")" "$d/target/llvm-23-bin/$tool"; done'), "PAL's build sees Clang 23's clang, clang++ and llvm-config");
+    assert.match(pulse.setup.pins[4]!.version, /^23\.x with libclang-23-dev, libclang-cpp23-dev /);
     assert.equal(pulse.setup.ready, palSmoke);
     assert.match(palSmoke.argv[2]!, /diagnostics\.json"\)" = "\{\}"/);
     assert.match(palSmoke.argv[2]!, /fstar\.exe --cache_checked_modules/);
