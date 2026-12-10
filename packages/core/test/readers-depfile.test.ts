@@ -7,6 +7,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { ruleNames, unescapeName } from "../src/readers/depfile-names.ts";
 import { readDepfile } from "../src/readers/depfile.ts";
 
 /** The files a dependency file names, read whole: a line the reader can't read fails the test. */
@@ -82,4 +83,39 @@ test("readers: a dependency file is read whole: a line that isn't a rule, a rule
   assert.equal(readDepfile("a.o: a.c b\\", repo).unread.length, 1);
   // What a rule names is still read beside what can't be: the caller refuses on the unread line, never on a guess.
   assert.deepEqual(readDepfile("a.o: a.c\njunk\n", repo).records, [join(repo, "a.c")]);
+});
+
+/** A seeded generator of 32-bit numbers, read from its high bits, so each run draws the same texts. */
+function seeded(seed: number): (below: number) => number {
+  let state = seed >>> 0;
+  return below => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+/** How the regular expressions the rule grammar replaced split a rule into names, and undid each name's escapes. */
+function regexRule(rule: string): { names: string[]; dangling: boolean; unescaped: string[] } {
+  const word = /(?:\\.|[^\s\\])+/g;
+  const names = rule.match(word) ?? [];
+  const unescaped = names.map(name => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes: string, char: string) => "\\".repeat(slashes.length >> 1) + char)
+    .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1)));
+  return { names, dangling: rule.replace(word, "").trim() !== "", unescaped };
+}
+
+test("readers: a rule's names split and unescape as the regular expressions they replaced read them, astral characters and lone surrogates included", () => {
+  // Blanks are the space and the tab, as Make's: the regular expressions also split at every other blank, and a
+  // backslash before a line break escaped nothing, where Make's escape takes any character after it.
+  const pieces = [" ", "\t", "\\", "\\", "#", "$", "a", "b", ":", "/", "C:", "😀", "\ud800", "\udc00", "é"];
+  const draw = seeded(0x6466);
+  for (let n = 0; n < 5_000; n++) {
+    const rule = Array.from({ length: draw(16) }, () => pieces[draw(pieces.length)]!).join("");
+    const read = ruleNames(rule);
+    const expected = regexRule(rule);
+    assert.deepEqual({ names: read.names, dangling: read.dangling }, { names: expected.names, dangling: expected.dangling }, JSON.stringify(rule));
+    assert.deepEqual(read.names.map(unescapeName), expected.unescaped, JSON.stringify(rule));
+  }
+  // Where they differ on purpose: a no-break space is part of a name, as Make reads it.
+  assert.deepEqual(ruleNames("a\u00a0b.h c.h").names, ["a\u00a0b.h", "c.h"]);
+  assert.deepEqual(regexRule("a\u00a0b.h c.h").names, ["a", "b.h", "c.h"]);
 });

@@ -4097,12 +4097,190 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/depfile-names.ts
+const module_readers_depfile_names = (() => {
+/**
+ * Make's reading of the rule a dependency file holds, as plain functions of text with no regular expression, so each is
+ * proved as written: the names the rule lists, split at the blanks no backslash escapes, and each name with Make's
+ * escapes undone. readers/depfile.ts reads every dependency file through them.
+ */
+/** Whether `c` is a blank Make splits a rule's names at: a space or a tab. */
+function isBlank(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === " " || c === "\t")
+    return c === " " || c === "\t";
+}
+/** The span from `start` to `end`. */
+function nameSpan(start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result.start === start && \result.end === end
+    return { start, end };
+}
+/**
+ * The names a rule's prerequisites are written as: each longest run of characters that holds no blank a backslash doesn't
+ * escape. A backslash escapes the character after it, a blank or a backslash too, unless a backslash escapes it. A
+ * backslash that ends the rule escapes nothing, and is `dangling`.
+ */
+function ruleNames(rule) {
+    // Any rule text splits in order into names at exactly the blanks no backslash escapes, every other character kept in its name, and an unescaped backslash at its end left over as dangling.
+    //@ type i nat
+    //@ type start nat
+    //@ ensures \result.escapes.length === rule.length && (rule.length > 0 ==> \result.escapes[0] === false)
+    //@ ensures forall(p: nat, p + 1 < rule.length ==> (\result.escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !\result.escapes[p])))
+    //@ ensures \result.dangling <==> (rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !\result.escapes[rule.length - 1])
+    //@ ensures \result.names.length === \result.spans.length
+    //@ ensures forall(k: nat, k < \result.names.length ==> \result.spans[k].start < \result.spans[k].end && \result.spans[k].end <= rule.length && \result.names[k] === rule.slice(\result.spans[k].start, \result.spans[k].end))
+    //@ ensures forall(k: nat, k < \result.names.length ==> forall(p: nat, \result.spans[k].start <= p && p < \result.spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) && !(\result.dangling && p + 1 === rule.length)))
+    //@ ensures forall(k: nat, k + 1 < \result.names.length ==> \result.spans[k].end < \result.spans[k + 1].start && forall(p: nat, \result.spans[k].end <= p && p < \result.spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]))
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, p < \result.spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p])
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, \result.spans[\result.names.length - 1].end <= p && p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    //@ ensures \result.names.length === 0 ==> forall(p: nat, p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    const names = [];
+    const spans = [];
+    const escapes = [];
+    let escaped = false;
+    let inName = false;
+    let start = 0;
+    let i = 0;
+    while (i < rule.length) {
+        //@ invariant i <= rule.length && start <= i
+        //@ invariant escapes.length === i && (i > 0 ==> escapes[0] === false)
+        //@ invariant forall(p: nat, p + 1 < i ==> (escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant (i === 0 ==> escaped === false) && (i > 0 ==> (escaped <==> (rule.slice(i - 1, i) === "\\" && !escapes[i - 1])))
+        //@ invariant names.length === spans.length
+        //@ invariant forall(k: nat, k < names.length ==> spans[k].start < spans[k].end && spans[k].end <= i && names[k] === rule.slice(spans[k].start, spans[k].end))
+        //@ invariant forall(k: nat, k < names.length ==> forall(p: nat, spans[k].start <= p && p < spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant forall(k: nat, k + 1 < names.length ==> spans[k].end < spans[k + 1].start && forall(p: nat, spans[k].end <= p && p < spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p]))
+        //@ invariant inName ==> (names.length === 0 || spans[names.length - 1].end < start) && forall(p: nat, start <= p && p < i ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant inName && names.length === 0 ==> forall(p: nat, p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant !inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant !inName && names.length === 0 ==> forall(p: nat, p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant names.length > 0 ==> forall(p: nat, p < spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant (inName ==> start < i) && (!inName && names.length > 0 ==> spans[names.length - 1].end < i)
+        //@ decreases rule.length - i
+        const c = rule.slice(i, i + 1);
+        escapes.push(escaped);
+        const apart = (isBlank(c) && !escaped) || (i + 1 === rule.length && c === "\\" && !escaped);
+        if (apart && inName) {
+            names.push(rule.slice(start, i));
+            spans.push(nameSpan(start, i));
+            inName = false;
+        }
+        else if (!apart && !inName) {
+            inName = true;
+            start = i;
+        }
+        escaped = c === "\\" && !escaped;
+        i = i + 1;
+    }
+    if (inName) {
+        names.push(rule.slice(start, rule.length));
+        spans.push(nameSpan(start, rule.length));
+    }
+    const dangling = rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !escapes[rule.length - 1];
+    return { names, spans, escapes, dangling };
+}
+/**
+ * A name as Make reads it, its escapes undone: `$$` is one `$`, and a run of backslashes before a blank, a `#` or the
+ * name's end is halved, as GCC and clang double them there. Every other backslash, such as each of a Windows path's,
+ * is the name's own and stays.
+ */
+function unescapeName(word) {
+    // Any name with no blank, no #, no $ and no backslash at its end, such as a Windows path with none of these, reads back exactly as written, every backslash kept.
+    //@ type i nat
+    //@ type j nat
+    //@ ensures (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> \result === word
+    let out = "";
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> out === word.slice(0, i)
+        //@ decreases word.length - i
+        const c = word.slice(i, i + 1);
+        if (c === "$" && word.slice(i + 1, i + 2) === "$") {
+            out = out + "$";
+            i = i + 2;
+        }
+        else if (c === "\\") {
+            // The run of backslashes from here: all of them, and one for each two.
+            let all = "";
+            let halved = "";
+            let odd = false;
+            let j = i;
+            while (j < word.length && word.slice(j, j + 1) === "\\") {
+                //@ invariant i <= j && j <= word.length
+                //@ invariant all === word.slice(i, j)
+                //@ invariant forall(k: nat, i <= k && k < j ==> word.slice(k, k + 1) === "\\")
+                //@ decreases word.length - j
+                all = all + "\\";
+                if (odd)
+                    halved = halved + "\\";
+                odd = !odd;
+                j = j + 1;
+            }
+            const next = word.slice(j, j + 1);
+            out = out + (j === word.length || isBlank(next) || next === "#" ? halved : all);
+            i = j;
+        }
+        else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by depfile-names.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in depfile-names.test.ts can't build.
+// pdd_spot: a Windows path's backslashes are the path's own, so the name reads back exactly as written.
+//@ ensures \result === "C:\\Users\\RUNNER~1\\a.c"
+function spotWindowsPathKept() {
+    return unescapeName("C:\\Users\\RUNNER~1\\a.c");
+}
+// pdd_spot: a name with nothing Make escapes reads back as written.
+//@ ensures \result === "inc/b.h"
+function spotPlainName() {
+    return unescapeName("inc/b.h");
+}
+// pdd_spot: a rule of two names split by a space lists exactly those two, in order.
+//@ ensures \result.length === 2 && \result[0] === "a.c" && \result[1] === "b.h"
+function spotTwoNames() {
+    const read = ruleNames("a.c b.h");
+    return read.names;
+}
+// pdd_spot: a blank a backslash escapes stays inside its name.
+//@ ensures \result.length === 2 && \result[0] === "my\\ file.h" && \result[1] === "x.h"
+function spotEscapedBlank() {
+    const read = ruleNames("my\\ file.h x.h");
+    return read.names;
+}
+// pdd_spot: a backslash that ends a rule escapes nothing: it dangles, and the names before it are read.
+//@ ensures \result.dangling === true && \result.names.length === 1 && \result.names[0] === "a.c"
+function spotDangling() {
+    return ruleNames("a.c \\");
+}
+// pdd_spot: a rule that ends in a backslash with nothing after it to escape has it dangling.
+//@ ensures \result === true
+function spotDanglingBackslash() {
+    const read = ruleNames("a.c \\");
+    return read.dangling;
+}
+// pdd_spot: a rule that doesn't end in a backslash has none dangling.
+//@ ensures \result === false
+function spotNoDangling() {
+    const read = ruleNames(" a.c b\\ c.h");
+    return read.dangling;
+}
+return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPlainName, spotTwoNames, spotEscapedBlank, spotDangling, spotDanglingBackslash, spotNoDangling };
+})();
+
 // readers/depfile.ts
 const module_readers_depfile = (() => {
+const { ruleNames, unescapeName } = module_readers_depfile_names;
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
-/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
-const word = /(?:\\.|[^\s\\])+/g;
 /**
  * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
  * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
@@ -4110,8 +4288,9 @@ const word = /(?:\\.|[^\s\\])+/g;
  *
  * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
  * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
- * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
- * with no rule at all are unread, so what the compiler opened can't be told from it.
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's
+ * `$$` escape, and a file with no rule at all are unread, so what the compiler opened can't be told from it. The first
+ * rule's names are split and unescaped by depfile-names.ts.
  */
 function readDepfile(dependencies, cwd) {
     const unread = [];
@@ -4124,22 +4303,17 @@ function readDepfile(dependencies, cwd) {
         unread.push("it holds no rule");
     unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
     const files = [];
-    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
-    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
-    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
-        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    const words = first?.match(word) ?? [];
+    const named = ruleNames(first ?? "");
     // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
-    if (first !== undefined && !words.length)
+    if (first !== undefined && !named.names.length)
         unread.push("its first rule names no prerequisite");
-    if (first?.replace(word, "").trim())
-        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
-    for (const name of words) {
+    if (named.dangling)
+        unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
+    for (const name of named.names) {
         if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
             unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
         else
-            files.push(resolve(cwd, unescaped(name)));
+            files.push(resolve(cwd, unescapeName(name)));
     }
     return { records: files, unread };
 }
@@ -4186,6 +4360,254 @@ function readNulList(output) {
 return { readNulList };
 })();
 
+// readers/nm-line.ts
+const module_readers_nm_line = (() => {
+/**
+ * The grammar of one line of an `nm -P` listing, and what its letter says of the symbol, as plain functions of text with
+ * no regular expression and no table, so each is proved as written. readers/nm.ts reads every `nm -P` listing through
+ * them.
+ */
+/** Whether `c` is a letter `nm -P` prints for a definition another object can't override. */
+function isStrongLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A")
+    return c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition any strong one overrides: a weak one, or a common one. */
+function isWeakLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "W" || c === "V" || c === "C" || c === "c")
+    return c === "W" || c === "V" || c === "C" || c === "c";
+}
+/** Whether `c` is a letter `nm -P` prints for a symbol the object needs from another one. */
+function isUndefinedLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "U" || c === "w" || c === "v")
+    return c === "U" || c === "w" || c === "v";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition only its own object's file sees. */
+function isLocalLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a")
+    return c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a";
+}
+/**
+ * Whether `c` is a letter GNU or LLVM `nm -P` documents: one of the four classes above, or one whose binding the letter
+ * doesn't tell (`i` an indirect function, `I` an indirect reference, `N` and `n` debugging, `p` a stack unwind section,
+ * `u` a unique global, `-` a stabs symbol, `?` one nm can't place).
+ */
+function isNmLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c) || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?")
+    return isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c)
+        || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?";
+}
+/**
+ * What the link makes of a symbol with the ELF `nm -P` letter `c`: `strong`, `weak`, `undefined`, `local`, or `unknown`
+ * for a letter that doesn't tell its binding and for any other text.
+ */
+function symbolClass(c) {
+    // Any text reads as a strong, weak, undefined or local nm -P letter exactly as the ELF letter table GNU and LLVM nm document lists it, and as unknown otherwise.
+    //@ ensures \result === "strong" <==> isStrongLetter(c)
+    //@ ensures \result === "weak" <==> isWeakLetter(c)
+    //@ ensures \result === "undefined" <==> isUndefinedLetter(c)
+    //@ ensures \result === "local" <==> isLocalLetter(c)
+    //@ ensures \result === "unknown" <==> !(isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c))
+    if (isStrongLetter(c))
+        return "strong";
+    if (isWeakLetter(c))
+        return "weak";
+    if (isUndefinedLetter(c))
+        return "undefined";
+    if (isLocalLetter(c))
+        return "local";
+    return "unknown";
+}
+/** Whether `c` is one hexadecimal digit, of either case. */
+function isHexDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F"))
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+}
+/**
+ * A line of `nm -P` as nm prints one symbol: spaces, its name (no space in it), one space and a letter nm documents, then
+ * nothing, or a space and its value in hex, or that and a space and its size in hex, then spaces. A symbol nm prints with
+ * no value is one the object needs from another: a definition always has its address, so one without is not read.
+ */
+function readPosixLine(line) {
+    // Any line of text reads as an nm -P symbol exactly when it is spaces, a name, a space, an nm letter, a hex value with an optional hex size or neither, then spaces, with a value unless it is needed.
+    //@ type at nat
+    //@ type end nat
+    //@ type valueEnd nat
+    //@ type sizeEnd nat
+    //@ type i nat
+    //@ ensures \result.at <= line.length && forall(i: nat, i < \result.at ==> line.slice(i, i + 1) === " ") && (\result.at === line.length || line.slice(\result.at, \result.at + 1) !== " ")
+    //@ ensures \result.at + \result.name.length <= line.length && \result.name === line.slice(\result.at, \result.at + \result.name.length)
+    //@ ensures forall(i: nat, \result.at <= i && i < \result.at + \result.name.length ==> line.slice(i, i + 1) !== " ") && (\result.at + \result.name.length === line.length || line.slice(\result.at + \result.name.length, \result.at + \result.name.length + 1) === " ")
+    //@ ensures \result.letter === line.slice(\result.at + \result.name.length + 1, \result.at + \result.name.length + 2)
+    //@ ensures (\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.at + \result.name.length + 3 + \result.value.length <= line.length && \result.value === line.slice(\result.at + \result.name.length + 3, \result.at + \result.name.length + 3 + \result.value.length) && forall(i: nat, i < \result.value.length ==> isHexDigit(\result.value.slice(i, i + 1))) && (\result.at + \result.name.length + 3 + \result.value.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length)))
+    //@ ensures !(\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.value === ""
+    //@ ensures (\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= line.length && \result.size === line.slice(\result.at + \result.name.length + 4 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length) && forall(i: nat, i < \result.size.length ==> isHexDigit(\result.size.slice(i, i + 1))) && (\result.at + \result.name.length + 4 + \result.value.length + \result.size.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 4 + \result.value.length + \result.size.length, \result.at + \result.name.length + 5 + \result.value.length + \result.size.length)))
+    //@ ensures !(\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.size === ""
+    //@ ensures \result.value === "" ==> (\result.ok <==> (\result.name.length > 0 && \result.at + \result.name.length + 2 <= line.length && isUndefinedLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 2 <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.value !== "" && \result.size === "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 3 + \result.value.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.size !== "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    let at = 0;
+    while (at < line.length && line.slice(at, at + 1) === " ") {
+        //@ invariant at <= line.length
+        //@ invariant forall(i: nat, i < at ==> line.slice(i, i + 1) === " ")
+        //@ decreases line.length - at
+        at = at + 1;
+    }
+    let end = at;
+    while (end < line.length && line.slice(end, end + 1) !== " ") {
+        //@ invariant at <= end && end <= line.length
+        //@ invariant forall(i: nat, at <= i && i < end ==> line.slice(i, i + 1) !== " ")
+        //@ decreases line.length - end
+        end = end + 1;
+    }
+    const letter = line.slice(end + 1, end + 2);
+    // The value: the hex digits after the space after the letter, all of them.
+    let valueEnd = end + 3;
+    let value = "";
+    if (end + 2 < line.length && line.slice(end + 2, end + 3) === " ") {
+        const first = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+        let hex = valueEnd < line.length && first;
+        while (hex) {
+            //@ invariant end + 3 <= valueEnd && valueEnd <= line.length
+            //@ invariant forall(i: nat, end + 3 <= i && i < valueEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant hex <==> (valueEnd < line.length && isHexDigit(line.slice(valueEnd, valueEnd + 1)))
+            //@ decreases line.length - valueEnd
+            valueEnd = valueEnd + 1;
+            const next = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+            hex = valueEnd < line.length && next;
+        }
+        value = line.slice(end + 3, valueEnd);
+    }
+    // The size: the hex digits after the space after the value, all of them.
+    let sizeEnd = valueEnd + 1;
+    let size = "";
+    if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
+        const first = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+        let hex = sizeEnd < line.length && first;
+        while (hex) {
+            //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
+            //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant hex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+            //@ decreases line.length - sizeEnd
+            sizeEnd = sizeEnd + 1;
+            const next = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+            hex = sizeEnd < line.length && next;
+        }
+        size = line.slice(valueEnd + 1, sizeEnd);
+    }
+    // Only spaces may follow what was read.
+    let blank = true;
+    let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+    const rest = i;
+    while (i < line.length) {
+        //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
+        //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")
+        //@ decreases line.length - i
+        if (line.slice(i, i + 1) !== " ")
+            blank = false;
+        i = i + 1;
+    }
+    const nmLetter = isNmLetter(letter);
+    const neededLetter = isUndefinedLetter(letter);
+    const ok = end > at && end + 2 <= line.length && nmLetter && blank && (value !== "" || neededLetter);
+    return { ok, at, name: line.slice(at, end), letter, value, size };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by nm-line.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in nm-line.test.ts can't build.
+// pdd_spot: T, a global function or data, is a strong definition.
+//@ ensures \result === "strong"
+function spotStrongT() {
+    return symbolClass("T");
+}
+// pdd_spot: W, a weak definition, is weak.
+//@ ensures \result === "weak"
+function spotWeakW() {
+    return symbolClass("W");
+}
+// pdd_spot: w, a weak reference, is one the object needs.
+//@ ensures \result === "undefined"
+function spotUndefinedWeakReference() {
+    return symbolClass("w");
+}
+// pdd_spot: t, a static function, is local.
+//@ ensures \result === "local"
+function spotLocalT() {
+    return symbolClass("t");
+}
+// pdd_spot: i, an indirect function, tells no binding, so it is unknown.
+//@ ensures \result === "unknown"
+function spotIndirectUnknown() {
+    return symbolClass("i");
+}
+// pdd_spot: u, a unique global, tells no binding either.
+//@ ensures \result === "unknown"
+function spotUniqueUnknown() {
+    return symbolClass("u");
+}
+// pdd_spot: two letters are no letter nm prints.
+//@ ensures \result === "unknown"
+function spotTwoLettersUnknown() {
+    return symbolClass("TT");
+}
+// pdd_spot: a line GNU nm prints for a defined symbol reads as its name, letter, value and size.
+//@ ensures \result.ok === true && \result.at === 0 && \result.name === "strong_fn" && \result.letter === "T" && \result.value === "0" && \result.size === "f"
+function spotDefinedLine() {
+    return readPosixLine("strong_fn T 0 f");
+}
+// pdd_spot: the value is every hex digit before the space after it, never a prefix of them.
+//@ ensures \result.ok === true && \result.value === "1e" && \result.size === "f"
+function spotWholeValue() {
+    return readPosixLine("weak_fn W 1e f");
+}
+// pdd_spot: a line GNU nm prints for a symbol the object needs, padded with spaces where a value would be, reads with no value.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "" && \result.size === ""
+function spotUndefinedPadded() {
+    return readPosixLine("undef_fn U         ");
+}
+// pdd_spot: LLVM nm's line for the same symbol, with a value and size of 0, reads too.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "0" && \result.size === "0"
+function spotUndefinedZeros() {
+    return readPosixLine("undef_fn U 0 0");
+}
+// pdd_spot: spaces before the name are read past.
+//@ ensures \result.ok === true && \result.at === 2 && \result.name === "f" && \result.value === "10" && \result.size === ""
+function spotLeadingSpaces() {
+    return readPosixLine("  f T 10");
+}
+// pdd_spot: a weak definition with no value isn't read, since only a symbol the object needs has none.
+//@ ensures \result === false
+function spotDefinitionWithoutValue() {
+    const read = readPosixLine("weak_fn W");
+    return read.ok;
+}
+// pdd_spot: a letter nm doesn't document isn't read.
+//@ ensures \result === false
+function spotUndocumentedLetter() {
+    const read = readPosixLine("f Z 0 0");
+    return read.ok;
+}
+// pdd_spot: a name with a space in it isn't read as a shorter name.
+//@ ensures \result === false
+function spotNameWithSpaces() {
+    const read = readPosixLine("name with spaces T 0 0");
+    return read.ok;
+}
+// pdd_spot: what follows the letter is spaces and hex digits only.
+//@ ensures \result === false
+function spotTextAfterValue() {
+    const read = readPosixLine("f T 0 zz");
+    return read.ok;
+}
+return { isStrongLetter, isWeakLetter, isUndefinedLetter, isLocalLetter, isNmLetter, symbolClass, isHexDigit, readPosixLine, spotStrongT, spotWeakW, spotUndefinedWeakReference, spotLocalT, spotIndirectUnknown, spotUniqueUnknown, spotTwoLettersUnknown, spotDefinedLine, spotWholeValue, spotUndefinedPadded, spotUndefinedZeros, spotLeadingSpaces, spotDefinitionWithoutValue, spotUndocumentedLetter, spotNameWithSpaces, spotTextAfterValue };
+})();
+
 // readers/nm.ts
 const module_readers_nm = (() => {
 /**
@@ -4194,17 +4616,10 @@ const module_readers_nm = (() => {
  * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
  * rather than guess what the object defines.
  */
-const classes = new Map([
-    ..."TDBRGSA".split("").map(letter => [letter, "strong"]),
-    ..."WVCc".split("").map(letter => [letter, "weak"]),
-    ..."Uwv".split("").map(letter => [letter, "undefined"]),
-    ..."tdbrgsa".split("").map(letter => [letter, "local"]),
-]);
-/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
-const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
+const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 function symbolClass(type) {
-    return classes.get(type) ?? "unknown";
+    return classOf(type);
 }
 /**
  * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
@@ -4239,8 +4654,8 @@ function probePrefix(listing, name) {
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
 const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
 /**
- * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
- * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ * Each line of an `nm -P` listing that is one symbol, read as nm-line.ts's grammar reads it: its name, its letter and its
+ * value in hex, if nm printed one; and each line that isn't, a definition with no value among them.
  */
 function posixLines(listing) {
     const entries = [];
@@ -4248,12 +4663,11 @@ function posixLines(listing) {
     for (const line of listing.split(/\r?\n/)) {
         if (!line.trim())
             continue;
-        const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
-        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
-        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
+        const read = readPosixLine(line);
+        if (!read.ok)
             unread.push(line.trim());
         else
-            entries.push([parsed[1], parsed[2], parsed[3]]);
+            entries.push([read.name, read.letter, read.value || undefined]);
     }
     return { entries, unread };
 }

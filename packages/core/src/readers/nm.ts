@@ -5,6 +5,8 @@
  * rather than guess what the object defines.
  */
 
+import { readPosixLine, symbolClass as classOf } from "./nm-line.ts";
+
 /** One symbol of an object, by its C name, and its class as GNU `nm -P` letters an ELF object's (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
 
@@ -20,19 +22,9 @@ export type SymbolListing = { records: ObjectSymbol[]; unread: string[] };
  */
 export type SymbolClass = "strong" | "weak" | "undefined" | "local" | "unknown";
 
-const classes = new Map<string, SymbolClass>([
-  ..."TDBRGSA".split("").map(letter => [letter, "strong"] as const),
-  ..."WVCc".split("").map(letter => [letter, "weak"] as const),
-  ..."Uwv".split("").map(letter => [letter, "undefined"] as const),
-  ..."tdbrgsa".split("").map(letter => [letter, "local"] as const),
-]);
-
-/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
-const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
-
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 export function symbolClass(type: string): SymbolClass {
-  return classes.get(type) ?? "unknown";
+  return classOf(type) as SymbolClass;
 }
 
 /**
@@ -72,18 +64,17 @@ export function probePrefix(listing: string, name: string): string | undefined {
 const cName = (symbol: string, prefix: string) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
 
 /**
- * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
- * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ * Each line of an `nm -P` listing that is one symbol, read as nm-line.ts's grammar reads it: its name, its letter and its
+ * value in hex, if nm printed one; and each line that isn't, a definition with no value among them.
  */
 function posixLines(listing: string): { entries: [symbol: string, type: string, value: string | undefined][]; unread: string[] } {
   const entries: [string, string, string | undefined][] = [];
   const unread: string[] = [];
   for (const line of listing.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
-    // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
-    if (parsed === null || !letters.has(parsed[2]!) || (parsed[3] === undefined && symbolClass(parsed[2]!) !== "undefined")) unread.push(line.trim());
-    else entries.push([parsed[1]!, parsed[2]!, parsed[3]]);
+    const read = readPosixLine(line);
+    if (!read.ok) unread.push(line.trim());
+    else entries.push([read.name, read.letter, read.value || undefined]);
   }
   return { entries, unread };
 }

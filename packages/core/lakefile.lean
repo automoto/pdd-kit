@@ -41,6 +41,11 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/readers/depfile-names.ts and its tests
+lean_lib DepfileNames where
+  srcDir := "src/readers"
+  roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
+
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"
@@ -70,6 +75,11 @@ lean_lib McpProtocolRules where
 lean_lib MutantRules where
   srcDir := "src/workflows/lib"
   roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
+
+-- src/readers/nm-line.ts and its tests
+lean_lib NmLine where
+  srcDir := "src/readers"
+  roots := #[`«nm-line.types», `«nm-line.def», `«nm-line.spec», `«nm-line.proof», `«nm-line.test.def»]
 
 -- src/null-file.ts and its tests
 lean_lib NullFile where

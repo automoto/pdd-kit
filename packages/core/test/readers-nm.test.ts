@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readPosixLine } from "../src/readers/nm-line.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, symbolClass, type SymbolClass, type SymbolListing } from "../src/readers/nm.ts";
 
 const corpus = fileURLToPath(new URL("./fixtures/readers/nm/", import.meta.url));
@@ -210,4 +211,46 @@ test("readers: the build's prefix is read from a probe's listing: underscores on
   assert.equal(probePrefix(`_${probe} T 0 0\n`, probe), "_");
   assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
   for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
+});
+
+/** A seeded generator of 32-bit numbers, read from its high bits, so each run draws the same texts. */
+function seeded(seed: number): (below: number) => number {
+  let state = seed >>> 0;
+  return below => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+/** How the regular expression the line grammar replaced read one line of `nm -P`, for the differential test below. */
+function regexLine(line: string): { ok: boolean; name: string; letter: string; value: string; size: string } {
+  const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
+  const documented = parsed !== null && "TDBRGSAWVCcUwvtdbrgsaiINnpu-?".includes(parsed[2]!) && parsed[2]!.length === 1;
+  if (!documented || (parsed[3] === undefined && !"Uwv".includes(parsed[2]!))) return { ok: false, name: "", letter: "", value: "", size: "" };
+  return { ok: true, name: parsed[1]!, letter: parsed[2]!, value: parsed[3] ?? "", size: parsed[4] ?? "" };
+}
+
+test("readers: the nm -P line grammar reads every line as the regular expression it replaced, astral characters and lone surrogates included", () => {
+  // No tab or other blank but the space: the regular expression split a name at any, where nm splits at the space alone.
+  const pieces = [" ", " ", "T", "U", "w", "W", "i", "Z", "?", "0", "7", "a", "f", "F", "g", "_", ".", "😀", "\ud800", "\udc00", "é", "TT"];
+  const draw = seeded(0x6e6d);
+  const pick = (from: readonly string[]) => from[draw(from.length)]!;
+  const hex = () => Array.from({ length: 1 + draw(4) }, () => pick(["0", "9", "a", "f", "A", "F"])).join("");
+  for (let n = 0; n < 5_000; n++) {
+    const line = n % 2
+      ? Array.from({ length: draw(14) }, () => pick(pieces)).join("")
+      // A line shaped as nm prints one, then one piece changed.
+      : (() => {
+        const shaped = `${" ".repeat(draw(2))}${pick(["f", "_g", "a.b", "😀x"])} ${pick(["T", "U", "w", "W", "i", "t", "Z"])}${draw(3) ? ` ${hex()}${draw(2) ? ` ${hex()}` : ""}` : ""}${" ".repeat(draw(3))}`;
+        const at = draw(shaped.length + 1);
+        return draw(2) ? shaped : shaped.slice(0, at) + pick(pieces) + shaped.slice(at + draw(2));
+      })();
+    // The fields of a line that isn't read are the grammar's own, so only a line read is compared field by field.
+    const read = readPosixLine(line);
+    const expected = regexLine(line);
+    assert.deepEqual(read.ok ? { ok: true, name: read.name, letter: read.letter, value: read.value, size: read.size } : { ok: false }, expected.ok ? expected : { ok: false }, JSON.stringify(line));
+  }
+  // Where the two differ on purpose: a tab is part of a name, as nm prints it, never where the name ends.
+  assert.deepEqual(readPosixLine("f\tg T 0 0"), { ok: true, at: 0, name: "f\tg", letter: "T", value: "0", size: "0" });
+  assert.equal(regexLine("f\tg T 0 0").ok, false);
 });
