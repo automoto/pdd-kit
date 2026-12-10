@@ -178,15 +178,36 @@ test("a [Lemma] without [Conditional(\"PAL\")] fails the check and CI before pal
     }
 });
 
-test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, on another member, or under another symbol fails, and one in a multi-line attribute list passes", { skip: skipOnWindows }, async () => {
+test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, a string, on another member or under another symbol fails, and a [Lemma] after a literal is seen", { skip: skipOnWindows }, async () => {
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 14);
+    assert.ok(files.length >= 48);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
         assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
     }
+});
+
+test("the [Lemma] check refuses an interpolated string it can't read, naming the file and line, and reads a preprocessor line as no literal", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const file = join(folder, "bad_interpolated_hole_over_lines.cs");
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file]).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
+    assert.ok(out.split("\n").includes(`${file}:1: an interpolated string with a hole this check cannot follow (it runs past the line, holds a comment or does not close), which this check does not read; move the expression out of the string`), out);
+    const region = join(folder, "bad_region_verbatim.cs");
+    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region]).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    assert.deepEqual(read.split("\n").filter(Boolean), [`${region}:2: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
+});
+
+test("the [Lemma] check reads a file with CRLF line ends as C# does: a raw PAL over several lines is the conditional, and a lemma without it is reported", { skip: skipOnWindows }, async () => {
+    const folder = temporary("pdd-kit-lemma-crlf-");
+    const passes = join(folder, "raw.cs");
+    const fails = join(folder, "missing.cs");
+    await writeFile(passes, "[Lemma]\r\n[Conditional(\"\"\"\r\n    PAL\r\n    \"\"\")]\r\npublic static void L() {}\r\n");
+    await writeFile(fails, "[Lemma]\r\n[Conditional(\"PAL\")]\r\npublic static void L() {}\r\n[Lemma]\r\npublic static void M() {}\r\n");
+    await execFileAsync("awk", [lemmaConditionalAwk, passes], { env: { ...process.env, LC_ALL: "C" } });
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, fails], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    assert.deepEqual(out.split("\n").filter(Boolean), [`${fails}:4: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
