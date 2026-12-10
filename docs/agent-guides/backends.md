@@ -119,10 +119,10 @@ The `install matrix` workflow ([`.github/workflows/install-matrix.yml`](../../.g
 The install ends in one of three states:
 
 - **Ready:** the second ready check passed.
-- **Refused:** an install command stopped with pdd-kit's message for a machine that its pins have no build for (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`), and the install left no tool folder: a refusal comes before anything is installed. The job passes, and its summary names the refusal.
+- **Refused:** an install stopped with pdd-kit's unsupported-machine message (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`). Refusals happen before any install and leave no tool folder. The job passes, and its summary names the refusal.
 - **Failed:** anything else, including installs that exit 0 while the ready check still fails. The job fails.
 
-A new backend needs a cell in `cells` in `scripts/install-matrix.ts`: the project it lays out, the unit it proves, the unit it refutes with the checker's message, and its real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
+A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proved unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
 
 ### Verus trust account
 
