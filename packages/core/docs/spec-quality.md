@@ -151,7 +151,9 @@ To check each mutant with a command of your own, pass it with `--check`, such as
 
 PAL and palcs compile only the files they are given. So for pulse-c and pulse-csharp, one command covers the unit's sources, while the files that you do not change stay as they are.
 
-For pulse-c, those are the files you change and the `--input` files that are neither a test nor a SPOT. They also include the tracked C files that include a header you change. A header you change that none of these files or the SPOTs reads stops the check. For pulse-csharp, they are the files that the unit's `.csproj` compiles, which `dotnet msbuild` lists in the project's folder. There, the project's `global.json` picks the SDK, as for its own build, and `mutate` prints that SDK's version. That `dotnet` comes from `PATH` and must have the pinned .NET SDK.
+For pulse-c, those are the files you change and the `--input` files that are neither a test nor a SPOT. They also include the tracked C files that include a header you change. A header you change that none of these files or the SPOTs reads stops the check. That check compiles each file as PAL does, with the flags of its nearest `compile_commands.json` or `compile_flags.txt`, which it reads with Node.js. PAL translates none of a file that a `compile_commands.json` command names other than by its absolute path, so such a command stops the check.
+
+For pulse-csharp, they are the files that the unit's `.csproj` compiles, which `dotnet msbuild` lists in the project's folder. There, the project's `global.json` picks the SDK, as for its own build, and `mutate` prints that SDK's version. That `dotnet` comes from `PATH` and must have the pinned .NET SDK.
 
 Only the SPOTs catch a spec mutant that weakens a contract. So the check of pulse-c and pulse-csharp also verifies the unit's SPOTs, as their CI step translates them. The SPOTs are the files with `pdd_spot` among the `--input` files, pulse-c's tracked C files, and the files of pulse-csharp's project. PAL translates each SPOT alone, with the library's headers and without its spec header. The palcs run takes the SPOTs with the project's files.
 

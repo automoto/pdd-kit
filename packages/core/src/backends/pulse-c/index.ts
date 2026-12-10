@@ -15,7 +15,7 @@ import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksum
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
-import { palArgvFile } from "./build.ts";
+import { databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
 import { palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
@@ -35,6 +35,7 @@ export const specHeader = "pal_specs.h";
  *   can't read stops the run.
  * - `run_with <list> <command>…` runs the command with each line of the list as one more argument.
  * - `canon <path>` prints the path's real path: its folder's, then each link the file itself is followed through.
+ * - `absolute <path>` prints the path from the folder the command runs in, when it isn't absolute already.
  * - `pal_dirs <list>` prints, one a line, the folders PAL needs on its include path for the C files in the list: each
  *   file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed through the
  *   headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a Makefile's
@@ -58,6 +59,16 @@ const palShellFunctions = [
     "    return 1",
     "}",
     'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
+    // A file as PAL makes its input absolute, by Rust's std::path::absolute on POSIX: the real folder the check runs in
+    // before a relative path, no empty or `.` part, each `..` kept, and a leading `//`, but not `///`, kept as it is.
+    "pal_absolute() (",
+    '    case "$1" in (/*) p="$1";; (*) p="$(pwd -P)/$1";; esac',
+    '    case "$p" in (///*) lead="";; (//*) lead=/;; (*) lead="";; esac',
+    '    out=""; IFS=/; set -f',
+    '    for part in $p; do case "$part" in ("" | .) ;; (*) out="$out/$part";; esac; done',
+    `    printf '%s\\n' "$lead\${out:-/}"`,
+    ")",
+    'absolute() { case "$1" in (/*) printf \'%s\\n\' "$1";; (*) printf \'%s/%s\\n\' "$PWD" "$1";; esac; }',
     // A file by its real path: its folder's, then each link the file itself is followed through, so each name PAL opens a
     // header by is that header.
     "canon() {",
@@ -107,14 +118,16 @@ const palTrackedFiles = [
 /**
  * Shell lines that put into "$@" an `-I` for each folder `pal_dirs` gives for the files in `list` (a shell word naming a
  * list), and a `--include` of the library spec header any of them holds, so only verification reads it; none when the
- * shell condition `noSpecs` holds. `$lists/incs` gets the folders, and `$lists/spec-headers` each spec header
- * preincluded, one a line.
+ * shell condition `noSpecs` holds. Each is an absolute path: PAL reads them in the folder of a file's compilation
+ * database command, where its ClangTool runs, which can be another folder than the one PAL started in.
+ * `$lists/incs` gets the folders, and `$lists/spec-headers` each spec header preincluded, one a line.
  */
 const palArguments = (list: string, noSpecs?: string) => [
     "set --",
     ': > "$lists/incs"; : > "$lists/spec-headers"',
     `pal_dirs ${list} > "$lists/pal-dirs"`,
     "while IFS= read -r dir; do",
+    '    dir="$(absolute "$dir")"',
     `    set -- "$@" -I "$dir"; printf '%s\\n' "$dir" >> "$lists/incs"`,
     `    ${noSpecs === undefined ? "" : `${noSpecs} || `}[ ! -e "$dir/${specHeader}" ] || { set -- "$@" --include "$dir/${specHeader}"; printf '%s\\n' "$dir/${specHeader}" >> "$lists/spec-headers"; }`,
     'done < "$lists/pal-dirs"',
@@ -296,6 +309,7 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ...palNames,
             `while IFS= read -r c; do holds pdd_spot "$c" || continue; includes "$c" "$lists/pal-names" || continue; grep -Fxq -e "$c" "$lists/spots" && continue; grep -Fxq -e "$c" "$lists/sources" && continue; printf '%s\\n' "$c" >> "$lists/spots"; done < "$lists/c-files"`,
             '[ -s "$lists/sources" ] || [ -s "$lists/spots" ] || fail "no C file to check: the unit names none, and no tracked C file includes its headers or holds a SPOT"',
+            ...namedAsGiven,
             ...headerFiles.length ? headersRead(headerFiles) : [],
             ': > "$lists/trust"',
             'if [ -s "$lists/sources" ]; then',
@@ -330,6 +344,54 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
 }
 
 /**
+ * Shell lines that stop the check for a source or SPOT whose compile_commands.json command compiles it any other way
+ * than as the absolute path PAL is given, `pal_absolute`'s. The driver of the clang PAL is built with says which file
+ * the command compiles, as PAL's ClangTool runs that driver in the command's folder, so an option's operand that names
+ * the same file never counts. PAL keeps nothing of a file clang names otherwise (src/vfs.rs, src/main.rs and
+ * src/pass/prune.rs, at the pinned commit), so the check stops for it, as the trust account does. A database of either
+ * form whose command the reader can't rebuild as clang reads it stops the check too, before PAL or any clang runs on
+ * it, whether or not the unit has a header to probe. Node.js reads the database and asks the driver, with build.ts's
+ * own code, and the header probe reads the command through the same check.
+ */
+const namedAsGiven = [
+    // The script Node.js reads a database with, build.ts's own code, as a file of the check's own.
+    listOf('"$lists/database.cjs"', databaseScript().split("\n")),
+    // A program by its absolute path from PATH's absolute folders, never one a relative folder names from wherever it runs.
+    `on_path() { ( IFS=:; set -f; for p in $PATH; do case "$p" in (/*) [ -f "$p/$1" ] && [ -x "$p/$1" ] && { printf '%s\\n' "$p/$1"; exit 0; };; esac; done; exit 1 ); }`,
+    // The clang PAL is built with, in $cc, by its absolute path, since a database's command runs in a folder of its own;
+    // found once, when the check first needs it.
+    'cc=""',
+    "pal_clang() {",
+    '    [ -z "$cc" ] || return 0',
+    '    cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
+    "}",
+    // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
+    // found once, when the check first reads a database. $1 says why the check needs it.
+    'nodejs=""',
+    "pal_node() {",
+    '    [ -z "$nodejs" ] || return 0',
+    `    nodejs="$(on_path node)" || fail "$1, and pulse-c's check reads it with Node.js, which no folder PATH names by its absolute path holds: put node on PATH"`,
+    "}",
+    "as_given() {",
+    '    a="$(pal_absolute "$1")"',
+    '    q="${a%/*}"',
+    "    while :; do",
+    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then',
+    `            pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
+    "            pal_clang",
+    `            "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > /dev/null || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
+    "            return 0",
+    "        fi",
+    '        [ -n "$q" ] || return 0',
+    '        q="${q%/*}"',
+    "    done",
+    "}",
+    'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/sources"',
+    'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/spots"',
+];
+
+/**
  * Shell lines that stop the check unless PAL reads each of `headers`, the unit's, as it translates the sources and each
  * SPOT: each must be among the headers PAL's preprocessor, the clang PAL is built with, opens for one of them with PAL's
  * arguments (`-H` prints each, one a line), or a spec header PAL preincludes for one. A SPOT of other code, or a run of
@@ -337,9 +399,44 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
  * are compared by their real paths, every link followed, so each name of one is one.
  */
 const headersRead = (headers: readonly string[]) => [
-    'cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    "pal_clang",
     ': > "$lists/opened"',
-    `opened() { f="$1"; shift; "$cc" -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0 -I "$d/test" "$@" -E -H "$f" < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }; sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" >> "$lists/opened"; cat "$lists/spec-headers" >> "$lists/opened"; }`,
+    // PAL's compilation database for a file, as it finds one (clang's autoDetectFromSource): the nearest
+    // compile_commands.json or compile_flags.txt in the file's folder or above. Node.js reads it, with build.ts's own code,
+    // in `$lists/database.cjs`.
+    "opened() {",
+    '    f="$1"; shift',
+    '    a="$(pal_absolute "$f")"',
+    `    q="\${a%/*}"; database=""`,
+    "    while :; do",
+    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then database=1; break; fi',
+    '        [ -n "$q" ] || break',
+    `        q="\${q%/*}"`,
+    "    done",
+    '    : > "$lists/database"',
+    '    if [ -n "$database" ]; then',
+    `        pal_node "$f has a compilation database above it, whose flags PAL compiles it with"`,
+    `        "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > "$lists/database" || fail "pulse-c's check can't read the compilation database PAL reads for $f, so it can't tell which headers PAL reads"`,
+    "    fi",
+    '    if [ -s "$lists/database" ]; then',
+    // As PAL runs it: in the database's folder, with PAL's own arguments, from the project's folder, before the
+    // database's flags.
+    '        dir="$(sed -n 1p "$lists/database")"; mode="$(sed -n 2p "$lists/database")"; prev=""',
+    // In the driver mode the command runs in, its last --driver-mode= or the one its program's name gives (clang++ reads a
+    // .c file as C++), with PAL's clang, never the database's program. A mode whose options aren't GCC's can't be probed so.
+    `        case "$mode" in ("" | --driver-mode=gcc | --driver-mode=g++ | --driver-mode=cpp) ;; (*) fail "$f's compilation database runs it in clang's $mode, where pulse-c's check can't run PAL's preprocessor with its own options, so it can't tell which headers PAL reads";; esac`,
+    // PAL's -I folders come before the database's flags and its spec headers after them, each from the project's folder,
+    // as cpp/impl.cpp's parse_file inserts them: a database's own -include then comes first. Every flag goes before a
+    // command's --, as clang's argument adjusters insert one, and the file after it.
+    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do [ "$prev" = -I ] && printf -- '-I\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do [ "$prev" = --include ] && printf -- '-include\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
+    `        (cd "$dir" && run_with "$lists/probe") < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
+    `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" | while IFS= read -r x; do case "$x" in (/*) printf '%s\\n' "$x";; (*) printf '%s/%s\\n' "$dir" "$x";; esac; done >> "$lists/opened"`,
+    "    else",
+    `        "$cc" -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0 -I "$d/test" "$@" -E -H "$f" < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
+    `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" >> "$lists/opened"`,
+    "    fi",
+    '    cat "$lists/spec-headers" >> "$lists/opened"',
+    "}",
     'if [ -s "$lists/sources" ]; then',
     ...palArguments('"$lists/sources"').map(line => `  ${line}`),
     '  while IFS= read -r c <&3; do opened "$c" "$@"; done 3< "$lists/sources"',

@@ -193,7 +193,7 @@ test("setup pins PAL and the F* release, builds PAL from its pinned commit, and 
     assert.equal(pulse.setup.layout.spec, unitSource, "the contract sits on the C function itself");
     assert.equal(pulse.setup.layout.specModule, "<library>/pal_specs.h");
     const check = pulse.commands.check(unit("Inc", "src/inc.c")).argv[2]!;
-    assert.match(check, /\nprintf '%s\\n' src\/inc\.c > "\$lists\/sources"\n[^]*\n {2}pal_dirs "\$lists\/sources" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
+    assert.match(check, /\nprintf '%s\\n' src\/inc\.c > "\$lists\/sources"\n[^]*\n {2}pal_dirs "\$lists\/sources" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}dir="\$\(absolute "\$dir"\)"\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
     assert.match(check, /cmp -s "\$h" "\$d\/test\/pal\.h" \|\| fail "\$h is not the pinned PAL's own test\/pal\.h/, "a library's copy of pal.h must be the pinned PAL's own");
     assert.match(check, /run_with "\$lists\/sources" "\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "each source reaches PAL as one argument of its own");
     assert.equal(pulse.setup.install.length, 4);
@@ -268,7 +268,7 @@ test("the check and the survey preinclude a library's pal_specs.h, and the check
     execFileSync("git", ["add", "src/pal.h"], { cwd: project });
     const same = await check();
     assert.equal(same.code, 0, same.out);
-    assert.ok((await lines(palLog)).at(-1)!.join(" ").includes("--include src/pal_specs.h"), "PAL is given the spec header");
+    assert.match((await lines(palLog)).at(-1)!.join(" "), /--include \/\S*\/src\/pal_specs\.h/, "PAL is given the spec header, by its absolute path");
     await writeFile(join(project, "src", "pal.h"), palHeader.replace("#define _ensures(p)\n#endif", "#define _ensures(p) __attribute__((unused))\n#endif"));
     const other = await check();
     assert.notEqual(other.code, 0);
@@ -298,9 +298,11 @@ test("PAL's include path holds each C file's folder and the folder each quoted i
     // The check up to its PAL run over the unit's sources, with PAL's arguments then in "$@".
     const setup = [...script.slice(0, script.findIndex(line => line.trim().startsWith('run_with "$lists/sources" "$d/target/debug/pal"'))), "fi"];
     const args = shellSync('eval "$test_setup"\nprintf \'%s\\n\' "$@"', { shell: "sh", options: ["-eu"], vars: { test_setup: setup.join("\n") }, cwd: root }).trim().split("\n");
-    assert.deepEqual(args, ["-I", "include", "-I", "src", "--include", "src/pal_specs.h", "-I", "vendor"]);
     // Each folder read by its real path, whichever spelling the survey gives it: on macOS the temporary folder is behind a link.
     const realRoot = await realpath(root);
+    // Each by its absolute path, from the folder the check runs in, as PAL reads them in a database command's folder.
+    assert.ok(args.filter((_, at) => at % 2 === 1).every(arg => arg.startsWith("/")), args.join(" "));
+    assert.deepEqual(args.map(arg => arg.startsWith("/") ? relative(realRoot, arg) : arg), ["-I", "include", "-I", "src", "--include", "src/pal_specs.h", "-I", "vendor"]);
     const folders = await includeFolders([join(root, "src", "ringbuf.c")], signal());
     assert.deepEqual((await Promise.all(folders.map(async dir => relative(realRoot, await realpath(dir)) || "."))).sort(), ["include", "src", "vendor"], "the survey's PAL run finds the same folders");
 });
@@ -337,7 +339,7 @@ test("CI installs the pinned toolchain, checks each library's copy of pal.h is t
     const script = pulse.ci.steps[0]!.run.argv[2]!;
     assert.match(script, /\nwhile IFS= read -r c <&3; do\n[^]*\ndone 3< "\$lists\/pal-files"\n/);
     assert.match(script, /grep -e '\^pal\\\.h\$' -e '\/pal\\\.h\$' "\$lists\/tracked" > "\$lists\/pal-copies"[^\n]*\nwhile IFS= read -r h; do cmp -s "\$h" "\$d\/test\/pal\.h"/);
-    assert.match(script, /\n {2}pal_dirs "\$lists\/one" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}holds pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
+    assert.match(script, /\n {2}pal_dirs "\$lists\/one" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}dir="\$\(absolute "\$dir"\)"\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}holds pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
     assert.match(script, /--report_assumes warn/);
     assert.ok(!script.includes("pdd-kit "), "CI needs no pdd-kit command");
 });
@@ -878,11 +880,17 @@ test("real PAL and F*: a compilation database whose command names a C file relat
         const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
         return { code: result.code, out: result.out.split("\n").filter(line => !line.startsWith("{")).join("\n") };
     };
+    // The CI step's trust gate refuses such a database; prove stops at it before PAL runs, as check does.
     const refused = /^PAL {8}src\/ring\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words never spell \S*src\/ring\.c as the absolute path PAL is given, and PAL translates none of a file its command names any other way/m;
+    const stopped = /can't be read as PAL reads it: its words never spell \S*src\/ring\.c as the absolute path PAL is given[^\n]*\nPAL translates none of src\/ring\.c with the command its compilation database gives/;
     for (const [name, body, ci] of [["relative-wrong", "x + 5", false], ["relative-right", "x + 1", false], ["relative-ci", "x + 1", true]] as const) {
         const result = await run(name, "relative", body, ci);
         assert.equal(result.code, 1, `${name}:\n${result.out}`);
-        assert.match(result.out, refused, name);
+        if (ci) assert.match(result.out, refused, name);
+        else {
+            assert.match(result.out, stopped, name);
+            assert.doesNotMatch(result.out, /^PAL {8}/m, `${name}: prove stops before PAL and its trust account`);
+        }
         assert.doesNotMatch(result.out, /^trust account: justified$/m, name);
     }
     for (const spelled of ["relative file, absolute argument", "absolute"] as const) {

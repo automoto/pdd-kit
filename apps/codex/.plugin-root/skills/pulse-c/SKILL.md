@@ -120,8 +120,8 @@ object, that one strong definition (`T`): one the object holds only as a call, n
 of `nm`'s listing or of a compiler's dependency file that the gate can't read fails, and so does a symbol whose `nm`
 letter doesn't say what the link binds (`i`, an indirect function; `u`, a unique global). PAL keeps nothing of a file
 whose compilation database command names it any other way than as the absolute path PAL is given, such as a path
-relative to the command's folder, so the gate refuses that database: write the command with the file's absolute path, as
-CMake and Bear do. A unit's own prove sees only its files, so a call
+relative to the command's folder, so `check` and the gate refuse that database: write the command with the file's
+absolute path, as CMake and Bear do. A unit's own prove sees only its files, so a call
 into a file outside the unit needs a TRUSTED comment there.
 
 | Tool | What it prints |

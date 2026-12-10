@@ -252,6 +252,45 @@ function compiledInput(printed: string): { input: string } | { problem: string }
 }
 
 /**
+ * A Node.js script, which the check writes to a file and runs with node, that prints the compilation database PAL
+ * reads for the absolute file its first argument names, by `databaseLookup`'s own text: nothing when there is none,
+ * else the folder its command runs in, its driver mode (or an empty line), each flag, one a line, and then `--` and
+ * what follows it when the command has one.
+ * It exits 2, saying why, when the database has no single command for the file, can't be read, or has a flag with a
+ * line break, which a line can't hold; and when the reader finds a problem with the command, before any clang runs on
+ * it and any flag of it is printed. Given PAL's absolute input for the file and the clang PAL is built with as its
+ * second and third arguments, it also asks that clang's driver, in the command's folder and mode, which file the
+ * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
+ */
+export const databaseScript = () => [
+  'const { existsSync, readFileSync } = require("node:fs");',
+  'const { spawnSync } = require("node:child_process");',
+  'const { dirname, join, resolve } = require("node:path");',
+  shellWords.toString(),
+  withoutOutput.toString(),
+  driverMode.toString(),
+  programTarget.toString(),
+  palSpelled.toString(),
+  databaseEntry.toString(),
+  databaseLookup.toString(),
+  compiledInput.toString(),
+  "const found = databaseLookup(process.argv[2]);",
+  'if (typeof found === "string") { console.error(found); process.exit(2); }',
+  // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
+  'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
+  "const [input, clang] = process.argv.slice(3);",
+  "if (input !== undefined && found !== undefined && found.words !== undefined) {",
+  '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
+  '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
+  '  const why = "problem" in driven ? "can\'t be read as the driver of PAL\'s clang reads it (" + driven.problem + "), so which file PAL translates can\'t be told" : palSpelled(driven.input) !== palSpelled(input) ? "compiles " + driven.input + ", and PAL translates none of a file its command names any other way than as the absolute path PAL is given, " + palSpelled(input) + ": write the command with the absolute path of the file, as CMake and Bear do" : undefined;',
+  '  if (why !== undefined) { console.error(found.database + "\'s command for " + input + " " + why); process.exit(2); }',
+  "}",
+  'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
+  'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
+  'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+
+/**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
  * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
  * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't

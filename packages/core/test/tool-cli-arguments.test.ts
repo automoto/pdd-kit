@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
@@ -577,7 +577,7 @@ test("pulse-c's own command in mutate's copies finds a header and its pal_specs.
   await mkdir(join(pal, "test"), { recursive: true });
   await mkdir(join(pal, "target", "debug"), { recursive: true });
   await writeFile(join(pal, "test", "pal.h"), "/* pinned */\n");
-  await writeFile(join(pal, "target", "debug", "pal"), `#!/bin/sh\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -n "$o" ] || exit 0\nmkdir -p "$o"\ncase " $* " in *" -I include --include include/pal_specs.h "*) echo '{}';; *) echo '{"error": "no include/pal_specs.h"}';; esac > "$o/diagnostics.json"\n`, { mode: 0o755 });
+  await writeFile(join(pal, "target", "debug", "pal"), `#!/bin/sh\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -n "$o" ] || exit 0\nmkdir -p "$o"\ncase " $* " in *" -I /"*"/include --include /"*"/include/pal_specs.h "*) echo '{}';; *) echo '{"error": "no include/pal_specs.h"}';; esac > "$o/diagnostics.json"\n`, { mode: 0o755 });
   git(project, "init", "-q", "-b", "main");
   git(project, "add", "src", "include");
   git(project, "commit", "-q", "-m", "init");
@@ -839,6 +839,8 @@ async function standInPalClang(project: string): Promise<void> {
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "clang"), [
     "#!/bin/sh",
+    // The driver's -### is clang's own, which tells the file a command compiles from an option's operand.
+    'case " $* " in *" -### "*) exec clang "$@";; esac',
     'f=""; dirs=""',
     'while [ $# -gt 0 ]; do case "$1" in (-I) dirs="$dirs $2"; shift;; (--include) shift;; (-*) ;; (*) f="$1";; esac; shift; done',
     'for n in $(sed -n \'s/^#include "\\(.*\\)"/\\1/p\' "$f"); do for dir in "${f%/*}" $dirs; do [ -e "$dir/$n" ] && { echo ". $dir/$n" >&2; break; }; done; done',
@@ -953,6 +955,179 @@ test("pulse-c's own check takes as a source a C file that includes the unit's he
   assert.equal(ran.code, 0, ran.err);
   const runs = (await readFile(log, "utf8")).split("\n");
   assert.ok(runs.some(run => run.endsWith("[src/ring.c]") && !run.includes("ring_spots")), "src/ring.c is translated as the header's source");
+});
+
+// PAL compiles each file with the flags of the nearest compilation database above it, as clang's autoDetectFromSource
+// finds one, in the folder its command runs in: the header check's preprocessor does too, so a header found only through
+// a database's -I is one PAL reads.
+test("pulse-c's own check reads a header found only through a compilation database's -I, as PAL does", async t => {
+  // The project by its real path, which a database's command names its files by, as PAL's absolute input is.
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  for (const folder of ["src", "gen"]) await mkdir(join(project, folder), { recursive: true });
+  // The header the build makes, which git doesn't track, so only the database's -I gen finds it.
+  await writeFile(join(project, "gen", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = (registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] })).argv;
+  const run = () => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  const without = run();
+  assert.notEqual(without.status, 0, "with no database, nothing finds gen/ring.h");
+  // Its command runs in build/, as a build folder's database has it, so its -I and its file are from there.
+  await mkdir(join(project, "build"));
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-c", join(project, "src", "ring.c"), "-o", "ring.o"] }]));
+  const withDatabase = run();
+  assert.equal(withDatabase.status, 0, `${withDatabase.stdout}${withDatabase.stderr}`);
+  // A file whose name starts with -, which the check passes as ./-ring2.c, is the database's ../-ring2.c all the same.
+  await writeFile(join(project, "-ring2.c"), "#include \"ring.h\"\nint inc2(int x) { return x + 2; }\n");
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([join(project, "src", "ring.c"), join(project, "-ring2.c")].map(file => ({ directory: join(project, "build"), file, arguments: ["cc", "-I", "../gen", "-c", file] }))));
+  const dashed = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "-ring2.c::inc2", files: ["-ring2.c", "gen/ring.h"] }).argv;
+  const dashedRun = spawnSync(dashed[0]!, dashed.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  assert.equal(dashedRun.status, 0, `${dashedRun.stdout}${dashedRun.stderr}`);
+  // A database with no single command for the file is one PAL refuses, and so does the check.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: project, file: "src/other.c", arguments: ["cc", "-c", "src/other.c"] }]));
+  const unmatched = run();
+  assert.notEqual(unmatched.status, 0);
+  assert.match(unmatched.stderr, /has no entry for .*src\/ring\.c, so PAL has no single command for it/);
+  // PAL makes its input absolute as Rust's std::path::absolute does, with no `.` part and no repeated slash, so a database
+  // that names the file by its absolute path is the one PAL reads for each such spelling of it, and so is the check.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-c", join(project, "src", "ring.c")] }]));
+  for (const spelled of ["src/./ring.c", "././src/ring.c", "src//ring.c", `${project}/src/./ring.c`]) {
+    const argv = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: `${spelled}::inc`, files: [spelled, "gen/ring.h"] }).argv;
+    const ran = spawnSync(argv[0]!, argv.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+    assert.equal(ran.status, 0, `${spelled}: ${ran.stdout}${ran.stderr}`);
+  }
+  // A command that names the file from its own folder, as ../src/ring.c, is one clang compiles under that name, and PAL
+  // keeps nothing of a file clang names any other way than as the absolute path PAL is given: the check stops, as the
+  // trust account does, though the database's entry is the file's.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: "../src/ring.c", arguments: ["cc", "-I", "../gen", "-c", "../src/ring.c"] }]));
+  const relative = run();
+  assert.notEqual(relative.status, 0, "a command that names the file relatively stops the check");
+  // The reader finds no word that spells the file as PAL's input, before any clang runs on the command.
+  assert.match(relative.stderr, /command for \S*src\/ring\.c can't be read as PAL reads it: its words never spell \S*src\/ring\.c as the absolute path PAL is given/);
+  assert.match(relative.stderr, /PAL translates none of src\/ring\.c with the command its compilation database gives/);
+  // Only clang's driver tells the file a command compiles from an option's operand that names the same file: a command
+  // whose -include names ring.c and that compiles other.c stops the check, and so does one that names ring.c twice.
+  await writeFile(join(project, "src", "other.c"), "int other(void) { return 0; }\n");
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-include", join(project, "src", "ring.c"), "-c", join(project, "src", "other.c")] }]));
+  const operand = run();
+  assert.notEqual(operand.status, 0, "an -include that names the file is never the file it compiles");
+  assert.match(operand.stderr, /compiles \S*src\/other\.c, and PAL translates none of a file/);
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-include", join(project, "src", "ring.c"), "-c", join(project, "src", "ring.c")] }]));
+  const twice = run();
+  assert.notEqual(twice.status, 0, "a file named by an option's operand too can't be taken out of the command alone");
+  assert.match(twice.stderr, /spell \S*src\/ring\.c 2 times, so the file it compiles can't be told from an option's operand/);
+  // A command that reads words from an argument file stops the check before any clang runs on it: a clang that would
+  // run leaves its mark beside itself.
+  const clangLog = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin", "clang.log");
+  await writeFile(join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin", "clang"), "#!/bin/sh\necho ran >> \"$0.log\"\nexit 1\n", { mode: 0o755 });
+  await writeFile(join(project, "build", "flags.rsp"), "-I ../gen\n");
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "@flags.rsp", "-c", join(project, "src", "ring.c")] }]));
+  const indirect = run();
+  assert.notEqual(indirect.status, 0, "an argument file stops the check");
+  assert.match(indirect.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
+  assert.equal(existsSync(clangLog), false, "no clang runs on a command the check refuses");
+  // compile_flags.txt alike: an argument file there stops the header check before any clang runs.
+  await rm(join(project, "compile_commands.json"));
+  await writeFile(join(project, "flags.rsp"), "-I gen\n");
+  await writeFile(join(project, "compile_flags.txt"), "@flags.rsp\n");
+  const flagsFile = run();
+  assert.notEqual(flagsFile.status, 0, "an argument file in compile_flags.txt stops the check");
+  assert.match(flagsFile.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
+  assert.equal(existsSync(clangLog), false, "no clang runs on a compile_flags.txt the check refuses");
+  // And so with no header to probe: the check reads the database of every source before PAL runs.
+  const headerless = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c"] }).argv;
+  const noHeader = spawnSync(headerless[0]!, headerless.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  assert.notEqual(noHeader.status, 0, "an argument file in compile_flags.txt stops a check with no header to probe");
+  assert.match(noHeader.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
+  assert.equal(existsSync(clangLog), false, "no clang runs on it");
+});
+
+// PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so
+// a database's own -include comes first; and it runs clang in the database's folder, where a clang-20 in that folder
+// must never stand in for the one PATH's absolute folders hold.
+const cc = spawnSync("cc", ["--version"]).status === 0 ? false : "no cc to preprocess with";
+test("pulse-c's header check puts a database's -include before PAL's spec header, and runs clang and Node.js by their absolute paths, as PAL does", { skip: cc }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  for (const folder of ["src", "gen", "build"]) await mkdir(join(project, folder), { recursive: true });
+  await writeFile(join(project, "gen", "ring.h"), "int inc(int x);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  await writeFile(join(project, "src", "pal_specs.h"), "#ifndef PREFIX_FIRST\n#error the database's -include comes first\n#endif\n");
+  await writeFile(join(project, "build", "prefix.h"), "#define PREFIX_FIRST 1\n");
+  await writeFile(join(project, "build", "clang-20"), "#!/bin/sh\necho 'the clang-20 of the folder the command runs in' >&2\nexit 3\n", { mode: 0o755 });
+  // And a node in the project, which PATH's leading . would find, never reads the database.
+  await writeFile(join(project, "node"), "#!/bin/sh\necho 'the node of the project' >&2\nexit 3\n", { mode: 0o755 });
+  // It writes a dependency file beside its object, which PAL's ClangTool never does, and neither does the check.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-include", "prefix.h", "-I", "../gen", "-MD", "-MT", "ring.o", "-MF", "ring.o.d", "-c", join(project, "src", "ring.c"), "-o", "ring.o"] }]));
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(pal, { recursive: true });
+  await writeFile(join(pal, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  // No clang beside PAL: clang-20 from PATH, where . comes first.
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "clang-20"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n", { mode: 0o755 });
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] }).argv;
+  const ran = spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "", PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH}` } });
+  assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+  assert.deepEqual((await readdir(join(project, "build"))).sort(), ["clang-20", "prefix.h"], "no dependency file in the build's folder");
+});
+
+// PAL's ClangTool reads a database as clang does: compile_flags.txt's lines trimmed, a command's flags before its --, and
+// the driver mode its program's name gives. The header check's preprocessor, a real clang here, must read it alike.
+const clangPath = ["clang-20", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
+test("pulse-c's header check reads a compilation database as PAL's clang does: compile_flags.txt's lines trimmed, every flag before a command's --, and the driver mode of the command's program", { skip: clangPath === undefined && "no clang to preprocess with" }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  for (const folder of ["src", "gen", "cxx", "build"]) await mkdir(join(project, folder), { recursive: true });
+  // As C, ring.c reads gen/ring.h through the database's -I; as C++, only cxx/ring.h.
+  await writeFile(join(project, "gen", "ring.h"), "int inc(int x);\n");
+  await writeFile(join(project, "cxx", "ring.h"), "int inc(int x);\n");
+  await writeFile(join(project, "src", "ring.c"), "#ifdef __cplusplus\n#include \"../cxx/ring.h\"\n#else\n#include \"ring.h\"\n#endif\nint inc(int x) { return x + 1; }\n");
+  const pal = join(project, ".pdd-kit", "vendor", "pal", "target");
+  await mkdir(join(pal, "debug"), { recursive: true });
+  await writeFile(join(pal, "debug", "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  await mkdir(join(pal, "llvm-20-bin"));
+  await symlink(clangPath!, join(pal, "llvm-20-bin", "clang"));
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const run = (header: string) => {
+    const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", header] }).argv;
+    return spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  };
+  const ring = join(project, "src", "ring.c");
+  // compile_flags.txt: a flag a line, the whitespace around it trimmed and a blank line left out.
+  await writeFile(join(project, "compile_flags.txt"), "  -I \t\n\n gen\t\n");
+  const trimmed = run("gen/ring.h");
+  assert.equal(trimmed.status, 0, `compile_flags.txt: ${trimmed.stdout}${trimmed.stderr}`);
+  await rm(join(project, "compile_flags.txt"));
+  // A command with -- before its source: the preprocessor's own flags go before the --, never after it as files.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: ring, arguments: ["cc", "-I", "../gen", "-c", "--", ring] }]));
+  const marked = run("gen/ring.h");
+  assert.equal(marked.status, 0, `--: ${marked.stdout}${marked.stderr}`);
+  // A command whose program is a clang++ compiles the .c file as C++, which reads cxx/ring.h: the check runs PAL's clang
+  // so, never the program the database names, which doesn't exist here.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: ring, arguments: [join(dir, "no-such", "clang++-20"), "-I", "../gen", "-c", ring] }]));
+  const cxx = run("cxx/ring.h");
+  assert.equal(cxx.status, 0, `clang++: ${cxx.stdout}${cxx.stderr}`);
+  const notC = run("gen/ring.h");
+  assert.notEqual(notC.status, 0, "as C++, ring.c never reads gen/ring.h");
+  assert.match(notC.stderr, /is read by no C file/);
+  // A clang-cl command's options aren't GCC's, so the check says it can't probe it instead of guessing.
+  await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: ring, arguments: ["clang-cl", "/I../gen", "/c", ring] }]));
+  const cl = run("gen/ring.h");
+  assert.notEqual(cl.status, 0);
+  assert.match(cl.stderr, /runs it in clang's --driver-mode=cl, where pulse-c's check can't run PAL's preprocessor with its own options/);
 });
 
 // A header no file the check translates reads would pass the check unread, as a SPOT of other code verified: a spec
