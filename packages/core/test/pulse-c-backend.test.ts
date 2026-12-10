@@ -851,7 +851,8 @@ test("real PAL and F*: prove and the CI step end with the trust gate, which fail
 });
 
 test("real PAL and F*: a compilation database whose command names a C file relative to its folder, of which PAL keeps nothing, fails prove and the CI step whether the body is right or wrong; named by its absolute path, a wrong body fails and a right one passes", { skip: realPal, timeout: 1_800_000 }, async t => {
-    const root = temporary("pdd-kit-real-pal-database-");
+    // The project by its real path: a database's folder names it so, as CMake and Bear write it, under the linked TMPDIR too.
+    const root = await realpath(temporary("pdd-kit-real-pal-database-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
     const pal = await readFile(join(process.env.PDD_KIT_PAL_HOME!, "test", "pal.h"), "utf8");
