@@ -18,9 +18,10 @@ export const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "lean
  * marker at its `fail`, by default for a refuted SPOT's; `proves`, no error, by default for the control's; `unreached`,
  * an error on its first line; `misplaced`, the marker a column away), what `#print axioms` says of the control (that it
  * depends on propext, by default; on sorryAx; nothing), and a failing `lsc gen`, a scratch module that doesn't build, an
- * error outside the blocks or in another file, an import that doesn't resolve, or another exit code.
+ * error outside the blocks or in another file, an import that doesn't resolve, another exit code, or a proof file Lean
+ * can't read command by command.
  */
-export type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string; control?: "sorry" | "unprinted"; brokenImport?: boolean };
+export type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string; control?: "sorry" | "unprinted"; brokenImport?: boolean; unreadable?: boolean };
 
 /** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
 export const fakeRead = new Map<string, string>();
@@ -59,6 +60,75 @@ export async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ 
   return { code: refute.exit === undefined ? (errors ? 1 : 0) : refute.exit, stdout: out.join("\n"), stderr: "" };
 }
 
+/**
+ * The fake `lake env lean --run PddKitCommands.lean <kind> <file> <module> [<import>=<module>...]`: the file's commands as
+ * Lean reads the plain ones the tests write. Its header is the `import` lines before the first command, ending with the
+ * last one's text, each `<import>` read as its `<module>`, and `<module>` added after them when none is it. A `--` line and a `/- … -/` block whose lines each start
+ * at the first column are comments. After the header, a command starts at a line's first column and runs to the last line
+ * before the next start that isn't blank or a comment. A line ending in ` in` chains the command that starts next.
+ * `set_option`, `open` and `attribute` have their own kinds, a `prove_correct <name> by` has `<kind>` and its keyword,
+ * name, `by` and script as its arguments, and any other command is a declaration.
+ */
+export async function fakeCommands(kind: string, file: string, required: string, renames: readonly string[], refute: FakeRefute): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const text = await readFile(file, "utf8");
+  fakeRead.set(file, text);
+  if (refute.unreadable) return { code: 1, stdout: JSON.stringify({ error: { line: 3, column: 0, text: "unexpected token 'in'; expected command" } }), stderr: "" };
+  const lines = text.split("\n");
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += Buffer.byteLength(line) + 1;
+  }
+  const byte = (line: number, column: number) => starts[line]! + Buffer.byteLength(lines[line]!.slice(0, column));
+  const comment: boolean[] = [];
+  for (let line = 0, open = false; line < lines.length; line++) {
+    if (!open && /^\/-/.test(lines[line]!)) open = true;
+    comment.push(open || /^--/.test(lines[line]!));
+    if (open && lines[line]!.includes("-/")) open = false;
+  }
+  const opens = (line: number) => !comment[line] && /^\S/.test(lines[line]!);
+  const content = (line: number) => !comment[line] && lines[line]!.trim() !== "";
+  const mapping = new Map(renames.map(rename => rename.split("=") as [string, string]));
+  let body = 0;
+  let end = 0;
+  const renamed: { range: number[]; module: string }[] = [];
+  const imported: string[] = [];
+  for (; body < lines.length && (!opens(body) || /^import\s/.test(lines[body]!)); body++) {
+    const name = opens(body) ? /^import\s+(«([^»]+)»|\S+)/.exec(lines[body]!) : null;
+    if (name === null) continue;
+    const module = name[2] ?? name[1]!;
+    const column = lines[body]!.indexOf(name[1]!);
+    if (mapping.has(module)) renamed.push({ range: [byte(body, column), byte(body, column + name[1]!.length)], module: mapping.get(module)! });
+    imported.push(mapping.get(module) ?? module);
+    end = byte(body, lines[body]!.trimEnd().length);
+  }
+  const out = [JSON.stringify({ added: !imported.includes(required), header: end, renamed })];
+  let parts: { kind: string; range: number[] }[] = [];
+  for (let line = body; line < lines.length; line++) {
+    if (!opens(line)) continue;
+    let last = line;
+    for (let next = line + 1; next < lines.length && !opens(next); next++) if (content(next)) last = next;
+    const text = lines[line]!;
+    const chains = last === line && / in$/.test(text);
+    const head = /^(prove_correct) (\S+) (by)\b *(.*)$/.exec(text);
+    const partKind = head ? kind : /^set_option\b/.test(text) ? "Lean.Parser.Command.set_option" : /^open\b/.test(text) ? "Lean.Parser.Command.open" : /^attribute\b/.test(text) ? "Lean.Parser.Command.attribute" : "Lean.Parser.Command.declaration";
+    parts.push({ kind: partKind, range: [byte(line, 0), byte(last, chains ? text.length - 3 : lines[last]!.trimEnd().length)] });
+    if (chains) continue;
+    let args: number[][] | undefined;
+    if (head) {
+      const script = head[4] ? line : lines.findIndex((other, at) => at > line && other.trim() !== "");
+      const column = head[4] ? text.length - head[4].length : lines[script]!.length - lines[script]!.trimStart().length;
+      const name = head[1]!.length + 1;
+      args = [[byte(line, 0), byte(line, head[1]!.length)], [byte(line, name), byte(line, name + head[2]!.length)], [byte(line, name + head[2]!.length + 1), byte(line, name + head[2]!.length + 3)], [byte(script, column), byte(last, lines[last]!.trimEnd().length)]];
+    }
+    out.push(JSON.stringify(args === undefined ? { parts } : { parts, args }));
+    parts = [];
+  }
+  out.push(JSON.stringify({ commands: out.length - 1 }));
+  return { code: 0, stdout: out.join("\n"), stderr: "" };
+}
+
 /** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
 export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
   return async (argv, cwd) => {
@@ -74,6 +144,7 @@ export function fakeRun(answers: { extract: Record<string, object>; audit: Recor
       return { code: 0, stdout: generated.map(path => `Generated: ${path}`).join("\n"), stderr: "" };
     }
     if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
+    if (tool === pinnedLake() && command === "env" && argv[3] === "--run" && basename(argv[4] ?? "") === "PddKitCommands.lean") return fakeCommands(argv[5]!, argv[6]!, argv[7]!, argv.slice(8), answers.refute ?? {});
     if (tool === "lsc" && command === "extract") {
       const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/^\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/, "noverify.ts");
       const report = answers.extract[name];

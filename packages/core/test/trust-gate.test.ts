@@ -1410,6 +1410,30 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await gate()).ok, true);
   assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem dots : True := trivial$/m, "a module named .. is lsc's ...proof.lean in the test's folder, never a file above it");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
+  // Lean reads the proof file command by command. A prove_correct goes whole, with the commands its `in`s chain, and an
+  // attempt from its script carries the set_option and open commands among them; every other command stays whole.
+  const proofFile = join(root, "src/clampspots.proof.lean");
+  const scopedProof = (scope: string) => writeFile(proofFile, `import «clampspots.def»\n\nset_option velvet.semantics.termination "total"\n\nset_option maxRecDepth 2000 in\ntheorem helper : True := trivial\n\n${scope}prove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`);
+  await scopedProof("set_option synthInstance.maxSize 4096 in\nopen Nat in\nset_option linter.unusedTactic false in\n");
+  assert.equal((await gate()).ok, true);
+  const scoped = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(scoped, /^set_option maxRecDepth 2000 in\ntheorem helper : True := trivial$/m, "a command another one scopes stays whole, with its scope");
+  assert.doesNotMatch(scoped, /^(set_option synthInstance|open Nat|set_option linter)/m, "nothing that scoped a prove_correct is left to scope another command");
+  assert.match(scoped, /^ {4}\| set_option synthInstance\.maxSize 4096 in\n {6}open Nat in\n {6}set_option linter\.unusedTactic false in\n {6}pdd_kit_attempt \(\n {8}velvet_vcgen \[refuted\]\n {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10\n {6}\)$/m, "an attempt from that proof's script carries the commands that scope it, as Lean's tactics");
+  await scopedProof("attribute [local simp] Nat.add_comm in\n");
+  await whole({}, /src\/clampspots\.proof\.lean:8: `attribute \[local simp\] Nat\.add_comm` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only `set_option … in` and `open … in`: write it inside the proof, or for the whole file$/);
+  await whole({ unreadable: true }, /Lean stops reading src\/clampspots\.proof\.lean:3: unexpected token 'in'; expected command$/);
+  // Lean, not a line's first word, says which lines are imports: an import's text in a comment stays where it is, as it is.
+  await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
+  assert.equal((await gate()).ok, true);
+  const commented = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(commented, /^import «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
+  // When the header doesn't import the test's def, the copy's def is imported after the header's own imports, as Lean read it.
+  await writeFile(proofFile, "-- the SPOTs' proofs\nimport «clampspots.types»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
+  assert.equal((await gate()).ok, true);
+  const added = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(added, /^-- the SPOTs' proofs\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
+  await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });

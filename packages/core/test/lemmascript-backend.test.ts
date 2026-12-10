@@ -22,7 +22,8 @@ import { lscPin, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
-import { attemptTactic, lakePackage } from "../src/backends/lemmascript/trust.ts";
+import { attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
+import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { clauseProblems, codeProblems, leanProblems, lscEntry, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
@@ -2199,6 +2200,39 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         assert.match(weakened.out, /^proved {5}spotTen {2}src\/pddlimit\.test\.ts /m, "and so does the SPOT");
         assert.match(weakened.out, /\ntrust account: 1 problem\(s\)/, "the refuted SPOT is the one problem");
         assert.deepEqual(await scratchLeft(), []);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the options its proof is scoped with, so a twin that only that script proves under them isn't refuted, and a false one still is", { skip: real, timeout: 1_800_000 }, async () => {
+    // Eight lists of seventy names, each holding b, c and d. Deciding that each of b, c and d is in every list takes more
+    // instances than Lean's default synthInstance.maxSize allows, and grind and simp don't prove it.
+    const listed = (names: readonly string[]) => `forall(i: nat, i < \\result.length ==> ${Array.from({ length: 8 }, (_, list) => `(${[...Array.from({ length: 67 }, (_, n) => `x${list}_${n}`), ...names].map(name => `\\result[i] === "${name}"`).join(" || ")})`).join(" && ")})`;
+    const spots = (twin: readonly string[]) => [
+        "// pdd_spot: b, c and d are in each of eight lists", `//@ ensures ${listed(["b", "c", "d"])}`, "export function spotListed(): string[] {", "  return [\"b\", \"c\", \"d\"];", "}", "",
+        "// pdd_refute: listed", "//@ skip", `//@ ensures ${listed(twin)}`, "export function refuteListed(): string[] {", "  return [\"b\", \"c\", \"d\"];", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddlisted.test.types", "pddlisted.test.def", "pddlisted.test.proof"], {
+        "pddlisted.test.ts": spots(["b", "c", "d"]),
+        "pddlisted.test.proof.lean": "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n",
+    });
+    try {
+        execFileSync("lsc", ["gen", "--backend=lean", "src/pddlisted.test.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
+        execFileSync("lake", ["build"], { cwd, stdio: "ignore", timeout: 1_200_000 });
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const account = () => lemmascriptTrust({ files: [join(cwd, "src", "pddlisted.test.ts")], root: cwd, auditProgram: leanAuditProgram });
+        const twinHolds = await account();
+        assert.match(twinHolds.text, /^NOT REFUTED refuteListed {2}src\/pddlisted\.test\.ts:10 {2}with its \/\/@ skip off, Lean proves it/m, twinHolds.text);
+        await writeFile(join(cwd, "src", "pddlisted.test.ts"), spots(["b", "c"]));
+        const twinFails = await account();
+        assert.match(twinFails.text, /^refuted {4}refuteListed {2}src\/pddlisted\.test\.ts:10 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m, twinFails.text);
+        assert.equal(twinFails.ok, true, twinFails.text);
+        // A command Lean can't elaborate stops the reading, which reads the file with what each command declares.
+        await writeFile(join(cwd, "src", "pddlisted.test.proof.lean"), "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem broken : 1 = 2 := rfl\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n");
+        const broken = await account();
+        assert.match(broken.text, /^PROBLEM {4}the refuted SPOTs of src\/pddlisted\.test\.ts can't be checked: Lean stops reading src\/pddlisted\.test\.proof\.lean:5: Type mismatch$/m, broken.text);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
