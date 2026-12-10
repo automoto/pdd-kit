@@ -223,7 +223,11 @@ member such as `defineProperty`, `assign`, `__defineGetter__`, `__proto__` or `c
 at module scope; and a member read or called through a key computed at run time, except an array, tuple or string read
 by a number built from number literals, arithmetic and `Math` calls, or held in a `let`, `const` or parameter that only
 ever holds such a number. Call a function with such a parameter directly, by its name. `report` prints each as `ACCESSOR`.
-A value a caller outside the unit passes in stays the assumption, and `report` says so.
+A value a caller outside the unit passes in stays the assumption, and `report` says so. A `Math` call counts as a number
+only while no file of the program names `Math` other than to read one of its members, as a member (`x.Math`,
+`x["Math"]`, a destructuring's `Math` key) or through the global object's type; a write through a computed key on an
+untyped value outside the unit is assumed not to replace a `Math` built-in. A `require` or `import()` in the unit's
+files, or in a file they import, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call

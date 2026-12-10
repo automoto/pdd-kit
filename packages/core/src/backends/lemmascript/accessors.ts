@@ -21,7 +21,7 @@ import { accessorProblems, type AccessorProblem } from "./accessors.mjs";
 import { lscMorph, lscProgram } from "./mutations.ts";
 
 /** The plain-data assumption, as `report` prints it. */
-export const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit";
+export const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit, and of the rest of the program it refuses only a write that names Math, so a write through a computed key on an untyped value outside the unit is assumed not to replace a Math built-in";
 
 /** How a unit keys an element read so the check admits it. */
 const numberKey = "Index an array or a string only with a number built from number literals, arithmetic and `Math` calls, or a `let`, `const` or parameter that only ever holds one";
