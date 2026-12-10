@@ -5,6 +5,7 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import { maskSpans } from "./mask-rules.ts";
 import { applied, keyOrder, sampledIndices } from "./mutant-rules.ts";
 import type { MutationKind } from "./verdicts.ts";
 
@@ -43,9 +44,6 @@ export function mutantLanguage(path: string): MutantLanguage | undefined {
     return extension === undefined ? undefined : extensions[extension];
 }
 
-/** A C# attribute whose string argument is pal-csharp's spec, as in `[Requires("x > 0")]`. */
-const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|Decreases)\(\s*$/;
-
 /**
  * Marks each UTF-16 offset of `text` that is code (true) or inside a comment or a string literal (false). A spec written
  * where a comment or a string would be is code: LemmaScript's `//@` lines in TypeScript, and pal-csharp's spec attributes'
@@ -71,72 +69,9 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         return { code, spec };
     }
     const mask = new Array<boolean>(text.length).fill(true);
-    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
-    const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
-    const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
-    const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
-    const nests = language === "lean" || language === "tla" || language === "fstar";
-    let at = 0;
-    let specStringEnd = -1;
-    while (at < text.length) {
-        if (at === specStringEnd) {
-            hide(at, at + 1);
-            at++;
-            continue;
-        }
-        if (language === "typescript" && text.startsWith("//@", at)) {
-            const end = text.indexOf("\n", at);
-            mark(at, end === -1 ? text.length : end);
-            hide(at, at + 3);
-            at += 3;
-            continue;
-        }
-        if (text.startsWith(lineComment, at)) {
-            const end = text.indexOf("\n", at);
-            const stop = end === -1 ? text.length : end;
-            hide(at, stop);
-            at = stop;
-            continue;
-        }
-        if (blockOpen !== undefined && text.startsWith(blockOpen, at)) {
-            let depth = 1;
-            let scan = at + blockOpen.length;
-            while (scan < text.length && depth > 0) {
-                if (nests && text.startsWith(blockOpen, scan)) { depth++; scan += blockOpen.length; continue; }
-                if (text.startsWith(blockClose, scan)) { depth--; scan += blockClose.length; continue; }
-                scan++;
-            }
-            hide(at, scan);
-            at = scan;
-            continue;
-        }
-        if (language === "python" && (text.startsWith('"""', at) || text.startsWith("'''", at))) {
-            const quote = text.slice(at, at + 3);
-            const end = text.indexOf(quote, at + 3);
-            const stop = end === -1 ? text.length : end + 3;
-            hide(at, stop);
-            at = stop;
-            continue;
-        }
-        const char = text[at]!;
-        const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || isCharLiteral(text, at)));
-        if (quoted) {
-            let scan = at + 1;
-            while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
-            if (char === "\"" && language === "csharp" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
-                mark(at, scan + 1);
-                hide(at, at + 1);
-                specStringEnd = scan;
-                at++;
-                continue;
-            }
-            hide(at, scan + 1);
-            at = scan + 1;
-            continue;
-        }
-        at++;
-    }
+    const spans = maskSpans(text.split(""), language);
+    for (let k = 0; k < spans.hiddenStarts.length; k++) for (let at = spans.hiddenStarts[k]!; at < spans.hiddenEnds[k]!; at++) mask[at] = false;
+    for (let k = 0; k < spans.specStarts.length; k++) mark(spans.specStarts[k]!, spans.specEnds[k]!);
     return { code: mask, spec };
 }
 
@@ -703,12 +638,6 @@ function closeOf(tokens: readonly Token[], open: number): number {
         else if (closes(tokens[at]) && --depth === 0) return at + 1;
     }
     return tokens.length;
-}
-
-/** A `'` that opens a character literal (`'a'`, `'\n'`, `'\u{1F600}'`), not a Rust lifetime or a Lean prime. */
-function isCharLiteral(text: string, at: number): boolean {
-    if (text[at + 1] === "\\") return /^'\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)'/.test(text.slice(at, at + 12));
-    return text[at + 2] === "'" && text[at + 1] !== "'";
 }
 
 interface Operator {

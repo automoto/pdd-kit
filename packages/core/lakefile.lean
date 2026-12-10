@@ -86,6 +86,11 @@ lean_lib LedgerRules where
   srcDir := "src/trust"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
 
+-- src/workflows/lib/mask-rules.ts and its tests
+lean_lib MaskRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«mask-rules.types», `«mask-rules.def», `«mask-rules.proof», `«mask-rules.test.def»]
+
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
