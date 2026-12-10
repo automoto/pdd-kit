@@ -619,6 +619,33 @@ test("pulse-c: the preprocessors run the database command the gate checked, neve
   assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);
 });
 
+// A command the gate refused for one run is never started for another check: the link check of another file reads every
+// C file's object, and a refused file's object counts as one that may define anything, built by no compiler.
+test("pulse-c: a database command the gate refused is never run, even by the link check of another file", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t keep(int32_t x) { return x; }\n",
+    "src/b.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  await symlink(join(root, "src"), join(root, "alias"), "dir");
+  const log = join(root, "launched.log");
+  const logging = join(root, "bin", "cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const [a, b] = [join(root, "src/a.c"), join(root, "src/b.c")];
+  // a.c's command names the file only in an -MT operand; the driver compiles it through a link, so the gate refuses it.
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "src/a.c", arguments: [logging, "-c", "alias/a.c", "-MT", a] },
+    { directory: root, file: "src/b.c", arguments: [process.env.CC || "cc", "-c", b] },
+  ]));
+  await palOut(root, [], { out: "a-out" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/b.c", line: 3, end: [3, 70] }], { out: "b-out" });
+  const result = await palTrust({ runs: [{ files: [a], specs: [], out: join(root, "a-out") }, { files: [b], specs: [], out: join(root, "b-out") }], root });
+  assert.match(result.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it compiles alias\/a\.c/m, result.text);
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in src\/b\.c, which the link must bind, but src\/a\.o can't be read/m, result.text);
+  assert.equal(existsSync(log), false, `a refused command ran: ${result.text}`);
+});
+
 // clang takes a driver mode from its program's name as LLVM 20's table has it, a version after the name included: a
 // clang-cl-20 command's options are MSVC's, so its /c is a flag and the file the one input, never /c a second one.
 test("pulse-c: a database command's driver mode comes from its program's name as clang's does, a versioned clang-cl-20 reading MSVC's options", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {

@@ -385,6 +385,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       await rm(dir, { recursive: true, force: true });
     }
   };
+  /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+  const refused = new Map<string, string>();
   const symbols = new Map<string, Promise<ObjectSymbols | ObjectProblem>>();
   /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
   const symbolsOf = (file: string): Promise<ObjectSymbols | ObjectProblem> => {
@@ -393,6 +395,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
         if (!databases.has(file)) databases.set(file, databaseCommand(file));
         const database = await databases.get(file)!;
         if (typeof database === "string") return { reason: database, compiled: false };
+        // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+        if (refused.has(file)) return { reason: refused.get(file)!, compiled: true };
         // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
         if (database?.problem !== undefined) return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
         return objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
@@ -532,18 +536,22 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
       // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
       // the build's command and PAL's preprocessor without that option's operand.
+      const refuse = (why: string) => {
+        refused.set(file, why);
+        fail(`PAL        ${show(file)}  ${why}`);
+      };
       if (typeof database === "object" && database.problem !== undefined) {
-        fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+        refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
         continue;
       }
       if (typeof database === "object" && database.words !== undefined) {
         const driven = await driverInput(command, database.directory, database.compiler, database.words);
         if ("problem" in driven) {
-          fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+          refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
           continue;
         }
         if (palSpelling(driven.input) !== input) {
-          fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+          refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
           continue;
         }
       }
