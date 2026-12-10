@@ -1,3 +1,5 @@
+import { configGaps, isConstantName, isOperatorName, readConfigTokens, tlcConfigTokens } from "./tlc-config-rules.ts";
+
 /** A TLC model, as the JSON `pdd-kit tool tla cfg` reads: what a `.cfg` says, with the fairness its liveness checks rest on stated. */
 export interface TlcModel {
   /** The name of the temporal formula to check, `Spec`, whose conjuncts carry the fairness; or `init` and `next` for a safety-only check. Every formula the configuration names is an operator the module defines: TLC's configuration takes names, never expressions. */
@@ -20,8 +22,6 @@ export interface TlcModel {
   fairness?: string;
 }
 
-const isName = (text: string) => /^[A-Za-z_][A-Za-z0-9_!]*$/.test(text);
-const isOperatorName = (text: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(text);
 const singleFormulas = ["specification", "init", "next", "symmetry", "view"] as const;
 const listedFormulas = ["invariants", "properties", "constraints", "actionConstraints"] as const;
 
@@ -43,18 +43,19 @@ export function tlcModelProblems(model: TlcModel): string[] {
   for (const [field, value] of namedFormulas(model)) {
     if (!isOperatorName(value)) problems.push(`${field} takes the name of an operator the module defines, not ${JSON.stringify(value)}: TLC's configuration reads names only, so define the formula in the module${field === "symmetry" ? " (Perms == Permutations(Procs))" : ""} and name it here`);
   }
+  const properties = model.properties ?? [];
+  const gaps = configGaps((model.invariants ?? []).length > 0, properties.length > 0, !!model.symmetry?.trim(), model.checkDeadlock !== false);
   if (typeof model.checkDeadlock !== "boolean") problems.push("state checkDeadlock as true or false: whether a state with no successor is an error is a decision, not a default");
   for (const [name, value] of Object.entries(model.constants ?? {})) {
-    if (!isName(name)) problems.push(`the constant ${JSON.stringify(name)} isn't a TLA+ name`);
+    if (!isConstantName(name)) problems.push(`the constant ${JSON.stringify(name)} isn't a TLA+ name`);
     if (typeof value !== "string" || value.trim() === "") problems.push(`the constant ${name} has no value`);
   }
-  const properties = model.properties ?? [];
   if (properties.length) {
     if (!hasSpecification) problems.push("a temporal property needs specification: its formula carries the fairness the property rests on, which init and next can't");
     if (!model.fairness?.trim()) problems.push("state the fairness the temporal properties rest on (\"WF_vars(Next)\", or \"none\"): a liveness property is only as good as its fairness");
-    if (model.symmetry?.trim()) problems.push("check the temporal properties in a configuration without symmetry: TLC may miss a liveness violation under SYMMETRY");
+    if (gaps.includes("liveness-under-symmetry")) problems.push("check the temporal properties in a configuration without symmetry: TLC may miss a liveness violation under SYMMETRY");
   }
-  if (!(model.invariants ?? []).length && !properties.length && model.checkDeadlock === false) problems.push("the model names no invariant and no property and doesn't check deadlock, so TLC would check nothing");
+  if (gaps.includes("checks-nothing")) problems.push("the model names no invariant and no property and doesn't check deadlock, so TLC would check nothing");
   return problems;
 }
 
@@ -87,104 +88,16 @@ export interface TlcConfigFacts {
   checkDeadlock: boolean;
 }
 
-/** The keywords of the pinned TLC's configuration reader (`tlc2.tool.impl.ModelConfig`): any other token is a value. */
-const configKeywords: ReadonlySet<string> = new Set([
-  "CONSTANT", "CONSTANTS", "CONSTRAINT", "CONSTRAINTS", "ACTION_CONSTRAINT", "ACTION_CONSTRAINTS", "INVARIANT", "INVARIANTS",
-  "INIT", "NEXT", "VIEW", "SYMMETRY", "SPECIFICATION", "PROPERTY", "PROPERTIES", "TYPE", "TYPE_CONSTRAINT", "CHECK_DEADLOCK",
-]);
-
-type ListedFacts = "constraints" | "invariants" | "properties";
-const listKeywords: Readonly<Record<string, ListedFacts>> = {
-  CONSTRAINT: "constraints", CONSTRAINTS: "constraints", ACTION_CONSTRAINT: "constraints", ACTION_CONSTRAINTS: "constraints",
-  INVARIANT: "invariants", INVARIANTS: "invariants", PROPERTY: "properties", PROPERTIES: "properties",
-};
-
-/** Where the `(* … *)` comment opening at `start` closes, nested comments included; the text's end when it never closes, where TLC's reader stops too. */
-function blockCommentEnd(text: string, start: number): number {
-  let depth = 0;
-  let at = start;
-  while (at < text.length) {
-    if (text.startsWith("(*", at)) {
-      depth++;
-      at += 2;
-    } else if (text.startsWith("*)", at)) {
-      depth--;
-      at += 2;
-      if (depth === 0) return at;
-    } else {
-      at++;
-    }
-  }
-  return text.length;
-}
-
-/** Where the string literal opening at `start` closes, past its closing quote; undefined when it never closes. */
-function stringEnd(text: string, start: number): number | undefined {
-  for (let at = start + 1; at < text.length; at++) {
-    if (text[at] === "\\") at++;
-    else if (text[at] === "\"") return at + 1;
-  }
-  return undefined;
-}
-
-const wordAt = /[A-Za-z0-9_]+/y;
-
-/**
- * The tokens TLC's configuration reader sees, as the TLA+ tokenizer splits them: `\*` line comments and nested
- * `(* … *)` block comments dropped, a string literal one token, and line breaks meaning nothing, so a keyword and its
- * value may sit on different lines.
- */
-export function tlcConfigTokens(text: string): string[] {
-  const tokens: string[] = [];
-  let at = 0;
-  while (at < text.length) {
-    if (text.startsWith("(*", at)) {
-      at = blockCommentEnd(text, at);
-    } else if (text.startsWith("\\*", at)) {
-      const lineEnd = text.indexOf("\n", at);
-      at = lineEnd === -1 ? text.length : lineEnd;
-    } else if (/[ \t\r\n\f]/.test(text[at]!)) {
-      at++;
-    } else if (text[at] === "\"") {
-      const end = stringEnd(text, at);
-      if (end === undefined) break;
-      tokens.push(text.slice(at, end));
-      at = end;
-    } else {
-      wordAt.lastIndex = at;
-      const word = wordAt.exec(text);
-      const token = word === null ? text[at]! : word[0];
-      tokens.push(token);
-      at += token.length;
-    }
-  }
-  return tokens;
-}
-
 /** Reads the parts of a TLC configuration a run's result depends on, token by token as TLC reads it, so neither a comment nor a line break changes what it says. */
 export function readTlcConfig(text: string): TlcConfigFacts {
-  const facts: TlcConfigFacts = { constraints: [], symmetry: undefined, invariants: [], properties: [], checkDeadlock: true };
-  const tokens = tlcConfigTokens(text);
-  let list: string[] | undefined;
-  for (let at = 0; at < tokens.length; at++) {
-    const token = tokens[at]!;
-    if (!configKeywords.has(token)) {
-      list?.push(token);
-      continue;
-    }
-    const listed = listKeywords[token];
-    list = listed === undefined ? undefined : facts[listed];
-    const value = tokens[at + 1];
-    if (value === undefined || configKeywords.has(value)) continue;
-    if (token === "CHECK_DEADLOCK") {
-      facts.checkDeadlock = value !== "FALSE";
-      at++;
-    } else if (token === "SYMMETRY") {
-      facts.symmetry = value;
-      at++;
-    }
-  }
-  return facts;
+  const reading = readConfigTokens(tlcConfigTokens(text));
+  return {
+    constraints: reading.constraints,
+    symmetry: reading.hasSymmetry ? reading.symmetry : undefined,
+    invariants: reading.invariants,
+    properties: reading.properties,
+    checkDeadlock: reading.checkDeadlock,
+  };
 }
 
 /** What makes a configuration's pass no proof whatever TLC printed: it checks nothing, or it checks a temporal property under symmetry. */
@@ -192,10 +105,7 @@ export type TlcConfigGap = "checks-nothing" | "liveness-under-symmetry";
 
 /** The gaps in a configuration, as `readTlcConfig` read it. */
 export function tlcConfigGaps(facts: TlcConfigFacts): TlcConfigGap[] {
-  return [
-    ...!facts.invariants.length && !facts.properties.length && !facts.checkDeadlock ? ["checks-nothing" as const] : [],
-    ...facts.properties.length && facts.symmetry !== undefined ? ["liveness-under-symmetry" as const] : [],
-  ];
+  return configGaps(facts.invariants.length > 0, facts.properties.length > 0, facts.symmetry !== undefined, facts.checkDeadlock) as TlcConfigGap[];
 }
 
 /**
