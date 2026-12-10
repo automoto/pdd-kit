@@ -58,5 +58,7 @@ test("the stand-ins of a crate read back as its identifiers, astral and combinin
 // Lean reads every number as whole, so only Node can pin this: a place in the map that isn't a whole number, here for a
 // name that isn't one of the names, is no place, and entryAt says the name isn't there.
 test("a name the map gives a place that isn't a whole number is no entry", () => {
-  assert.equal(entryAt(new Map([["a", 0], ["b", 0.5]]), [["a"]], ["b"]), 1);
+  for (const place of [0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(entryAt(new Map([["a", 0], ["b", place]]), [["a"]], ["b"]), 1, String(place));
+  }
 });
