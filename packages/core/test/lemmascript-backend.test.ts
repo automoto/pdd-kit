@@ -1422,6 +1422,27 @@ test("the report's Lake package and the build's lake_package agree, from any fol
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+// A refuted SPOT is skipped (//@ skip), so the check's line never proves it: a contract weakened until the answer it
+// rules out follows would pass. The check's step checks each one with its skip off, as the trust account does.
+test("LemmaScript's check step checks the refuted SPOTs of the unit's files and the .test.ts beside each, runs nothing without one, and exits 125 when one can't be checked", async () => {
+    const root = temporary("pdd-kit-lemmascript-step-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "package.json"), "{}\n");
+    await writeFile(join(root, "src", "clamp.ts"), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    const step = ls.commands.checkStep!(unit())!;
+    const env = { PATH: "" };
+    assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "no test file: nothing to check");
+    // The .test.ts beside a unit file is the line's to build only when it holds a SPOT, and so the step's to check.
+    await writeFile(join(root, "src", "clamp.test.ts"), "import { clamp } from \"./clamp\";\n\n// pdd_refute: below\n//@ skip\n//@ ensures \\result === -1\nexport function refuted(): number {\n  return clamp(-1, 0, 10);\n}\n");
+    assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "a test file with no SPOT the line built: nothing to check");
+    await writeFile(join(root, "src", "clamp.test.ts"), "import { clamp } from \"./clamp\";\n\n// pdd_spot: inside\n//@ ensures \\result === 5\nexport function inside(): number {\n  return clamp(5, 0, 10);\n}\n");
+    assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "SPOTs, none refuted: nothing to check");
+    await writeFile(join(root, "src", "clamp.test.ts"), `${await readFile(join(root, "src", "clamp.test.ts"), "utf8")}\n// pdd_refute: below\n//@ skip\n//@ ensures \\result === -1\nexport function refuted(): number {\n  return clamp(-1, 0, 10);\n}\n`);
+    const unchecked = await step.run(root, env, AbortSignal.timeout(60_000));
+    assert.equal(unchecked.exitCode, 125, unchecked.output);
+    assert.match(unchecked.output, /^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m);
+});
+
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 const real = (() => {
     if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
@@ -2385,6 +2406,11 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         assert.match(strict.out, /^refuted {4}refuteEleven {2}src\/pddlimit\.test\.ts:12 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m);
         assert.match(strict.out, /\ntrust account: justified\n/);
         assert.deepEqual(await scratchLeft(), []);
+        // mutate's check step judges it the same way, in the modules the line built: refuted, so the step passes.
+        const step = ls.commands.checkStep!(unit({ name: "pddlimit", source: "src/pddlimit.ts::inLimit", files: ["src/pddlimit.ts"] }))!;
+        const stepEnv = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+        const stepped = await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000));
+        assert.equal(stepped.exitCode, 0, stepped.output);
 
         await writeFile(join(cwd, "src", "pddlimit.ts"), limit(11));
         const weakened = await prove();
@@ -2393,6 +2419,11 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         assert.match(weakened.out, /^proved {5}inLimit {2}src\/pddlimit\.ts /m, "the weakened rule still proves");
         assert.match(weakened.out, /^proved {5}spotTen {2}src\/pddlimit\.test\.ts /m, "and so does the SPOT");
         assert.match(weakened.out, /\ntrust account: 1 problem\(s\)/, "the refuted SPOT is the one problem");
+        assert.deepEqual(await scratchLeft(), []);
+        // The step finds Lean proves it: exit 1, so mutate kills the spec mutant that weakened the contract this way.
+        const proved = await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000));
+        assert.equal(proved.exitCode, 1, proved.output);
+        assert.match(proved.output, /^NOT REFUTED refuteEleven {2}src\/pddlimit\.test\.ts:12 /m);
         assert.deepEqual(await scratchLeft(), []);
     } finally {
         await rm(cwd, { recursive: true, force: true });

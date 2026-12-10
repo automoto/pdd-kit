@@ -139,7 +139,7 @@ Replace the following:
 
 Without `--check`, `mutate` checks each file's mutants with the backend's own command for that file, the one that `pdd-kit tool BACKEND knowledge FILE` names. For `--kind code`, that is the prove command, as after the proof. A SPOT pins a contract and never the code, so a code run leaves out the SPOTs that `--input` names. The prove command still verifies the SPOTs that it finds itself, as the CI step does. For `--kind spec` or `--kind model`, it is the check, as while planning, which verifies the SPOTs too. Each reads the contracts.
 
-For Verus, after the check passes, `mutate` enables each refuted SPOT alone and requires Verus to reject it inside that SPOT. So a spec mutant that lets a refuted SPOT verify is killed.
+For Verus, after the check passes, `mutate` enables each refuted SPOT alone and requires Verus to reject it inside that SPOT. For LemmaScript, `mutate` turns each refuted SPOT's `//@ skip` off, and Lean must not prove it, as the trust gate checks. So a spec mutant that lets a refuted SPOT verify is killed.
 
 A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives. For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
 

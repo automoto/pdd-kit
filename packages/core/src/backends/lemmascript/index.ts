@@ -1,15 +1,18 @@
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
-import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
+import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
+import { refuteSpots, type Run } from "./trust.ts";
 import { sourcePath, unitFiles } from "./unit.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -300,6 +303,46 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
 }
 
 /**
+ * The step of LemmaScript's check that pdd-kit runs after its line, in the project at `root`: each refuted SPOT of the
+ * test files the line built (each unit file, and the `.test.ts` beside it), with its `//@ skip` off, which Lean must not
+ * prove, checked as the trust account checks it (refuteSpots). Every refuted SPOT Lean doesn't prove passes; one it
+ * proves exits 1, as the contract allows the answer the SPOT rules out, which is how a spec mutant that weakens a
+ * contract until a refuted answer follows is killed; one that can't be checked exits 125, as a check does that can't
+ * test what it was given. A run the signal stops ends the step with it. With no refuted SPOT, it passes at once.
+ */
+function refutedSpotsStep(unit: Pick<Unit, "source" | "files">): CheckStep {
+  const files = unitFiles(unit);
+  return {
+    describe: "each refuted SPOT (// pdd_refute:) with its //@ skip off, which Lean must not prove",
+    run: async (root, env, signal) => {
+      const run: Run = async (argv, cwd, runEnv) => {
+        try {
+          const result = await runProcess(argv, { cwd, signal, env: runEnv ?? env });
+          return { code: result.exit_code, stdout: result.stdout, stderr: `${result.stderr}${result.error ?? ""}` };
+        } catch (error) {
+          if (signal.aborted) throw error;
+          return { code: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+        }
+      };
+      // The files the check line built: each unit file, and the .test.ts beside it when that holds a SPOT (pdd_spot), as
+      // the line admits one.
+      const listed = files.map(file => resolve(root, file));
+      const beside = listed.map(file => file.replace(/\.[^./\\]*$/, ".test.ts")).filter(file => {
+        if (listed.includes(file)) return false;
+        try {
+          return readFileSync(file, "utf8").includes("pdd_spot");
+        } catch {
+          return false;
+        }
+      });
+      const tests = [...new Set([...listed.filter(file => existsSync(file)), ...beside])];
+      const checked = await refuteSpots({ files: tests, root, run, env });
+      return { exitCode: { refuted: 0, verified: 1, unattributed: 125 }[checked.outcome], output: checked.lines.map(line => `${line}\n`).join("") };
+    },
+  };
+}
+
+/**
  * The CI steps that need nothing from pdd-kit: regenerate each committed `.def.lean`'s TypeScript and fail on any
  * difference from the committed `.types.lean` and `.def.lean` files (a generated file edited by hand, or a source
  * changed after it was generated), then build every committed unit's modules, wherever its TypeScript lives, in its own
@@ -383,7 +426,7 @@ export const lemmascript = {
   ensureTool: (_cwd, signal) => pinnedLsc(signal),
   setup: { pins, layout: lemmascriptLayout, install: [lscInstall, elan, toolchain, checkouts], ready },
   translators: [lsc],
-  commands: { check: unit => generateAndBuild(unit, false), prove: unit => generateAndBuild(unit, true) },
+  commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => refutedSpotsStep(unit), prove: unit => generateAndBuild(unit, true) },
   ci: {
     install: [
       { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },

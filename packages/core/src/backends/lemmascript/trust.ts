@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
@@ -473,21 +473,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const source = sources.get(file);
     const report = extracted.get(file);
     if (source === undefined || report === undefined) continue;
-    // //@ skip: never, but on a refuted SPOT. lsc reads a directive on any line of a comment, a block comment's too, so every line is read.
-    for (const [index, raw] of source.lines.entries()) {
-      if (!directive("skip").test(raw)) continue;
-      const comment = { line: index + 1 };
-      const at = codeAfter(source, comment.line + 1);
-      const top = at === undefined ? undefined : blockTop(source, at);
-      // A refuted SPOT is a whole top-level function: its declaration starts the line, below a block of comments that holds the skip and its pdd_refute.
-      const name = at === undefined || top === undefined || comment.line < top || /^\s/.test(source.code[at - 1]!) ? undefined : declaredFunction(source.code[at - 1]!);
-      const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top! && other.line < at! && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
-      if (!refuted) {
-        fail(`SKIP       ${show(file)}:${comment.line}  //@ skip leaves ${name === undefined ? "a statement" : `${name}`} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
-        continue;
-      }
-      refutes.set(file, [...refutes.get(file) ?? [], { name, at: at!, skip: comment.line }]);
-    }
+    // //@ skip: never, but on a refuted SPOT.
+    const skipped = skipsOf(file, source);
+    for (const other of skipped.others) fail(`SKIP       ${show(file)}:${other.line}  //@ skip leaves ${other.name ?? "a statement"} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
+    if (skipped.refutes.length) refutes.set(file, skipped.refutes);
     // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
     if (source.lines.some(line => directive("verify").test(line))) {
       // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
@@ -630,6 +619,90 @@ function escapes(constant: AuditedConstant, externAxioms: string[], externAxiom:
 
 /** A refuted SPOT: its function's name, the line its declaration starts on, and the line of its `//@ skip`. */
 type Refute = { name: string; at: number; skip: number };
+
+/**
+ * Each `//@ skip` of the TypeScript file `file`: the refuted SPOTs, and the line of every other skip with the function
+ * it is on, if any. lsc reads a directive on any line of a comment, a block comment's too, so every line is read. A
+ * refuted SPOT is a whole top-level function of a test file: its declaration starts the line, below a block of comments
+ * that holds the skip and its `// pdd_refute:`.
+ */
+function skipsOf(file: string, source: SourceText): { refutes: Refute[]; others: { line: number; name: string | undefined }[] } {
+  const refutes: Refute[] = [];
+  const others: { line: number; name: string | undefined }[] = [];
+  for (const [index, raw] of source.lines.entries()) {
+    if (!directive("skip").test(raw)) continue;
+    const line = index + 1;
+    const at = codeAfter(source, line + 1);
+    const top = at === undefined ? undefined : blockTop(source, at);
+    const name = at === undefined || top === undefined || line < top || /^\s/.test(source.code[at - 1]!) ? undefined : declaredFunction(source.code[at - 1]!);
+    const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top! && other.line < at! && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
+    if (refuted) refutes.push({ name, at: at!, skip: line });
+    else others.push({ line, name });
+  }
+  return { refutes, others };
+}
+
+/** Where `path` really is, as the system stores it: the folder a process started there runs in. `path` where that can't be read. */
+const realPathOr = (path: string) => {
+  try {
+    return realPathAsStored(path);
+  } catch {
+    return path;
+  }
+};
+
+/**
+ * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: refuted when Lean
+ * proves none, verified when it proves one (the contract allows the answer that SPOT rules out), else unattributed when
+ * one couldn't be checked. A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean
+ * and lsc; a file with no refuted SPOT runs nothing.
+ */
+export async function refuteSpots(options: { files: readonly string[]; root: string; run?: Run; env?: NodeJS.ProcessEnv; typescript?: Ts }): Promise<{ lines: string[]; outcome: "refuted" | "verified" | "unattributed" }> {
+  const run = options.run ?? spawnRun;
+  const root = resolve(options.root);
+  const env = options.env ?? process.env;
+  const show = (path: string) => shownPath(root, path);
+  const lines: string[] = [];
+  let verified = false;
+  let unattributed = false;
+  const problem = (line: string) => { lines.push(line); unattributed = true; };
+  // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
+  // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
+  // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
+  // the folder the shell's processes really run in, the project copy's real path, as lscHomeSource resolves it there.
+  // Looked for only once a refuted SPOT needs it.
+  const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
+  const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+  let lsc: string | Error | undefined;
+  const pinnedLsc = () => {
+    try {
+      lsc ??= lscPackage(lscPin.version, lscHome(tools)).entry;
+    } catch (error) {
+      lsc = error instanceof Error ? error : new Error(String(error));
+    }
+    return lsc;
+  };
+  for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    const text = await readFile(file, "utf8").catch(() => undefined);
+    if (text === undefined) { problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`); continue; }
+    const source = readSourceText(file, text, "typescript");
+    const { refutes } = skipsOf(file, source);
+    if (!refutes.length) continue;
+    const pkg = await lakePackage(file, root);
+    if (pkg === undefined) { problem(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so its refuted SPOTs can't be checked`); continue; }
+    const lean = await pinnedLeanEnvironment(pkg, env);
+    if ("problem" in lean) { problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`); continue; }
+    const entry = pinnedLsc();
+    if (entry instanceof Error) { problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`); continue; }
+    for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools) })) {
+      lines.push(result.line);
+      if (result.verified) verified = true;
+      else if (!result.ok) unattributed = true;
+    }
+  }
+  return { lines, outcome: verified ? "verified" : unattributed ? "unattributed" : "refuted" };
+}
 
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
 const shown = (text: string) => text.split("\n")[0]!.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
@@ -952,7 +1025,7 @@ type RefuteCheckOptions = {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
-async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string }[]> {
+async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string; verified?: true }[]> {
   const { file, source, root, pkg, lean, lsc, run, env, show } = options;
   /** One block per refuted SPOT, however many //@ skip lines it carries. */
   const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
@@ -987,9 +1060,10 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
         return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
       } finally {
         await rm(paths.ts, { force: true });
+        // lsc may have written them before an abort stopped it: they go with the rest, however its run ended.
+        for (const path of [paths.types, paths.def]) if (existsSync(path)) created.push(path);
       }
     });
-    for (const path of [paths.types, paths.def]) if (existsSync(path)) created.push(path);
     if (gen.code !== 0) return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
     const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
     const foreign = wrote.filter(path => path !== paths.types && path !== paths.def);
@@ -1090,13 +1164,13 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const controlError = errors.find(message => inside(message, control));
     const proved = read.messages.some(message => message.severity === "information" && message.line === printed && message.text.startsWith(`'${theorem}' `) && !message.text.includes("sorryAx"));
     if (controlError !== undefined || !proved) return whole(`the check's control, ${spot === undefined ? "True" : `the SPOT ${spot}`}, doesn't prove there${controlError === undefined ? "" : `: ${shown(controlError.text)}`}, so a refuted SPOT that doesn't prove there says nothing`);
-    const results: { ok: boolean; line: string }[] = [];
+    const results: { ok: boolean; line: string; verified?: true }[] = [];
     refutes.forEach((refute, index) => {
       const at = blocks[index]!;
       const where = `${refute.name}  ${show(file)}:${refute.at}`;
       const mine = errors.filter(message => inside(message, at));
       const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
-      if (!mine.length) results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+      if (!mine.length) results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
       else if (other === undefined) results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
       else results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
     });

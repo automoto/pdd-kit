@@ -2,15 +2,15 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
-import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
+import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
@@ -1461,6 +1461,44 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(check, /^ {4}\| pdd_kit_reach \(\n {8}velvet_vcgen \[refuted\]\n {8}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproved"\n {6}\)$/m, "the last step reaches the claim and fails with the marker");
   assert.deepEqual(await scratchLeft(), [], "the scratch files are gone");
   assert.equal(await readFile(join(root, "src/clamp.test.ts"), "utf8"), spots, "the test file is untouched");
+
+  // mutate's check step judges the same SPOTs the same way (refuteSpots), from the test file alone: refuted when Lean
+  // proves none, verified when it proves one, unattributed when one can't be checked, and verified outweighs that.
+  const step = (refute: FakeRefute = {}) => refuteSpots({ files: files.map(file => join(root, file)), root, typescript: typescript!, run: fakeRun({ ...answers, refute }) });
+  const stepped = await step();
+  assert.equal(stepped.outcome, "refuted", stepped.lines.join("\n"));
+  assert.equal(stepped.lines.filter(line => line.startsWith("refuted ")).length, 2);
+  const stepProves = await step({ blocks: { refutedToo: "proves" } });
+  assert.equal(stepProves.outcome, "verified");
+  assert.match(stepProves.lines.join("\n"), new RegExp(`^NOT REFUTED ${where("refutedToo", 20)}`, "m"));
+  assert.equal((await step({ blocks: { refuted: "unreached" } })).outcome, "unattributed");
+  assert.equal((await step({ blocks: { refuted: "unreached", refutedToo: "proves" } })).outcome, "verified");
+  assert.equal((await step({ stray: true })).outcome, "unattributed");
+  // The step finds the pinned lsc in the tools home of the env it was handed, as the check's own shell does, a relative
+  // one from the project copy the shell runs in, never in pdd-kit's own: one with no lsc there can't check a SPOT. A copy
+  // of the stand-in package elsewhere is the handed home; the runner answers for its entry as for the stand-in's, and
+  // records which entry the step ran.
+  const standIn = process.env.PDD_KIT_TOOLS_HOME!;
+  const elsewhere = temporary("pdd-kit-step-tools-");
+  await cp(standIn, elsewhere, { recursive: true, verbatimSymlinks: true });
+  const ownEntry = lscPackage(lscPin.version, join(standIn, "lemmascript", lscPin.version)).entry;
+  const copied = [elsewhere, realpathSync(elsewhere)];
+  const entries: string[] = [];
+  const stepIn = (tools: string) => refuteSpots({
+    files: files.map(file => join(root, file)), root, env: { ...process.env, PDD_KIT_TOOLS_HOME: tools }, typescript: typescript!,
+    run: (argv, cwd, env) => {
+      const copy = argv[0] === process.execPath && copied.some(folder => argv[1]!.startsWith(folder));
+      if (argv[0] === process.execPath) entries.push(argv[1]!);
+      return fakeRun(answers)(copy ? [argv[0]!, ownEntry, ...argv.slice(2)] : argv, cwd, env);
+    },
+  });
+  assert.equal((await stepIn(relative(root, elsewhere))).outcome, "refuted", "a relative tools home is read from the project copy");
+  assert.ok(entries.length > 0 && entries.every(entry => copied.some(folder => entry.startsWith(folder))), `the handed home's lsc ran, not the ambient one's: ${entries.join(", ")}`);
+  const empty = temporary("pdd-kit-empty-tools-");
+  const none = await stepIn(empty);
+  assert.equal(none.outcome, "unattributed");
+  assert.match(none.lines.join("\n"), new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: the pinned lsc can't run: .*${join(empty, "lemmascript").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m"));
+  assert.deepEqual(await scratchLeft(), [], "the step's scratch files are gone too");
 
   const proves = await gate({ blocks: { refutedToo: "proves" } });
   assert.equal(proves.ok, false);
