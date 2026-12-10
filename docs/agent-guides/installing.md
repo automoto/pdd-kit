@@ -31,7 +31,7 @@ An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or 
 - Git work: a `.git` in the copy is never recorded or removed.
 - Earlier folders: a toolchain folder that existed before its install is never marked.
 - Earlier links: the installers refuse a `~/.pdd-kit` or `~/.pdd-kit/app` that is a link or junction, and uninstall removes nothing through one.
-- Changes while uninstall asks: before each removal, it checks the folder (by device and inode), record or mark, and content again. It keeps anything that changed or sits behind a link. It also keeps Kiro CLI's power and Amp's pldb server when it can't first save setup's record, which must stop naming them before they go.
+- Changes while uninstall asks: before each removal, it checks the folder (by device and inode), record or mark, and content again. It keeps anything that changed or sits behind a link. It also keeps Kiro CLI's power and Amp's pldb server when it cannot first save setup's record, which must stop naming them before they go.
 
 Not defended: another process of the same user that replaces `~/.pdd-kit`, or a folder in it, with a link during an install. The shell installers check for a linked data folder only at the start and before the final move.
 
