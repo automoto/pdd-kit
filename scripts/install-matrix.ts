@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { checkCommand, shellLine } from "../packages/core/src/backends/knowledge.ts";
 import { registry } from "../packages/core/src/backends/registry.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
+import { dotnetSdkHome } from "../packages/core/src/backends/pulse-csharp/dotnet.ts";
 import type { Setup } from "../packages/core/src/backends/types.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -132,8 +133,11 @@ export interface Cell {
   proved: readonly string[];
   /** A unit the backend must refute, by its files, and what its checker says of it. */
   refuted: { files: readonly string[]; says: RegExp };
-  /** The backend's tests against the real tools, run by name, and the variables that point them at what the install made. */
-  realTests?: { file: string; names: string; env(project: string): Record<string, string> };
+  /**
+   * The backend's tests against the real tools, run by name, the variables that point them at what the install made, and
+   * the folders of it they need first on PATH, since their own tools folder is a fresh temporary one.
+   */
+  realTests?: { file: string; names: string; env(project: string): Record<string, string>; path?(env: NodeJS.ProcessEnv): string[] };
 }
 
 /** pdd-kit's tool env lines, which put the pinned Verus and the pdd-kit command on PATH, as a person's session loads them. */
@@ -248,6 +252,8 @@ export const cells: Readonly<Record<string, Cell>> = {
       file: "packages/core/test/pulse-csharp-backend.test.ts",
       names: "^real palcs",
       env: project => ({ PDD_KIT_REAL_PALCS: "1", PDD_KIT_PALCS_HOME: join(project, ".pdd-kit", "vendor", "pal-csharp") }),
+      // The pinned .NET SDK the install put in the tools folder, which pdd-kit's own .NET projects build with.
+      path: env => [dotnetSdkHome(env)],
     },
   },
   tla: {
@@ -331,10 +337,10 @@ async function main(args: readonly string[]): Promise<number> {
       await summary(`**${where}** real-tests: the backend has no tests against the real tools`);
       return 0;
     }
-    const { file, names, env: vars } = cell.realTests;
+    const { file, names, env: vars, path } = cell.realTests;
     // No --test-force-exit: it ends the file's process before the tests that its top-level awaits register, and
     // node --test then counts the file as one passing test.
-    const ran = await sh(`'${process.execPath.replaceAll("\\", "/")}' --test --test-reporter=tap --test-name-pattern='${names}' '${file}'`, root, { ...env, ...vars(project) });
+    const ran = await sh(`'${process.execPath.replaceAll("\\", "/")}' --test --test-reporter=tap --test-name-pattern='${names}' '${file}'`, root, { ...withPath(env, path?.(env) ?? []), ...vars(project) });
     const result = tapResult(ran.out, ran.code);
     await summary(`**${where}** real-tests: ${result.ok ? "PASSED" : "FAILED"}: ${result.reason}`);
     if (!result.ok) console.log(`::error title=${where}::the real-tool tests didn't all run and pass: ${result.reason}`);
