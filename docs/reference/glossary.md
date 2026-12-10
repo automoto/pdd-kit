@@ -65,7 +65,9 @@ A Small Proof-Oriented Test: a small concrete behavior that the [spec](#spec) mu
 
 ## Plan
 
-The folder `.pdd-kit/plans/SLUG/` that PDD Kit writes in your project for a request. `SLUG` is the folder name that the agent chooses and reports when it writes the plan. `plan.md` holds the plan. `decisions.md` starts with a `Status:` line, `draft` or `ready to prove`, and then holds the questions and your answers. The agent sets `ready to prove` when the plan check passes and two [reviewers](#reviewers-and-adversaries) approve the spec. When the plan is `ready to prove`, you approve it when you tell the agent `Prove the plan.` Your reply does not change the status. To read a plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
+The folder `.pdd-kit/plans/SLUG/` that PDD Kit writes in your project for a request. `SLUG` is the folder name that the agent chooses and reports when it writes the plan. `plan.md` holds the plan. `decisions.md` starts with a `Status:` line, `draft` or `ready to prove`, and then holds the questions and your answers.
+
+The agent sets `ready to prove` when the plan check passes and two [reviewers](#reviewers-and-adversaries) approve the spec. When the plan is `ready to prove`, you approve it when you tell the agent `Prove the plan.` Your reply does not change the status. To read a plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
 
 ## Proof backend
 

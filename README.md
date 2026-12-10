@@ -135,7 +135,9 @@ On Windows, put them after the script block:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
 ```
 
-The installer installs the latest stable release. While PDD Kit has no stable release, it installs the newest prerelease and tells you. Each release has a build for macOS, Linux and Windows, on x64 and arm64. The build includes the [native module](docs/reference/glossary.md#native-module) that `ast_grep` uses, so you need no compiler. On other machines, the installer stops and installs nothing. To build PDD Kit there from source, see [CONTRIBUTING.md](CONTRIBUTING.md). To learn what the installer changes, see [What the installer changes](docs/getting-started/installation.md#what-the-installer-changes).
+The installer installs the latest stable release. While PDD Kit has no stable release, it installs the newest prerelease and tells you. Each release has a build for macOS, Linux and Windows, on x64 and arm64. The build includes the [native module](docs/reference/glossary.md#native-module) that `ast_grep` uses, so you need no compiler.
+
+On other machines, the installer stops and installs nothing. To build PDD Kit there from source, see [CONTRIBUTING.md](CONTRIBUTING.md). To learn what the installer changes, see [What the installer changes](docs/getting-started/installation.md#what-the-installer-changes).
 
 <details>
 <summary>Install with your GitHub sign-in</summary>

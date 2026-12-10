@@ -229,7 +229,9 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - Plugins, extensions, servers and settings from other sources.
 - Your [plans](../reference/glossary.md#plan), which stay in your projects.
 
-Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder. On macOS or Linux, run `rm -rf ~/.pdd-kit`. On Windows, the folder is `%USERPROFILE%\.pdd-kit`. In PowerShell, run `Remove-Item -Recurse -Force "$HOME\.pdd-kit"`.
+Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder.
+
+On macOS or Linux, run `rm -rf ~/.pdd-kit`. On Windows, the folder is `%USERPROFILE%\.pdd-kit`. In PowerShell, run `Remove-Item -Recurse -Force "$HOME\.pdd-kit"`.
 
 </details>
 
