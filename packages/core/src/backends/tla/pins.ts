@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { access } from "node:fs/promises";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pinnedToolHome, toolsHome, ToolInstallStop, type PinnedTool } from "../install.ts";
@@ -88,24 +88,6 @@ const apalacheFolder = `apalache-${apalachePin.version}`;
 /** The pinned `apalache-mc` inside an Apalache install folder: the release's `apalache-mc.bat` on Windows. */
 export const apalacheBinary = (dir: string, platform: NodeJS.Platform = process.platform) =>
   join(dir, apalacheFolder, "bin", platform === "win32" ? "apalache-mc.bat" : "apalache-mc");
-
-/**
- * The command that runs the pinned `binary` with `args`: on Windows, `apalache-mc.bat` through cmd.exe, since Windows
- * runs a batch file only through its command interpreter. cmd reads its own command line, so it is handed that line as
- * is (`verbatim`): `/s /c` and the whole command in quotes, each word in quotes of its own, which keeps the spaces and
- * the `&`, `|`, `<`, `>` and `^` of a word in that word. A word cmd or Java would read otherwise is refused: one with a
- * quote, a `%` (cmd expands `%NAME%` inside quotes), a line break (which ends cmd's command), or a trailing backslash
- * (which Java reads as escaping the closing quote). Without ComSpec, cmd.exe is Windows' own, by its path, never a
- * program of that name in the folder Apalache runs in.
- */
-export function apalacheCommand(binary: string, args: readonly string[], platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): { argv: string[]; verbatim: boolean } {
-  if (platform !== "win32") return { argv: [binary, ...args], verbatim: false };
-  const quoted = [binary, ...args].map(word => {
-    if (/["%\r\n]|\\$/.test(word)) throw new Error(`cmd.exe can't hand apalache-mc.bat ${JSON.stringify(word)} as it is: it has a quote, a %, a line break or a trailing backslash in it`);
-    return `"${word}"`;
-  });
-  return { argv: [env.ComSpec || win32.join(env.SystemRoot || "C:\\Windows", "System32", "cmd.exe"), "/d", "/s", "/c", `"${quoted.join(" ")}"`], verbatim: true };
-}
 
 /** Apalache at its pinned release, from `url`: the archive's SHA-256 is checked before it is unpacked. */
 export const apalacheTool = (url: string = apalachePin.url): PinnedTool => ({

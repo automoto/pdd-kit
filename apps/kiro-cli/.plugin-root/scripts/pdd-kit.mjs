@@ -33,20 +33,31 @@ export const installedPddKit = () => {
   return undefined;
 };
 
+/** Windows' command interpreter by an absolute path: ComSpec when it names a drive, else cmd.exe in SystemRoot's System32. */
+const commandInterpreter = () => {
+  const drive = (path) => /^[A-Za-z]:[\\/]/.test(path ?? "");
+  return drive(process.env.ComSpec) ? process.env.ComSpec : join(drive(process.env.SystemRoot) ? process.env.SystemRoot : "C:\\Windows", "System32", "cmd.exe");
+};
+
+/**
+ * What starts pdd-kit with `args`: Node on pdd-kit.mjs when it sits beside the command, else the command itself. A .cmd
+ * file runs only through cmd.exe, which reads its own command line, so it gets one as is, each word in quotes unless it
+ * is plainly one word, and a word cmd could read as more than a word is refused rather than escaped.
+ */
 const invocation = (installed, args, options) => {
   const base = { cwd: projectDir, env: childEnv(), windowsHide: true, ...options };
   const entry = installed.endsWith(".mjs") ? installed : join(dirname(installed), "pdd-kit.mjs");
   if (isFile(entry)) return [process.execPath, [entry, ...args], base];
-  if (windows && /\.(cmd|bat)$/i.test(installed)) return [`"${installed}" ${args.join(" ")}`, undefined, { ...base, shell: true }];
+  if (windows && /\.(cmd|bat)[. ]*$/i.test(installed)) {
+    const words = [installed, ...args];
+    const unsafe = words.find((word) => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) throw new Error(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${installed} wasn't started`);
+    const word = (text) => (/^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`);
+    return [commandInterpreter(), ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], { ...base, windowsVerbatimArguments: true }];
+  }
   return [installed, args, base];
 };
 
-export const spawnPddKit = (installed, args, options) => {
-  const [file, fileArgs, spawnOptions] = invocation(installed, args, options);
-  return fileArgs ? spawn(file, fileArgs, spawnOptions) : spawn(file, spawnOptions);
-};
+export const spawnPddKit = (installed, args, options) => spawn(...invocation(installed, args, options));
 
-export const runPddKit = (installed, args, options) => {
-  const [file, fileArgs, spawnOptions] = invocation(installed, args, options);
-  return fileArgs ? spawnSync(file, fileArgs, spawnOptions) : spawnSync(file, spawnOptions);
-};
+export const runPddKit = (installed, args, options) => spawnSync(...invocation(installed, args, options));

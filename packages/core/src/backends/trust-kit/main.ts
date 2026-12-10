@@ -14,11 +14,10 @@
  * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
-import { spawnSync } from "node:child_process";
 import { isAbsolute, resolve, sep } from "node:path";
 
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
-import { programOnPath } from "../path-program.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { palTrust, type PalRun } from "../pulse-c/trust.ts";
 import { csharpProjectFiles, palcsTrust } from "../pulse-csharp/trust.ts";
 
@@ -41,8 +40,8 @@ const refused = (backend: string | undefined, why: string) => ({ text: `${why}\n
 
 /** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
 function repositoryRoot(): string {
-  const git = programOnPath("git");
-  const top = git === undefined ? undefined : spawnSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  const git = resolveProgram("git");
+  const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
   return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 

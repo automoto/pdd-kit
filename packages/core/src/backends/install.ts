@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -8,8 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { childEnv, launchFile } from "../program-launch.ts";
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
+import { commandProgram, invocation, programAt, programEnvironment, spawnProgramSync, type ResolvedProgram } from "../program-launch.ts";
 import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
@@ -160,7 +159,7 @@ function hostGlibc(): string | undefined {
   const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
   if (header?.glibcVersionRuntime) return header.glibcVersionRuntime;
   const ldd = ["/usr/bin/ldd", "/bin/ldd"].find(path => existsSync(path));
-  const first = ldd === undefined ? "" : spawnSync(ldd, ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
+  const first = ldd === undefined ? "" : spawnProgramSync(programAt(ldd), ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
   return /GLIBC|GNU libc/.test(first) ? /(\d+\.\d+)\s*$/.exec(first)?.[1] : undefined;
 }
 
@@ -469,11 +468,12 @@ const shGate = 'IFS= read -r _gate || exit 97; exec "$@"';
 /**
  * The file `jobGate` starts for `program` on Windows. `sh` and `posixSh`, the names pdd-kit's install commands give the
  * shell, are Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd`
- * folder; any other program is the file `launchFile` finds, a path as it is. Undefined when there is none, such as for
- * npm, whose `npm.cmd` and shell shim only a shell's search finds.
+ * folder; any other program is the file `commandProgram` finds, as `runProcess` finds one. Undefined when there is none,
+ * such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
  */
-function gateFile(program: string, sh: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  return program === "sh" || program === posixSh ? sh : launchFile(program, env);
+function gateFile(program: string, sh: string | undefined, cwd: string, env: NodeJS.ProcessEnv): ResolvedProgram | undefined {
+  if (program === "sh" || program === posixSh) return sh === undefined ? undefined : programAt(sh);
+  return commandProgram(program, cwd, env);
 }
 
 /**
@@ -750,15 +750,17 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       try {
         // On Windows a command always starts behind a gate that waits for the job: Node starting the command's program by
         // its file, or, for one only a shell finds, sh; with neither, it doesn't start at all.
-        const file = windows ? gateFile(argv[0]!, sh, childEnv(options.env ?? process.env)) : undefined;
+        const file = windows ? gateFile(argv[0]!, sh, options.cwd, options.env ?? process.env) : undefined;
         if (windows && file === undefined && sh === undefined) {
           throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its command ${argv[0]} is no program file PATH names, and Git for Windows' sh, whose search would look for it, isn't here, so it didn't start. Install Git for Windows, or put ${argv[0]} on PATH, then run this again.`);
         }
+        // The gate starts the command as the door would: its program file, or cmd.exe for a .cmd file, and Windows' quoting.
+        const started = file === undefined ? undefined : invocation(file, argv.slice(1), programEnvironment(options.env ?? process.env));
         const gated = !windows ? argv
-          : file !== undefined ? [process.execPath, "-e", jobGate, "--", options.verbatim ? "1" : "0", file, ...argv.slice(1)]
+          : started !== undefined ? [process.execPath, "-e", jobGate, "--", started.verbatim ? "1" : "0", started.file, ...started.args]
           : [sh!, "-c", shGate, "sh", ...argv];
         const env = windows && file === undefined ? { ...options.env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" } : options.env;
-        result = await runProcess(gated, { ...options, env, ...windows ? { gate, verbatim: false } : { inherit: [writers] } });
+        result = await runProcess(gated, { ...options, env, ...windows ? { gate } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";

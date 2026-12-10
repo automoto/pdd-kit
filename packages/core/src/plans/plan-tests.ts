@@ -25,19 +25,23 @@
  *   skips a contract whose tool's source can't be read, offline.
  */
 
-import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 
+import { execProgram, notOnPath, resolveProgram } from "../program-launch.ts";
 import { nodesOfKinds } from "../tools/ast-grep.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
 import { ranTags, testMarkers, testName } from "./fold-shape.ts";
 import { planTests, type ShapeProblem } from "./plan-shape.ts";
 import { commentsOf, holds, isNote, sentence } from "./promise-comments.ts";
 
-const run = promisify(execFile);
+/** git's output for `args`, run by the path PATH's absolute folders give it; rejects when git fails or there is none. */
+const git = (args: readonly string[], options: { signal: AbortSignal; maxBuffer?: number }) => new Promise<string>((done, fail) => {
+  const program = resolveProgram("git");
+  if (program === undefined) fail(new Error(notOnPath("git")));
+  else execProgram(program, args, options, (error, stdout) => error ? fail(error) : done(stdout));
+});
 
 /** Where a plan's tests are read: its repository, and the folder its relative links start from. */
 export interface TestsPlace {
@@ -70,7 +74,7 @@ const largest = 4 * 1024 * 1024;
 /** The repository's files, relative to its root with `/`: the ones git tracks or would, else every file in it. */
 async function repositoryFiles(repo: string, signal: AbortSignal): Promise<string[]> {
   try {
-    const { stdout } = await run("git", ["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 1 << 28, signal });
+    const stdout = await git(["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 1 << 28, signal });
     return stdout.split("\0").filter(Boolean);
   } catch (error) {
     if (signal.aborted) throw error;
@@ -346,7 +350,7 @@ async function unannotatedContracts(
 /** The root of the git repository a folder is in, or nothing when it is in none. */
 export async function repositoryRoot(dir: string, signal: AbortSignal = new AbortController().signal): Promise<string | undefined> {
   try {
-    const { stdout } = await run("git", ["-C", dir, "rev-parse", "--show-toplevel"], { signal });
+    const stdout = await git(["-C", dir, "rev-parse", "--show-toplevel"], { signal });
     return stdout.trim() || undefined;
   } catch (error) {
     if (signal.aborted) throw error;

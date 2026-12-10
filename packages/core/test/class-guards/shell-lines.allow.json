@@ -411,5 +411,12 @@
     "symbol": "<module>",
     "count": 1,
     "reason": "pdd-kit tool env prints sh lines quoted for eval, which is its documented use, as a person's session loads them"
+  },
+  {
+    "rule": "SL-4",
+    "file": "packages/core/test/program-launch.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "looks bash's path up for the door's own test, which starts it only with --norc and --noprofile first and checks that the door refuses it without them"
   }
 ]

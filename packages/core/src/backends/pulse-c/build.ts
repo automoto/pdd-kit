@@ -8,14 +8,13 @@
  * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
  * carries it.
  */
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
 
@@ -27,10 +26,9 @@ export type Ran = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
   return new Promise(done => {
-    const childEnvironment = childEnv(env);
-    const file = launchFile(argv[0]!, childEnvironment);
+    const file = commandProgram(argv[0]!, cwd, env);
     if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", chunk => stdout.push(chunk));

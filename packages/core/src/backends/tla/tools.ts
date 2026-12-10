@@ -6,7 +6,8 @@ import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendTool } from "../types.ts";
 import { tlcConfig, tlcModelProblems, type TlcModel } from "./config.ts";
 import { describeTlcOutcome, parseTlcOutput } from "./output.ts";
-import { apalacheCommand, apalachePin, ensureApalache, ensureTlaTools } from "./pins.ts";
+import { invocation, programAt } from "../../program-launch.ts";
+import { apalachePin, ensureApalache, ensureTlaTools } from "./pins.ts";
 import { runTlc } from "./tlc.ts";
 
 const optionValue = (args: readonly string[], name: string) => {
@@ -138,13 +139,13 @@ const apalache: BackendTool = {
   async run(args, signal) {
     if (!args.length) throw new UsageError("Give apalache-mc its arguments: pdd-kit tool tla apalache check --inv=<Invariant> --length=<n> <Spec.tla>");
     const binary = await ensureApalache(signal);
-    let command: ReturnType<typeof apalacheCommand>;
+    // On Windows apalache-mc.bat runs through cmd.exe, which refuses a word it could read as more than one.
     try {
-      command = apalacheCommand(binary, args);
+      invocation(programAt(binary), args);
     } catch (error) {
       throw new UsageError(error instanceof Error ? error.message : String(error));
     }
-    const run = await runProcess(command.argv, { cwd: process.cwd(), signal, verbatim: command.verbatim });
+    const run = await runProcess([binary, ...args], { cwd: process.cwd(), signal });
     if (run.error) throw new Error(`apalache-mc could not start: ${run.error}`);
     const failure = processFailure(run);
     return [`$ ${[join(dirname(binary), "apalache-mc"), ...args].map(shellQuote).join(" ")}`, failure === undefined ? "exit 0" : failure, tail(`${run.stdout}\n${run.stderr}`, 20_000)].join("\n");

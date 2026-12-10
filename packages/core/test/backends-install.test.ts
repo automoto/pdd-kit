@@ -68,10 +68,11 @@ test("an install's command gets its arguments as written, also on Windows, where
     const tools = await online(t);
     const args = ["/*", "--pattern=/a/b", "-I/usr/include", "!/skip/"];
     // Node under a shell's name: replaced by Git for Windows' sh, it would read -e's script as a file and fail the install.
-    const bash = join(tools, process.platform === "win32" ? "bash.exe" : "bash");
-    await copyFile(process.execPath, bash);
-    await chmod(bash, 0o755);
-    const named = process.platform === "win32" ? bash.replaceAll("\\", "/") : bash;
+    // It's sh, not bash: the door starts bash only with --norc and --noprofile first.
+    const shell = join(tools, process.platform === "win32" ? "sh.exe" : "sh");
+    await copyFile(process.execPath, shell);
+    await chmod(shell, 0o755);
+    const named = process.platform === "win32" ? shell.replaceAll("\\", "/") : shell;
     const record = "require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))";
     const home = await pinnedToolHome({
         tool: "widget",

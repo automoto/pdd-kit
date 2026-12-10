@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -7,8 +6,8 @@ import { dirname, join, resolve, sep } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
-import { programOnPath } from "../path-program.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { trustGateUsages } from "./main.ts";
@@ -257,10 +256,10 @@ function retiredAdvice(folder: string, servesVerus: boolean): string {
  */
 function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
-  const git = programOnPath("git");
+  const git = resolveProgram("git");
   if (git === undefined) return [];
   // Read as the bytes git printed, so a name that isn't UTF-8 is unread rather than changed in the decoding.
-  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
+  const listed = spawnProgramSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
   const read = listed.status === 0 ? readNulList(listed.stdout) : undefined;
   if (read === undefined || read.unread.length) return [];
   return read.records

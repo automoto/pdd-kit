@@ -45,7 +45,6 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,7 +52,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
-import { programOnPath } from "../path-program.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readDepfile } from "../../readers/depfile.ts";
@@ -202,9 +201,9 @@ const buildIncludes = (command: PalCommand) => command.options.flatMap((option, 
  * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
  */
 async function repositoryCFiles(root: string): Promise<string[] | string> {
-  const git = programOnPath("git");
+  const git = resolveProgram("git");
   // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+  const listed = git === undefined ? undefined : spawnProgramSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
   if (listed?.status === 0) {
     const read = readNulList(listed.stdout);
     return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));

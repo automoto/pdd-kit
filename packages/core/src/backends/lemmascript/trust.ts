@@ -22,7 +22,6 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
@@ -36,9 +35,8 @@ import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
-import { programOnPath } from "../path-program.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
 
@@ -48,10 +46,9 @@ export type Run = (argv: readonly string[], cwd: string, env?: NodeJS.ProcessEnv
 
 /** Node's own process runner, as the committed trust gate has it. */
 export const spawnRun: Run = (argv, cwd, env) => new Promise(done => {
-  const childEnvironment = childEnv(env ?? process.env);
-  const file = launchFile(argv[0]!, childEnvironment);
+  const file = commandProgram(argv[0]!, cwd, env ?? process.env);
   if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -551,7 +548,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   if (refutes.size) {
     const ts = needTypeScript("which files import a refuted SPOT");
     if (ts !== undefined) {
-      const git = programOnPath("git");
+      const git = resolveProgram("git");
       const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
       if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
       for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {

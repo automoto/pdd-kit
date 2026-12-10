@@ -778,8 +778,8 @@ test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and
     const bin = env.PATH!.split(delimiter)[0]!;
     for (const program of new Set(["cargo", programFile("cargo")])) await rm(join(bin, program));
     const run = await tool({ ...env, PATH: [bin, dirname(process.execPath)].join(delimiter) }, "trust", ["--crate", crate]);
-    // On Windows a launch looks a bare name up on PATH itself, and says it found none; elsewhere the system's search says ENOENT.
-    const why = process.platform === "win32" ? "cargo isn't in any folder PATH names by its drive or share, so it wasn't started" : ".*ENOENT.*";
+    // A launch looks a bare name up in PATH's absolute folders itself, and says it found none.
+    const why = "cargo isn't in any absolute folder of PATH, so it wasn't started";
     assert.match(run.out, new RegExp(`cargo couldn't start in \\S+ \\(${why}\\): install Rust with rustup \\(the pdd-setup skill installs the toolchain Verus pins\\), then run this again`), run.out);
     assert.doesNotMatch(run.out, /cargo metadata failed in \S+: $/m, "never an empty reason");
 });

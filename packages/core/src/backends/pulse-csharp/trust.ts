@@ -32,7 +32,6 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -42,7 +41,7 @@ import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/reposit
 import { escapeReport, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { readFStarOutput } from "../../readers/fstar.ts";
 import { readSourceRanges } from "../../readers/palcs-ranges.ts";
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
@@ -456,10 +455,10 @@ const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<"
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 const runIn = (argv: readonly string[], cwd: string, env: Record<string, string> = {}): Promise<Ran> => new Promise(done => {
-  const childEnvironment = childEnv({ ...process.env, ...env });
-  const file = launchFile(argv[0]!, childEnvironment);
+  const childEnvironment = { ...process.env, ...env };
+  const file = commandProgram(argv[0]!, cwd, childEnvironment);
   if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });
