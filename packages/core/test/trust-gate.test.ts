@@ -526,7 +526,7 @@ test("pulse-c: a database command that spells the file in an option's operand to
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
   const gate = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
   assert.equal(gate.ok, false, gate.text);
-  assert.match(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words spell \S*src\/a\.c 2 times/m);
+  assert.match(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words spell \S*src[\\/]a\.c 2 times/m);
 });
 
 // clang reads every word after a command's `--` as an input: the gate's own flags go before it, and the file after it.

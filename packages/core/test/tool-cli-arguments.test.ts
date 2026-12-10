@@ -344,7 +344,10 @@ test("the TLA+ check gives each TLC run a java.io.tmpdir of its own, even with c
   const run = (tmp: string) => spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...env, TMPDIR: tmp, CDPATH: "." } });
   assert.equal(run("scratch").status, 0);
   assert.deepEqual(await readdir(join(project, "scratch")), [], "and the scratch folder is gone after");
-  const scratch = await realpath(join(project, "scratch"));
+  // The check's shell names TLC's folder by its physical path, as that shell spells it (Git for Windows' sh writes /d/a/…
+  // where Node writes D:\a\…), and removes it after: the scratch folder is named the same way, by the same shell.
+  const scratch = spawnSync("sh", ["-c", "CDPATH= cd -P -- scratch && pwd -P"], { cwd: project, encoding: "utf8" }).stdout.trim();
+  assert.ok(scratch !== "", "the scratch folder's physical path");
   assert.ok((await readFile(log, "utf8")).trim().split("\n").every(folder => folder.startsWith(`${scratch}/`)));
   // With no scratch folder to be had, TLC never runs.
   await rm(log);
