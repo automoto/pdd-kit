@@ -1,6 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
@@ -314,9 +315,24 @@ test("a Lean toolchain is read the ways elan names one, at the pinned commit whe
   for (const unsafe of ["../lean4:v4.34.0", "leanprover/..:v4.34.0", "a..b/lean4:v4.34.0", ".hidden/lean4:v4.34.0"]) assert.equal(parseToolchain(unsafe), undefined, unsafe);
   for (const unreadable of ["stable", "leanprover/lean4:stable", "leanprover/lean4:..", "leanprover/lean4:a/b", ""]) assert.equal(parseToolchain(unreadable), undefined, unreadable);
   const fork = leanToolchainSource("myfork/lean4:v4.34.0")!;
-  assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", "myfork-lean4-v4.34.0", undefined, "v4.34.0"]);
-  assert.equal(sourceCheckout(fork).version, "myfork-lean4-v4.34.0");
+  const forkFolder = `v4.34.0+${createHash("sha256").update("myfork/lean4:v4.34.0").digest("hex")}`;
+  assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", forkFolder, undefined, "v4.34.0"]);
+  assert.equal(sourceCheckout(fork).version, forkFolder);
   assert.equal(leanToolchainSource("leanprover/lean4-nightly:nightly-2026-11-01")!.repository, "https://github.com/leanprover/lean4-nightly");
+  // Every toolchain checked out by its tag gets a folder no other one gets: forks whose owner, name and tag join to one
+  // text with -, a fork and Lean's own tag of that text, tags that differ only in case (a case-insensitive volume would
+  // read their folders as one), and a fork with the longest names, whose folder stays a name a file system takes.
+  const longest = `${"a-".repeat(49)}aa`;
+  const toolchains = ["a-b/c:v1", "a/b-c:v1", "a/b:c-v1", "alpha/lean:v1", "leanprover/lean4:alpha-lean-v1", "myfork/lean4:V1", "myfork/lean4:v1",
+    "vendor/lean--fork:v1", "vendor/lean-fork:v1", "vendor/lean:fork-v1", `abcdefghij/${longest}:${"b-".repeat(51)}b`, "leanprover/lean4:v4.20.0"];
+  const folders = toolchains.map(toolchain => sourceCheckout(leanToolchainSource(toolchain)!).version);
+  assert.equal(new Set(folders.map(folder => folder.toLowerCase())).size, toolchains.length, folders.join("\n"));
+  // Nor one a fork's checkout had before as <owner>-<name>-<tag>, which a tag-checked-out source has no commit to tell apart.
+  const before = toolchains.map(toolchain => toolchain.replace("/", "-").replace(":", "-").toLowerCase());
+  for (const folder of folders) {
+    assert.ok(!before.includes(folder.toLowerCase()) && folder !== "v4.34.0", folder);
+    assert.ok(Buffer.byteLength(folder) <= 129 && isFolderName(folder), folder);
+  }
 });
 
 test("the source tool's description and the knowledge printout name it for every backend", async () => {

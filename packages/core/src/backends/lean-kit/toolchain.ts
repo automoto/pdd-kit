@@ -1,7 +1,19 @@
+import { createHash } from "node:crypto";
+
 import { isFolderName, type ToolSource } from "../source.ts";
 import { leanToolchainPin } from "./pins.ts";
 
 const officialLean = "leanprover/lean4";
+
+/**
+ * The folder a Lean source checked out by its tag goes to, a fork's or Lean's own at a tag pdd-kit doesn't pin: the tag
+ * cut to 64 characters with each `-` written `_`, for a reader, then `+` and the SHA-256 of the exact
+ * `<owner>/<name>:<tag>`. Two toolchains share it only if their SHA-256s do, letter case included, so a case-insensitive
+ * volume keeps them apart too. It holds no `-`, so it is never a folder that a fork's `<owner>-<name>-<tag>` named
+ * before; the SHA-256 keeps it apart from the pinned toolchain's folder, its tag; and it is at most 129 characters.
+ */
+const taggedFolder = (repository: string, tag: string) =>
+  `${tag.replaceAll("-", "_").slice(0, 64)}+${createHash("sha256").update(`${repository}:${tag}`).digest("hex")}`;
 
 /**
  * A toolchain as a lean-toolchain file or elan names it, as the repository and tag it checks out: `leanprover/lean4:v4.34.0`,
@@ -23,7 +35,8 @@ export function parseToolchain(toolchain: string): { repository: string; tag: st
 
 /**
  * Lean's own source for a toolchain (see `parseToolchain`), at the commit pdd-kit pins when it is the pinned toolchain.
- * A fork's checkout is kept apart from Lean's by its owner and repository, so the same tag can't stand in for the other.
+ * Any other toolchain is checked out by its tag into a folder of its own (`taggedFolder`), so neither a fork nor another
+ * tag can stand in for it.
  */
 export function leanToolchainSource(toolchain: string): ToolSource | undefined {
   const parsed = parseToolchain(toolchain);
@@ -35,8 +48,7 @@ export function leanToolchainSource(toolchain: string): ToolSource | undefined {
     title: repository === officialLean ? "Lean" : `Lean (${repository})`,
     repository: `https://github.com/${repository}`,
     version: tag,
-    ...repository === officialLean ? {} : { key: `${repository.replace("/", "-")}-${tag}` },
-    ...pinned ? { commit: leanToolchainPin.commit } : { tag },
+    ...pinned ? { commit: leanToolchainPin.commit } : { key: taggedFolder(repository, tag), tag },
     skip: ["stage0"],
     places: [
       { path: "src/Lean/Elab", holds: "the elaborator: how Lean reads each command, term and tactic, and the errors it throws for what it refuses" },
