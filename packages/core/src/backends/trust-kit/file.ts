@@ -10,6 +10,7 @@ import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
+import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
 import { trustGateUsages } from "./main.ts";
 
 /** The backends the one committed trust gate serves, in the order its usage lists them. */
@@ -34,8 +35,7 @@ const retiredVerusCheck = "trust-check.mjs";
  * file as one to remove; a file of that name with other first or last lines is the project's own, and goes unmentioned.
  */
 function isRetiredVerusCheck(text: string): boolean {
-  const lines = text.replace(/\r\n/g, "\n").trimEnd().split("\n");
-  return lines[0]!.startsWith("// Verus's trust account of ") && /^process\.exitCode = await checkTrust\(process\.argv\.slice\(2\), import\.meta\.url, (?:"[^"]+"|\{"version":"[^"]+".*\})\);$/.test(lines.at(-1)!);
+  return looksRetired(lineEndingsAside(text));
 }
 
 /**
@@ -58,10 +58,8 @@ const servesPrefix = "// pdd-kit trust gate for: ";
  * served LemmaScript, pulse-c and pulse-csharp, and one that isn't a gate this pdd-kit recognizes serves none.
  */
 function servedBackends(text: string): Set<GateBackend> {
-  const line = text.replace(/\r\n/g, "\n").split("\n").find(entry => entry.startsWith(servesPrefix));
-  if (line === undefined) return new Set(text.includes("trustGateModule") ? ["lemmascript", "pulse-c", "pulse-csharp"] : []);
-  const named = line.slice(servesPrefix.length).split(",").map(name => name.trim());
-  return new Set(gateBackends.filter(backend => named.includes(backend)));
+  const gate = lineEndingsAside(text);
+  return new Set(gateBackends.filter(backend => servesBackend(gate, backend)));
 }
 
 /** A bundled body as its Node imports, by name and as namespaces, each by module, and the code after them. */
@@ -247,14 +245,22 @@ async function stateThrough(files: ContainedWrites, folder: string, backend: Gat
   const retiredFile = join(folder, retiredVerusCheck);
   const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck(await files.read(retiredFile) ?? "");
   const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
-  if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
-  if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
-  for (const [name, text] of await committed(served)) {
-    const on = await files.read(join(folder, name));
-    if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
-    if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
+  // What writing the gate gives is known only for a gate that serves the backend: one that doesn't, or isn't there, is
+  // decided before it is asked. The files are read in order up to the first that isn't there or holds other text, which
+  // decides; the rule gives the same answer on those as on every file, so the rest are never read.
+  const names: string[] = [];
+  const read: CommittedFile[] = [];
+  if (found !== undefined && served.has(backend)) {
+    for (const [name, written] of await committed(served)) {
+      const text = await files.read(join(folder, name));
+      names.push(name);
+      read.push({ found: text !== undefined, text: text ?? "", written });
+      if (text === undefined || lineEndingsAside(text) !== written) break;
+    }
   }
-  return { state: retired ? "leftover" : "current", served, wanted, retired };
+  const standing = gateStanding(found !== undefined, served.has(backend), retired, read);
+  if (standing.state === "missing") return { state: "missing", file: found === undefined ? trustGateFile : names[standing.missing]!, served, wanted, retired };
+  return { state: standing.state as "current" | "stale" | "unserved" | "leftover", served, wanted, retired };
 }
 
 /** The folder handles a trust gate in `folder` is read and written through, bound once from the repository's top. */

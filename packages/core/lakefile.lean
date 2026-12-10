@@ -56,6 +56,11 @@ lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
 
+-- src/backends/trust-kit/gate-file-rules.ts and its tests
+lean_lib GateFileRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
+
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"

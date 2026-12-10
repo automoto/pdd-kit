@@ -6,6 +6,7 @@ import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } f
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
@@ -2236,6 +2237,20 @@ test("pdd-kit never writes or checks the trust gate through a symbolic link a re
     const after = await readdir(outside, { recursive: true }).then(async names => Promise.all(names.sort().map(async name => [name, await readFile(join(outside, name), "utf8").catch(() => "(folder)")])));
     assert.deepEqual(after, before, `${what}: what the link points to is left as it was`);
   }
+});
+
+test("a gate that holds other text is stale on its own text: the audit program beside it is never read", { skip: process.platform === "win32" && "Windows has no pipes in a folder" }, async t => {
+  const dir = await project(t, {});
+  const folder = join(dir, ".github", "pdd-kit");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "trust-gate.mjs"), "// pdd-kit trust gate for: lemmascript\n");
+  // A pipe with no writer where the audit program goes: reading it would wait for a writer that never comes, so the check
+  // runs in a process of its own, which a reading stopped by the deadline ends.
+  spawnSync("mkfifo", [join(folder, "PddKitAudit.lean")]);
+  const check = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", folder, "--check"], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  assert.equal(check.signal, null, "the check waited on the audit program");
+  assert.equal(check.status, 1, `${check.stdout}${check.stderr}`);
+  assert.match(check.stdout, /trust-gate\.mjs isn't the trust gate this pdd-kit writes/);
 });
 
 test("the trust gate is written through a file of its own beside it, renamed into place, so nothing is left half written and no other file is opened", async t => {
