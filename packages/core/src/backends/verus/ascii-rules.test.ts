@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { spotLiteralKept, spotLongerIdentifierKept, spotPartOfLongerKept, spotReadBack, spotRoundTrip, spotStandInReplaces, spotTwoEntries, spotTwoEntriesRoundTrip } from "./ascii-rules.ts";
+import { entryAt, spotLiteralKept, spotLongerIdentifierKept, spotPartOfLongerKept, spotReadBack, spotRoundTrip, spotStandInReplaces, spotTwoEntries, spotTwoEntriesRoundTrip } from "./ascii-rules.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 
 // Each refuted spot below claims a wrong answer from a spot's proved contract, and must not prove.
@@ -53,4 +53,10 @@ test("the stand-ins of a crate read back as its identifiers, astral and combinin
   assert.equal(renamed, "fn pdd_kit_ident_1(pdd_kit_ident_2: u8) -> u8 { let pdd_kit_ident_0 = 'é'; pdd_kit_ident_2 } // café\nconst S: &str = \"未验证\";");
   assert.equal(fromStandIns(renamed, standIns), source);
   assert.equal(fromStandIns("pdd_kit_ident_1x pdd_kit_ident_1 \uD800pdd_kit_ident_2", standIns), "pdd_kit_ident_1x 未验证 \uD800𝑥");
+});
+
+// Lean reads every number as whole, so only Node can pin this: a place in the map that isn't a whole number, here for a
+// name that isn't one of the names, is no place, and entryAt says the name isn't there.
+test("a name the map gives a place that isn't a whole number is no entry", () => {
+  assert.equal(entryAt(new Map([["a", 0], ["b", 0.5]]), [["a"]], ["b"]), 1);
 });

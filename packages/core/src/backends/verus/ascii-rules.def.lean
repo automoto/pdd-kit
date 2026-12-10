@@ -111,7 +111,7 @@ method entryAt (index : Std.HashMap String Int) (names : Array (Array String)) (
   do
     if index.contains ((String.intercalate "" name.toList)) then
       let _k_val := index[(String.intercalate "" name.toList)]!
-      if _k_val < 0 || _k_val ≥ names.size then
+      if _k_val < 0 || _k_val ≥ names.size || _k_val ≠ _k_val then
         return names.size
       let _t0 ← samePoints names[(_k_val - 0).toNat]! name
       return if _t0 then _k_val else names.size

@@ -186,7 +186,9 @@ export function entryAt(index: Map<string, number>, names: string[][], name: str
   //@ requires forall(m: nat, m < names.length ==> index.has(names[m].join("")) && index.get(names[m].join("")) === m)
   //@ ensures \result === entryFrom(names, name, 0)
   const k = index.get(name.join(""));
-  if (k === undefined || k < 0 || k >= names.length) return names.length;
+  // A place that isn't a whole number is no place in names, whatever else the caller's map holds. Lean reads every number
+  // as whole, so there Math.trunc(k) is k and the test is JavaScript's alone.
+  if (k === undefined || k < 0 || k >= names.length || Math.trunc(k) !== k) return names.length;
   // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
   return samePoints(names[k - 0]!, name) ? k : names.length;
 }

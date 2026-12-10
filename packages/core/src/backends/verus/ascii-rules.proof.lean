@@ -88,7 +88,7 @@ prove_correct entryAt by
   · subst ensures_1
     simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at if_cond_1
     generalize hkv : index["".intercalate name.toList]! = k at *
-    obtain ⟨h0, hlt⟩ := if_cond_1
+    obtain ⟨⟨h0, hlt⟩, -⟩ := if_cond_1
     change ¬((names.size : Int) ≤ k) at hlt
     have hk := Int.toNat_of_nonneg (show 0 ≤ k by omega)
     simp only [Int.sub_zero]

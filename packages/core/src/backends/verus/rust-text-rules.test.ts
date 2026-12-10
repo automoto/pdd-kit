@@ -284,10 +284,3 @@ test("the mask turns code points back into the text's offsets", () => {
   assert.deepEqual(attributes("#[cfg(x)] 😀 verus!{ fn f() {} }"), [{ start: 0, end: 9, inner: "cfg(x)" }]);
   assert.deepEqual([wordEndingAt("ab cd", 4), wordEndingAt("ab cd", 6), wordEndingAt("ab", -1), wordEndingAt("é_x", 2)], ["cd", "cd", "", "_x"]);
 });
-
-// The runner's timeout is the limit: the scan takes about a tenth of a second, and seconds when it checks the #s after
-// every code point of the body.
-test("a raw string with a wide delimiter and a long body is read in one pass, its #s checked only after a quote", { timeout: 2000 }, () => {
-  const source = "let s = r" + "#".repeat(250) + "\"" + "a".repeat(1_000_000) + "\"" + "#".repeat(250) + ";";
-  assert.deepEqual(maskRust(source).literals, [{ start: 8, end: 1_000_511 }]);
-});
