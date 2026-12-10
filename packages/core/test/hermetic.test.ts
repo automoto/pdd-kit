@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,40 @@ test("a test file's process gets a temporary folder of its own behind a link, be
   assert.ok(!child.startsWith(folder), `${child} is beside ${folder}, not inside it`);
   assert.equal(child.length, folder.length, "a path doesn't grow at each level");
   assert.deepEqual([folder, child, ...made].filter(path => existsSync(path)), [], "each process removed its folders when it exited");
+});
+
+// A runner's temporary folder can sit inside a git checkout, as one an agent keeps in its worktree does. A folder made
+// there belongs to the checkout, reached through this process's link, so pdd-kit reads a project in it as the checkout's
+// and refuses the link: a test's outcome would hang on where the runner keeps its temporary folder.
+test("a test file's process makes its temporary folder outside any git checkout, wherever its runner keeps its own", () => {
+  const checkout = temporary("pdd-kit-checkout-");
+  mkdirSync(join(checkout, ".git"));
+  const runner = join(checkout, "scratch");
+  mkdirSync(runner);
+  // The runner's folder named as it is, and through a link outside the checkout that leads into it.
+  const outside = temporary("pdd-kit-runner-link-");
+  symlinkSync(runner, join(outside, "tmp"), "junction");
+  const real = realpathSync(checkout);
+  for (const named of [runner, join(outside, "tmp")]) {
+    const env = { ...process.env, TMPDIR: named, TEMP: named, TMP: named };
+    // Where the process's folder really is, which it removes when it exits.
+    const folder = execFileSync(process.execPath, ["--import", hermetic, "-e", "console.log(require('node:fs').realpathSync(require('node:os').tmpdir()))"], { env, encoding: "utf8" }).trim().split("\n").at(-1)!;
+    assert.ok(!folder.startsWith(real), `${folder}, for a runner's ${named}, is outside the checkout ${real}`);
+    for (let at = folder; dirname(at) !== at; at = dirname(at)) assert.ok(!existsSync(join(at, ".git")), `no checkout holds ${folder}: ${at} has a .git`);
+  }
+});
+
+// On Windows the system's own temporary folder is LOCALAPPDATA's: with it inside a checkout too, no folder keeps a test's
+// outcome its own, so the process stops and names both, never falling back to the runner's.
+test("with the runner's and the system's temporary folders both inside a checkout, a test file's process stops and names them", { skip: !windows && "the system's temporary folder is /tmp, which a test can't place in a checkout" }, () => {
+  const checkout = temporary("pdd-kit-checkout-");
+  mkdirSync(join(checkout, ".git"));
+  for (const folder of ["scratch", join("local", "Temp")]) mkdirSync(join(checkout, folder), { recursive: true });
+  const runner = join(checkout, "scratch");
+  const env = { ...process.env, TEMP: runner, TMP: runner, LOCALAPPDATA: join(checkout, "local") };
+  const run = spawnSync(process.execPath, ["--import", hermetic, "-e", "console.log('ran')"], { env, encoding: "utf8" });
+  assert.notEqual(run.status, 0, run.stdout);
+  assert.match(run.stderr, /The tests need a temporary folder outside any git checkout, and the runner's \(.*scratch\) and the system's \(.*Temp\) are both inside one: point TEMP at a folder outside it\./);
 });
 
 test("temporary() makes a new, empty folder for each call in the same place, whatever its prefix, and refuses a prefix that is a path", () => {

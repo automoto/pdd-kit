@@ -211,8 +211,9 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     const out = join(scratch, `report-${runs++}.json`);
     const printed = await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, `work-${runs}`), "--out", out, "--root", spelling.root, "--seed", "s1", "--input", spelling.file("check.mjs"), "--input", spelling.file("lib/cases.json"), target(spelling)], signal);
     const report = JSON.parse(await readFile(out, "utf8")) as { files: unknown; inputs: unknown; root: string };
-    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared.
-    const measured = /^(Check: |Ran \d+ at a time)/;
+    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared: the time
+    // limit too, which without --timeout is ten times the unmutated check's time.
+    const measured = /^(Check: |Ran \d+ at a time|Time limit: )/;
     const verdict = printed.split(out).join("<report>").split("\n").filter(line => !measured.test(line)).join("\n");
     return { out, text: [verdict, JSON.stringify({ files: report.files, inputs: report.inputs, root: report.root })].join("\n") };
   };
