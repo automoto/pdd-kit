@@ -46,6 +46,11 @@ lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«import-rules.types», `«import-rules.def», `«import-rules.spec», `«import-rules.proof», `«import-rules.test.types», `«import-rules.test.spec», `«import-rules.test.def», `«import-rules.test.proof»]
 
+-- src/backends/lemmascript/jsonc-rules.ts and its tests
+lean_lib JsoncRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
