@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1680,9 +1680,19 @@ async function lemmascriptTrust(options) {
         }
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
-            const copy = join(dirname(file), `${basename(file).replace(/\.[cm]?ts$/, "")}.pdd-kit-noverify-${process.pid}.ts`);
+            // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
+            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
+            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
+            // the system's limit still has room for its copy.
+            const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
+            const owned = await open(copy, "wx");
             try {
-                await writeFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                try {
+                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                }
+                finally {
+                    await owned.close();
+                }
                 const all = await run(["lsc", "extract", copy], root, env);
                 const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
                 if (typeof every === "string")

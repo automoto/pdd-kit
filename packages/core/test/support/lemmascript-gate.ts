@@ -75,7 +75,7 @@ export function fakeRun(answers: { extract: Record<string, object>; audit: Recor
     }
     if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
     if (tool === "lsc" && command === "extract") {
-      const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/\.pdd-kit-noverify-\d+\.ts$/, ".noverify.ts");
+      const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/^\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/, "noverify.ts");
       const report = answers.extract[name];
       return report === undefined ? { code: 1, stdout: "", stderr: `ERROR: no report for ${name}` } : { code: 0, stdout: JSON.stringify(report), stderr: "" };
     }
