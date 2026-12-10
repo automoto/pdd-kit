@@ -31,6 +31,9 @@ updates:
     ignore:
       # Held at an exact version: packages/natives/Cargo.toml says which release breaks which patterns.
       - dependency-name: tree-sitter-powershell
+      # vstd stays at the version the pinned Verus release carries, the one its cargo verus writes, and moves with the
+      # Verus pin (verusRelease in packages/core/src/backends/verus/release.ts): Verus verifies the kernel with that vstd.
+      - dependency-name: vstd
 
   - package-ecosystem: github-actions
     directory: /
