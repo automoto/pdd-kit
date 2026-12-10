@@ -105,9 +105,9 @@ export function zip64Sizes(fileSize: number, compressedSize: number, offset: num
   //@ type next nat
   // Each of an entry's sizes and offset that its directory record leaves to ZIP64 is read from the ZIP64 field in the format's order, and an entry whose field is too short is refused
   //@ ensures \result.ok <==> values.length >= (fileSize === 4294967295 ? 1 : 0) + (compressedSize === 4294967295 ? 1 : 0) + (offset === 4294967295 ? 1 : 0)
-  //@ ensures \result.ok ==> \result.fileSize === (fileSize === 4294967295 ? values[0] : fileSize)
-  //@ ensures \result.ok ==> \result.compressedSize === (compressedSize === 4294967295 ? values[fileSize === 4294967295 ? 1 : 0] : compressedSize)
-  //@ ensures \result.ok ==> \result.offset === (offset === 4294967295 ? values[(fileSize === 4294967295 ? 1 : 0) + (compressedSize === 4294967295 ? 1 : 0)] : offset)
+  //@ ensures \result.ok ==> (fileSize === 4294967295 ? values.length >= 1 && \result.fileSize === values[0] : \result.fileSize === fileSize)
+  //@ ensures \result.ok ==> (compressedSize === 4294967295 ? (fileSize === 4294967295 ? values.length >= 2 && \result.compressedSize === values[1] : values.length >= 1 && \result.compressedSize === values[0]) : \result.compressedSize === compressedSize)
+  //@ ensures \result.ok ==> (offset === 4294967295 ? (fileSize === 4294967295 && compressedSize === 4294967295 ? values.length >= 3 && \result.offset === values[2] : (fileSize === 4294967295 || compressedSize === 4294967295 ? values.length >= 2 && \result.offset === values[1] : values.length >= 1 && \result.offset === values[0])) : \result.offset === offset)
   //@ ensures !\result.ok ==> \result.fileSize === 0 && \result.compressedSize === 0 && \result.offset === 0
   let next = 0;
   let size = fileSize;

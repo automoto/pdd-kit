@@ -65,9 +65,9 @@ method entryPath (name : String) returns (res : EntryPath)
 
 method zip64Sizes (fileSize : Int) (compressedSize : Int) (offset : Int) (values : Array Int) returns (res : EntrySizes)
   ensures ensures_1: (res.ok ↔ values.size ≥ (if fileSize = 4294967295 then 1 else 0) + (if compressedSize = 4294967295 then 1 else 0) + (if offset = 4294967295 then 1 else 0) : Prop)
-  ensures ensures_2: (res.ok → res.fileSize = (if fileSize = 4294967295 then values[0]! else fileSize) : Prop)
-  ensures ensures_3: (res.ok → res.compressedSize = (if compressedSize = 4294967295 then values[if fileSize = 4294967295 then 1 else 0]! else compressedSize) : Prop)
-  ensures ensures_4: (res.ok → res.offset = (if offset = 4294967295 then values[(if fileSize = 4294967295 then 1 else 0) + (if compressedSize = 4294967295 then 1 else 0)]! else offset) : Prop)
+  ensures ensures_2: (res.ok → if fileSize = 4294967295 then values.size ≥ 1 ∧ res.fileSize = values[0]! else res.fileSize = fileSize : Prop)
+  ensures ensures_3: (res.ok → if compressedSize = 4294967295 then if fileSize = 4294967295 then values.size ≥ 2 ∧ res.compressedSize = values[1]! else values.size ≥ 1 ∧ res.compressedSize = values[0]! else res.compressedSize = compressedSize : Prop)
+  ensures ensures_4: (res.ok → if offset = 4294967295 then if fileSize = 4294967295 ∧ compressedSize = 4294967295 then values.size ≥ 3 ∧ res.offset = values[2]! else if fileSize = 4294967295 ∨ compressedSize = 4294967295 then values.size ≥ 2 ∧ res.offset = values[1]! else values.size ≥ 1 ∧ res.offset = values[0]! else res.offset = offset : Prop)
   ensures ensures_5: (¬(res.ok) → res.fileSize = 0 ∧ res.compressedSize = 0 ∧ res.offset = 0 : Prop)
   do
     let mut next : Nat := 0

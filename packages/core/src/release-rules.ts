@@ -74,8 +74,8 @@ export function shippedPath(path: string): boolean {
  */
 export function mentionedMarkersIn(text: string): string[] {
   //@ ensures \result.length === (text.indexOf("gh-release-" + "shim") >= 0 ? 1 : 0) + (text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0 ? 1 : 0)
-  //@ ensures text.indexOf("gh-release-" + "shim") >= 0 ==> \result[0] === "gh-release-" + "shim"
-  //@ ensures text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0 ==> \result[\result.length - 1] === "PDD_KIT_RELEASE_" + "TEST"
+  //@ ensures text.indexOf("gh-release-" + "shim") >= 0 ==> \result.length >= 1 && \result[0] === "gh-release-" + "shim"
+  //@ ensures text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0 ==> \result.length >= 1 && \result[\result.length - 1] === "PDD_KIT_RELEASE_" + "TEST"
   const found: string[] = [];
   if (text.indexOf("gh-release-" + "shim") >= 0) found.push("gh-release-" + "shim");
   if (text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0) found.push("PDD_KIT_RELEASE_" + "TEST");

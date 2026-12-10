@@ -135,17 +135,29 @@ prove_correct spotZip64SizeThenOffset by
   velvet_vcgen [spotZip64SizeThenOffset] with expose_names
   -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
   · exact ensures_1.mpr (by decide)
-  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
+  · have h := ensures_2 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_3 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_4 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
 
 prove_correct spotZip64AllThree by
   velvet_vcgen [spotZip64AllThree] with expose_names
   -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
   · exact ensures_1.mpr (by decide)
-  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
+  · have h := ensures_2 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_3 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_4 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
 
 prove_correct spotZip64Short by
   velvet_vcgen [spotZip64Short] with finish
@@ -154,9 +166,15 @@ prove_correct spotZip64None by
   velvet_vcgen [spotZip64None] with expose_names
   -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
   · exact ensures_1.mpr (by decide)
-  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
+  · have h := ensures_2 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_3 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_4 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
 
 prove_correct spotDirectoryOneHeader by
   velvet_vcgen [spotDirectoryOneHeader] with finish [Pure.spotDirectoryOneHeader, Pure.directoryFits]
@@ -184,9 +202,15 @@ prove_correct spotZip64CompressedOnly by
   velvet_vcgen [spotZip64CompressedOnly] with expose_names
   -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
   · exact ensures_1.mpr (by decide)
-  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
-  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
+  · have h := ensures_2 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_3 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
+  · have h := ensures_4 (ensures_1.mpr (by decide))
+    simp (config := { decide := true }) at h
+    rw [h]
 
 prove_correct spotBigCompressedStreams by
   velvet_vcgen [spotBigCompressedStreams] with finish [Pure.spotBigCompressedStreams, Pure.readsWhole]

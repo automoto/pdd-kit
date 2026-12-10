@@ -18,8 +18,8 @@ method shippedPath (path : String) returns (res : Bool)
 
 method mentionedMarkersIn (text : String) returns (res : Array String)
   ensures ensures_1: (res.size = (if JSString.indexOf text ("gh-release-" ++ "shim") ≥ 0 then 1 else 0) + (if JSString.indexOf text ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 then 1 else 0) : Prop)
-  ensures ensures_2: (JSString.indexOf text ("gh-release-" ++ "shim") ≥ 0 → res[0]! = "gh-release-" ++ "shim" : Prop)
-  ensures ensures_3: (JSString.indexOf text ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 → res[res.size - 1]! = "PDD_KIT_RELEASE_" ++ "TEST" : Prop)
+  ensures ensures_2: (JSString.indexOf text ("gh-release-" ++ "shim") ≥ 0 → res.size ≥ 1 ∧ res[0]! = "gh-release-" ++ "shim" : Prop)
+  ensures ensures_3: (JSString.indexOf text ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 → res.size ≥ 1 ∧ res[res.size - 1]! = "PDD_KIT_RELEASE_" ++ "TEST" : Prop)
   do
     let mut found : Array String := #[]
     if JSString.indexOf text ("gh-release-" ++ "shim") ≥ 0 then
