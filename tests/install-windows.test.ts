@@ -17,7 +17,10 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
  * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, the latest
- * release is $LATEST, and release files come from $RELEASES\<tag>; npm leaves the marker `npm ci` leaves.
+ * stable release is $LATEST, answered with its status line as `gh api --include` prints it, or none, a 404, when $LATEST
+ * is empty; $LATEST_NO_TAG answers 200 with no tag, and with $LOOKUP_FAILS no lookup reaches GitHub.
+ * The list of releases, newest first, is $RELEASE_LIST, and release files come from $RELEASES\<tag>; npm leaves the
+ * marker `npm ci` leaves.
  */
 const fakeScript = `
 import { spawn } from "node:child_process";
@@ -25,10 +28,13 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, write
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
-if (name === "gh" && args[0] === "api") {
-  if (!process.env.LATEST) { console.log('{"message":"Not Found","status":"404"}'); process.exit(1); }
-  console.log(process.env.LATEST);
+if (name === "gh" && args[0] === "api" && process.env.LOOKUP_FAILS) { console.error("error connecting to api.github.com"); process.exit(1); }
+if (name === "gh" && args.join(" ") === "api --include repos/githubnext/pdd-kit/releases/latest --jq .tag_name") {
+  if (process.env.LATEST_NO_TAG) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n");
+  else if (process.env.LATEST) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n" + process.env.LATEST + "\\n");
+  else { process.stdout.write('HTTP/2.0 404 Not Found\\nContent-Type: application/json\\r\\n\\r\\n{"message":"Not Found","status":"404"}'); console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 }
+if (name === "gh" && args[0] === "api" && args[1] === "repos/githubnext/pdd-kit/releases?per_page=100") console.log(process.env.RELEASE_LIST);
 // gh runs only for github.com, whatever GH_HOST the installer was started with.
 if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\\n"); process.exit(3); }
 // With GH_OLD set, gh has no attestation command, as a gh before 2.49; otherwise its gh attestation verify has --bundle
@@ -92,6 +98,11 @@ const onPath = (program: string) => spawnSync("where.exe", [program], { encoding
 
 const powershell = (command: string) => spawnSync("powershell.exe", ["-NoProfile", "-Command", command], { encoding: "utf8" });
 
+/** The releases API's list of releases, newest first: each tag, and whether it is a prerelease. */
+function releaseList(...releases: [string, boolean][]) {
+  return JSON.stringify(releases.map(([tag, prerelease]) => ({ tag_name: tag, draft: false, prerelease })));
+}
+
 let worlds = 0;
 function world(checkoutName = "pdd-kit") {
   const root = join(scratch, `world-${worlds++}`);
@@ -132,6 +143,7 @@ function world(checkoutName = "pdd-kit") {
     CALLS: calls,
     RELEASES: releases,
     LATEST: "v0.3.0",
+    RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -189,7 +201,8 @@ test("installs the latest release, puts the command first on the user's PATH, an
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
   assert.equal(readUserPath().split("|").slice(1).join("|").split(";")[0], dirname(w.command));
   assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip -p SHA256SUMS")), w.calls().join("\n"));
+  const downloads = w.calls().filter(call => call.startsWith("gh release download"));
+  assert.deepEqual(downloads.map(call => call.split(" -D ")[0]), ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", "gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip"]);
 });
 
 test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
@@ -197,7 +210,7 @@ test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
   const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "ARM64" });
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
-  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip -p SHA256SUMS")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
@@ -405,12 +418,76 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
   });
 }
 
-test("installs from source when no release is published yet", { skip }, () => {
+test("installs the newest prerelease while there is no stable release, and says it is one", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1(["-DryRun"], { LATEST: "" });
+  const { status, out } = w.ps1(["-Minimal"], { LATEST: "", RELEASE_LIST: releaseList(["v0.3.0", true], ["v0.2.0", true]) });
   assert.equal(status, 0, out);
-  assert.match(out, /has no stable release to install; installing from its source\. To install a prerelease instead, run this again with -Version TAG\./);
+  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\.\r?\nInstalling PDD Kit v0\.3\.0 \(win32-x64\)/);
   assert.doesNotMatch(out, /Not Found/);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+  assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
+});
+
+test("installs the latest stable release over newer prereleases, also one too old to be on the first page of the list; -Prerelease installs the newest release, and never with -Version", { skip }, () => {
+  const w = world();
+  const list = releaseList(["v0.3.0", true]);
+  const stable = w.ps1(["-Minimal"], { LATEST: "v0.2.0", RELEASE_LIST: list });
+  assert.equal(stable.status, 0, stable.out);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
+  const { status, out } = w.ps1(["-Minimal", "-Prerelease"], { LATEST: "v0.2.0", RELEASE_LIST: list });
+  assert.equal(status, 0, out);
+  assert.match(out, /v0\.3\.0, the newest release of githubnext\/pdd-kit, is a prerelease\./);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+  const both = w.ps1(["-Prerelease", "-Version", "v0.2.0"]);
+  assert.equal(both.status, 2);
+  assert.match(both.out, /-Version names one release, so it takes no -Prerelease/);
+});
+
+test("stops when the releases can't be looked up, never taking that for no stable release", { skip }, () => {
+  const w = world();
+  for (const extra of [{ LATEST: "", RELEASE_LIST: "<html>" }, { LATEST: "", RELEASE_LIST: '{"message":"Bad credentials"}' }, { LOOKUP_FAILS: "1" }] as Record<string, string>[]) {
+    const { status, out } = w.ps1(["-Minimal"], extra);
+    assert.equal(status, 1, out);
+    assert.match(out, /Could not look up the releases of githubnext\/pdd-kit\./);
+    assert.doesNotMatch(out, /prerelease/);
+  }
+  const empty = w.ps1(["-Minimal"], { LATEST: "", RELEASE_LIST: "[]" });
+  assert.equal(empty.status, 1, empty.out);
+  assert.match(empty.out, /githubnext\/pdd-kit has no release to install yet\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh release download")), w.calls().join("\n"));
+});
+
+test("a 200 answer with no release tag, or an odd one, stops the install, never taking it for no stable release", { skip }, () => {
+  const w = world();
+  for (const extra of [{ LATEST: "", LATEST_NO_TAG: "1" }, { LATEST: "v0.3.0/../x" }] as Record<string, string>[]) {
+    const { status, out } = w.ps1(["-Minimal"], { ...extra, RELEASE_LIST: releaseList(["v0.4.0", true]) });
+    assert.equal(status, 1, out);
+    assert.match(out, /The release of githubnext\/pdd-kit to install has no release tag, such as v0\.2\.0, so nothing was installed\./);
+    assert.doesNotMatch(out, /prerelease|\.\.\//);
+  }
+});
+
+test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "x86" });
+  assert.equal(status, 1, out);
+  assert.ok(
+    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows x86), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
+    out,
+  );
+  assert.ok(!w.calls().some(call => call.startsWith("gh ")), w.calls().join("\n"));
+  assert.ok(!existsSync(dirname(w.app)), out);
+});
+
+test("says a release that has no build for this machine has none, and installs nothing", { skip }, () => {
+  const w = world();
+  const sums = join(w.releases, "v0.3.0", "SHA256SUMS");
+  writeFileSync(sums, readFileSync(sums, "utf8").split("\n").filter(line => !line.includes("win32-arm64")).join("\n"));
+  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  assert.equal(status, 1, out);
+  assert.match(out, /Release v0\.3\.0 has no build for this machine \(win32-arm64\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-win32-arm64.zip")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
 });
 
 test("takes only a release tag from -Version", { skip }, () => {

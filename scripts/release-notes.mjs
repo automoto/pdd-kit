@@ -16,7 +16,7 @@ if (!releaseTag.test(tag ?? "") || (prerelease !== "true" && prerelease !== "fal
 }
 
 const intro = prerelease === "true"
-  ? `PDD Kit ${tag} is a prerelease, so the installer takes it only when you name its version, as these commands do.`
+  ? `PDD Kit ${tag} is a prerelease. Once PDD Kit has a stable release, the installer takes the stable one unless you name this version, as these commands do.`
   : `To install PDD Kit ${tag}, run the installer with its version.`;
 
 process.stdout.write(`## Install

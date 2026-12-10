@@ -16,7 +16,7 @@ test("writes the Install section for a version, each command fetching the instal
   assert.equal(code, 0, stderr);
   assert.equal(stdout, `## Install
 
-PDD Kit v0.1.0-alpha.3 is a prerelease, so the installer takes it only when you name its version, as these commands do. With the [GitHub CLI](https://cli.github.com) signed in, on macOS and Linux:
+PDD Kit v0.1.0-alpha.3 is a prerelease. Once PDD Kit has a stable release, the installer takes the stable one unless you name this version, as these commands do. With the [GitHub CLI](https://cli.github.com) signed in, on macOS and Linux:
 
 \`\`\`bash
 gh api "repos/githubnext/pdd-kit/contents/scripts/install.sh?ref=v0.1.0-alpha.3" -H "Accept: application/vnd.github.raw" | bash -s -- --version v0.1.0-alpha.3

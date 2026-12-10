@@ -118,6 +118,7 @@ The installer takes the following options:
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
 | `--version TAG` | `-Version TAG` | Installs this release, such as `v0.2.0`, instead of the latest stable one. Name a prerelease here to install it. |
+| `--prerelease` | `-Prerelease` | Installs the newest release, also if it is a prerelease. |
 | `--minimal` | `-Minimal` | Installs PDD Kit and the `pdd-kit` command, and adds PDD Kit to no agent. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to these agents, comma-separated, such as `claude,codex`. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode` and `amp`. |
 | `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. |
@@ -134,7 +135,7 @@ On Windows, put them after the script block:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
 ```
 
-Without a stable release build for your machine, the installer builds PDD Kit from source with `git`. For `ast_grep`, that build needs Rust and a C compiler. A release that you name with `--version` installs only from its build, or the installer stops. To learn what the installer changes, see [What the installer changes](docs/getting-started/installation.md#what-the-installer-changes).
+The installer installs the latest stable release. While PDD Kit has no stable release, it installs the newest prerelease and tells you. Each release has a build for macOS, Linux and Windows, on x64 and arm64. The build includes the [native module](docs/reference/glossary.md#native-module) that `ast_grep` uses, so you need no compiler. On other machines, the installer stops and installs nothing. To build PDD Kit there from source, see [CONTRIBUTING.md](CONTRIBUTING.md). To learn what the installer changes, see [What the installer changes](docs/getting-started/installation.md#what-the-installer-changes).
 
 <details>
 <summary>Install with your GitHub sign-in</summary>
@@ -237,7 +238,8 @@ The following table shows what to do when the installer or setup prints a proble
 
 | The output says | Do this |
 | --- | --- |
-| `ast_grep is unavailable until PDD Kit's native module builds` | Install [Rust](https://rustup.rs) and a C compiler, which the [native module](docs/reference/glossary.md#native-module) needs. Then run the installer again. To check, run `pdd-kit setup --dry-run`. Its last line is then `ast_grep: PDD Kit's native module loads.` For other causes, see [Structural source search](packages/core/docs/ast-grep.md). |
+| `PDD Kit can't load its native module for PLATFORM` | The `Load errors` line tells why the [native module](docs/reference/glossary.md#native-module) of the release does not load. Run the installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. For other errors, see [Structural source search](packages/core/docs/ast-grep.md). |
+| `No release of PDD Kit is built for this machine`, or a release `has no build for this machine` | No release has a build for your machine. To build PDD Kit from source, see [CONTRIBUTING.md](CONTRIBUTING.md). That build needs Rust and a C compiler. |
 | `… is not on PATH, and agents need pdd-kit there` | Run the command that the installer prints after this line, then open a new terminal. |
 | `not found: no claude in an absolute PATH folder`, or another agent | Install the agent, or put its command on your `PATH`. Then run `pdd-kit setup`. |
 | `failed:` and a reason, in an agent's row | Fix what the reason says, then run `pdd-kit setup` again. |

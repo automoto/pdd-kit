@@ -61,7 +61,8 @@ The loader checks that a platform package carries this package's version. `scrip
 `binding.mjs` wraps the loader for the rest of PDD Kit:
 
 - `loadNativeBinding()` returns the module. When no module loads, it throws the error that names the fix.
-- `ensureNativeModule()` is what `npm run ensure` runs. It loads the module in a child process, and builds it only when no module loads.
+- `ensureNativeModule()` is what `npm run ensure` runs. It loads the module in a child process, and builds it only when no module loads. In a release, which has no Rust sources, it never builds. It prints the platform, the loader's error and what to do.
+- `nativeModuleProblem()` returns that message, or nothing when the module loads. `pdd-kit setup` prints it as its last line.
 
 </details>
 

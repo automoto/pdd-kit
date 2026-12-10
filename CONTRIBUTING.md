@@ -142,7 +142,7 @@ A pull request runs these checks:
 | `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
 | `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
-| `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
+| `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with Rust and a C compiler (it takes minutes) |
 
 The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` can't list the releases, it fails.
 

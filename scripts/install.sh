@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs PDD Kit on macOS and Linux, or updates it: downloads the release for this machine, checks it against the
-# release's SHA-256 sums, installs it in ~/.pdd-kit/app, puts the pdd-kit command in ~/.local/bin, and runs
-# `pdd-kit setup`, which sets up PDD Kit for each coding agent on this machine.
+# Installs PDD Kit on macOS and Linux, or updates it: downloads the release for this machine, with its native module
+# built in, checks it against the release's SHA-256 sums, installs it in ~/.pdd-kit/app, puts the pdd-kit command in
+# ~/.local/bin, and runs `pdd-kit setup`, which sets up PDD Kit for each coding agent on this machine.
 #
 #   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
@@ -13,7 +13,6 @@ readonly REPO="githubnext/pdd-kit"
 # Every gh command this installer runs speaks to github.com, where $REPO is, whatever host GH_HOST or gh's own
 # configuration names: the sign-in it checks, the release it downloads and the provenance it verifies are one host's.
 export GH_HOST=github.com
-readonly BRANCH="main"
 readonly PACKAGE_NAME="@githubnext/pdd-kit"
 readonly NODE_MIN="24.20.0"
 readonly BIN_DIR="$HOME/.local/bin"
@@ -23,21 +22,27 @@ readonly MANAGED_APP="$HOME/.pdd-kit/app"
 # The record of what this installer put in its copy of PDD Kit, a release it unpacked or a clone: it marks the copy as
 # the installer's, and the installer's next update and pdd-kit uninstall remove only the files it lists.
 readonly RELEASE_MARK=".pdd-kit-installer"
-readonly AST_GREP_MISSING="ast_grep is unavailable until PDD Kit's native module builds. It needs Rust (https://rustup.rs) and a C compiler; install them, then run this again."
-ast_grep_missing=0
 # Set by download_release when it couldn't check a release file's build provenance: the warning, said again last.
 provenance_unchecked=""
+# The mark of a clone that an earlier installer made, which this one replaces with a release.
 readonly CLONE_MARK=".git/pdd-kit-installer"
+# The platforms each release has a build for, in its file names.
+readonly PLATFORMS="darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64"
+readonly CONTRIBUTING_URL="https://github.com/$REPO/blob/main/CONTRIBUTING.md"
+# Why ast_grep is unavailable after a checkout install, said again last; empty when its native module loads.
+ast_grep_missing=""
 
 usage() {
   cat <<EOF
-Usage: install.sh [--version TAG] [--minimal] [--agents LIST] [--dry-run]
+Usage: install.sh [--version TAG | --prerelease] [--minimal] [--agents LIST] [--dry-run]
 
 Installs PDD Kit in ~/.pdd-kit/app and the pdd-kit command in $BIN_DIR, then runs pdd-kit setup, which sets up
-PDD Kit for each coding agent on this machine. Running it again updates PDD Kit.
+PDD Kit for each coding agent on this machine. Running it again updates PDD Kit. It installs the latest stable
+release, or the newest prerelease while there is no stable release.
 
 Options:
   --version TAG  Installs this release, such as v0.2.0, instead of the latest.
+  --prerelease   Installs the newest release, even when it is a prerelease.
   --minimal      Installs only PDD Kit and the pdd-kit command, and sets up no agent.
   --agents LIST  Sets up only these agents, comma-separated (pdd-kit setup --help lists them).
   --dry-run      Prints what the installer would change, and changes nothing.
@@ -48,6 +53,7 @@ EOF
 }
 
 version=""
+prerelease=0
 minimal=0
 agents=""
 dry_run=0
@@ -60,6 +66,7 @@ while [ $# -gt 0 ]; do
       ;;
     --version=*) version="${1#--version=}"; shift ;;
     --agents=*) agents="${1#--agents=}"; shift ;;
+    --prerelease) prerelease=1; shift ;;
     --minimal) minimal=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -67,6 +74,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$minimal" = 0 ] || [ -z "$agents" ] || { echo "install.sh: --minimal sets up no agent, so it takes no --agents." >&2; exit 2; }
+[ "$prerelease" = 0 ] || [ -z "$version" ] || { echo "install.sh: --version names one release, so it takes no --prerelease." >&2; exit 2; }
 case "$version" in
   "" | v*) ;;
   *) version="v$version" ;;
@@ -150,8 +158,8 @@ absolute_command() {
   return 1
 }
 
-# The gh this installer signs in with, set by gh_signed_in: a signed-in gh downloads releases and clones the repository
-# with that sign-in.
+# The gh this installer signs in with, set by gh_signed_in: a signed-in gh looks up and downloads releases with that
+# sign-in.
 GH=""
 gh_signed_in() {
   GH="$(absolute_command gh)" && "$GH" auth status --hostname github.com >/dev/null 2>&1 </dev/null
@@ -167,6 +175,7 @@ checkout_root() {
   printf '%s\n' "$root"
 }
 
+# Whether $MANAGED_APP is the copy of PDD Kit this installer made: a release it unpacked, or a clone an earlier one made.
 own_app() {
   [ ! -L "$MANAGED_APP" ] && [ -d "$MANAGED_APP" ] && { [ -f "$MANAGED_APP/$RELEASE_MARK" ] || [ -f "$MANAGED_APP/$CLONE_MARK" ]; }
 }
@@ -200,21 +209,83 @@ download() {
   curl -fsSL --retry 3 -o "$2" "$1" </dev/null
 }
 
-# The release tag to install: the one --version names, or the latest release's; nothing when the repository has none.
+# Asks GitHub for the latest stable release, which it calls the latest. On a 200 answer, sets latest_found to 1 and latest
+# to the tag it names, which may be empty or no tag at all; on a 404 answer, that there is none, sets latest_found to 0.
+# Fails on any other answer, or none, so a failed lookup never passes for a missing stable release.
+latest_found=0
+latest=""
+latest_stable() {
+  local answer status body
+  latest_found=0
+  latest=""
+  if gh_signed_in; then
+    # --include puts the HTTP status line first, then the headers, a blank line, and what --jq prints of the body.
+    answer="$("$GH" api --include "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null </dev/null |
+      tr -d '\r' | awk 'NR == 1 { status = $2 } body && !done { tag = $0; done = 1 } /^$/ { body = 1 } END { print status " " tag }')"
+    status="${answer%% *}"
+    latest="${answer#* }"
+  else
+    body="$(mktemp)"
+    status="$(curl -sS -o "$body" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null)" || status=""
+    [ "$status" != 200 ] || latest="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$body" | head -n 1)"
+    rm -f "$body"
+  fi
+  case "$status" in
+    200) latest_found=1 ;;
+    404) latest="" ;;
+    *) return 1 ;;
+  esac
+}
+
+# The newest release, prereleases included, as its tag and then "prerelease" or "stable"; nothing when there is none.
+# Fails when the releases can't be looked up.
+newest_release() {
+  local list
+  if gh_signed_in; then
+    list="$("$GH" api "repos/$REPO/releases?per_page=100" 2>/dev/null </dev/null)" || return 1
+  else
+    list="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null </dev/null)" || return 1
+  fi
+  # The list is newest first. A draft is listed only to someone who can publish it, and is never installed.
+  printf '%s' "$list" | node -e '
+    let text = "";
+    process.stdin.setEncoding("utf8").on("data", chunk => (text += chunk)).on("end", () => {
+      const releases = JSON.parse(text);
+      if (!Array.isArray(releases)) process.exit(1);
+      const release = releases.find(release => release && !release.draft);
+      if (release) console.log(release.tag_name + " " + (release.prerelease === true ? "prerelease" : "stable"));
+    });' 2>/dev/null
+}
+
+# Sets tag to the release to install: the one --version names; else the latest stable release, unless --prerelease asks
+# for the newest; else the newest release, a prerelease. Says so when it is a prerelease no --version named.
 release_tag() {
+  local lookup="Could not look up the releases of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+  local notag="The release of $REPO to install has no release tag, such as v0.2.0, so nothing was installed."
   if [ -n "$version" ]; then
-    printf '%s\n' "$version"
+    tag="$version"
     return
   fi
-  local latest=""
-  if gh_signed_in; then
-    # gh prints the API's error body on stdout when there is no release, so only a tag from a successful call counts.
-    latest="$("$GH" api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null </dev/null)" || latest=""
-  else
-    latest="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null |
-      sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [ "$prerelease" = 0 ]; then
+    latest_stable || die "$lookup"
+    if [ "$latest_found" = 1 ]; then
+      tag="$latest"
+      is_release_tag "$tag" || die "$notag"
+      return
+    fi
   fi
-  if is_release_tag "$latest"; then printf '%s\n' "$latest"; fi
+  local newest
+  newest="$(newest_release)" || die "$lookup"
+  [ -n "$newest" ] || die "$REPO has no release to install yet."
+  tag="${newest% *}"
+  is_release_tag "$tag" || die "$notag"
+  if [ "${newest##* }" = prerelease ]; then
+    if [ "$prerelease" = 1 ]; then
+      say "$tag, the newest release of $REPO, is a prerelease."
+    else
+      say "$REPO has no stable release yet, so this installs its newest prerelease, $tag."
+    fi
+  fi
 }
 
 # The SHA-256 that the SHA256SUMS in folder $2 lists for file $1, or nothing when it lists none.
@@ -231,22 +302,27 @@ check_sum() {
   [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
 }
 
-# Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
+# Downloads release $1's SHA256SUMS and file $2 into folder $3, checks the file against its sum, and checks its build
 # provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
 # signed files never pass for this one: through GitHub's API when gh holds a
 # sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
-# it can't check, it says so, why, and how to check by hand.
+# it can't check, it says so, why, and how to check by hand. SHA256SUMS comes first: a release whose sums list no $2 has
+# no build for this machine, $4, and nothing more is downloaded.
 download_release() {
-  local tag="$1" file="$2" into="$3"
-  if gh_signed_in; then
-    "$GH" release download "$tag" -R "$REPO" -p "$file" -p SHA256SUMS -D "$into" --clobber </dev/null ||
-      die "Could not download $file from release $tag of $REPO."
-  else
-    if ! { download "https://github.com/$REPO/releases/download/$tag/$file" "$into/$file" &&
-      download "https://github.com/$REPO/releases/download/$tag/SHA256SUMS" "$into/SHA256SUMS"; }; then
-      die "Could not download $file from release $tag of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+  local tag="$1" file="$2" into="$3" platform="$4" name signed=0
+  if gh_signed_in; then signed=1; fi
+  for name in SHA256SUMS "$file"; do
+    if [ "$signed" = 1 ]; then
+      "$GH" release download "$tag" -R "$REPO" -p "$name" -D "$into" --clobber </dev/null ||
+        die "Could not download $name from release $tag of $REPO."
+    else
+      download "https://github.com/$REPO/releases/download/$tag/$name" "$into/$name" ||
+        die "Could not download $name from release $tag of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
     fi
-  fi
+    if [ "$name" = SHA256SUMS ] && [ -z "$(listed_sum "$file" "$into")" ]; then
+      die "Release $tag has no build for this machine ($platform), so nothing was installed. To build PDD Kit from source here, see $CONTRIBUTING_URL."
+    fi
+  done
   check_sum "$tag" "$file" "$into"
   local why help bundle="pdd-kit-${tag#v}-provenance.sigstore.json"
   local identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag"
@@ -333,45 +409,18 @@ install_release() {
   mkdir -p "$(dirname "$MANAGED_APP")"
   STAGING="$(mktemp -d "$MANAGED_APP.new-XXXXXX")"
   trap 'rm -rf "$STAGING"' EXIT
-  download_release "$tag" "$file" "$STAGING"
+  download_release "$tag" "$file" "$STAGING" "$platform"
   tar -xzf "$STAGING/$file" -C "$STAGING" || die "Could not unpack $file."
   local unpacked="$STAGING/pdd-kit"
   [ -f "$unpacked/package.json" ] || die "$file holds no pdd-kit folder."
   npm --prefix "$unpacked" ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error </dev/null ||
     die "Installing PDD Kit's dependencies failed; the output above says why. Nothing was replaced."
   # The workspace goes by its name: npm reads a workspace path against the folder it runs in, which can be anywhere.
+  # The release carries its native module, built for this platform; ensure only checks that it loads, and says why not.
   npm --prefix "$unpacked" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives </dev/null ||
-    die "The native module of release $tag doesn't load on this machine; the output above says why. Nothing was replaced."
+    die "PDD Kit $tag wasn't installed: its native module for $platform doesn't load on this machine, as the message above says. Nothing was replaced."
   record_copy "$unpacked"
   replace_app "$unpacked"
-  rm -rf "$STAGING"
-  trap - EXIT
-}
-
-# Installs PDD Kit from its source, for a machine no release is built for. Each run clones $REPO's $BRANCH afresh into a
-# folder of its own and builds it there, then drops the clone's .git and records the rest, so the record lists only what
-# the installer put there, and replaces the installed copy.
-install_source() {
-  check_data_dir
-  { [ ! -e "$MANAGED_APP" ] && [ ! -L "$MANAGED_APP" ]; } || own_app || die "$MANAGED_APP exists and this installer did not create it. Move it away, then run this again."
-  say "Cloning $REPO into $MANAGED_APP"
-  run mkdir -p "$(dirname "$MANAGED_APP")"
-  local clone="$MANAGED_APP.new-XXXXXX/pdd-kit"
-  if [ "$dry_run" = 0 ]; then
-    STAGING="$(mktemp -d "$MANAGED_APP.new-XXXXXX")" || die "Could not make a folder next to $MANAGED_APP."
-    trap 'rm -rf "$STAGING"' EXIT
-    clone="$STAGING/pdd-kit"
-  fi
-  if gh_signed_in; then
-    run "$GH" repo clone "$REPO" "$clone" -- --quiet --branch "$BRANCH"
-  else
-    run git clone --quiet --branch "$BRANCH" "https://github.com/$REPO.git" "$clone"
-  fi || die "Could not clone $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
-  build_checkout "$clone"
-  if [ "$dry_run" = 1 ]; then return; fi
-  rm -rf "$clone/.git"
-  record_copy "$clone"
-  replace_app "$clone"
   rm -rf "$STAGING"
   trap - EXIT
 }
@@ -386,8 +435,10 @@ build_checkout() {
       die "Installing PDD Kit's dependencies failed; the output above says why."
   fi
   say "Checking the native module that ast_grep uses"
-  run npm --prefix "$checkout" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives ||
-    { warn "$AST_GREP_MISSING"; ast_grep_missing=1; }
+  if ! run npm --prefix "$checkout" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives; then
+    ast_grep_missing="ast_grep is unavailable: the native module in $checkout didn't build. Building it needs Rust and a C compiler; $checkout/CONTRIBUTING.md says how to install them. Then run this again."
+    warn "$ast_grep_missing"
+  fi
 }
 
 # Whether $COMMAND_PATH is the regular file this installer writes; it never writes a symbolic link there.
@@ -451,27 +502,18 @@ path_advice() {
 
 main() {
   check_node
-  local app checkout tag platform
+  local app checkout platform tag
   if checkout="$(checkout_root)"; then
     app="$checkout"
     say "Installing PDD Kit from the checkout $checkout"
     build_checkout "$checkout"
   else
     app="$MANAGED_APP"
-    tag="$(release_tag)"
     platform="$(platform_name)"
-    if [ -n "$tag" ] && [ -n "$platform" ]; then
-      install_release "$tag" "$platform"
-    elif [ -n "$version" ]; then
-      die "Release $version has no build for this machine ($(uname -s) $(uname -m)). Run this again without --version to install from source."
-    else
-      if [ -n "$platform" ]; then
-        say "$REPO has no stable release to install; installing from its source. To install a prerelease instead, run this again with --version TAG."
-      else
-        say "No release of $REPO is built for this machine ($(uname -s) $(uname -m)); installing from its source."
-      fi
-      install_source
-    fi
+    [ -n "$platform" ] ||
+      die "No release of PDD Kit is built for this machine ($(uname -s) $(uname -m)), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
+    release_tag
+    install_release "$tag" "$platform"
   fi
   install_command "$app"
 
@@ -498,7 +540,7 @@ main() {
   [ "$minimal" = 0 ] || say "To set up your coding agents, run: pdd-kit setup"
   say "To remove PDD Kit, run: pdd-kit uninstall"
   # Said again last, where a person looks once the output stops.
-  [ "$ast_grep_missing" = 0 ] || warn "$AST_GREP_MISSING"
+  [ -z "$ast_grep_missing" ] || warn "$ast_grep_missing"
   [ -z "$provenance_unchecked" ] || warn "$provenance_unchecked"
   return "$setup_status"
 }

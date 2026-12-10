@@ -37,20 +37,26 @@ case " $* " in
 esac`;
 
 /**
- * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
- * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh attestation
- * verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth status can't
- * confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation verify with
- * --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
+ * gh, signed in unless $GH_SIGNED_OUT: the latest stable release is $LATEST, answered with its status line as `gh api
+ * --include` prints it, or none, a 404, when $LATEST is empty; $LATEST_NO_TAG answers 200 with no tag, and with
+ * $LOOKUP_FAILS no lookup reaches GitHub. The list of releases, newest first, is $RELEASE_LIST, and release files
+ * come from $RELEASES/<tag>. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh
+ * attestation verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth
+ * status can't confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation
+ * verify with --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
  */
 const fakeGh = `
 [ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
 case "$1 $2" in
   "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
   "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
-  "api repos/githubnext/pdd-kit/releases/latest")
-    [ -n "$LATEST" ] || { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; exit 1; }
-    echo "$LATEST" ;;
+  "api --include")
+    [ "$3 $4 $5" = "repos/githubnext/pdd-kit/releases/latest --jq .tag_name" ] || exit 2
+    [ -z "$LOOKUP_FAILS" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    if [ -n "$LATEST_NO_TAG" ]; then printf 'HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n'
+    elif [ -n "$LATEST" ]; then printf 'HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n%s\\n' "$LATEST"
+    else printf 'HTTP/2.0 404 Not Found\\nContent-Type: application/json\\r\\n\\r\\n{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  "api repos/githubnext/pdd-kit/releases?per_page=100") [ -z "$LOOKUP_FAILS" ] || exit 1; echo "$RELEASE_LIST" ;;
   "release download")
     tag="$3"; shift 3; into=""; files=""
     while [ $# -gt 0 ]; do case "$1" in -p) files="$files $2"; shift 2 ;; -D) into="$2"; shift 2 ;; *) shift ;; esac; done
@@ -65,15 +71,23 @@ case "$1 $2" in
       # A bundle passes only when its release workflow ran at the tag --cert-identity names.
       if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi
     fi ;;
-  "repo clone") [ -z "$CLONE_FAILS" ] || exit 1; cp -R "$CHECKOUT" "$4" && mkdir -p "$4/.git" && echo "ref: refs/heads/main" > "$4/.git/HEAD" ;;
 esac`;
 
-/** curl, as the installer runs it without a signed-in gh: GitHub's API names the latest release, $LATEST, and release files come from $RELEASES/<tag>. */
+/**
+ * curl, as the installer runs it without a signed-in gh: GitHub's API names the latest stable release, $LATEST, or answers
+ * 404 when it is empty, lists the releases, $RELEASE_LIST, and release files come from $RELEASES/<tag>.
+ */
 const fakeCurl = `
-out=""; url=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+out=""; url=""; said=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -w) said="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
 case "$url" in
-  https://api.github.com/repos/githubnext/pdd-kit/releases/latest) [ -n "$LATEST" ] || exit 22; printf '  "tag_name": "%s",\\n' "$LATEST" ;;
+  https://api.github.com/repos/githubnext/pdd-kit/releases/latest)
+    [ -z "$LOOKUP_FAILS" ] || { printf 000; exit 7; }
+    if [ -n "$LATEST_NO_TAG" ]; then echo '{"name": "v0.9.0"}' > "$out"; code=200
+    elif [ -n "$LATEST" ]; then printf '  "tag_name": "%s",\\n' "$LATEST" > "$out"; code=200
+    else echo '{"message":"Not Found"}' > "$out"; code=404; fi
+    [ "$said" != "%{http_code}" ] || printf %s "$code" ;;
+  "https://api.github.com/repos/githubnext/pdd-kit/releases?per_page=100") printf '%s\\n' "$RELEASE_LIST" ;;
   https://github.com/githubnext/pdd-kit/releases/download/*) cp "$RELEASES/\${url#https://github.com/githubnext/pdd-kit/releases/download/}" "$out" || exit 22 ;;
   *) exit 22 ;;
 esac`;
@@ -148,8 +162,8 @@ function world({ gh = true } = {}) {
     PATH: `${bin}:${dirname(process.execPath)}:${system}`,
     CALLS: calls,
     RELEASES: releases,
-    CHECKOUT: checkout,
     LATEST: "v0.3.0",
+    RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -176,6 +190,11 @@ function world({ gh = true } = {}) {
 
 type World = ReturnType<typeof world>;
 
+/** The releases API's list of releases, newest first: each tag, and whether it is a prerelease. */
+function releaseList(...releases: [string, boolean][]) {
+  return JSON.stringify(releases.map(([tag, prerelease]) => ({ tag_name: tag, draft: false, prerelease })));
+}
+
 function pddKit(w: World, ...args: string[]) {
   return spawnSync(w.command, args, { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).stdout.trim();
 }
@@ -189,7 +208,9 @@ test("installs the latest release for this machine, puts the command in ~/.local
   assert.equal(record.files["node_modules/.package-lock.json"], `sha256:${sha256(join(w.app, "node_modules", ".package-lock.json"))}`);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   const calls = w.calls();
-  assert.ok(calls.includes("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz -p SHA256SUMS -D " + calls.find(call => call.startsWith("gh release download"))!.split(" -D ")[1]), calls.join("\n"));
+  const into = calls.find(call => call.startsWith("gh release download"))!.split(" -D ")[1]!.replace(/ --clobber$/, "");
+  assert.ok(calls.includes(`gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS -D ${into} --clobber`), calls.join("\n"));
+  assert.ok(calls.includes(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz -D ${into} --clobber`), calls.join("\n"));
   assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0")), calls.join("\n"));
   assert.ok(calls.some(call => / ci --omit=dev --ignore-scripts /.test(call)), calls.join("\n"));
   assert.ok(calls.includes("pdd-kit 0.3.0 setup"), calls.join("\n"));
@@ -238,9 +259,16 @@ test("takes only a release tag from --version and from the release lookup", { sk
     assert.equal(status, 2, version);
     assert.match(out, /--version takes a release tag, such as v0\.2\.0/);
   }
-  const odd = w.pipe(["--dry-run"], { LATEST: "v0.3.0/../../x" });
-  assert.equal(odd.status, 0, odd.out);
-  assert.match(odd.out, /has no stable release to install; installing from its source\. To install a prerelease instead, run this again with --version TAG\./);
+  for (const [lookup, extra] of [
+    ["gh", { LATEST: "v0.3.0/../../x" }],
+    ["gh, 200 with no tag", { LATEST: "", LATEST_NO_TAG: "1", RELEASE_LIST: releaseList(["v0.4.0", true]) }],
+    ["curl, 200 with no tag", { LATEST: "", LATEST_NO_TAG: "1", RELEASE_LIST: releaseList(["v0.4.0", true]), GH_SIGNED_OUT: "1" }],
+  ] as [string, Record<string, string>][]) {
+    const odd = w.pipe(["--dry-run"], extra);
+    assert.equal(odd.status, 1, `${lookup}: ${odd.out}`);
+    assert.match(odd.out, /The release of githubnext\/pdd-kit to install has no release tag, such as v0\.2\.0, so nothing was installed\./, lookup);
+    assert.ok(!odd.out.includes("../") && !odd.out.includes("prerelease"), `${lookup}: ${odd.out}`);
+  }
   assert.equal(w.pipe(["--version", "v0.3.0-rc.1", "--dry-run"]).status, 0);
 });
 
@@ -382,12 +410,13 @@ test("refuses a release file gh can't verify the build provenance of", { skip },
   assert.ok(!existsSync(w.app));
 });
 
-test("keeps the installed PDD Kit when the new release's native module doesn't load here", { skip }, () => {
+test("keeps the installed PDD Kit when the new release's native module doesn't load here, and never asks for Rust", { skip }, () => {
   const w = world();
   assert.equal(w.pipe(["--version", "v0.2.0"]).status, 0);
   const { status, out } = w.pipe([], { NATIVE_FAILS: "1" });
   assert.equal(status, 1);
-  assert.match(out, /doesn't load on this machine/);
+  assert.match(out, /PDD Kit v0\.3\.0 wasn't installed: its native module for linux-x64 doesn't load on this machine, as the message above says\. Nothing was replaced\./);
+  assert.doesNotMatch(out, /Rust|rustup|C compiler/);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
 });
 
@@ -397,59 +426,94 @@ test("installs the musl release on Linux with musl, such as Alpine, for its proc
     const { status, out } = musl.pipe([], { FAKE_MUSL: "1", FAKE_ARCH: arch });
     assert.equal(status, 0, out);
     assert.match(out, new RegExp(`Installing PDD Kit v0\\.3\\.0 \\(${platform}\\)`));
-    assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz -p SHA256SUMS `)), musl.calls().join("\n"));
+    assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz `)), musl.calls().join("\n"));
     assert.equal(pddKit(musl, "--version"), "pdd-kit 0.3.0 --version");
   }
 });
 
-test("installs from source when no release is built for this machine, or none exists yet", { skip }, () => {
-  const riscv = world();
-  const { status, out } = riscv.pipe([], { FAKE_ARCH: "riscv64" });
+test("installs the newest prerelease while there is no stable release, and says it is one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe([], { LATEST: "", RELEASE_LIST: releaseList(["v0.3.0", true], ["v0.2.0", true]) });
   assert.equal(status, 0, out);
-  assert.match(out, /No release of githubnext\/pdd-kit is built for this machine/);
-  assert.ok(riscv.calls().some(call => call.startsWith(`gh repo clone githubnext/pdd-kit ${riscv.app}`)), riscv.calls().join("\n"));
-  assert.equal(pddKit(riscv, "--version"), "pdd-kit 0.1.0 --version");
-
-  const none = world();
-  const first = none.pipe([], { LATEST: "" });
-  assert.equal(first.status, 0, first.out);
-  assert.match(first.out, /has no stable release to install; installing from its source\. To install a prerelease instead, run this again with --version TAG\./);
-  assert.doesNotMatch(first.out, /Not Found/);
-
-  const pinned = world();
-  const refused = pinned.pipe(["--version", "v0.3.0"], { FAKE_OS: "FreeBSD" });
-  assert.equal(refused.status, 1);
-  assert.match(refused.out, /Release v0\.3\.0 has no build for this machine/);
+  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\.\nInstalling PDD Kit v0\.3\.0 \(linux-x64\)/);
+  assert.doesNotMatch(out, /Not Found/);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+  assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
 });
 
-test("says last, too, when ast_grep's native module didn't build in a source install, and only then", { skip }, () => {
-  const warning = "warning: ast_grep is unavailable until PDD Kit's native module builds. It needs Rust (https://rustup.rs) and a C compiler; install them, then run this again.";
-  const failed = world().inOrder(["--minimal"], { LATEST: "", NATIVE_FAILS: "1" });
+test("installs the latest stable release over newer prereleases, also one too old to be on the first page of the list; --prerelease installs the newest release", { skip }, () => {
+  const w = world();
+  const list = releaseList(["v0.3.0", true]);
+  const stable = w.pipe([], { LATEST: "v0.2.0", RELEASE_LIST: list });
+  assert.equal(stable.status, 0, stable.out);
+  assert.doesNotMatch(stable.out, /prerelease/);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
+  const { status, out } = w.pipe(["--prerelease"], { LATEST: "v0.2.0", RELEASE_LIST: list });
+  assert.equal(status, 0, out);
+  assert.match(out, /v0\.3\.0, the newest release of githubnext\/pdd-kit, is a prerelease\./);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+  const both = w.pipe(["--prerelease", "--version", "v0.2.0"]);
+  assert.equal(both.status, 2);
+  assert.match(both.out, /--version names one release, so it takes no --prerelease/);
+});
+
+test("stops when githubnext/pdd-kit has no release at all, and when it can't look the releases up, never taking a failed lookup for no stable release", { skip }, () => {
+  const none = world();
+  const empty = none.pipe([], { LATEST: "", RELEASE_LIST: "[]" });
+  assert.equal(empty.status, 1);
+  assert.match(empty.out, /githubnext\/pdd-kit has no release to install yet\./);
+  const cases: [World, string[], Record<string, string>][] = [
+    [none, [], { LATEST: "", RELEASE_LIST: "<html>" }],
+    [none, [], { LATEST: "", RELEASE_LIST: '{"message":"Bad credentials"}' }],
+    [none, [], { LOOKUP_FAILS: "1" }],
+    [world({ gh: false }), [], { LOOKUP_FAILS: "1" }],
+    [none, ["--prerelease"], { LOOKUP_FAILS: "1" }],
+  ];
+  for (const [w, args, extra] of cases) {
+    const failed = w.pipe(args, extra);
+    assert.equal(failed.status, 1, failed.out);
+    assert.match(failed.out, /Could not look up the releases of githubnext\/pdd-kit\./);
+    assert.doesNotMatch(failed.out, /prerelease/);
+  }
+  assert.ok(!existsSync(none.app));
+  assert.ok(!none.calls().some(call => call.startsWith("gh release download")), none.calls().join("\n"));
+});
+
+test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
+  for (const [extra, machine] of [[{ FAKE_ARCH: "riscv64" }, "Linux riscv64"], [{ FAKE_OS: "FreeBSD" }, "FreeBSD x86_64"]] as const) {
+    for (const args of [[], ["--version", "v0.3.0"]]) {
+      const w = world();
+      const { status, out } = w.pipe(args, extra);
+      assert.equal(status, 1, out);
+      assert.ok(
+        out.includes(`error: No release of PDD Kit is built for this machine (${machine}), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md.`),
+        out,
+      );
+      assert.ok(!w.calls().some(call => call.startsWith("gh release") || call.startsWith("gh api") || / clone /.test(call)), w.calls().join("\n"));
+      assert.ok(!existsSync(dirname(w.app)), out);
+    }
+  }
+});
+
+test("says a release that has no build for this machine has none, and installs nothing", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe([], { FAKE_ARCH: "aarch64" });
+  assert.equal(status, 1, out);
+  assert.match(out, /Release v0\.3\.0 has no build for this machine \(linux-arm64\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-linux-arm64.tar.gz")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
+test("in a checkout whose native module didn't build, says last, too, that building it needs Rust and a C compiler, and only then", { skip }, () => {
+  const w = world();
+  const failed = w.run(["--minimal"], { NATIVE_FAILS: "1" });
+  const warning = `warning: ast_grep is unavailable: the native module in ${w.checkout} didn't build. Building it needs Rust and a C compiler; ${join(w.checkout, "CONTRIBUTING.md")} says how to install them. Then run this again.`;
   assert.equal(failed.status, 0, failed.out);
   assert.equal(failed.out.split(warning).length, 3, failed.out);
   assert.ok(failed.out.trimEnd().endsWith(warning), failed.out);
-  const built = world().inOrder(["--minimal"], { LATEST: "" });
+  const built = w.run(["--minimal"]);
   assert.equal(built.status, 0, built.out);
   assert.doesNotMatch(built.out, /ast_grep is unavailable/);
-});
-
-test("updates a source install with a fresh clone of githubnext/pdd-kit's main, made by a gh from an absolute PATH folder", { skip }, () => {
-  const w = world();
-  assert.equal(w.pipe([], { LATEST: "" }).status, 0);
-  assert.ok(existsSync(join(w.app, ".pdd-kit-installer")) && !existsSync(join(w.app, ".git")));
-  writeFileSync(join(w.app, "notes.md"), "mine\n");
-  const here = join(w.root, "here");
-  mkdirSync(join(here, "tools"), { recursive: true });
-  writeFileSync(join(here, "tools", "gh"), `#!/bin/sh\necho "planted gh $*" >> "${join(w.root, "calls.log")}"\n`);
-  chmodSync(join(here, "tools", "gh"), 0o755);
-  const again = w.pipe([], { LATEST: "", PATH: `tools:${w.bin}:${dirname(process.execPath)}:/usr/bin:/bin` }, here);
-  assert.equal(again.status, 0, again.out);
-  const clones = w.calls().filter(call => call.startsWith("gh repo clone "));
-  assert.equal(clones.length, 2, w.calls().join("\n"));
-  assert.ok(clones.every(call => new RegExp(`^gh repo clone githubnext/pdd-kit ${w.app}\\.new-\\w{6}/pdd-kit -- --quiet --branch main$`).test(call)), clones.join("\n"));
-  assert.ok(!w.calls().some(call => call.startsWith("planted")));
-  const aside = readdir(dirname(w.app)).filter(name => name !== "app");
-  assert.deepEqual(readdir(join(dirname(w.app), aside[0]!, "app")), ["notes.md"]);
 });
 
 test("refuses a ~/.pdd-kit/app that is a link, and removes nothing through it", { skip }, () => {
@@ -470,7 +534,7 @@ test("refuses a ~/.pdd-kit that is a link, and puts nothing in the folder it poi
   const elsewhere = join(w.root, "elsewhere");
   mkdirSync(elsewhere);
   symlinkSync(elsewhere, dirname(w.app));
-  for (const extra of [{}, { LATEST: "" }] as Record<string, string>[]) {
+  for (const extra of [{}, { LATEST: "", RELEASE_LIST: releaseList(["v0.3.0", true]) }] as Record<string, string>[]) {
     const { status, out } = w.pipe(["--minimal"], extra);
     assert.equal(status, 1);
     assert.match(out, /\.pdd-kit is a link, or not a folder, so the installer won't put PDD Kit in it/);
@@ -486,17 +550,6 @@ test("checks ~/.pdd-kit again just before it puts the new copy in place", { skip
   assert.equal(status, 1);
   assert.match(out, /\.pdd-kit is a link, or not a folder, so the installer won't put PDD Kit in it/);
   assert.match(readFileSync(join(elsewhere, "app", "bin", "pdd-kit.mjs"), "utf8"), /pdd-kit 0\.2\.0/);
-});
-
-test("a source install that fails removes only the folder it made for the clone", { skip }, () => {
-  const w = world();
-  const theirs = join(dirname(w.app), "app.new-12345");
-  mkdirSync(theirs, { recursive: true });
-  writeFileSync(join(theirs, "notes.md"), "mine\n");
-  const { status } = w.pipe(["--minimal"], { LATEST: "", CLONE_FAILS: "1" });
-  assert.equal(status, 1);
-  assert.equal(readFileSync(join(theirs, "notes.md"), "utf8"), "mine\n");
-  assert.deepEqual(readdir(dirname(w.app)), ["app.new-12345"]);
 });
 
 test("replaces only a copy of PDD Kit it made", { skip }, () => {

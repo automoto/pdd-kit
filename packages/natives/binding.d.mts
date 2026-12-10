@@ -8,9 +8,11 @@ export declare const PLATFORMS: readonly string[];
 export declare function skipNativeBuild(env?: NodeJS.ProcessEnv): boolean;
 export declare function platformName(host?: { platform?: NodeJS.Platform; arch?: string; musl?: boolean }): string;
 export declare function hasCrateSources(directory?: string): boolean;
-export declare function missingModuleMessage(options?: { platform?: string; directory?: string; failure?: unknown }): string;
+export declare function missingModuleMessage(options?: { platform?: string; directory?: string; failure?: unknown; loadErrors?: string }): string;
+export declare function loadErrorsOf(failure: unknown): string;
 export declare function loadNativeBinding(): Promise<typeof NativeModule>;
 export declare function bindingLoads(directory?: string): boolean;
+export declare function nativeModuleProblem(directory?: string): string | undefined;
 export declare function buildNative(directory?: string, stdio?: import("node:child_process").StdioOptions): import("node:child_process").SpawnSyncReturns<string>;
 export declare function ensureNativeModule(options?: {
 	directory?: string;

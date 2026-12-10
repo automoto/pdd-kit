@@ -46,7 +46,8 @@ test("sets up PDD Kit for every agent on PATH with each agent's own commands", {
   assert.equal(readlinkSync(ampLink), pluginRoot("amp-plugin"));
   assert.match(out, /^Claude Code +installed +claude plugin details pdd-kit@pdd-kit$/m);
   assert.match(out, /What's left:\n.*Restart Claude Code\./s);
-  assert.match(out.trimEnd().split("\n").at(-1)!, /^ast_grep(: PDD Kit's native module loads\.| is unavailable: PDD Kit's native module doesn't load here\.)/);
+  // Last, after a blank line: whether ast_grep's native module loads, or the loader's own account of why not.
+  assert.match(out.slice(out.lastIndexOf("\n\n") + 2), /^ast_grep(: PDD Kit's native module loads\.\n$| is unavailable: PDD Kit can't load its native module for [\w-]+[.:])/);
 });
 
 const setupAll = (w: ReturnType<typeof world>) => w.setup();

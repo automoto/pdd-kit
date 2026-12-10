@@ -50,7 +50,9 @@ jobs:
   # - With the newest release's tag. Where that release has a build for this platform, the install must succeed, and the
   #   installer checks that the native module loads. Where it has none, the installer must stop with its message and
   #   install nothing.
-  # - With no options, as the README says: the newest stable release, or a build from source when there is none.
+  # - With no options, as the README says: the latest stable release, or the newest prerelease while there is no stable
+  #   release. Where that release has no build for this platform, the installer must stop with its message and install
+  #   nothing, as with the tag.
   pdd-kit:
     name: pdd-kit (${{ matrix.leg.platform }})
     runs-on: ${{ matrix.leg.host }}
@@ -195,26 +197,37 @@ jobs:
             echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** $TAG: REFUSED, with the installer's message that it has no build for this machine" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The installer clones the repository with the GitHub CLI's sign-in, as the installation guide's "Install with
-      # your GitHub sign-in" says, when GitHub needs it.
+      # The installer looks the releases up and downloads one with the GitHub CLI's sign-in, as the installation guide's
+      # "Install with your GitHub sign-in" says, when GitHub needs it.
       - name: Install with no options
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           home="$BASE/default-home"
           mkdir -p "$home"
+          set +e
           if [ "$RUNNER_OS" = Windows ]; then
             HOME="$home" USERPROFILE="$home" LOCALAPPDATA="$home/AppData/Local" powershell -NoProfile -ExecutionPolicy Bypass -Command \
-              '& ([scriptblock]::Create((Get-Content -Raw scripts/install.ps1))); exit $LASTEXITCODE' 2>&1 | tee "$BASE/default.log"
+              '& ([scriptblock]::Create((Get-Content -Raw scripts/install.ps1))); exit $LASTEXITCODE' > "$BASE/default.log" 2>&1
+          else
+            HOME="$home" in-leg bash -s < scripts/install.sh > "$BASE/default.log" 2>&1
+          fi
+          code=$?
+          set -e
+          cat "$BASE/default.log"
+          if [ "$code" != 0 ] && grep -q "has no build for this machine" "$BASE/default.log"; then
+            [ ! -e "$home/.pdd-kit/app" ] || { echo "::error::the installer refused this platform's build but left $home/.pdd-kit/app"; exit 1; }
+            echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** with no options: REFUSED, with the installer's message that the release has no build for this machine" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ "$code" = 0 ] || { echo "::error::the install with no options exited $code"; exit 1; }
+          if [ "$RUNNER_OS" = Windows ]; then
             powershell -NoProfile -Command "& '$(cygpath -w "$home/AppData/Local/pdd-kit/bin/pdd-kit.cmd")' tool --help; exit \$LASTEXITCODE" > /dev/null
           else
-            HOME="$home" in-leg bash -s < scripts/install.sh 2>&1 | tee "$BASE/default.log"
             HOME="$home" in-leg "$home/.local/bin/pdd-kit" tool --help > /dev/null
           fi
-          # Without Rust and a C compiler, a build from source installs PDD Kit without ast_grep, as the installation
-          # guide says. The summary says which it was.
-          if grep -q "ast_grep is unavailable" "$BASE/default.log"; then native="without ast_grep: its native module doesn't load"; else native="with ast_grep"; fi
-          echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** with no options: INSTALLED, $native" >> "$GITHUB_STEP_SUMMARY"
+          # A release install stops unless its native module loads, so an install that succeeded has ast_grep.
+          echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** with no options: INSTALLED, and its native module loads" >> "$GITHUB_STEP_SUMMARY"
 
   # One job for each backend on each platform. It installs PDD Kit from this checkout, as the installation guide's
   # "Install from a checkout" does, so the driver, the registry and the real-tool tests are this commit's; then the

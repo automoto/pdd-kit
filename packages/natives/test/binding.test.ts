@@ -53,26 +53,32 @@ describe("missingModuleMessage", () => {
     assert.match(message, /--include=optional/);
   });
 
-  test("tells a release installed on another platform which build it has, and to reinstall", () => {
+  test("tells a release installed on another platform which build it has, and to run the installer again", () => {
     const directory = nativesFolder({ loads: false });
     writeFileSync(join(directory, "pdd-kit-natives.darwin-arm64.node"), "");
     const [what, fix] = missingModuleMessage({ platform: "linux-x64-gnu", directory }).split("\n");
     assert.equal(what, "This PDD Kit was built for darwin-arm64, not for linux-x64-gnu.");
-    assert.equal(fix, "Reinstall PDD Kit with its installer, which downloads the release built for this computer.");
+    assert.equal(fix, "Run PDD Kit's installer again: it downloads the release built for this computer.");
   });
 
-  test("says a release's own build didn't load on its platform, with the reason", () => {
+  test("says a release's own build didn't load on its platform, why, and where to report it, never to install Rust", () => {
     const directory = nativesFolder({ loads: false });
     writeFileSync(join(directory, "pdd-kit-natives.linux-x64-gnu.node"), "");
     const message = missingModuleMessage({ platform: "linux-x64-gnu", directory, failure: new Error("GLIBC_2.38 not found") });
-    assert.match(message, /^PDD Kit can't load its native module for linux-x64-gnu\.\nReinstall PDD Kit with its installer/);
-    assert.match(message, /Load errors: GLIBC_2\.38 not found$/);
+    assert.equal(
+      message,
+      [
+        "PDD Kit can't load its native module for linux-x64-gnu.",
+        "Load errors: GLIBC_2.38 not found",
+        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.",
+      ].join("\n"),
+    );
   });
 
-  test("points a host no release covers at a checkout build", () => {
+  test("points a host no release covers at a checkout build, as CONTRIBUTING.md describes", () => {
     const message = missingModuleMessage({ platform: "freebsd-x64", directory: nativesFolder({ loads: false }) });
     assert.match(message, /no prebuilt native module for freebsd-x64/);
-    assert.match(message, /npm run build:native/);
+    assert.ok(message.includes("as https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md says"), message);
     assert.doesNotMatch(message, /--include=optional/);
   });
 
@@ -129,6 +135,27 @@ describe("ensureNativeModule", () => {
     assert.equal(exitCode, 1);
     assert.doesNotMatch(written, /Building/);
     assert.match(written, /isn't installed|no prebuilt native module/);
+  });
+
+  test("says what to do even when the loader ends its process without an error, with what it printed as the load error", () => {
+    const directory = nativesFolder({ loads: false });
+    writeFileSync(join(directory, "index.js"), "process.stderr.write('segfault in dlopen\\n'); process.exit(139);\n");
+    writeFileSync(join(directory, `pdd-kit-natives.${platformName()}.node`), "");
+    const { written, exitCode } = ensure(directory);
+    assert.equal(exitCode, 1);
+    assert.equal(
+      written,
+      `PDD Kit can't load its native module for ${platformName()}.\nLoad errors: segfault in dlopen\nRun PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.\n`,
+    );
+  });
+
+  test("names the loader's own error when a release's build doesn't load, and never Rust", () => {
+    const directory = nativesFolder({ loads: false });
+    writeFileSync(join(directory, `pdd-kit-natives.${platformName()}.node`), "");
+    const { written, exitCode } = ensure(directory);
+    assert.equal(exitCode, 1);
+    assert.match(written, new RegExp(`^PDD Kit can't load its native module for ${platformName()}\\.\nLoad errors: Cannot find native binding\\.\nRun PDD Kit's installer again\\.`));
+    assert.doesNotMatch(written, /Rust|rustup|C compiler/);
   });
 
   test("does nothing when PDD_KIT_SKIP_NATIVE_BUILD is set", () => {

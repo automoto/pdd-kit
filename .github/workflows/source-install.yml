@@ -1,9 +1,9 @@
 name: source install
 
-# Installs PDD Kit from its source with this checkout's installer, as the installers do while there is no stable release,
-# and checks that the native module ast_grep uses builds and loads. It takes minutes on each platform, so it runs on pull
-# requests that change the installers or the native module, every night on main, and on request. It isn't a required
-# check; a nightly failure on main is reported like any red run on main.
+# Installs PDD Kit from its source with this checkout's installer, as a contributor does from a checkout, and checks that
+# the native module ast_grep uses builds and loads. It takes minutes on each platform, so it runs on pull requests that
+# change the installers or the native module, every night on main, and on request. It isn't a required check; a nightly
+# failure on main is reported like any red run on main.
 
 on:
   pull_request:
@@ -80,5 +80,4 @@ jobs:
       - name: Install from source with this checkout's installer
         env:
           PDD_KIT_SOURCE_TEST: ${{ matrix.shell }}
-          GH_TOKEN: ${{ github.token }}
         run: node --test --test-force-exit tests/source-install.test.ts

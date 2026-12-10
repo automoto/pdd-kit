@@ -18,7 +18,7 @@ The installer installs the command, then runs `pdd-kit setup`. [Setup](../refere
 
 You need the following:
 
-- macOS, Linux or Windows.
+- macOS, Linux or Windows, on an x64 or arm64 processor. Each release has a build for these machines, with the native module built in, so you need no compiler.
 - [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
@@ -67,6 +67,7 @@ The installer takes these options:
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
 | `--version TAG` | `-Version TAG` | Installs release `TAG`, such as `v0.2.0`, in place of the latest stable release. Use it to install a prerelease. |
+| `--prerelease` | `-Prerelease` | Installs the newest release, also if it is a prerelease. Do not use it with `--version`. |
 | `--minimal` | `-Minimal` | Installs PDD Kit, but adds it to no agent. Run `pdd-kit setup` later. Do not use it with `--agents`. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to the agents in `LIST`: one name, or names separated by commas. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode`, `amp`. |
 | `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. To preview the changes of setup after an install, run `pdd-kit setup --dry-run`. |
@@ -110,35 +111,22 @@ cd pdd-kit
 ./scripts/install.sh
 ```
 
-On Windows, run `scripts\install.cmd` in the checkout. The installer never updates a checkout. To update, run `git pull`, then the installer again. It installs the dependencies and builds the native module when needed. To work on PDD Kit itself, see [Contributing](../../CONTRIBUTING.md).
+On Windows, run `scripts\install.cmd` in the checkout. The installer never updates a checkout. To update, run `git pull`, then the installer again. It installs the dependencies and builds the native module when needed. That build needs Rust and a C compiler, as [Contributing](../../CONTRIBUTING.md#prepare-a-checkout) says. To work on PDD Kit itself, see [Contributing](../../CONTRIBUTING.md).
 
 ### What the installer changes
 
 The installer does these steps:
 
-1. It finds the latest stable release, or the release that you name. It never picks a prerelease that you did not name.
-1. It downloads the build for your machine and `SHA256SUMS`, and checks the SHA-256 of the build.
+1. It finds the latest stable release, or the release that you name. If there is no stable release, or you use `--prerelease`, it finds the newest release. It tells you when that release is a prerelease.
+1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build.
 1. If the GitHub CLI is installed, it verifies build provenance with `gh attestation verify`, through GitHub or the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
-1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. `ast_grep` needs this compiled part of PDD Kit.
+1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.
 1. It writes the `pdd-kit` command to `~/.local/bin`. On Windows, it uses `%LOCALAPPDATA%\pdd-kit\bin` and adds it to your user `PATH`.
 1. It runs `pdd-kit setup`, unless you used `--minimal`.
 
 If `~/.local/bin` is not on your `PATH`, the installer prints the line to add to your shell's startup file.
-
-<details>
-<summary>When the installer builds PDD Kit from source</summary>
-
-The installer builds from source if the repository has no stable release, or no release is built for your machine. FreeBSD is an example.
-
-A source build needs `git`. To build the native module for `ast_grep` and `pdd-kit tool verus scaffold`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep` and without `pdd-kit tool verus scaffold`, and the installer tells you how to add the native module later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
-
-The installer clones the `main` branch next to `~/.pdd-kit/app` and builds it. Then it replaces `~/.pdd-kit/app` with the build, without the `.git` folder.
-
-If you name a release with `--version`, and it has no build for your machine, the installer stops.
-
-</details>
 
 <details>
 <summary>When the installer stops</summary>
@@ -148,6 +136,8 @@ The installer stops, and installs nothing, in these cases:
 - `~/.pdd-kit/app` or the `pdd-kit` command exists, and the installer did not create it. The installer tells you what to move.
 - `~/.pdd-kit` is a link, not a folder.
 - A download fails, or a build does not match its SHA-256 or its provenance.
+- No release is built for your machine, such as FreeBSD, or the release has no build for your machine. The installer names the machines that have a build. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md).
+- The native module of the release does not load on your machine. The installer shows the load error. See [Troubleshooting](#troubleshooting).
 
 </details>
 
@@ -259,8 +249,10 @@ Uninstall takes these options:
 | Problem | Fix |
 | --- | --- |
 | Node.js is missing or too old. | Install Node.js 24.20 or later. Check it with `node --version`, then run the installer again. |
-| The installer cannot download the release or clone the repository. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](#install-with-your-github-sign-in). |
-| The installer warns that `ast_grep` is unavailable. | PDD Kit works, and your agent can still use text search, but not `ast_grep`. To add `ast_grep`, install [Rust](https://rustup.rs) and a C compiler. Then run the installer again, with the same options as before, and restart your agents. To confirm the fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
+| The installer cannot look up or download the release. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](#install-with-your-github-sign-in). |
+| The installer or setup says `PDD Kit can't load its native module for PLATFORM`. | The `Load errors` line tells why the native module of the release does not load. Run the installer again, with the same options as before. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. To confirm a fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
+| The installer says `No release of PDD Kit is built for this machine`, or that a release `has no build for this machine`. | No release has a build for your machine. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md). That build needs Rust and a C compiler. |
+| A checkout install warns that `ast_grep` is unavailable. | The native module of the checkout did not build. Install Rust and a C compiler, as [Contributing](../../CONTRIBUTING.md#prepare-a-checkout) says. Then run the installer again. |
 | `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
 | `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the line that the installer printed. Then open a new terminal. On Windows, open a new terminal. |
 | A setup row says `not found: no … in an absolute PATH folder` for an agent that you use. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |

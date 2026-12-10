@@ -21,6 +21,10 @@ export const BUILD_COMMAND = "npm run build:native";
 /** The loader package, and the prefix of its per-platform packages. */
 export const NATIVES_PACKAGE = "@githubnext/pdd-kit-natives";
 
+/** Where a person reports a release whose module doesn't load, and the guide to building PDD Kit from a checkout. */
+const ISSUES_URL = "https://github.com/githubnext/pdd-kit/issues";
+const CONTRIBUTING_URL = "https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md";
+
 /** The napi-rs platform names a release carries a package for: `npm/<platform>` in this folder. */
 export const PLATFORMS = [
 	"darwin-x64",
@@ -123,20 +127,26 @@ function builtPlatforms(directory) {
 	}
 }
 
-/** What to tell someone whose PDD Kit found no native module for `platform`, and how they get one. */
-export function missingModuleMessage({ platform = platformName(), directory = nativesDirectory, failure } = {}) {
+/**
+ * What to tell someone whose PDD Kit found no native module for `platform`, why, and how they get one. Only a checkout,
+ * or a host no release is built for, is told to build the module, which needs Rust and a C compiler; a release never is.
+ */
+export function missingModuleMessage({ platform = platformName(), directory = nativesDirectory, failure, loadErrors = failure === undefined ? "" : loadErrorsOf(failure) } = {}) {
 	const builds = builtPlatforms(directory);
-	const lines = hasCrateSources(directory)
+	const [what, ...fix] = hasCrateSources(directory)
 		? [
 			`PDD Kit can't load its native module for ${platform}: this checkout has no build this host can load.`,
 			`Build it in the PDD Kit checkout: cd ${JSON.stringify(checkoutRoot(directory))} && ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`,
 		]
+		: builds.length > 0 && !builds.includes(platform)
+		? [
+			`This PDD Kit was built for ${builds.join(", ")}, not for ${platform}.`,
+			"Run PDD Kit's installer again: it downloads the release built for this computer.",
+		]
 		: builds.length > 0
 		? [
-			builds.includes(platform)
-				? `PDD Kit can't load its native module for ${platform}.`
-				: `This PDD Kit was built for ${builds.join(", ")}, not for ${platform}.`,
-			"Reinstall PDD Kit with its installer, which downloads the release built for this computer.",
+			`PDD Kit can't load its native module for ${platform}.`,
+			`Run PDD Kit's installer again. If the module still doesn't load, report it at ${ISSUES_URL} with this message and the output of pdd-kit setup --dry-run.`,
 		]
 		: PLATFORMS.includes(platform)
 		? [
@@ -145,12 +155,13 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 		]
 		: [
 			`PDD Kit has no prebuilt native module for ${platform}, only for ${PLATFORMS.join(", ")}.`,
-			`Install PDD Kit from a git checkout instead, and build the module there with ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs).`,
+			`To use ast_grep here, build PDD Kit from a checkout with ${BUILD_COMMAND}, as ${CONTRIBUTING_URL} says; the build needs Rust and a C compiler.`,
 		];
-	const reasons = failure === undefined ? [] : messagesOf(failure);
-	if (reasons.length > 0) lines.push(`Load errors: ${reasons.join(" <- ")}`);
-	return lines.join("\n");
+	return [what, ...(loadErrors ? [`Load errors: ${loadErrors}`] : []), ...fix].join("\n");
 }
+
+/** What `failure` and its causes say, in one line, without napi-rs's reinstall advice or Node's require stacks. */
+export const loadErrorsOf = failure => messagesOf(failure).join(" <- ");
 
 /** The native module, from this folder's build or the installed platform package. Never builds. */
 export async function loadNativeBinding() {
@@ -162,17 +173,40 @@ export async function loadNativeBinding() {
 }
 
 /**
- * Whether the loader in `directory` imports cleanly, which is whether napi-rs found a module usable by this host.
+ * Loads the loader in `directory` in a child process: whether it imports, which is whether napi-rs found a module usable
+ * by this host, and when it doesn't, what {@link missingModuleMessage} tells the person, with the loader's own errors.
  *
  * A load attempt rather than a filename scan, since a folder can hold another platform's or libc's build. The import
- * runs in a child process: loading an addon only to exit runs its destructors on a path nothing else exercises.
+ * runs in a child process: loading an addon only to exit runs its destructors on a path nothing else exercises. The child
+ * writes the loader's errors, and the message shows what it wrote as they are, whatever it is, so a child that crashes or
+ * prints something else still gets the platform and what to do.
  */
-export function bindingLoads(directory = nativesDirectory) {
+function probeLoader(directory) {
 	const entry = join(directory, "index.js");
-	if (!existsSync(entry)) return false;
-	const probe = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(entry).href)})`], { cwd: directory, stdio: "ignore" });
-	return probe.status === 0;
+	if (!existsSync(entry)) return { loads: false, problem: missingModuleMessage({ directory, loadErrors: `${entry} is missing` }) };
+	const child = `const [binding, entry] = process.argv.slice(1);
+try {
+	await import(entry);
+} catch (failure) {
+	const { loadErrorsOf } = await import(binding);
+	process.stderr.write(loadErrorsOf(failure));
+	process.exitCode = 1;
+}`;
+	const probe = spawnSync(process.execPath, ["--input-type=module", "-e", child, import.meta.url, pathToFileURL(entry).href], {
+		cwd: directory,
+		stdio: ["ignore", "ignore", "pipe"],
+		encoding: "utf8",
+	});
+	if (probe.error === undefined && probe.status === 0) return { loads: true };
+	const ended = probe.error?.message ?? `loading it ended the process (${probe.signal ?? `exit ${probe.status}`})`;
+	return { loads: false, problem: missingModuleMessage({ directory, loadErrors: probe.stderr?.trim() || ended }) };
 }
+
+/** Whether the loader in `directory` imports cleanly, which is whether napi-rs found a module usable by this host. */
+export const bindingLoads = (directory = nativesDirectory) => probeLoader(directory).loads;
+
+/** What {@link missingModuleMessage} tells someone whose module in `directory` doesn't load, with the loader's errors; nothing when it loads. */
+export const nativeModuleProblem = (directory = nativesDirectory) => probeLoader(directory).problem;
 
 /**
  * Runs `npm run build` in `directory`. On Windows npm is a .cmd, which Node runs only through a shell; the arguments are
@@ -231,7 +265,8 @@ export function ensureNativeModule({ directory = nativesDirectory, env = process
 		write("PDD_KIT_SKIP_NATIVE_BUILD is set; leaving the native module alone.\n");
 		return;
 	}
-	if (bindingLoads(directory)) {
+	const probed = probeLoader(directory);
+	if (probed.loads) {
 		const stale = hasCrateSources(directory) ? staleBuilds(directory) : [];
 		write(stale.length > 0
 			? `PDD Kit's native module loads, but ${stale.join(", ")} is older than its Rust sources. Rebuild it: cd ${JSON.stringify(checkoutRoot(directory))} && ${BUILD_COMMAND}\n`
@@ -239,7 +274,7 @@ export function ensureNativeModule({ directory = nativesDirectory, env = process
 		return;
 	}
 	if (!hasCrateSources(directory)) {
-		write(`${missingModuleMessage({ directory })}\n`);
+		write(`${probed.problem}\n`);
 		return exit(1);
 	}
 	write("Building PDD Kit's native module, once. This takes a few minutes…\n");

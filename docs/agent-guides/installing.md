@@ -20,7 +20,7 @@ An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or 
 ## What an update and uninstall do
 
 - **An update** moves the new copy into place from a new folder next to the installed one. From the old copy it removes only recorded files that still hold what the installer put there. Anything else stays in `~/.pdd-kit/app.old-…/app`, and the installer names it.
-- **A source install**, for a machine with no release, clones afresh and builds on each run. It removes the clone's `.git` before it records the copy.
+- **A copy an earlier installer cloned and built** carries the clone's mark, `.git/pdd-kit-installer`, or the record. The installers still own it, and an update replaces it with a release. They no longer build from source: on a machine no release is built for, they stop and point at `CONTRIBUTING.md`.
 - **`pdd-kit uninstall`** removes each agent's integration, the command, its `PATH` entry, and the installer's copy as an update removes the old one.
   - `--purge` also removes setup's record, and each marked folder in `~/.pdd-kit/tools`, whole, with anything a person put inside it.
   - It lists what it removes, with sizes, and what it keeps, before it asks. When done, it names what it kept.

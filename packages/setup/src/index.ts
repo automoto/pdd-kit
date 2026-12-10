@@ -59,13 +59,12 @@ function table(rows: readonly (readonly string[])[]): string {
   return rows.map(row => row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column]!))).join("  ").trimEnd()).join("\n");
 }
 
-/** Whether the native module ast_grep needs loads from PDD Kit's folder `app`, as one line. */
+/** Whether the native module ast_grep needs loads from PDD Kit's folder `app`; when it doesn't, the loader's own account of why and what to do. */
 async function astGrepLine(app: string): Promise<string> {
   const natives = join(app, "packages", "natives");
-  const { bindingLoads } = (await import(pathToFileURL(join(natives, "binding.mjs")).href)) as { bindingLoads(directory: string): boolean };
-  return bindingLoads(natives)
-    ? "ast_grep: PDD Kit's native module loads."
-    : "ast_grep is unavailable: PDD Kit's native module doesn't load here. Run PDD Kit's installer again; it says what the module needs.";
+  const { nativeModuleProblem } = (await import(pathToFileURL(join(natives, "binding.mjs")).href)) as { nativeModuleProblem(directory: string): string | undefined };
+  const problem = nativeModuleProblem(natives);
+  return problem === undefined ? "ast_grep: PDD Kit's native module loads." : `ast_grep is unavailable: ${problem.replaceAll("\n", "\n  ")}`;
 }
 
 /**
