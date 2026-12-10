@@ -24,7 +24,12 @@ ignore = "0.4"
 napi = { version = "3", default-features = false, features = ["napi5", "dyn-symbols"] }
 napi-derive = "3"
 
-# Keep grammar versions aligned with oh-my-pi's language registry.  Several
+# Where oh-my-pi's ast crate also builds a grammar from its crate, keep the
+# version oh-my-pi's workspace pins: bash, C, C++, CSS, diff, Go, HTML, Java,
+# JavaScript, JSON, Markdown, Python, regex, TOML, TypeScript and YAML, as of its
+# commit 6db4edd21a3d. It loads the other grammars, Erlang among them, as WASM
+# builds rather than crates, so there is no crate version to keep, and each of
+# those is pinned here on its own.  Several
 # packages use the upstream grammar's published package name rather than the
 # language name used by ast-grep.  Verus, Just, Perl, F*, Pulse and Lean are not
 # listed: their parsers are vendored under vendor/ and built by build.rs (see language.rs).
