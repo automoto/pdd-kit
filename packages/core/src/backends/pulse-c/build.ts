@@ -9,10 +9,10 @@
  * carries it.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, type BigIntStats } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
@@ -218,26 +218,85 @@ export function databaseLookup(given: string): DatabaseCommand | undefined | str
   // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
   const file = resolve(given);
   for (let dir = dirname(file); ; dir = dirname(dir)) {
-    const json = join(dir, "compile_commands.json");
-    if (existsSync(json)) {
-      let entries: { directory?: string; file?: string; arguments?: string[]; command?: string }[];
-      try {
-        entries = JSON.parse(readFileSync(json, "utf8"));
-      } catch (error) {
-        return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
-      }
-      const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
-      if (mine.length !== 1) return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
-      const entry = mine[0]!;
-      const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-      return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
+    for (const name of ["compile_commands.json", "compile_flags.txt"]) {
+      const path = join(dir, name);
+      if (!existsSync(path)) continue;
+      const read = databaseText(path);
+      return typeof read === "string" ? databaseIn(path, read, file) : path + " " + read.problem;
     }
-    // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
-    // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
-    const flags = join(dir, "compile_flags.txt");
-    if (existsSync(flags)) return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
     if (dirname(dir) === dir) return undefined;
   }
+}
+
+/** The most bytes a compilation database pdd-kit reads may hold: one past it is refused, never read into memory. */
+export const databaseLimit = 256 * 1024 * 1024;
+
+/**
+ * The bytes of the compilation database at `path`, with its status after they were read, or why they can't be read:
+ * through one open file that waits on no writer (a FIFO opens at once), only when that file is a regular one, only when
+ * it holds at most `databaseLimit` bytes, and only when nothing wrote it while it was read. So a database that isn't a
+ * file never blocks the reading, and one too large is never read whole.
+ */
+export function databaseBytes(path: string): { bytes: Buffer; stat: BigIntStats } | { problem: string } {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    return { problem: "can't be opened: " + (error instanceof Error ? error.message : String(error)) };
+  }
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile()) return { problem: "isn't a regular file, so it can't be read as a compilation database" };
+    if (before.size > BigInt(databaseLimit)) return { problem: "holds " + before.size + " bytes, more than the " + databaseLimit + " a compilation database may hold" };
+    // One byte more than the file held, so a file that grows as it is read is seen to.
+    const bytes = Buffer.alloc(Number(before.size) + 1);
+    let read = 0;
+    while (read < bytes.length) {
+      const count = readSync(fd, bytes, read, bytes.length - read, null);
+      if (count === 0) break;
+      read += count;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (BigInt(read) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs) return { problem: "was written while it was read" };
+    return { bytes: bytes.subarray(0, read), stat: after };
+  } catch (error) {
+    // A file whose status or bytes the system can't give (EIO, a file gone from under its descriptor) is one refused.
+    return { problem: "can't be read: " + (error instanceof Error ? error.message : String(error)) };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // What was read, or why not, is already decided; a descriptor that won't close changes neither.
+    }
+  }
+}
+
+/** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
+export function databaseText(path: string): string | { problem: string } {
+  const read = databaseBytes(path);
+  return "problem" in read ? read : read.bytes.toString("utf8");
+}
+
+/**
+ * The command the compilation database at `path`, which holds `text`, gives the absolute `file`, or why it gives none:
+ * a compile_commands.json's one entry for it, or compile_flags.txt's flags.
+ */
+export function databaseIn(path: string, text: string, file: string): DatabaseCommand | string {
+  const dir = dirname(path);
+  // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+  // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
+  if (basename(path) === "compile_flags.txt") return databaseEntry(path, dir, undefined, text.split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
+  let entries: { directory?: string; file?: string; arguments?: string[]; command?: string }[];
+  try {
+    entries = JSON.parse(text);
+  } catch (error) {
+    return path + " can't be read: " + (error instanceof Error ? error.message : String(error));
+  }
+  const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
+  if (mine.length !== 1) return path + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
+  const entry = mine[0]!;
+  const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
+  return databaseEntry(path, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
 }
 
 /**
@@ -266,22 +325,27 @@ function compiledInput(printed: string): { input: string } | { problem: string }
  * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
  */
 export const databaseScript = () => [
-  'const { existsSync, readFileSync } = require("node:fs");',
+  'const { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } = require("node:fs");',
+  "const databaseLimit = " + databaseLimit + ";",
   'const { spawnSync } = require("node:child_process");',
-  'const { dirname, join, resolve } = require("node:path");',
+  'const { basename, dirname, join, resolve } = require("node:path");',
   shellWords.toString(),
   withoutOutput.toString(),
   driverMode.toString(),
   programTarget.toString(),
   palSpelled.toString(),
   databaseEntry.toString(),
+  databaseIn.toString(),
+  databaseBytes.toString(),
+  databaseText.toString(),
   databaseLookup.toString(),
   compiledInput.toString(),
-  "const found = databaseLookup(process.argv[2]);",
+  // Given a database and the check's own copy of it, the copy is read in its place, and no other database is looked for.
+  "const [file, input, clang, database, copy] = process.argv.slice(2);",
+  "const found = database === undefined ? databaseLookup(file) : databaseIn(database, readFileSync(copy, \"utf8\"), resolve(file));",
   'if (typeof found === "string") { console.error(found); process.exit(2); }',
   // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
-  'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
-  "const [input, clang] = process.argv.slice(3);",
+  'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + file + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
   "if (input !== undefined && found !== undefined && found.words !== undefined) {",
   '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
   '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
@@ -291,6 +355,52 @@ export const databaseScript = () => [
   'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
   'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
   'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+
+/** The lines every database script starts with: Node.js's own modules, and `databaseBytes` with its limit. */
+const databaseReading = () => [
+  'const { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } = require("node:fs");',
+  "const databaseLimit = " + databaseLimit + ";",
+  databaseBytes.toString(),
+];
+
+/**
+ * The script that copies a compilation database, its first argument, into the check's own file, its second, read once
+ * as `databaseBytes` reads it, with the file's identity beside the copy in `.id` (its device, inode, size and
+ * modification time, as the open file had them) and in `.path` the path as Node.js was given it, which on Windows is
+ * the native one the shell translated, so the database is opened by the same path each time.
+ */
+export const databaseCopyScript = () => [
+  ...databaseReading(),
+  "const [path, copy] = process.argv.slice(2);",
+  "const found = databaseBytes(path);",
+  'if ("problem" in found) { console.error(path + " " + found.problem); process.exit(2); }',
+  'writeFileSync(copy, found.bytes, { flag: "wx", mode: 0o600 });',
+  'writeFileSync(copy + ".id", [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+  'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
+].join("\n");
+
+/**
+ * The script that says whether each compilation database the check read, one a line of its first argument, the k-th
+ * copied to `<second argument>/k`, is still the very file the check read: read as the copy was, by the path its copy was
+ * taken from (`k.path`), with the same bytes and the same device, inode, size and modification time. Each that isn't
+ * prints why.
+ */
+export const databaseSameScript = () => [
+  ...databaseReading(),
+  "const [list, folder] = process.argv.slice(2);",
+  "let changed = false;",
+  'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
+  '  const copy = folder + "/" + (index + 1);',
+  '  const path = readFileSync(copy + ".path", "utf8");',
+  "  const found = databaseBytes(path);",
+  '  const why = "problem" in found ? "it " + found.problem'
+    + ' : !found.bytes.equals(readFileSync(copy)) ? "its bytes differ from the ones the check read"'
+    + ' : [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim() ? "it is another file, or the same one written again (its device, inode, size or modification time differ)"'
+    + " : undefined;",
+  '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
+  "});",
+  "process.exit(changed ? 2 : 0);",
 ].join("\n");
 
 /**

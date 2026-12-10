@@ -15,7 +15,7 @@ import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksum
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
-import { databaseScript, palArgvFile } from "./build.ts";
+import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
 import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
@@ -327,11 +327,13 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             'if [ -s "$lists/sources" ]; then',
             ...palArguments('"$lists/sources"').map(line => `  ${line}`),
             "  s=0",
+            '  databases_unchanged "Before PAL translates the sources"',
             '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" || s=$?',
+            '  databases_unchanged "While PAL translated the sources"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$w/out"),
             ...fstarIn("$w/out", "  "),
-            ...strict ? [...trustGateInputs('"$lists/sources"', "  "), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...strict ? [...trustGateInputs('"$lists/sources"', "  ", "$w/out", true), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             "fi",
             // Each SPOT alone, as the CI step translates one: with the library's headers, never a preincluded spec header,
             // so its assert stays PAL's. The list is read on its own descriptor, so no program in the loop reads it.
@@ -341,11 +343,13 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             `  printf '%s\\n' "$c" > "$lists/spot"`,
             ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
             "  s=0",
+            '  databases_unchanged "Before PAL translates $c"',
             '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c" || s=$?',
+            '  databases_unchanged "While PAL translated $c"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$o"),
             ...fstarIn("$o", "  "),
-            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o"), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o", true), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             'done 3< "$lists/spots"',
             ...strict ? [
                 'run_with "$lists/trust" pdd-kit tool pulse-c trust',
@@ -363,11 +367,20 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
  * src/pass/prune.rs, at the pinned commit), so the check stops for it, as the trust account does. A database of either
  * form whose command the reader can't rebuild as clang reads it stops the check too, before PAL or any clang runs on
  * it, whether or not the unit has a header to probe. Node.js reads the database and asks the driver, with build.ts's
- * own code, and the header probe reads the command through the same check.
+ * own code.
+ *
+ * The check reads each database once, into a copy of its own (`snapshot`), and keeps the command it checked for each
+ * file, which the header probe takes; it never reads the project's database again. PAL reads that database itself, as
+ * clang's autoDetectFromSource finds it, with no option to be given another, so `databases_unchanged` stops the check
+ * unless each database it read is still the very file it read, by its bytes and its identity, right before and right
+ * after each PAL run. A database rewritten during a PAL run and written back before it ends is the one change that can
+ * go unseen, until PAL can be given the check's own copy.
  */
 const namedAsGiven = [
-    // The script Node.js reads a database with, build.ts's own code, as a file of the check's own.
+    // The scripts Node.js reads, copies and compares a database with, build.ts's own code, as files of the check's own.
     listOf('"$lists/database.cjs"', databaseScript().split("\n")),
+    listOf('"$lists/database-copy.cjs"', databaseCopyScript().split("\n")),
+    listOf('"$lists/database-same.cjs"', databaseSameScript().split("\n")),
     // A program by its absolute path from PATH's absolute folders, never one a relative folder names from wherever it runs.
     `on_path() { ( IFS=:; set -f; for p in $PATH; do case "$p" in (/*) [ -f "$p/$1" ] && [ -x "$p/$1" ] && { printf '%s\\n' "$p/$1"; exit 0; };; esac; done; exit 1 ); }`,
     // The clang PAL is built with, in $cc, by its absolute path, since a database's command runs in a folder of its own;
@@ -385,19 +398,58 @@ const namedAsGiven = [
     '    [ -z "$nodejs" ] || return 0',
     `    nodejs="$(on_path node)" || fail "$1, and pulse-c's check reads it with Node.js, which no folder PATH names by its absolute path holds: put node on PATH"`,
     "}",
-    "as_given() {",
-    '    a="$(pal_absolute "$1")"',
-    '    q="${a%/*}"',
+    // The databases the check read, one a line, the k-th copied to $lists/db/k. The files PAL translates that the check
+    // looked up a database for, one a line, the n-th's database in the n-th line of $lists/selected (empty for none) and
+    // its command, as the reader prints it, in $lists/command-n (empty for none, or for a file the check runs no
+    // command of, as a spec header PAL translates on its own).
+    'mkdir "$lists/db"; : > "$lists/databases"; : > "$lists/checked"; : > "$lists/selected"',
+    // The database PAL reads for the absolute file $1, as clang's autoDetectFromSource finds one: the nearest
+    // compile_commands.json, else compile_flags.txt, in the file's folder or above; nothing when there is none.
+    "selected() {",
+    '    q="${1%/*}"',
     "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then',
-    `            pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
-    "            pal_clang",
-    `            "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > /dev/null || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
-    "            return 0",
-    "        fi",
+    `        if [ -e "$q/compile_commands.json" ]; then printf '%s\\n' "$q/compile_commands.json"; return 0; fi`,
+    `        if [ -e "$q/compile_flags.txt" ]; then printf '%s\\n' "$q/compile_flags.txt"; return 0; fi`,
     '        [ -n "$q" ] || return 0',
     '        q="${q%/*}"',
     "    done",
+    "}",
+    // The check's own copy of the database $1, taken the first time the check reads it.
+    "snapshot() {",
+    `    k="$(grep -Fxn -e "$1" "$lists/databases" | sed -n '1s/:.*//p')"`,
+    '    if [ -z "$k" ]; then',
+    `        printf '%s\\n' "$1" >> "$lists/databases"; k="$(wc -l < "$lists/databases" | tr -d ' ')"`,
+    `        "$nodejs" "$lists/database-copy.cjs" "$1" "$lists/db/$k" || fail "pulse-c's check can't read $1, the compilation database PAL reads"`,
+    "    fi",
+    `    printf '%s\\n' "$lists/db/$k"`,
+    "}",
+    // Notes the file $1, which PAL translates, once: the database PAL reads for it, and that database's copy, in $db and
+    // $copy (both empty for none), its line in $lists/checked in $n.
+    "noted() {",
+    '    a="$(pal_absolute "$1")"',
+    `    n="$(grep -Fxn -e "$a" "$lists/checked" | sed -n '1s/:.*//p')"`,
+    '    if [ -n "$n" ]; then db="$(sed -n "\${n}p" "$lists/selected")"; copy=""; [ -z "$db" ] || copy="$(snapshot "$db")"; return 0; fi',
+    '    db="$(selected "$a")"; copy=""',
+    `    printf '%s\\n' "$a" >> "$lists/checked"; printf '%s\\n' "$db" >> "$lists/selected"; n="$(wc -l < "$lists/checked" | tr -d ' ')"; : > "$lists/command-$n"`,
+    '    [ -n "$db" ] || return 0',
+    `    pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
+    '    copy="$(snapshot "$db")"',
+    "}",
+    "as_given() {",
+    '    noted "$1"',
+    '    [ -n "$db" ] || return 0',
+    "    pal_clang",
+    `    "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" "$db" "$copy" > "$lists/command-$n" || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
+    "}",
+    // Stops the check unless PAL would still read, for each file the check noted, the database the check read for it, or
+    // none where it read none, and each database the check read is still the file it read; $1 says when.
+    "databases_unchanged() {",
+    "    while IFS= read -r a <&5 && IFS= read -r was <&6; do",
+    '        now="$(selected "$a")"',
+    `        [ "$now" = "$was" ] || fail "$1, PAL would read \${now:-no compilation database} for $a, where pulse-c's check read \${was:-none}, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
+    '    done 5< "$lists/checked" 6< "$lists/selected"',
+    '    [ -s "$lists/databases" ] || return 0',
+    `    "$nodejs" "$lists/database-same.cjs" "$lists/databases" "$lists/db" || fail "$1, a compilation database PAL reads is no longer the one pulse-c's check read and checked, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
     "}",
     'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/sources"',
     'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/spots"',
@@ -414,22 +466,15 @@ const headersRead = (headers: readonly string[]) => [
     "pal_clang",
     ': > "$lists/opened"',
     // PAL's compilation database for a file, as it finds one (clang's autoDetectFromSource): the nearest
-    // compile_commands.json or compile_flags.txt in the file's folder or above. Node.js reads it, with build.ts's own code,
-    // in `$lists/database.cjs`.
+    // compile_commands.json or compile_flags.txt in the file's folder or above, whose command `namedAsGiven` read and
+    // checked once.
     "opened() {",
     '    f="$1"; shift',
     '    a="$(pal_absolute "$f")"',
-    `    q="\${a%/*}"; database=""`,
-    "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then database=1; break; fi',
-    '        [ -n "$q" ] || break',
-    `        q="\${q%/*}"`,
-    "    done",
-    '    : > "$lists/database"',
-    '    if [ -n "$database" ]; then',
-    `        pal_node "$f has a compilation database above it, whose flags PAL compiles it with"`,
-    `        "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > "$lists/database" || fail "pulse-c's check can't read the compilation database PAL reads for $f, so it can't tell which headers PAL reads"`,
-    "    fi",
+    // The command the check read and checked for it, never the database read again.
+    `    n="$(grep -Fxn -e "$a" "$lists/checked" | sed -n '1s/:.*//p')"`,
+    `    [ -n "$n" ] || fail "pulse-c's check read no compilation database for $f before it probed the headers PAL reads"`,
+    '    cp "$lists/command-$n" "$lists/database"',
     '    if [ -s "$lists/database" ]; then',
     // As PAL runs it: in the database's folder, with PAL's own arguments, from the project's folder, before the
     // database's flags.
@@ -473,17 +518,23 @@ const headersRead = (headers: readonly string[]) => [
  * it, that keep what the trust gate reads beside it: PAL's command line, one argument a line, from which it runs PAL's
  * preprocessor and the build's on each file; PAL's IR (`--print-ir`); and PAL's translation of each preincluded spec
  * header on its own, which places each contract the header states. `$lists/spec-gate` gets the gate's arguments for
- * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace.
+ * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace. With `bound`, each PAL
+ * run is checked before and after against the compilation databases the check read (`databases_unchanged`).
  */
-const trustGateInputs = (list: string, indent = "", out = "$w/out") => [
+const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = false) => [
     `printf '%s\\n' "$d/target/debug/pal" -I "$d/test" "$@" > "${out}/${palArgvFile}"`,
+    ...bound ? ['databases_unchanged "Before PAL prints its IR"'] : [],
     `run_with ${list} "$d/target/debug/pal" -I "$d/test" "$@" --print-ir > "${out}/${palIrFile}"`,
+    ...bound ? ['databases_unchanged "While PAL printed its IR"'] : [],
     ': > "$lists/spec-gate"',
     "s=0",
     "while IFS= read -r h <&4; do",
     "    s=$((s + 1))",
     '    set --; while IFS= read -r dir; do set -- "$@" -I "$dir"; done < "$lists/incs"',
+    // A spec header PAL translates on its own reads the database above it, which the check notes when it first meets it.
+    ...bound ? ['    noted "$h"', '    databases_unchanged "Before PAL translates $h"'] : [],
     '    "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
+    ...bound ? ['    databases_unchanged "While PAL translated $h"'] : [],
     `    printf '%s\\n' --spec "$h" --spec-out "$w/spec$s" >> "$lists/spec-gate"`,
     'done 4< "$lists/spec-headers"',
 ].map(line => `${indent}${line}`);
