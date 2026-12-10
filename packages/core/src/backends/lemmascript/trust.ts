@@ -27,7 +27,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
@@ -364,7 +364,58 @@ export type LemmascriptTrustOptions = {
   run?: Run;
   /** The TypeScript compiler API; by default the one the lsc on PATH carries (see `lscTypeScript`). */
   typescript?: Ts;
+  /** How many files' Lean runs go at once; by default as many as the machine has cores and 4 GiB of memory for, within any memory limit the system sets this process. */
+  jobs?: number;
 };
+
+/**
+ * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
+ * the machine's and any limit the system sets this process, such as a container's.
+ */
+function defaultJobs(): number {
+  const limit = process.constrainedMemory();
+  const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
+  return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
+}
+
+/**
+ * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
+ * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
+ * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
+ */
+async function eachAtMost<T, R>(items: readonly T[], jobs: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const limit = Number.isFinite(jobs) && jobs >= 1 ? Math.floor(jobs) : 1;
+  const results: R[] = [];
+  let next = 0;
+  let finished = 0;
+  let failure: { error: unknown } | undefined;
+  const worker = async () => {
+    while (failure === undefined && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await work(items[index]!);
+        finished++;
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure !== undefined) throw failure.error;
+  if (finished !== items.length) throw new Error(`${finished} of ${items.length} files' accounts finished`);
+  return results;
+}
+
+/**
+ * lsc reads every TypeScript file of the project, so while one refute check's lsc gen runs, no other scratch copy may
+ * be there to read or vanish: the copies' lsc gen runs take turns, and each copy is there only for its own.
+ */
+let lscGenTurn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const turn = lscGenTurn.then(work, work);
+  lscGenTurn = turn.catch(() => undefined);
+  return turn;
+}
 
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
@@ -519,39 +570,47 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   lines.push(...trust.lines);
   problems += trust.problems;
 
-  // Lean's own account of each file's built modules, one file at a time: a SPOT file's types declare the opaque
-  // functions its code file defines, so the two can't load into one environment.
-  for (const file of files) {
+  // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
+  // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
+  // side, at most `jobs` at once, and their lines come out in the files' order.
+  const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async file => {
+    const account = { lines: [] as string[], problems: 0 };
+    const failed = (line: string) => { account.problems++; account.lines.push(line); };
     const report = extracted.get(file);
-    if (report === undefined) continue;
+    if (report === undefined) return account;
     const pkg = await lakePackage(file, root);
-    if (pkg === undefined) { fail(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`); continue; }
+    if (pkg === undefined) { failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`); return account; }
     const base = file.replace(/\.[cm]?ts$/, "");
     const modules: string[] = [];
     for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
     const lean = await pinnedLeanEnvironment(pkg, env);
-    if ("problem" in lean) { fail(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`); continue; }
+    if ("problem" in lean) { failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`); return account; }
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
-    if (audit.code !== 0) fail(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
-    for (const problem of parsed.problems) fail(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+    if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+    for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
     /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
     const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
-      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
-      else fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+      else failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
     const names = new Set([...generated].map(entry => entry.split("\0")[1]!));
     const allowed = (axiom: string) => standardAxioms.includes(axiom) || names.has(axiom);
     for (const constant of parsed.constants) {
       const why = escapes(constant, allowed, generated);
-      if (why.length) fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+      if (why.length) failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
     }
     const refuted = refutes.get(file);
-    if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, run, env, show, typescript })) if (result.ok) lines.push(result.line); else fail(result.line);
+    if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, run, env, show, typescript })) if (result.ok) account.lines.push(result.line); else failed(result.line);
+    return account;
+  });
+  for (const account of accounts) {
+    lines.push(...account.lines);
+    problems += account.problems;
   }
   lines.push(verdict(problems));
   return { text: lines.join("\n"), ok: problems === 0 };
@@ -908,14 +967,20 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     if (Object.values(paths).some(path => existsSync(path))) return whole(`${show(paths.ts)} or a file named after it is already there`);
     const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
     if ("problem" in copy) return whole(copy.problem);
-    await writeFile(paths.ts, copy.text, { flag: "wx" });
-    created.push(paths.ts);
     const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
     if (spec !== undefined) {
       await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
       created.push(paths.spec);
     }
-    const gen = await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+    // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
+    const gen = await inTurn(async () => {
+      await writeFile(paths.ts, copy.text, { flag: "wx" });
+      try {
+        return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+      } finally {
+        await rm(paths.ts, { force: true });
+      }
+    });
     for (const path of [paths.types, paths.def]) if (existsSync(path)) created.push(path);
     if (gen.code !== 0) return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
     const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));

@@ -23,7 +23,7 @@ import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
-import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
+import { extern, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -1525,6 +1525,81 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
+  const spots = (module: string) => [
+    "import { clamp } from \"./clamp\";", `//@ lean-module ${module}`, "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const proof = (module: string) => `import «${module}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`;
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    "src/first.test.ts": spots("firstspots"), "src/first.test.def.lean": "", "src/firstspots.proof.lean": proof("firstspots"),
+    "src/second.test.ts": spots("secondspots"), "src/second.test.def.lean": "", "src/secondspots.proof.lean": proof("secondspots"),
+  });
+  const files = ["src/clamp.ts", "src/first.test.ts", "src/second.test.ts"];
+  const answers = {
+    extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "first.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "second.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] } },
+    audit: { clamp: provedAudit("clamp", "clamp"), "first.test": provedAudit("first.test", "inside"), "second.test": provedAudit("second.test", "inside") },
+    files,
+  };
+  const fake = fakeRun(answers);
+  const gate = async (jobs: number) => {
+    let running = 0;
+    let most = 0;
+    const scratch: string[][] = [];
+    const run: Run = async (argv, cwd, env) => {
+      if (argv[0] !== "lsc" || argv[1] !== "gen") return await fake(argv, cwd, env);
+      running++;
+      most = Math.max(most, running);
+      // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.
+      scratch.push((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute") && name.endsWith(".ts")));
+      // Give the other files' runs every turn they need to reach their own lsc gen, if nothing stops them.
+      for (let turn = 0; turn < 200 && running === 1; turn++) await new Promise(done => setImmediate(done));
+      try {
+        return await fake(argv, cwd, env);
+      } finally {
+        running--;
+      }
+    };
+    const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run, jobs });
+    return { ...result, most, scratch };
+  };
+  const one = await gate(1);
+  assert.equal(one.ok, true, one.text);
+  assert.equal(one.text.match(/^refuted {4}refuted {2}src\/(?:first|second)\.test\.ts:13 /gm)?.length, 2, one.text);
+  for (const jobs of [4, 2, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const side = await gate(jobs);
+    assert.equal(side.text, one.text, `jobs ${jobs}: every file reports, in the files' order`);
+    assert.equal(side.most, 1, `jobs ${jobs}: one lsc gen at a time`);
+    assert.deepEqual(side.scratch.map(names => names.length), [1, 1], `jobs ${jobs}: each lsc gen sees only its own scratch copy`);
+  }
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute")), [], "the scratch files are gone");
+
+  // When one file's run throws, no file's run starts after it, and the gate throws only once the runs already started
+  // have ended.
+  let active = 0;
+  const audited: string[] = [];
+  const crashing: Run = async (argv, cwd, env) => {
+    active++;
+    try {
+      const audit = argv[0] === pinnedLake() && argv[1] === "env";
+      if (audit) audited.push(argv.at(-1)!);
+      if (audit && argv.some(arg => arg.includes("first.test"))) throw new Error("the audit crashed");
+      // The other file's audit takes its time, so the crash comes while it runs.
+      if (audit) for (let turn = 0; turn < 50; turn++) await new Promise(done => setImmediate(done));
+      return await fake(argv, cwd, env);
+    } finally {
+      active--;
+    }
+  };
+  await assert.rejects(lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: crashing, jobs: 2 }), /the audit crashed/);
+  assert.equal(active, 0, "every run already started has ended");
+  assert.ok(!audited.some(module => module.includes("second.test")), `no file's run starts after the crash: ${audited.join(", ")}`);
 });
 
 test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and //@ lean-module directive lines, so the pinned lsc extracts every clause byte for byte as the test file states it, a string holding the directive's text included; a //@ lean-module <name> anywhere else stops it", { skip: needsTypeScript }, async t => {
