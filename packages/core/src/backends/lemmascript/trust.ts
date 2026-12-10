@@ -646,11 +646,19 @@ type LeanMessage = { severity: string; line: number; column: number; text: strin
 
 /**
  * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
- * lines, which are left out. `elsewhere` holds the errors Lean reports about any other file, each with its file's name,
- * which no account of `path` may pass over; other files' information and warnings are left out. `malformed` when a line
- * about `path` doesn't have the shape Lean gives a message, so what Lean said can't be read.
+ * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
+ * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
+ * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
+ * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
+ * message, so what Lean said can't be read.
  */
 function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: boolean } {
+  const names = new Set([path]);
+  try {
+    names.add(realPathAsStored(path));
+  } catch {
+    // A file that is gone has no real path: only its own name names it.
+  }
   const messages: LeanMessage[] = [];
   const elsewhere: (LeanMessage & { file: string })[] = [];
   let malformed = false;
@@ -665,7 +673,7 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
     const message = value as { fileName?: unknown; severity?: unknown; pos?: { line?: unknown; column?: unknown }; data?: unknown };
     const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
     const read = shaped ? { severity: message.severity as string, line: message.pos!.line as number, column: message.pos!.column as number, text: message.data as string } : undefined;
-    if (message?.fileName !== path) {
+    if (typeof message?.fileName !== "string" || !names.has(message.fileName)) {
       if (typeof message?.fileName === "string" && message.severity === "error") elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
       continue;
     }
