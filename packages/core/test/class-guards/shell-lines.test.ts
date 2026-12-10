@@ -2,7 +2,7 @@ import { test } from "node:test";
 
 import { Node, type Project, type VariableDeclaration } from "ts-morph";
 
-import { guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
+import { guardRule, hit, plantedViolation, sourceProject, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
 /**
  * The shell-lines class: pdd-kit prints and runs shell lines, and a value that reaches one unquoted, or that a shell tool
@@ -286,9 +286,8 @@ const bashStartupOff: GuardRule = {
 };
 
 const allowlist = new URL("./shell-lines.allow.json", import.meta.url);
-for (const rule of [builtWithSh, oneQuoter, noReinterpreting, bashStartupOff]) guardRule(rule, allowlist);
-// The tests have their own allowlist: one rule run over two sets of files can't share one, since each run would find the other's entries stale.
-guardRule(bashStartupOff, new URL("./shell-lines.tests.allow.json", import.meta.url), testProject);
+for (const rule of [builtWithSh, oneQuoter, noReinterpreting]) guardRule(rule, allowlist);
+guardRule(bashStartupOff, allowlist, [sourceProject, testProject]);
 
 const quoter = {
   "src/shell-words.ts": "export function shQuote(text: string): string { return \"'\" + text + \"'\"; }\n",
