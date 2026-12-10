@@ -38,7 +38,6 @@
   {"rule":"PW-1","file":"packages/core/src/backends/spec-quality-tools.ts","symbol":"projectGit","count":7,"reason":"work folder the person named: mutate's --work, each folder checked to be its own (not a link) before it is written; a handle bound to --work replaces the checks"},
   {"rule":"PW-1","file":"packages/core/src/backends/spec-quality-tools.ts","symbol":"run","count":2,"reason":"output the person named: the report file --out names"},
   {"rule":"PW-1","file":"packages/core/src/backends/tla/tools.ts","symbol":"run","count":1,"reason":"output the person named: the report file --out names"},
-  {"rule":"PW-1","file":"packages/core/src/backends/trust-kit/file.ts","symbol":"writeTrustGate","count":4,"reason":"to migrate: writes the trust gate into the project's .github/pdd-kit after checking no link is on the way, then by path"},
   {"rule":"PW-1","file":"packages/core/src/backends/verus/account.ts","symbol":"compareExpansions","count":1,"reason":"scratch: a file in the mkdtemp copy of the crate, named by the original's real path, so no link copied into the copy is on its way"},
   {"rule":"PW-1","file":"packages/core/src/backends/verus/account.ts","symbol":"compiledImpls","count":1,"reason":"scratch: a file in the mkdtemp copy of the crate, named by the original's real path, so no link copied into the copy is on its way"},
   {"rule":"PW-1","file":"packages/core/src/backends/verus/account.ts","symbol":"copyBuild","count":1,"reason":"scratch: copies the crate's folders into a new mkdtemp folder"},

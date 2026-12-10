@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
+import { containedWrites, NativeModuleMissing } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
@@ -310,17 +310,18 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   if (gate.state === "linked") throw new Error(trustGateAdvice(folder, backend, gate));
   if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
   if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
-  await mkdir(folder, { recursive: true });
   const files = await committed(gate.wanted);
-  // Each file goes to a new file of its own beside it, then is renamed into place: nothing half written is left, and a
-  // rename replaces whatever is at the name rather than writing into it.
-  for (const [name, text] of files) {
-    const temporary = join(folder, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
-    await writeFile(temporary, text, { flag: "wx" });
-    await rename(temporary, join(folder, name)).catch(async error => {
-      await rm(temporary, { force: true });
-      throw error;
-    });
+  // Each file is replaced whole through folder handles bound once, from the repository's top, making the folders on the
+  // way: no link committed there, or swapped in while this writes, is followed, and a reader sees the old file or the new
+  // one, never part of either.
+  const writes = await containedWrites(folder).catch((error: unknown) => {
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    throw new Error(`writing the trust gate needs PDD Kit's native module, which writes a project's files through folder handles, so nothing was written.\n${error.message}`);
+  });
+  try {
+    for (const [name, text] of files) await writes.replace(join(folder, name), Buffer.from(text));
+  } finally {
+    writes.close();
   }
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {
