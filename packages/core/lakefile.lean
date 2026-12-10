@@ -56,6 +56,11 @@ lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
 
+-- src/path-rules.ts and its tests
+lean_lib PathRules where
+  srcDir := "src"
+  roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
+
 -- src/process-stat-rules.ts and its tests
 lean_lib ProcessStatRules where
   srcDir := "src"
