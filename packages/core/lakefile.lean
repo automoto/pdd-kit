@@ -10,6 +10,11 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/agent-variable-rules.ts and its tests
+lean_lib AgentVariableRules where
+  srcDir := "src"
+  roots := #[`«agent-variable-rules.types», `«agent-variable-rules.def», `«agent-variable-rules.spec», `«agent-variable-rules.proof», `«agent-variable-rules.test.def»]
+
 -- src/backends/lemmascript/annotation-rules.ts and its tests
 lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"

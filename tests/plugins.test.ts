@@ -6,6 +6,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from "node
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 
@@ -420,6 +421,22 @@ test("the launcher's table of agent variables comes from the plugin entries, in 
   assert.deepEqual([projectDirVariables, envFileVariables], [["CLAUDE_PROJECT_DIR", "COPILOT_SESSION_CWD"], ["CLAUDE_ENV_FILE"]]);
 });
 
+test("the launcher takes the project folder as the proved rule does: the first agent variable set to a non-empty value, else the folder it runs in", async () => {
+  const { projectDirVariables } = await import(pathToFileURL(join(repoRoot, launcherDir, agentVariablesScript)).href);
+  const launcher = pathToFileURL(join(repoRoot, launcherDir, "pdd-kit.mjs")).href;
+  const here = realpathSync(scratch("runs here"));
+  // Each variable unset, empty, or set to a folder of its own, in every combination.
+  let combinations: (string | undefined)[][] = [[]];
+  for (const name of projectDirVariables as string[]) combinations = combinations.flatMap(prefix => [undefined, "", `/project/${name}`].map(value => [...prefix, value]));
+  for (const values of combinations) {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "" };
+    (projectDirVariables as string[]).forEach((name, index) => { if (values[index] !== undefined) env[name] = values[index]; });
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `process.stdout.write((await import(${JSON.stringify(launcher)})).projectDir)`], { cwd: here, encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, firstSet(values.map(value => value ?? ""), here), JSON.stringify(values));
+  }
+});
+
 test("a new agent's plugin entry alone gives the launcher and the session hook its project-folder and env-file variables", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
   const scripts = join(scratch("plugin root"), "scripts");
   mkdirSync(scripts);
@@ -440,6 +457,33 @@ test("a new agent's plugin entry alone gives the launcher and the session hook i
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(envFile, "utf8"), `export FAKE_AGENT_RAN_IN='${project}'\n`);
+});
+
+test("the session hook writes to the env file the proved rule picks: the first of two set variables, and none when no variable is set", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
+  const scripts = join(scratch("plugin root"), "scripts");
+  mkdirSync(scripts);
+  for (const script of ["pdd-kit.mjs", "session-env.mjs"]) copyFileSync(join(repoRoot, launcherDir, script), join(scripts, script));
+  // A second agent whose env-file variable comes after CLAUDE_ENV_FILE in the table.
+  const fake = { root: "apps/fake-agent/.plugin-root", sessionHook: true, envFileVariable: "FAKE_AGENT_ENV_FILE" };
+  writeFileSync(join(scripts, agentVariablesScript), agentVariablesModule([...plugins, fake]));
+  const names = ["CLAUDE_ENV_FILE", "FAKE_AGENT_ENV_FILE"];
+  const home = scratch("install");
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin", "pdd-kit"), `#!/bin/sh\n[ "$*" = "tool env --shell sh" ] || exit 9\necho "export FROM_PDD_KIT=1"\n`);
+  chmodSync(join(home, "bin", "pdd-kit"), 0o755);
+  let combinations: (string | undefined)[][] = [[]];
+  for (const name of names) combinations = combinations.flatMap(prefix => [undefined, "", name].map(value => [...prefix, value]));
+  for (const values of combinations) {
+    const files = scratch("env files");
+    const paths = values.map(value => (value ? join(files, `${value}.sh`) : value));
+    const env: Record<string, string> = { PATH: join(home, "bin") };
+    names.forEach((name, index) => { if (paths[index] !== undefined) env[name] = paths[index]; });
+    const result = spawnSync(process.execPath, [join(scripts, "session-env.mjs")], { cwd: scratch("project"), encoding: "utf8", env, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    const chosen = firstSet(paths.map(path => path ?? ""), "");
+    assert.deepEqual(readdirSync(files), chosen ? [basename(chosen)] : [], JSON.stringify(values));
+    if (chosen) assert.equal(readFileSync(chosen, "utf8"), "export FROM_PDD_KIT=1\n");
+  }
 });
 
 const claudeAvailable = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;

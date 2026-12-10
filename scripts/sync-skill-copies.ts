@@ -2,6 +2,8 @@ import { cpSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { distinctNames } from "../packages/core/src/agent-variable-rules.ts";
+
 export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 export const coreSkillsDir = join(repoRoot, "apps", "skills", "core");
 export const launcherDir = "apps/claude-code-plugin/.plugin-root/scripts";
@@ -40,7 +42,7 @@ export const pluginsWithMcpLauncher = plugins.filter((plugin) => plugin.mcpLaunc
 export const pluginsWithMcpStartScripts = plugins.filter((plugin) => plugin.mcpStartScripts).map((plugin) => plugin.root);
 export const pluginsWithSessionHook = plugins.filter((plugin) => plugin.sessionHook).map((plugin) => plugin.root);
 
-const variables = (names: (string | undefined)[]) => `[${[...new Set(names.filter((name) => name !== undefined))].map((name) => JSON.stringify(name)).join(", ")}]`;
+const variables = (names: (string | undefined)[]) => `[${distinctNames(names.filter((name): name is string => name !== undefined)).map((name) => JSON.stringify(name)).join(", ")}]`;
 
 /**
  * The launcher's table of agent variables, in the plugins' order: `pdd-kit.mjs` takes the project folder from the first
