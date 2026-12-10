@@ -9,11 +9,7 @@ import { describeTlcOutcome, parseTlcOutput } from "./output.ts";
 import { invocation, programAt } from "../../program-launch.ts";
 import { apalachePin, ensureApalache, ensureTlaTools } from "./pins.ts";
 import { runTlc } from "./tlc.ts";
-
-const optionValue = (args: readonly string[], name: string) => {
-  const at = args.indexOf(name);
-  return at === -1 ? undefined : args[at + 1];
-};
+import { configFileOf, modelIndex, optionValue, specIndex, tlcOptions } from "./tla-backend-rules.ts";
 
 const tlcHelp: ToolHelp = {
   summary: "Runs the pinned TLC model checker on a TLA+ specification and summarizes the outcome.",
@@ -48,16 +44,16 @@ const tlc: BackendTool = {
   help: tlcHelp,
   forwardsOptions: true,
   async run(args, signal) {
-    const config = optionValue(args, "--config");
-    const rest = args.filter((argument, index) => argument !== "--config" && args[index - 1] !== "--config");
-    const spec = rest.find(argument => argument.endsWith(".tla"));
-    if (spec === undefined) throw new UsageError("Name the spec: pdd-kit tool tla tlc <Spec.tla> [--config <file.cfg>] [TLC options…]");
-    const options = rest.filter(argument => argument !== spec);
+    const config = optionValue([...args], "--config");
+    const at = specIndex([...args], "--config");
+    if (at < 0) throw new UsageError("Name the spec: pdd-kit tool tla tlc <Spec.tla> [--config <file.cfg>] [TLC options…]");
+    const spec = args[at]!;
+    const options = tlcOptions([...args], "--config", spec);
     const jar = await ensureTlaTools(signal);
     const path = resolve(spec);
-    const configPath = resolve(config ?? path.replace(/\.tla$/, ".cfg"));
+    const configPath = resolve(config.given ? config.value : configFileOf(path));
     const configText = await readFile(configPath, "utf8").catch(() => undefined);
-    const run = await runTlc(path, { cwd: dirname(path), signal, jar, ...config === undefined ? {} : { config: configPath }, args: options });
+    const run = await runTlc(path, { cwd: dirname(path), signal, jar, ...config.given ? { config: configPath } : {}, args: options });
     const outcome = parseTlcOutput(run.output, { exitCode: run.exitCode, timedOut: run.timedOut, options, ...configText === undefined ? {} : { config: configText } });
     return [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, tail(run.output, 20_000)].join("\n");
   },
@@ -92,9 +88,10 @@ const cfg: BackendTool = {
   help: cfgHelp,
   writesProject: true,
   async run(args) {
-    const out = optionValue(args, "--out");
-    const file = args.find((argument, index) => !argument.startsWith("--") && args[index - 1] !== "--out");
-    if (file === undefined) throw new UsageError("Name the model: pdd-kit tool tla cfg <model.json> [--out <file.cfg>]");
+    const out = optionValue([...args], "--out");
+    const at = modelIndex([...args], "--out");
+    if (at < 0) throw new UsageError("Name the model: pdd-kit tool tla cfg <model.json> [--out <file.cfg>]");
+    const file = args[at]!;
     const json = await readFile(resolve(file), "utf8").catch((error: Error) => {
       throw new Error(`${file} can't be read: ${error.message}`);
     });
@@ -107,9 +104,9 @@ const cfg: BackendTool = {
     const problems = tlcModelProblems(model);
     if (problems.length) throw new Error(["the model can't be checked as written:", ...problems.map(problem => `  - ${problem}`)].join("\n"));
     const text = tlcConfig(model);
-    if (out === undefined) return text;
-    await writeFile(resolve(out), text);
-    return `Wrote ${out}:\n${text}`;
+    if (!out.given) return text;
+    await writeFile(resolve(out.value), text);
+    return `Wrote ${out.value}:\n${text}`;
   },
 };
 

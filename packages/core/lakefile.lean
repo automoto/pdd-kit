@@ -246,6 +246,11 @@ lean_lib SubsectionRules where
   srcDir := "src/plans"
   roots := #[`«subsection-rules.types», `«subsection-rules.def», `«subsection-rules.spec», `«subsection-rules.proof», `«subsection-rules.test.def»]
 
+-- src/backends/tla/tla-backend-rules.ts and its tests
+lean_lib TlaBackendRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tla-backend-rules.types», `«tla-backend-rules.def», `«tla-backend-rules.spec», `«tla-backend-rules.proof», `«tla-backend-rules.test.def»]
+
 -- src/backends/tla/tlc-config-rules.ts and its tests
 lean_lib TlcConfigRules where
   srcDir := "src/backends/tla"

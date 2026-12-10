@@ -8,6 +8,7 @@ import { tlaLegacyRoot, tlaModuleName, tlaRoot, tlaUnitFolder } from "./unit.ts"
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { tlaSources } from "./sources.ts";
+import { configFolders } from "./tla-backend-rules.ts";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 
 export const tlaLayout = {
@@ -36,14 +37,10 @@ const everyConfig = `${tlaRoot}/*/*.cfg ${tlaLegacyRoot}/*/*.cfg`;
  * backslashes, as Windows writes one, too), the folder quoted so the shell reads its name as it is; otherwise those of
  * the folder its name gives, in either place.
  */
-const unitConfigs = (unit: Pick<Unit, "name" | "files">) => {
-  const folders = [...new Set(unit.files.flatMap(file => [tlaRoot, tlaLegacyRoot].flatMap(root => {
-    const path = file.replaceAll("\\", "/");
-    const folder = path.startsWith(`${root}/`) ? path.slice(root.length + 1).split("/") : [];
-    return folder.length > 1 ? [`${root}/${folder[0]}`] : [];
-  })))];
-  return (folders.length ? folders : [tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`]).map(folder => `${shellQuote(folder)}/*.cfg`).join(" ");
-};
+const unitConfigs = (unit: Pick<Unit, "name" | "files">) =>
+  configFolders(unit.files.map(file => file.replaceAll("\\", "/")), tlaRoot, tlaLegacyRoot, tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`)
+    .map(folder => `${shellQuote(folder)}/*.cfg`)
+    .join(" ");
 
 /**
  * TLA+: a model of a protocol between several actors, or of one program's state machine its language's own backend can't
