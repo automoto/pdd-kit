@@ -207,7 +207,7 @@ test("an install that loses the race for the toolchain folder uses the winner's 
     const toolchains = join(elanHome, "toolchains");
     const toolchain = join(toolchains, "leanprover--lean4---v4.34.0");
     const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
-    const place = 'command -p mv "$work/place/${dest##*/}" "$toolchains/"';
+    const place = 'system_run mv "$work/place/${dest##*/}" "$toolchains/"';
     assert.ok(leanScript(folder, sha256).includes(place));
     // Another install puts its toolchain there between the run's look and its move: the move fails, and the run uses
     // that one, as it made it.
@@ -441,19 +441,19 @@ test("in a Turkish locale too, a build hands the pinned lake only the pinned too
   }
 });
 
-test("a build stops before lake when the environment's variable names can't be listed or matched, even after part of the list, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async (t) => {
+test("a build stops before lake when the environment's variable names can't be listed or matched, even after part of the list, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async () => {
   const root = temporary("pdd-kit-lean-names-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
     const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
-    // bash takes a function from its environment (BASH_FUNC_<name>%%), and this one stands in for the `command` builtin:
-    // awk or grep then fails as a broken system's would, after writing part of its output.
-    const failing = '() { if [ "$1" = -p ] && [ "$2" = "$FAILING_PROGRAM" ]; then printf \'%s\\n\' PATH pdd_kit_names_end; return "$FAILING_STATUS"; fi; builtin command "$@"; }';
-    const taken = await run("bash", ["--norc", "--noprofile", "-c", "type -t command"], { env: { PATH: "/usr/bin:/bin", HOME: root, "BASH_FUNC_command%%": failing } }).then(({ stdout }) => stdout.trim(), () => "");
-    if (taken !== "function") return t.skip("this bash takes no function from its environment");
-    for (const [program, status] of [["awk", "2"], ["grep", "2"]] as const) {
-      const stopped = await run("bash", ["--norc", "--noprofile", "-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0", "BASH_FUNC_command%%": failing, FAILING_PROGRAM: program, FAILING_STATUS: status } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
+    // awk or grep then fails as a broken system's would, after writing part of its output: a function in the place of the
+    // system's program, where the build runs it.
+    const failing = "pdd_failing() { printf '%s\\n' PATH pdd_kit_names_end; return 2; }";
+    for (const program of ["awk", "grep"] as const) {
+      const build = guardedBuild.replace(`system_run ${program} `, "pdd_failing ");
+      assert.notEqual(build, guardedBuild, `the build runs the system's ${program}`);
+      const stopped = await run("bash", ["--norc", "--noprofile", "-c", `${failing}\n${build}`, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0" } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
       assert.equal(stopped?.code, 1, `${program} failing stops the build`);
       assert.match(stopped?.stderr ?? "", /^the environment's variable names can't be read, so elan didn't run and downloaded nothing$/m);
       assert.equal(await stat(ran).then(() => true, () => false), false, `${program} failing: no lake ran`);

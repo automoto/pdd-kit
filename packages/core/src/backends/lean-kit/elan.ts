@@ -3,7 +3,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
-import { buildGuardLine, systemLine } from "../system.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { findUnzipLines, unzipLine } from "../unzip.ts";
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
 
@@ -34,7 +34,7 @@ const targetsOf = (archives: Archives) => targets.filter(([target]) => Object.ha
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
  * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
  * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
- * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
+ * from `release` with the system's own curl (`system_program`, and Windows' own curl under Git for Windows), reading no
  * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
@@ -42,9 +42,9 @@ function checkedDownload(what: string, release: string, archives: Archives): str
   const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target]!.file} pinned=${archives[target]!.sha256} ;;`);
   return [
     `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
-    `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+    `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
     `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
-    'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
+    'sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
   ];
 }
@@ -58,10 +58,10 @@ function checkedDownload(what: string, release: string, archives: Archives): str
  * grep's "no match" goes on.
  */
 const unsetEverySpelling = (names: readonly string[]) => {
-  const refuse = `{ command -p printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
+  const refuse = `{ printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
   return [
-    `spelling_names="$(LC_ALL=C command -p awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
-    `spelling_status=0; spelled="$(command -p printf '%s\\n' "$spelling_names" | LC_ALL=C command -p grep -ixE '${names.join("|")}')" || spelling_status=$?`,
+    `spelling_names="$(LC_ALL=C system_run awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
+    `spelling_status=0; spelled="$(printf '%s\\n' "$spelling_names" | LC_ALL=C system_run grep -ixE '${names.join("|")}')" || spelling_status=$?`,
     `[ "$spelling_status" -le 1 ] || ${refuse}`,
     'for name in $spelled; do unset "$name"; done',
   ].join("; ");
@@ -81,12 +81,12 @@ const unsetEverySpelling = (names: readonly string[]) => {
  * shell's own tools spell it, for the lines after them.
  */
 function elanHomeLines(): string[] {
-  const refuse = (what: string) => `{ command -p printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
+  const refuse = (what: string) => `{ printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
   return [
-    'case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac',
+    'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac',
     'if [ -n "${ELAN_HOME+set}" ]; then elan_home="$ELAN_HOME"; named=ELAN_HOME; else elan_home="${HOME:-}"; named=HOME; fi',
     `case "$named:$elan_home" in ELAN_HOME:) ${refuse(homeRefusals.emptyElanHome)} ;; HOME:) ${refuse(homeRefusals.emptyHome)} ;; *[[:cntrl:]]*) ${refuse(`$named ${homeRefusals.control}`)} ;; esac`,
-    '[ -z "$windows" ] || elan_home="$(command -p cygpath -w "$elan_home")"',
+    '[ -z "$windows" ] || elan_home="$(system_run cygpath -w "$elan_home")"',
     `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
     'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
     // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
@@ -96,7 +96,7 @@ function elanHomeLines(): string[] {
     "export ELAN_HOME",
     // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
     // spelling of the one ELAN_HOME exported.
-    'if [ -n "$windows" ]; then elan_dir="$(command -p cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
+    'if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
   ];
 }
 
@@ -121,22 +121,23 @@ export function elanInstallLines(): string[] {
   // is musl, it stops first, before it downloads anything.
   return [
     "set -eu",
+    systemProgramLine,
     systemLine,
     buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
     "if command -v elan >/dev/null; then exit 0; fi",
     ...elanHomeLines(),
-    'work="$(command -p mktemp -d)"',
-    "trap 'command -p rm -rf \"$work\"' EXIT",
+    'work="$(system_run mktemp -d)"',
+    "trap 'system_run rm -rf \"$work\"' EXIT",
     ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
-    'command -p mkdir "$work/elan"',
+    'system_run mkdir "$work/elan"',
     ...findUnzipLines,
-    `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
+    `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) system_run tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
     'init="$work/elan/elan-init"',
     '[ -f "$init" ] || init="$init.exe"',
     '"$init" -y --default-toolchain none',
     'bin="$elan_dir/bin"',
-    'case "$system" in MINGW* | MSYS*) bin="$(command -p cygpath -w "$bin")" ;; esac',
-    `[ -z "\${GITHUB_PATH:-}" ] || command -p printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
+    'case "$system" in MINGW* | MSYS*) bin="$(system_run cygpath -w "$bin")" ;; esac',
+    `[ -z "\${GITHUB_PATH:-}" ] || printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
   ];
 }
 
@@ -156,22 +157,23 @@ export function elanInstallLines(): string[] {
 export function leanToolchainInstallLines(): string[] {
   return [
     "set -eu",
+    systemProgramLine,
     ...elanHomeLines(),
     'toolchains="$elan_dir/toolchains"',
     `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
     'if [ -e "$dest" ]; then exit 0; fi',
     systemLine,
-    'command -p mkdir -p "$toolchains"',
-    'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
-    "trap 'command -p rm -rf \"$work\"' EXIT",
+    'system_run mkdir -p "$toolchains"',
+    'work="$(system_run mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
+    "trap 'system_run rm -rf \"$work\"' EXIT",
     ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
     ...findUnzipLines,
     unzipLine('"$work/$archive"', '"$work/lean"'),
     'set -- "$work/lean"/*',
     '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
-    'command -p mkdir "$work/place"',
-    'command -p mv "$1" "$work/place/${dest##*/}"',
-    `command -p mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { command -p printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
+    'system_run mkdir "$work/place"',
+    'system_run mv "$1" "$work/place/${dest##*/}"',
+    `system_run mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
   ];
 }
 
@@ -193,13 +195,14 @@ export function leanToolchainInstallLines(): string[] {
  */
 export function pinnedLeanLines(): string[] {
   return [
+    systemProgramLine,
     ...elanHomeLines(),
     `lean_home="$elan_dir/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
     'lean_bin="$lean_home/bin"',
     'if [ -n "$windows" ]; then exe=.exe; else exe=; fi',
     'LAKE="$lean_bin/lake$exe"',
     'LEAN="$lean_bin/lean$exe"',
-    `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
+    `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
     // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
     // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
     unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
@@ -226,10 +229,10 @@ const toolchainName = /^leanprover\/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$/;
  * its own in a CI log.
  */
 export function pinnedLeanPackageLines(): string[] {
-  const refusal = (says: string) => `command -p printf '%s\\n' "$here/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2`;
+  const refusal = (says: string) => `printf '%s\\n' "$here/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2`;
   return [
-    `named="$(command -p sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
-    `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | command -p tr -d '[:cntrl:]')"; if command -p printf '%s\\n' "$named" | command -p grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
+    `named="$(system_run sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
+    `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | system_run tr -d '[:cntrl:]')"; if printf '%s\\n' "$named" | system_run grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
   ];
 }
 

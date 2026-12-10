@@ -29,7 +29,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 
 import { shQuote } from "../../shell-words.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
-import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts";
+import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "./unzip.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
@@ -2236,7 +2236,7 @@ export const verusPlatforms = (release: VerusRelease) => Object.keys(release.sha
  * install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's to remove. A repair takes the old mark away
  * before it touches the bundle, so an uninstall that listed the folder while the repair ran keeps what the repair put
  * there. A folder that was there before without the mark stays unmarked, and so does one whose id couldn't be read from
- * /dev/urandom. Every program it runs is the system's own (`command -p`, and Windows' own curl under Git for Windows),
+ * /dev/urandom. Every program it runs is the system's own (system.ts's `system_run`, and Windows' own curl under Git for Windows),
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 export function verusInstallLines(release: VerusRelease, only?: string): string[] {
@@ -2251,26 +2251,27 @@ export function verusInstallLines(release: VerusRelease, only?: string): string[
   const markId = `s/^{"tool":"verus","version":"${release.version.replace(/[.[\]*^$\\/]/g, "\\$&")}","id":"\\([0-9a-f-]\\{1,\\}\\)"}$/\\1/p`;
   return [
     "set -eu",
+    systemProgramLine,
     `version=${release.version}`,
     systemLine,
     `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
-    'work="$(command -p mktemp -d)"',
-    "trap 'command -p rm -rf \"$work\"' EXIT",
+    'work="$(system_run mktemp -d)"',
+    "trap 'system_run rm -rf \"$work\"' EXIT",
     'zip="$work/verus.zip"',
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
-    `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+    `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
     `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
-    'sum="$(command -p sha256sum "$zip" 2>/dev/null || command -p shasum -a 256 "$zip")"',
+    'sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ...findUnzipLines,
     unzipLine('"$zip"', '"$work/.verus"'),
     'dest="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/$version"',
     'mark="$dest/.pdd-kit-tool.json"',
-    'command -p mkdir -p "${dest%/*}"',
-    `if command -p mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(command -p sed -n '${markId}' "$mark")" && [ -n "$old" ] && command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | command -p cmp -s - "$mark"; then own=yes; command -p rm -f "$mark"; else own=no; fi`,
-    'command -p rm -rf "$dest/.verus"',
-    'command -p mv "$work/.verus" "$dest/.verus"',
-    `if [ "$own" = yes ] && id="$(command -p od -An -N16 -tx1 /dev/urandom | command -p tr -d ' \\n')" && [ -n "$id" ]; then command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
+    'system_run mkdir -p "${dest%/*}"',
+    `if system_run mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(system_run sed -n '${markId}' "$mark")" && [ -n "$old" ] && printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | system_run cmp -s - "$mark"; then own=yes; system_run rm -f "$mark"; else own=no; fi`,
+    'system_run rm -rf "$dest/.verus"',
+    'system_run mv "$work/.verus" "$dest/.verus"',
+    `if [ "$own" = yes ] && id="$(system_run od -An -N16 -tx1 /dev/urandom | system_run tr -d ' \\n')" && [ -n "$id" ]; then printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
   ];
 }
 

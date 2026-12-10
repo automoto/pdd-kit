@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
-import { buildGuardLine, systemLine } from "../system.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -100,7 +100,7 @@ export const palcsLines = [
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
  */
-const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
+const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";

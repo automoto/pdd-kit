@@ -1,5 +1,5 @@
 import { platformOf, ToolInstallStop } from "./install.ts";
-import { patternsOf, platformsText, systemLine } from "./system.ts";
+import { patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import type { Command } from "./types.ts";
 import { onPath } from "./verus/account.ts";
 import { rustupPin } from "./verus/release.ts";
@@ -26,7 +26,7 @@ export function pinnedRustupInit(platform: string = process.platform, arch: stri
  * a Linux whose C library is musl, stops them before anything is downloaded, naming the platforms it has one for. They download it into a
  * folder mktemp makes, run it only when its SHA-256 is the one `pin` lists for that machine, and run it as rustup's own
  * install script does: `-y --no-modify-path --default-toolchain <defaultToolchain>`. Every program they run is the
- * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
+ * system's own (system.ts's `system_run`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
  * configuration file but the address it is given on its standard input, so no program's arguments ever hold it.
  * RUSTUP_UPDATE_ROOT names a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's own install script,
  * which the checksum holds to as well: an https:// address that names a host, or a file:// one, with no user or
@@ -39,6 +39,7 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
   return [
     `command -v ${needs} >/dev/null 2>&1 || (`,
     "set -eu",
+    systemProgramLine,
     `version=${pin.version}`,
     'root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"',
     `case "$root" in https://* | file://*) ;; *) echo "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed" >&2; exit 1 ;; esac`,
@@ -52,20 +53,20 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     systemLine,
     `case "$system" in ${inits.join(" ")} *) echo "rustup $version has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(pin.init))}. Install rustup yourself, then run this again" >&2; exit 1 ;; esac`,
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
-    `case "$system" in MINGW* | MSYS*) exe=.exe; curl="$(command -p cygpath -u -S)/curl.exe" ;; *) exe=; curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
-    'work="$(command -p mktemp -d)"',
-    "trap 'command -p rm -rf \"$work\"' EXIT",
+    `case "$system" in MINGW* | MSYS*) exe=.exe; curl="$(system_run cygpath -u -S)/curl.exe" ;; *) exe=; curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+    'work="$(system_run mktemp -d)"',
+    "trap 'system_run rm -rf \"$work\"' EXIT",
     'init="$work/rustup-init$exe"',
     // The address goes to curl on its standard input, as its configuration, quoted as curl's configuration quotes a value,
     // so no program's arguments ever hold any part of it.
-    `url="$(printf '%s' "$root/archive/$version/$triple/rustup-init$exe$query" | command -p sed -e 's/[\\\\"]/\\\\&/g')"`,
+    `url="$(printf '%s' "$root/archive/$version/$triple/rustup-init$exe$query" | system_run sed -e 's/[\\\\"]/\\\\&/g')"`,
     `printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`,
-    'sum="$(command -p sha256sum "$init" 2>/dev/null || command -p shasum -a 256 "$init")"',
+    'sum="$(system_run sha256sum "$init" 2>/dev/null || system_run shasum -a 256 "$init")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "rustup-init $version for $triple has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so it didn't run" >&2; exit 1; }`,
-    'command -p chmod +x "$init"',
+    'system_run chmod +x "$init"',
     `"$init" -y --no-modify-path --default-toolchain ${defaultToolchain}`,
     // GitHub Actions reads GITHUB_PATH as Windows paths on a Windows runner.
-    `if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(command -p cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`,
+    `if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`,
     ")",
   ];
 }

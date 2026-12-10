@@ -13,7 +13,7 @@ import { fstarArchive, fstarBuilds, fstarChecksums, fstarInstallCommand } from "
 import { palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { palcsFStar } from "../src/backends/pulse-csharp/setup.ts";
 import { rustupInstallLines } from "../src/backends/rustup.ts";
-import { buildGuardLine, buildHere, patternsOf, systemLine, systemLineOf } from "../src/backends/system.ts";
+import { buildGuardLine, buildHere, patternsOf, systemLine, systemLineOf, systemProgramLine } from "../src/backends/system.ts";
 import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
@@ -60,7 +60,7 @@ const families: { family: string; ci: Command; setup: Command; stop: string }[] 
 /**
  * Runs `command`'s sh script with `$system` set to `system` instead of read from the machine, and with every download
  * program (curl, wget, the dotnet and opam installers' fetches) a stand-in that records the call and fails, as no network
- * would: the system's own curl (`command -p -v curl`) is taken from PATH here, so the stand-in is the only curl it can run.
+ * would: the system's own curl (`system_program curl`) is taken from PATH here, so the stand-in is the only curl it can run.
  */
 function runAs(command: Command, system: string | undefined) {
   const root = temporary("pdd-kit-musl-");
@@ -72,7 +72,7 @@ function runAs(command: Command, system: string | undefined) {
       writeFileSync(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\nexit 7\n`);
       chmodSync(join(bin, program), 0o755);
     }
-    let script = command.argv.at(-1)!.replaceAll("command -p -v curl", "command -v curl");
+    let script = command.argv.at(-1)!.replaceAll("system_program curl", "command -v curl");
     if (system !== undefined) script = script.replaceAll(systemLine, `system='${system}'`).replaceAll(systemLineOf(""), `system='${system}'`);
     const ran = spawnSync("sh", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), PDD_KIT_TOOLS_HOME: join(root, "tools") } });
     return { status: ran.status, stderr: ran.stderr, fetched: existsSync(log) ? readFileSync(log, "utf8") : "" };
@@ -82,7 +82,7 @@ function runAs(command: Command, system: string | undefined) {
 }
 
 test("a Linux whose C library is musl is told apart by asking it, never by uname, alike in Node and in the sh lines an install runs", { skip: linux ? false : "a Linux test" }, () => {
-  const ran = spawnSync("sh", ["-c", `${systemLine}; printf '%s' "$system"`], { encoding: "utf8" });
+  const ran = spawnSync("sh", ["-c", `${systemProgramLine}; ${systemLine}; printf '%s' "$system"`], { encoding: "utf8" });
   const uname = `${spawnSync("uname", ["-s"], { encoding: "utf8" }).stdout.trim()}-${spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout.trim()}`;
   assert.equal(ran.stdout, onMusl ? `${uname}-musl` : uname, "the sh line reads the C library the platform's Node reads");
   assert.equal(platformOf().endsWith("-musl"), ran.stdout.endsWith("-musl"));

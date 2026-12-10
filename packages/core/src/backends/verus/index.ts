@@ -5,7 +5,7 @@ import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
-import { buildGuardLine, systemLine } from "../system.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusPlatforms, verusToolsBundle } from "./account.ts";
@@ -165,6 +165,7 @@ export function verusProveFor(files: readonly string[] = []): Command {
   // .rs file the account reads, found as its rustSources finds them (a link to a folder is never walked), or both: the
   // account refuses a name that holds no source it read, and a build may add the module after the line was printed.
   const scope = files.length ? [
+    systemProgramLine,
     `files=${shellQuote(files.join(","))}`,
     `for m in ${specModulePaths.map(shellQuote).join(" ")}; do`,
     // The account walks the crate from its root and never through a link to a folder, so a form under one is none.
@@ -172,9 +173,9 @@ export function verusProveFor(files: readonly string[] = []): Command {
     '  if [ "${m%/}" = "$m" ]; then [ -f "$m" ] || continue',
     '  else',
     '    [ -d "$m" ] && [ ! -L "${m%/}" ] || continue',
-    // The system's own find (`command -p`), never one PATH names first; a folder it can't list stops prove, which would
+    // The system's own find (system.ts's `system_run`), never one PATH names first; a folder it can't list stops prove, which would
     // otherwise check the spec module's comments nowhere.
-    `    rs="$(command -p find "\${m%/}" \\( -name .git -o -name target -o -name node_modules -o -name .lake \\) -prune -o -name '*.rs' ! -type d -print)" || { echo "find can't list $m, the crate's spec module, so prove stops rather than skip its TRUSTED comments" >&2; exit 1; }`,
+    `    rs="$(system_run find "\${m%/}" \\( -name .git -o -name target -o -name node_modules -o -name .lake \\) -prune -o -name '*.rs' ! -type d -print)" || { echo "find can't list $m, the crate's spec module, so prove stops rather than skip its TRUSTED comments" >&2; exit 1; }`,
     '    [ -n "$rs" ] || continue',
     "  fi",
     '  files="$files,$m"',
@@ -276,21 +277,22 @@ export const verusCiProve: Command = { argv: ["sh", "-c", [
  * Ready when the pinned Verus release is in pdd-kit's tools folder, where the install step puts it and the trust account
  * finds it, and a crate is set up for it; none set up yet is not ready, since scaffold comes first. It runs no program of
  * the release or the project: it reads the release's files and its version.json, with the system's own git and grep
- * (`command -p`; on Windows, the git of the Git for Windows whose sh runs it). The verifying is prove's, which the trust
+ * (system.ts's `system_program`; on Windows, the git of the Git for Windows whose sh runs it). The verifying is prove's, which the trust
  * account does through its own environment.
  */
 const verusReady: Command = { argv: ["sh", "-c", [
   "set -eu",
+  systemProgramLine,
   `v="${verusToolsBundle(verusRelease.version)}"`,
   `{ [ -f "$v/verus" ] && [ -x "$v/verus" ]; } || { echo "Verus ${verusRelease.version} isn't in pdd-kit's tools folder ($v): install it with the Verus install step that pdd-kit tool verus knowledge prints" >&2; exit 1; }`,
-  `command -p grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
-  // Git for Windows' default PATH, which command -p searches, holds no git: its own git is in the folder of the system it
+  `system_run grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
+  // Git for Windows' default PATH, which system_program searches, holds no git: its own git is in the folder of the system it
   // runs as (UCRT64 on x64, CLANGARM64 on ARM64, MINGW64 or MINGW32 before), and its launcher in its cmd folder.
-  'case "$(command -p uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(command -p -v git)" || git= ;; esac',
+  'case "$(system_run uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(system_program git)" || git= ;; esac',
   `[ -n "$git" ] || { echo "there is no git in the system's folders, so no crate set up for Verus could be listed" >&2; exit 1; }`,
   "found=0",
   "for manifest in $(\"$git\" ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
-  "  command -p grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
+  "  system_run grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
   "  found=1",
   "done",
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
@@ -301,7 +303,7 @@ const verusReady: Command = { argv: ["sh", "-c", [
  * bundle for, such as a Linux whose C library is musl, it stops before it downloads anything, rather than install
  * rustup and Rust for a Verus that can't be installed. The machines it stops on come from the release's pin alone.
  */
-const rustup: Command = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
+const rustup: Command = rustupInstall("rustup", "none", [systemProgramLine, systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a

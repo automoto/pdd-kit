@@ -12,7 +12,7 @@ import { pinnedRustupInit, requirePinnedRustup, rustupInstall, rustupInstallLine
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
-import { buildGuardLine, systemLine } from "../src/backends/system.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../src/backends/system.ts";
 import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 
@@ -67,7 +67,7 @@ test("rustup-init is pinned for six platforms, each by its target triple and the
   for (const init of Object.values(rustupPin.init)) assert.ok(lines.includes(`triple=${init.triple} pinned=${init.sha256} ;;`), init.triple);
   assert.ok(lines.includes('root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"'));
   assert.ok(lines.includes(`printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`), "curl reads no configuration file but the address on its standard input: --disable comes first, and no argument holds the address");
-  assert.ok(lines.includes(`if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(command -p cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`), "a Windows runner's GITHUB_PATH gets the Windows path, as GitHub Actions reads it there");
+  assert.ok(lines.includes(`if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`), "a Windows runner's GITHUB_PATH gets the Windows path, as GitHub Actions reads it there");
   assert.ok(lines.includes(`version=${rustupPin.version}`));
 });
 
@@ -186,7 +186,7 @@ test("a mirror address with a quote or a backslash reaches curl quoted as its co
 test("Verus's CI installs rustup with the same checked bootstrap as setup, then the channel with the rustup it installed, even where PATH has none", { skip: skipInstall }, () => {
   const bootstrap = verus.ci.install.find(step => step.run.argv.join(" ").includes("rustup-init"));
   // First the Verus release's guard, so a machine it has no bundle for stops before rustup or Rust is downloaded.
-  const guarded = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, Object.keys(verusRelease.sha256))]);
+  const guarded = rustupInstall("rustup", "none", [systemProgramLine, systemLine, buildGuardLine(`Verus ${verusRelease.version}`, Object.keys(verusRelease.sha256))]);
   assert.deepEqual(bootstrap?.run, guarded, "the CI step is byte for byte the shared helper's output");
   assert.deepEqual(verus.setup.install[0], guarded, "setup runs the same command");
   const channel = verus.ci.install[verus.ci.install.indexOf(bootstrap!) + 1]!;

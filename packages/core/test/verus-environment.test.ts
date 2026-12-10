@@ -15,6 +15,7 @@ import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from ".
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
+import { systemProgramLine } from "../src/backends/verus/system.ts";
 import * as sharedUnzip from "../src/backends/unzip.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
@@ -363,13 +364,13 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     // The unpack line with each unpacker this machine has, named as the lines before it find it.
     const unpack = async (presets: { unzip_program: string; unzip_tar: string }, archive: string, work: string) => {
       mkdirSync(work);
-      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, ...presets, zip: archive, work } });
+      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, ...presets, zip: archive, work } });
     };
     const found = async (script: string) => (await shell(script, { shell: "sh" })).stdout.trim();
     const unpackers: [string, { unzip_program: string; unzip_tar: string }][] = [];
-    const unzipProgram = await found("command -p -v unzip || :");
+    const unzipProgram = await found(`${systemProgramLine}; system_program unzip || :`);
     if (unzipProgram) unpackers.push(["unzip", { unzip_program: unzipProgram, unzip_tar: "" }]);
-    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found("command -p cygpath -u -S")}/tar.exe` }]);
+    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found(`${systemProgramLine}; system_run cygpath -u -S`)}/tar.exe` }]);
     assert.ok(unpackers.length > 0, "this machine has an unpacker to test");
     // The folders the zip with entries that climb out was unpacked into, where its entries may land.
     const slipped: string[] = [];
@@ -391,7 +392,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     mkdirSync(shadowed);
     const mark = join(root, "function-ran");
     const system = (await found("printf '%s-%s' \"$(uname -s)\" \"$(uname -m)\"")) || "unknown";
-    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: findUnzipLines.join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
+    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: [systemProgramLine, ...findUnzipLines].join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
     assert.ok(!existsSync(mark), "the function never ran");
     if (unzipProgram) {
       assert.equal(withFunction.code, 0, withFunction.stderr);
@@ -405,7 +406,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     ] as const) {
       const work = join(root, `neither-${system}`);
       mkdirSync(work);
-      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, unzip_program: "", unzip_tar: "", system, zip: good, work } });
+      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, unzip_program: "", unzip_tar: "", system, zip: good, work } });
       assert.equal(neither.code, 1, neither.stderr);
       assert.equal(neither.stderr, says, system);
       assert.ok(!existsSync(join(work, ".verus")), `${system}: nothing unpacked`);

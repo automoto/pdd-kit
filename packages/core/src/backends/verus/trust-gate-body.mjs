@@ -415,17 +415,30 @@ function onMusl() {
  */
 const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
+ * The sh line that defines `system_program` and `system_run`, for a script that runs the system's own programs, never
+ * one PATH names. `system_program NAME` prints the file NAME in the system's default PATH by its absolute path, and
+ * fails when no folder there holds one. The folders are the ones `getconf PATH` prints, with getconf run as
+ * /usr/bin/getconf or /bin/getconf, or else /usr/bin and /bin; an entry that isn't absolute is skipped. `system_run NAME
+ * ARGS…` runs that file with ARGS, or says there is none and returns 127. Neither reads the caller's PATH or the folder
+ * the script runs in, and the file runs by its path, so no function, alias, builtin or remembered path of that name
+ * stands in for it. They use only what Bash 3.2, Bash 5, dash and zsh read alike: `[`, `printf`, `case` and `${x%%:*}`.
+ * They replace `command -p`. Bash 3.2, which is macOS's /bin/sh, answers `command -p -v` before it switches to the
+ * default PATH (bash-3.2/builtins/command.def), so it names the caller's PATH's file. When it runs a program under
+ * `command -p`, it keeps the paths it remembered from the caller's PATH.
+ */
+const systemProgramLine = `system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="\${pdd_rest%%:*}"; pdd_rest="\${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '%s\\n' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '%s\\n' "there is no $1 in the system's folders, so it didn't run" >&2; return 127; }; shift; "$pdd_program" "$@"; }`;
+/**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
  * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
  * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
  * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
- * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program's name: `system_run `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
  * program from PATH.
  */
 const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
-/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
-const systemLine = systemLineOf("command -p ");
+/** {@link systemLineOf} with the system's own uname and ldd ({@link systemProgramLine}'s `system_run`), never one PATH names. */
+const systemLine = systemLineOf("system_run ");
 /**
  * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
  * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
@@ -465,7 +478,7 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
-return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
 // unzip.ts
@@ -475,24 +488,22 @@ const module_backends_verus_unzip = (() => {
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
  * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
  * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and set `unzip_program`, the
- * system's unzip by its absolute path or nothing (never a function or alias of that name, which `command -v` names
- * first), and `unzip_tar`. The Verus install unpacks its zip this way. This module is ../unzip.ts as it is, kept here
- * because trust-gate.mjs's Verus body is built from this folder's modules alone; verus-environment.test.ts holds the
- * two the same.
+ * system's unzip by its absolute path (system.ts's `system_program`) or nothing, and `unzip_tar`. The Verus install
+ * unpacks its zip this way. This module is ../unzip.ts as it is, kept here because trust-gate.mjs's Verus body is built
+ * from this folder's modules alone; verus-environment.test.ts holds the two the same.
  */
 const findUnzipLines = [
-    'unzip_program="$(unset -f unzip 2>/dev/null || :; unalias unzip 2>/dev/null || :; command -p -v unzip)" || unzip_program=',
-    'case "$unzip_program" in /*) ;; *) unzip_program= ;; esac',
-    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(command -p cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
+    'unzip_program="$(system_program unzip)" || unzip_program=',
+    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(system_run cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
 ];
 /**
  * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes; each
- * is a shell word, such as `"$work/verus.zip"`. It runs `command -p unzip`, which no function of that name replaces, or
+ * is a shell word, such as `"$work/verus.zip"`. It runs the system's unzip by the path `findUnzipLines` found, or
  * Windows' tar.exe by its full path. With neither it stops before unpacking anything: under Git for Windows saying
  * where each comes from, elsewhere to install unzip. No entry lands outside `into`: unzip drops a path's `..` and
  * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
  */
-const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then "$unzip_program" -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then system_run mkdir -p ${into}; "$unzip_tar" -xf "$(system_run cygpath -w ${zip})" -C "$(system_run cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
 return { findUnzipLines, unzipLine };
 })();
 
@@ -5164,7 +5175,7 @@ const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
-const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
+const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
@@ -7423,7 +7434,7 @@ const verusPlatforms = (release) => Object.keys(release.sha256).filter(platform 
  * install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's to remove. A repair takes the old mark away
  * before it touches the bundle, so an uninstall that listed the folder while the repair ran keeps what the repair put
  * there. A folder that was there before without the mark stays unmarked, and so does one whose id couldn't be read from
- * /dev/urandom. Every program it runs is the system's own (`command -p`, and Windows' own curl under Git for Windows),
+ * /dev/urandom. Every program it runs is the system's own (system.ts's `system_run`, and Windows' own curl under Git for Windows),
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 function verusInstallLines(release, only) {
@@ -7438,26 +7449,27 @@ function verusInstallLines(release, only) {
     const markId = `s/^{"tool":"verus","version":"${release.version.replace(/[.[\]*^$\\/]/g, "\\$&")}","id":"\\([0-9a-f-]\\{1,\\}\\)"}$/\\1/p`;
     return [
         "set -eu",
+        systemProgramLine,
         `version=${release.version}`,
         systemLine,
         `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
-        'work="$(command -p mktemp -d)"',
-        "trap 'command -p rm -rf \"$work\"' EXIT",
+        'work="$(system_run mktemp -d)"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
         'zip="$work/verus.zip"',
         // Git for Windows' own folders hold no curl: Windows' is the system's own there.
-        `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
-        'sum="$(command -p sha256sum "$zip" 2>/dev/null || command -p shasum -a 256 "$zip")"',
+        'sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
         ...findUnzipLines,
         unzipLine('"$zip"', '"$work/.verus"'),
         'dest="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/$version"',
         'mark="$dest/.pdd-kit-tool.json"',
-        'command -p mkdir -p "${dest%/*}"',
-        `if command -p mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(command -p sed -n '${markId}' "$mark")" && [ -n "$old" ] && command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | command -p cmp -s - "$mark"; then own=yes; command -p rm -f "$mark"; else own=no; fi`,
-        'command -p rm -rf "$dest/.verus"',
-        'command -p mv "$work/.verus" "$dest/.verus"',
-        `if [ "$own" = yes ] && id="$(command -p od -An -N16 -tx1 /dev/urandom | command -p tr -d ' \\n')" && [ -n "$id" ]; then command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
+        'system_run mkdir -p "${dest%/*}"',
+        `if system_run mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(system_run sed -n '${markId}' "$mark")" && [ -n "$old" ] && printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | system_run cmp -s - "$mark"; then own=yes; system_run rm -f "$mark"; else own=no; fi`,
+        'system_run rm -rf "$dest/.verus"',
+        'system_run mv "$work/.verus" "$dest/.verus"',
+        `if [ "$own" = yes ] && id="$(system_run od -An -N16 -tx1 /dev/urandom | system_run tr -d ' \\n')" && [ -n "$id" ]; then printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
     ];
 }
 /** The folder of pdd-kit's tools folder that holds `version`'s bundle for a platform, as a shell word. */

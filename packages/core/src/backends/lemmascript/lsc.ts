@@ -14,6 +14,7 @@ import { Check, Errors } from "typebox/value";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
+import { systemProgramLine } from "../system.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
 
@@ -139,10 +140,11 @@ export const lscTool: PinnedTool = {
 
 
 export const lscInstallLines: readonly string[] = [
+  systemProgramLine,
   // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
   // with no `.` or `..` left, so mkdir and cd, which follow a link before a `..` differently, reach the one folder.
   `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
-  'case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(command -p cygpath -u -- "$lsc_home")" ;; esac',
+  'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac',
   'mkdir -p -- "$lsc_home"',
   'cd -- "$lsc_home"',
   ["npm", ...npmInstallArgs].join(" "),

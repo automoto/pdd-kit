@@ -147,9 +147,26 @@ const noShell: GuardRule = {
   },
 };
 
+/** The parts of `file` a string can hold text in: string literals, and each piece of a template between its `${…}`. */
+const textParts = (file: Node) => file.getDescendants().filter(node => Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)
+  || Node.isTemplateHead(node) || Node.isTemplateMiddle(node) || Node.isTemplateTail(node));
+
+/**
+ * PL-3: no sh line pdd-kit writes finds or runs a program with `command -p`. macOS's /bin/sh is Bash 3.2, which answers
+ * `command -p -v` before it switches to the default PATH, so from the caller's PATH, and runs a name it remembered from
+ * there.
+ */
+const noCommandP: GuardRule = {
+  id: "PL-3",
+  why: "no sh line pdd-kit writes uses command -p: macOS's Bash 3.2 answers command -p -v from the caller's PATH, so a program a folder early in PATH holds is the one found",
+  fix: "write system.ts's systemProgramLine first, then system_program NAME for the system's own program's path, or system_run NAME ARGS… to run it",
+  find: project => project.getSourceFiles().flatMap(file => textParts(file).filter(part => /\bcommand\s+-[A-Za-z]*p/.test(part.getText())).map(part => hit(part, "command -p"))),
+};
+
 const allowlist = new URL("./program-lookup.allow.json", import.meta.url);
 guardRule(doorOnly, allowlist);
 guardRule(noShell, allowlist);
+guardRule(noCommandP, allowlist);
 
 test("PL-1 finds every way of reaching child_process's starters outside the door, and nothing else", () => {
   const hits: Hit[] = plantedViolation(doorOnly, {
@@ -194,4 +211,20 @@ test("PL-2 finds exec, execSync and a shell option that isn't false, outside the
   }, 5);
   assert.deepEqual(hits.map(found => found.line).sort((a, b) => a - b), [3, 4, 5, 7, 10]);
   assert.deepEqual(noShell.find(plantedProject({ "src/a.ts": "export const options = { shell: true };\n" })), [], "a shell option that starts nothing isn't one");
+});
+
+test("PL-3 finds command -p in a string or any piece of a template, with -v or -pv, and not in a comment or another command", () => {
+  const hits = plantedViolation(noCommandP, {
+    "src/lines.ts": [
+      "// command -p in a comment is no sh line",
+      "export const a = 'curl=\"$(command -p -v curl)\"';",
+      "export const b = \"command -pv unzip\";",
+      "export const c = (into: string) => `command -p mkdir -p ${into}; command -p rm -rf \"$work\"`;",
+      "export const d = (x: string) => `${x} then command -p uname -s`;",
+      "export const e = \"command -v elan\";",
+      "export const f = `system_run mkdir -p`;",
+      "",
+    ].join("\n"),
+  }, 5);
+  assert.deepEqual(hits.map(found => found.line).sort((a, b) => a - b), [2, 3, 4, 4, 5], "each piece of a template on its own");
 });

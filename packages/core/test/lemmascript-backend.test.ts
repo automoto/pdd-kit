@@ -855,7 +855,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
     assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
     assert.ok(ls.setup.install[0]!.argv[2]!.endsWith([
         `lsc_home="$(node -e 'process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))')"`,
-        'case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(command -p cygpath -u -- "$lsc_home")" ;; esac',
+        'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac',
         'mkdir -p -- "$lsc_home"',
         'cd -- "$lsc_home"',
         "npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19",
