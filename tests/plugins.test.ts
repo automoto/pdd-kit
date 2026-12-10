@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -152,7 +151,7 @@ const writeEntry = (dir: string, kind: string, record: string) => {
   );
 };
 
-const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), `pdd-kit-${prefix}-`)));
+const scratch = (prefix: string) => realpathSync(temporary(`pdd-kit-${prefix}-`));
 
 const runLauncher = (env: Record<string, string>, cwd: string) =>
   spawnSync(process.execPath, [join(repoRoot, mcpLauncher)], {

@@ -3,7 +3,6 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -45,7 +44,7 @@ test("the tests' bash reads no ~/.bashrc and no BASH_ENV: neither puts its decoy
 
 test("a backend's own sh command reads no ~/.bashrc and no BASH_ENV either", { skip: posix }, async t => {
   const { env, mark } = await decoyHome(t);
-  const ran = await runProcess([posixSh, "-c", script], { cwd: tmpdir(), env, signal: AbortSignal.timeout(60_000) });
+  const ran = await runProcess([posixSh, "-c", script], { cwd: temporary("pdd-kit-shell-startup-"), env, signal: AbortSignal.timeout(60_000) });
   assert.equal(ran.exit_code, 0, ran.stderr);
   assert.equal(ran.stdout, "/usr/bin:/bin");
   assert.equal(existsSync(mark), false, "the decoy git ran");

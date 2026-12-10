@@ -1,6 +1,6 @@
-import { cp, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
+import { temporary } from "../../packages/core/test/support/hermetic.ts";
 
 /** Whether a path is a Cargo `target` folder, which a test neither copies nor compares. */
 const buildOutput = (path: string) => basename(path) === "target";
@@ -23,7 +23,7 @@ async function links(root: string, dir = root): Promise<string[]> {
  * copy that holds one is refused before anything is written to it.
  */
 export async function ownCopy(source: string, name: string, onEnd: (cleanup: () => Promise<void>) => void): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `pdd-kit-${name}-`));
+  const dir = temporary(`pdd-kit-${name}-`);
   onEnd(() => rm(dir, { recursive: true, force: true }));
   await cp(await realpath(source), dir, { recursive: true, filter: path => !buildOutput(path) });
   const found = await links(dir);

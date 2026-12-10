@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
+import { temporary } from "../../packages/core/test/support/hermetic.ts";
 
 /**
  * Gives a real-Verus test a Cargo target directory of its own for its whole run, and puts CARGO_TARGET_DIR back after
@@ -14,7 +14,7 @@ export async function ownTargetDir(t: TestContext, name: string): Promise<string
     let dir: string;
     if (saved) dir = join(saved, "tests", name);
     else {
-        dir = await mkdtemp(join(tmpdir(), `pdd-kit-target-${name}-`));
+        dir = temporary(`pdd-kit-target-${name}-`);
         t.after(() => rm(dir, { recursive: true, force: true }));
     }
     process.env.CARGO_TARGET_DIR = dir;

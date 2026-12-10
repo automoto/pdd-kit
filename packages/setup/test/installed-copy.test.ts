@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { temporary } from "../../core/test/support/hermetic.ts";
 import { copyPlan, recordCopy, recordFile, removeCopy } from "../src/installed-copy.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-installed-copy-"));
+const scratch = temporary("pdd-kit-installed-copy-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let copies = 0;

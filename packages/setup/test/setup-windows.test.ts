@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
+import { temporary } from "../../core/test/support/hermetic.ts";
 import { runSetup, runUninstall } from "../src/index.ts";
 import { pddKitFolder } from "../src/machine.ts";
 import { runProgram } from "../src/programs.ts";
@@ -13,7 +13,7 @@ import { runProgram } from "../src/programs.ts";
 // tests run only on throwaway CI machines.
 const skip = process.platform !== "win32" || !process.env.CI ? "setup's Windows paths, on Windows CI only" : false;
 
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-setup-windows-"));
+const scratch = realpathSync.native(temporary("pdd-kit-setup-windows-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** Each fake agent is a .cmd file that runs this script: it records its arguments and folder, and keeps state. */

@@ -1,11 +1,11 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
 import { leanAuditProgram, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
+import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
@@ -15,7 +15,7 @@ const capturedAudit = (stdout = captured): LeanAudit => {
   const parsed = parseLeanAudit(stdout, ["Probe"]);
   return { command: "lake env lean --run PddKitAudit.lean Probe", exit_code: 0, output: "", timed_out: false, ...parsed, ok: !parsed.problems.length };
 };
-const scratch = () => mkdtemp(join(tmpdir(), "pdd-kit-lean-audit-"));
+const scratch = () => temporary("pdd-kit-lean-audit-");
 
 test("audit output that is cut short, garbled, repeated or missing a module is a problem", () => {
   const lines = captured.trimEnd().split("\n");

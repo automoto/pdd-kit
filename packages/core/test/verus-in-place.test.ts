@@ -2,9 +2,8 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join, parse, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -896,7 +895,7 @@ test("a build script is trust: its TRUSTED comment sits at the top of build.rs",
 
 /** A probe's crate and its own sources, with Verus's log of it, as a trust account reads them. */
 async function probeAccount(name: string, edit?: (path: string, text: string) => string, files?: string[]) {
-    const dir = await mkdtemp(join(tmpdir(), `pdd-kit-probe-${name}-`));
+    const dir = temporary(`pdd-kit-probe-${name}-`);
     await cp(join(probes, name), dir, { recursive: true });
     const paths: string[] = [];
     const walk = async (folder: string) => {
@@ -1161,7 +1160,7 @@ const realVerus = process.env.PDD_VERUS_BIN === undefined ? "set PDD_VERUS_BIN t
  * crates of fixtures/verus-macros beside it too.
  */
 async function realProbe(t: TestContext, name: string, shared?: string): Promise<string> {
-    const root = shared ?? await mkdtemp(join(tmpdir(), `pdd-kit-real-${name}-`));
+    const root = shared ?? temporary(`pdd-kit-real-${name}-`);
     if (shared === undefined) t.after(() => rm(root, { recursive: true, force: true }));
     const workspace = (await readFile(join(probes, name, "workspace"), "utf8").catch(() => "")).trim();
     const dir = workspace ? join(root, workspace, "crates", "probe") : join(root, "probe");
@@ -1855,13 +1854,14 @@ test("real Verus: an attribute the build alone applies passes only as a listed a
 
 test("runProcess keeps more than 8,000 stderr characters when maxStderrChars is raised, while keeping the default 8,000 cap", async () => {
     const script = "process.stderr.write('e'.repeat(12_000))";
-    const clipped = await runProcess([process.execPath, "-e", script], { cwd: tmpdir(), signal: signal() });
+    const cwd = temporary("pdd-kit-stderr-cap-");
+    const clipped = await runProcess([process.execPath, "-e", script], { cwd, signal: signal() });
     assert.equal(clipped.stderr_truncated, true);
     assert.equal(clipped.stderr.length, 8_000);
-    const full = await runProcess([process.execPath, "-e", script], { cwd: tmpdir(), signal: signal(), maxStderrChars: 64 * 1024 });
+    const full = await runProcess([process.execPath, "-e", script], { cwd, signal: signal(), maxStderrChars: 64 * 1024 });
     assert.equal(full.stderr_truncated, undefined);
     assert.equal(full.stderr.length, 12_000);
-    const empty = await runProcess([process.execPath, "-e", script], { cwd: tmpdir(), signal: signal(), maxStderrChars: 0 });
+    const empty = await runProcess([process.execPath, "-e", script], { cwd, signal: signal(), maxStderrChars: 0 });
     assert.equal(empty.stderr_truncated, true);
     assert.equal(empty.stderr.length, 0);
 });

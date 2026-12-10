@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
 
 // Installs the newest published release with this checkout's installers, the way a person does, and runs the command
 // they install. It needs a signed-in gh and the network, so it runs only where PDD_KIT_RELEASE_TEST is set: in CI.
@@ -39,7 +39,8 @@ const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest()
 const skip = !process.env.PDD_KIT_RELEASE_TEST ? "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in"
   : tag ? false : "githubnext/pdd-kit has no published release yet, so there is none to install";
 
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-release-"));
+// A short folder, as the runner's own temporary folder is: on Windows, an install's tools can refuse a path of more than 260 characters.
+const scratch = realpathSync.native(shortSocketFolder());
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** The real gh, as this process finds it. */

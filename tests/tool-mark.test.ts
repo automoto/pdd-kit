@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
@@ -71,7 +70,9 @@ const release = { version, sha256: { [platformOf()]: createHash("sha256").update
 /** Runs the Verus install script with pdd-kit's tools folder at `tools`. */
 function installVerus(tools: string, home = fresh("home")) {
   mkdirSync(home, { recursive: true });
-  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir(), PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(releases).href };
+  const tmp = fresh("tmp");
+  mkdirSync(tmp);
+  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(releases).href };
   const ran = spawnSync("/bin/sh", ["-c", verusInstallLines(release).join("\n")], { env, encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
 }

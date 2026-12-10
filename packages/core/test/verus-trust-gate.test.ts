@@ -3,8 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -161,7 +160,7 @@ const vir = (name: string) => join(fixtures, "vir", name);
  */
 async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]> }> {
     // The real path, as the account names the crate and the verus on PATH: on macOS the temporary folder is behind a link.
-    const root = await mkdtemp(join(await realpath(tmpdir()), "pdd-kit-verus-gate-crate-"));
+    const root = await realpath(temporary("pdd-kit-verus-gate-crate-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const crate = join(root, "verified", "verus");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -227,8 +226,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     // The stand-ins name their files themselves: the account runs every command in an environment of its own. The Z3 is
     // the one beside this verus, as the account requires, never one an earlier real-Verus test named in this process.
     // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
-    const temporary = join(root, "tmp");
-    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: temporary, ...process.platform === "win32" ? { TEMP: temporary, TMP: temporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
+    const accountTemporary = join(root, "tmp");
+    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: accountTemporary, ...process.platform === "win32" ? { TEMP: accountTemporary, TMP: accountTemporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 

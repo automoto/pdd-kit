@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { astGrepTool } from "@githubnext/pdd-kit-core";
 
+import { temporary } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { bundledSkills, description } from "../.plugin-root/index.ts";
 
@@ -17,7 +17,7 @@ const coreSkillNames = readdirSync(coreSkills, { withFileTypes: true })
   .map(entry => entry.name)
   .sort();
 
-const workspace = mkdtempSync(join(tmpdir(), "pdd-kit-amp-"));
+const workspace = temporary("pdd-kit-amp-");
 after(() => rmSync(workspace, { recursive: true, force: true }));
 
 /** A stand-in for Amp's plugin API: it records what the plugin registers. */

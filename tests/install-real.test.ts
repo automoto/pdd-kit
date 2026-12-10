@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.sh with the real npm and the real pdd-kit command, on a copy of this checkout: the path a person takes.
 const skip = process.platform === "win32" ? "install.sh runs on macOS and Linux" : false;
@@ -12,7 +12,7 @@ const skip = process.platform === "win32" ? "install.sh runs on macOS and Linux"
 const repo = fileURLToPath(new URL("..", import.meta.url));
 // The real path: npm reads a workspace checkout through a link, such as macOS's /var for /private/var, as out of step
 // with its lockfile.
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-install-real-"));
+const scratch = realpathSync.native(temporary("pdd-kit-install-real-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A copy of the files git tracks here, without node_modules or anything else a build left behind. */

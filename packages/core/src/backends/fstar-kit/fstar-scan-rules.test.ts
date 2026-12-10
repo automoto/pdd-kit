@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { temporary } from "../../../test/support/hermetic.ts";
 import { auditedFStarCommits, blankFStar, isEscapeName, isHarmlessOption, isHiddenChar, isSolverOverride, isSpace, optionNames, scanMarks } from "./fstar-scan-rules.ts";
 import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
 import { escapeNames, scanFStarSource, solverOverrides } from "./report.ts";
@@ -199,7 +199,7 @@ test("the name and option rules are the lists report.ts names, and the space and
 const realFStar = process.env.PDD_KIT_REAL_PAL === "1" ? false : "set PDD_KIT_REAL_PAL=1, with the pinned F* on PATH, to check the scan against what F* itself reads as code";
 
 test("every admit and admitting option the pinned F* reads as code is marked by the scan, wherever an earlier scan lost track of F*'s tokens", { skip: realFStar }, t => {
-  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-fstar-scan-"));
+  const folder = temporary("pdd-kit-fstar-scan-");
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const source = [
     "module Hide",

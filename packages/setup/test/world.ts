@@ -1,16 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
 
+import { temporary } from "../../core/test/support/hermetic.ts";
 import { runSetup, runUninstall } from "../src/index.ts";
 import { pddKitFolder } from "../src/machine.ts";
 
 // The fake agents are sh scripts.
 export const skip = process.platform === "win32" ? "the fake agents are sh scripts" : false;
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-setup-"));
+const scratch = temporary("pdd-kit-setup-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 export const app = pddKitFolder.replace(/[\\/]$/, "");

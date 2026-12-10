@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { pldbServer } from "@githubnext/pdd-kit-core";
 
+import { temporary } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { pddKitSkillPaths } from "../index.ts";
 
@@ -29,7 +29,7 @@ function loadExtension() {
 const coreSkills = fileURLToPath(new URL("../../skills/core", import.meta.url));
 // The real path, as the extension reports one: on macOS the temporary folder is behind a link, and on Windows it can be
 // a short 8.3 name.
-const scratch = await mkdtemp(join(realpathSync.native(tmpdir()), "pdd-kit-atomic-"));
+const scratch = realpathSync.native(temporary("pdd-kit-atomic-"));
 after(() => rm(scratch, { recursive: true, force: true }));
 
 /** Runs `body` with HOME, USERPROFILE and PDD_KIT_TOOLS_HOME in the scratch folder and PATH set to `path`, then restores them. */

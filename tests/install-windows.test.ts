@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.ps1 puts its command folder on the user's PATH in the registry, so these tests run only on throwaway CI machines.
 const skip = process.platform !== "win32" || !process.env.CI ? "install.ps1 runs on Windows, and these tests on CI only" : false;
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 // The long form of the temporary folder (not C:\Users\RUNNER~1\…), the form PowerShell resolves paths to.
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-install-ps1-"));
+const scratch = realpathSync.native(temporary("pdd-kit-install-ps1-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**

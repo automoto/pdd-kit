@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { platformOf } from "../../src/backends/install.ts";
 import { verusBundleName } from "../../src/backends/verus/account.ts";
 import { verusRelease } from "../../src/backends/verus/release.ts";
+import { temporary } from "./hermetic.ts";
 import { systemFolders, writeStandIn } from "./stand-in.ts";
 import { zip } from "./zip.ts";
 
@@ -53,7 +54,7 @@ export type FakeVerusOptions = {
  */
 export async function fakeVerus(t: TestContext, options: FakeVerusOptions = {}): Promise<{ log: string; tools: string; releases: string }> {
   // The temporary folder by its real name: a Windows 8.3 name's `~` is escaped in the releases' file: URL, which curl reads as is.
-  const root = await mkdtemp(join(realpathSync.native(tmpdir()), "pdd-kit-fake-verus-"));
+  const root = realpathSync.native(temporary("pdd-kit-fake-verus-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const tools = join(root, "tools");

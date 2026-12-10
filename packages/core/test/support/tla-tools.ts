@@ -1,16 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { TestContext } from "node:test";
 
 import { pinnedToolHome, ToolInstallStop } from "../../src/backends/install.ts";
 import { tlaToolsTool } from "../../src/backends/tla/pins.ts";
+import { temporary } from "./hermetic.ts";
 
 /**
- * A tools folder that outlives the test run, so the TLA+ tools jar is downloaded once per machine rather than per test,
- * and never into the person's own ~/.pdd-kit/tools.
+ * A tools folder for the test file's process, so the TLA+ tools jar is downloaded once per test file rather than per
+ * test, and never into the person's own ~/.pdd-kit/tools.
  */
-export const tlaTestTools = join(tmpdir(), "pdd-kit-test-tla-tools");
+export const tlaTestTools = temporary("pdd-kit-test-tla-tools-");
 
 /** The folder holding `java`, or undefined when there is none on PATH. */
 export function javaDirectory(): string | undefined {

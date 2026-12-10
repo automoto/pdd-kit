@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
+import { temporary } from "../../core/test/support/hermetic.ts";
 import { bindingLoads, ensureNativeModule, loadNativeBinding, missingModuleMessage, platformName } from "../binding.mjs";
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-natives-"));
+const scratch = temporary("pdd-kit-natives-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let folders = 0;
