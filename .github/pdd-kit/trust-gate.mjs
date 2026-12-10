@@ -1266,7 +1266,10 @@ const module_backends_lemmascript_trust = (() => {
  *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
  * - an extern lsc assumes (an `opaque <f>` and its `axiom <f>_spec` in `.types.lean`) that isn't an `//@ extern` site
  *   carrying a TRUSTED comment, unless it is a function imported from a file of the repository the gate also checks,
- *   which proves it there; and any TRUSTED comment that sits on no `//@ extern`.
+ *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
+ *   comment that sits on no `//@ extern`;
+ * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
@@ -1291,6 +1294,12 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on("close", code => done({ code, stdout, stderr }));
 });
+/** The signature of a function or an extern in lsc's report. */
+function signatureOf(entry) {
+    const params = Array.isArray(entry.params) ? entry.params.map((param, index) => ({ name: typeof param?.name === "string" ? param.name : `#${index + 1}`, ...param?.type === undefined ? {} : { type: param.type } })) : undefined;
+    const positions = Array.isArray(entry.tsParams) ? entry.tsParams.map(position => ({ kind: typeof position?.kind === "string" ? position.kind : "", binds: strings(position?.binds) ? position.binds : [] })) : undefined;
+    return { ...params === undefined ? {} : { params }, ...positions === undefined ? {} : { positions }, ...entry.returnTy === undefined ? {} : { result: entry.returnTy } };
+}
 const strings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
 /** `lsc extract`'s report, read for what the gate needs: each function's name and each extern's names and contract. */
 function readExtract(stdout) {
@@ -1304,19 +1313,155 @@ function readExtract(stdout) {
     const report = value;
     if (!Array.isArray(report?.functions) || !Array.isArray(report.externs))
         return "its report has no functions and externs";
+    const types = new Map();
+    for (const entry of Array.isArray(report.typeDecls) ? report.typeDecls : [])
+        if (typeof entry?.name === "string")
+            types.set(entry.name, entry);
     const functions = [];
+    const signatures = new Map();
+    const typed = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        const own = signatureOf(entry);
+        signatures.set(entry.name, own);
+        const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
+        const names = new Set([...(own.params ?? []).map(param => param.name), "\\result"]);
+        // One per name: lsc reports a line before the function and the same line in its body each.
+        const named = new Map();
+        for (const annotation of annotations)
+            if (typeof annotation?.name === "string" && typeof annotation.type === "string" && names.has(annotation.name) && !named.has(annotation.name))
+                named.set(annotation.name, annotation.type);
+        typed.set(entry.name, [...named].map(([name, type]) => ({ name, type })));
     }
     const externs = [];
     for (const entry of report.externs) {
         if (typeof entry?.qualified !== "string" || !strings(entry.requires) || !strings(entry.ensures))
             return "an extern in its report has no name or contract";
-        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures });
+        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
     }
-    return { functions, externs };
+    return { functions, signatures, typed, externs, types };
+}
+/** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
+const comparedDeclarations = new WeakMap();
+const declarationsCompared = (exporter, importer) => {
+    const byImporter = comparedDeclarations.get(exporter) ?? new WeakMap();
+    comparedDeclarations.set(exporter, byImporter);
+    const declarations = byImporter.get(importer) ?? new Map();
+    byImporter.set(importer, declarations);
+    return declarations;
+};
+/**
+ * Why two Lean types lsc reports, `there` in the definition's file and `here` in the importing file's, may not be the
+ * same type, or nothing when they are: the same structure, where a `user` type names a declaration of each file's Lean
+ * (`typeDecls`) that is the same in both, field by field and recursively. A `user` type a file declares nowhere in its
+ * report can't be shown the same. The declarations' TypeScript spellings (`tsType`) aren't compared, only lsc's types.
+ *
+ * Each pair of declarations is walked once for an exporter and importer (`declarationsCompared`). One still being walked,
+ * reached again through a cycle, is taken as the same; so a pair found the same during a comparison that ends
+ * different may have rested on that, and is forgotten. A difference never rests on one, and is kept.
+ */
+function typeDifference(there, here, exporter, importer) {
+    const declarations = declarationsCompared(exporter, importer);
+    const tentative = [];
+    const walk = (there, here) => {
+        if (Array.isArray(there) || Array.isArray(here)) {
+            if (!Array.isArray(there) || !Array.isArray(here) || there.length !== here.length)
+                return "of another shape";
+            for (const [index, item] of there.entries()) {
+                const why = walk(item, here[index]);
+                if (why !== undefined)
+                    return why;
+            }
+            return undefined;
+        }
+        if (typeof there !== "object" || there === null || typeof here !== "object" || here === null)
+            return there === here ? undefined : "of another shape";
+        const a = there;
+        const b = here;
+        if (a.kind === "user" && b.kind === "user" && typeof a.name === "string" && a.name === b.name) {
+            const name = a.name;
+            if (declarations.has(name))
+                return declarations.get(name);
+            const mine = exporter.types.get(name);
+            const theirs = importer.types.get(name);
+            let why = `whose declaration of ${name} lsc's report doesn't give in both files`;
+            if (mine !== undefined && theirs !== undefined) {
+                declarations.set(name, undefined);
+                tentative.push(name);
+                why = walk(mine, theirs) === undefined ? undefined : `whose ${name} the two files' Lean declares otherwise`;
+            }
+            declarations.set(name, why);
+            return why;
+        }
+        const keys = (record) => Object.keys(record).filter(key => key !== "tsType").sort();
+        if (JSON.stringify(keys(a)) !== JSON.stringify(keys(b)))
+            return "of another shape";
+        for (const key of keys(a)) {
+            const why = walk(a[key], b[key]);
+            if (why !== undefined)
+                return why;
+        }
+        return undefined;
+    };
+    const why = walk(there, here);
+    if (why !== undefined)
+        for (const name of tentative)
+            if (declarations.get(name) === undefined)
+                declarations.delete(name);
+    return why;
+}
+/**
+ * Why the importing file's opaque `extern` may not be the definition of `name` in `exporter` that the proof there
+ * proves, or nothing when it is: each parameter or result a `//@ type` line types; and unless lsc's two reports show the
+ * same Lean type for each argument and the result, the gate grants no proof. Arguments are matched by place, since the
+ * call's signature may name them otherwise; a destructured argument binds names the call's signature doesn't have, so
+ * it can't be compared, and isn't proved. So the gate proves an import only on the evidence of both reports.
+ */
+function typedImport(extern, exporter, importer, name) {
+    const own = exporter.signatures.get(name) ?? {};
+    const typed = exporter.typed.get(name) ?? [];
+    const differs = typed.map(entry => `where //@ type gives ${entry.name === "\\result" ? "its result" : `its parameter ${entry.name}`} the type ${entry.type}`);
+    const theirs = extern.signature;
+    const arguments_ = (count) => `${count} argument${count === 1 ? "" : "s"}`;
+    const show = (type) => JSON.stringify(type);
+    if (own.positions === undefined || own.params === undefined || theirs.params === undefined)
+        differs.push("whose arguments lsc's report doesn't list for both the definition and the call, so the gate can't compare them");
+    else if (own.positions.length !== theirs.params.length)
+        differs.push(`which takes ${arguments_(own.positions.length)} there, not ${arguments_(theirs.params.length)} as here`);
+    else
+        own.positions.forEach((position, index) => {
+            if (position.kind !== "simple" && position.kind !== "rest") {
+                differs.push(`whose argument ${index + 1} is destructured (${position.binds.join(", ")}), which the gate can't compare with the call's: take it whole and read its fields in the body`);
+                return;
+            }
+            const param = own.params.find(candidate => candidate.name === position.binds[0]);
+            if (param === undefined) {
+                differs.push(`whose argument ${index + 1} lsc's report doesn't name, so the gate can't compare it`);
+                return;
+            }
+            if (typed.some(entry => entry.name === param.name))
+                return;
+            const other = theirs.params[index];
+            if (param.type === undefined || other.type === undefined) {
+                differs.push(`whose parameter ${param.name} (argument ${index + 1}) lsc's report gives no Lean type on both sides, so the gate can't compare it`);
+                return;
+            }
+            const why = typeDifference(param.type, other.type, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its parameter ${param.name} (argument ${index + 1}) is ${show(param.type)}, not ${show(other.type)} as here, ${why}`);
+        });
+    if (!typed.some(entry => entry.name === "\\result")) {
+        if (own.result === undefined || theirs.result === undefined)
+            differs.push("whose result lsc's report gives no Lean type on both sides, so the gate can't compare it");
+        else {
+            const why = typeDifference(own.result, theirs.result, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its result is ${show(own.result)}, not ${show(theirs.result)} as here, ${why}`);
+        }
+    }
+    return { typed: typed.length > 0, differs };
 }
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
@@ -1573,11 +1718,17 @@ async function lemmascriptTrust(options) {
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
                 : "which no file this gate checks proves";
-            if (proved)
+            // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
+            // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
+            // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
+            const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
+            if (mismatch.differs.length)
+                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            else if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
                 sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });

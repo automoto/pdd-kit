@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -871,6 +872,105 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
     /^LEAN {7}«a\.spec» def sneaky: @\[implemented_by plain\]/m,
   ]) assert.match(result.text, expected);
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
+});
+
+/** TypeScript's compiler from this checkout's ts-morph, the version the pinned lsc carries: the import checks below use it only to resolve an import, so they run in every lane, with no lsc installed. */
+const checkoutTypeScript = (createRequire(import.meta.url)("ts-morph") as { ts: NonNullable<Parameters<typeof lemmascriptTrust>[0]["typescript"]> }).ts;
+
+test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/price.ts": "import { bump } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x);\n}\n",
+    "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
+    "src/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "src/bump.def.lean": "", "src/bump.proof.lean": "",
+  });
+  const audit = {
+    price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })],
+    bump: provedAudit("bump", "bump"),
+  };
+  const simple = (...names: string[]) => names.map(name => ({ kind: "simple", binds: [name] }));
+  const arg = (name: string, type: object | undefined) => ({ name, tsType: "number", ...type === undefined ? {} : { type } });
+  const int = { kind: "int" };
+  const nat = { kind: "nat" };
+  /** The gate on price.ts and bump.ts, lsc reporting `bump` as `definition` in bump.ts and as `call` where price.ts imports it, and the types each file's Lean declares. */
+  const importing = (definition: object, call: object, types: { there?: object[]; here?: object[] } = {}) => lemmascriptTrust({
+    files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ audit, extract: {
+      "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), ...call }], typeDecls: types.here ?? [] },
+      "bump.ts": { functions: [{ ...fn("bump"), ...definition }], externs: [], typeDecls: types.there ?? [] },
+    } }),
+  });
+  const refused = (result: { ok: boolean; text: string }, why: RegExp) => {
+    assert.equal(result.ok, false, result.text);
+    assert.match(result.text, new RegExp(`^IMPORT {5}src/price\\.ts:1 {2}imports bump from src/bump\\.ts, ${why.source}`, "m"));
+    assert.doesNotMatch(result.text, /^proved {5}bump {2}imported/m);
+  };
+  const agrees = { params: [arg("x", int)], tsParams: simple("x") };
+
+  // The same Lean types by place, whatever the call's signature names its parameters: proved.
+  const same = await importing(agrees, { params: [arg("n", int)] });
+  assert.equal(same.ok, true, same.text);
+  assert.match(same.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  // A //@ type line on a parameter (not on a local of the same function): the definition takes Nat, the call Int, and the
+  // axiom over every Int can prove anything (upstream LemmaScript#469).
+  refused(await importing({ ...agrees, typeAnnotations: [{ name: "x", type: "nat" }, { name: "i", type: "nat" }] }, { params: [arg("n", int)] }),
+    /where \/\/@ type gives its parameter x the type nat: lsc's opaque bump here takes the types the call declares, .* Drop the \/\/@ type line and state the bound as a \/\/@ requires, or don't import the function$/);
+  // As lsc reports it without the line: Nat against Int at the same place, under another name.
+  refused(await importing({ params: [arg("x", nat)], tsParams: simple("x") }, { params: [arg("n", int)] }),
+    /where its parameter x \(argument 1\) is \{"kind":"nat"\}, not \{"kind":"int"\} as here, of another shape: .* Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function$/);
+  refused(await importing(agrees, { params: [arg("x", int), arg("y", int)] }), /which takes 1 argument there, not 2 arguments as here: /);
+  refused(await importing({ ...agrees, returnTy: nat }, { params: [arg("x", int)] }), /where its result is \{"kind":"nat"\}, not \{"kind":"int"\} as here, of another shape: /);
+  // A destructured argument binds names the call's signature doesn't have, so it can't be compared.
+  refused(await importing({ params: [arg("a", int), arg("b", int)], tsParams: [{ kind: "object", binds: ["a", "b"] }] }, { params: [{ name: "__0", tsType: "P", type: { kind: "user", name: "P" } }] }),
+    /whose argument 1 is destructured \(a, b\), which the gate can't compare with the call's: take it whole and read its fields in the body: /);
+  // What a report doesn't give can't be compared, so it isn't proved: an older lsc's untyped parameters and result, no list of the definition's arguments.
+  refused(await importing({ params: [arg("x", undefined)], tsParams: simple("x") }, { params: [arg("n", undefined)] }), /whose parameter x \(argument 1\) lsc's report gives no Lean type on both sides, so the gate can't compare it: /);
+  refused(await importing({ ...agrees, returnTy: undefined }, { params: [arg("n", int)] }), /whose result lsc's report gives no Lean type on both sides, so the gate can't compare it: /);
+  refused(await importing({ params: [arg("x", int)], tsParams: undefined }, { params: [arg("n", int)] }), /whose arguments lsc's report doesn't list for both the definition and the call, so the gate can't compare them: /);
+  // A record type by its name: the same only where both files' Lean declare it alike, which an alias lsc types otherwise
+  // (//@ type nat on it) or a record of the importing file's own can make otherwise.
+  const record_ = (field: object) => ({ name: "P", kind: "record", fields: [{ name: "a", tsType: "number", type: field }] });
+  const userP = { params: [arg("p", { kind: "user", name: "P" })], tsParams: simple("p") };
+  const callP = { params: [arg("q", { kind: "user", name: "P" })] };
+  assert.equal((await importing(userP, callP, { there: [record_(int)], here: [record_(int)] })).ok, true, "one record, declared alike in both files");
+  refused(await importing(userP, callP, { there: [record_(nat)], here: [record_(int)] }), /where its parameter p \(argument 1\) is \{"kind":"user","name":"P"\}, not \{"kind":"user","name":"P"\} as here, whose P the two files' Lean declares otherwise: /);
+  refused(await importing(userP, callP, { there: [record_(int)] }), /where its parameter p \(argument 1\) is .*, whose declaration of P lsc's report doesn't give in both files: /);
+  // Declarations that share others are compared once each: forty records, each holding the next twice, compare at once.
+  const chain = (leaf: object) => Array.from({ length: 41 }, (_, k) => ({ name: `D${k}`, kind: "record", fields: k === 40 ? [{ name: "v", tsType: "number", type: leaf }] : [{ name: "l", type: { kind: "user", name: `D${k + 1}` } }, { name: "r", type: { kind: "user", name: `D${k + 1}` } }] }));
+  const deep = { params: [arg("d", { kind: "user", name: "D0" })], tsParams: simple("d") };
+  assert.equal((await importing(deep, { params: [arg("d", { kind: "user", name: "D0" })] }, { there: chain(int), here: chain(int) })).ok, true, "a shared declaration is walked once");
+  refused(await importing(deep, { params: [arg("d", { kind: "user", name: "D0" })] }, { there: chain(nat), here: chain(int) }), /where its parameter d \(argument 1\) is .*, whose D0 the two files' Lean declares otherwise: /);
+
+  // A declaration taken as the same while a cycle through it is walked is forgotten when the walk finds a difference:
+  // P holds a Q, which holds a P, and P's own n differs, so Q, which holds that P, differs too, for every import of it.
+  const cyclic = (n: object) => [{ name: "P", kind: "record", fields: [{ name: "q", type: { kind: "user", name: "Q" } }, { name: "n", type: n }] }, { name: "Q", kind: "record", fields: [{ name: "p", type: { kind: "user", name: "P" } }] }];
+  const twice = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/price.ts": "import { again, bump } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x) + again(x);\n}\n",
+    "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
+    "src/bump.ts": "export function bump(x: number): number {\n  return x;\n}\nexport function again(x: number): number {\n  return x;\n}\n",
+    "src/bump.def.lean": "", "src/bump.proof.lean": "",
+  });
+  const both = await lemmascriptTrust({
+    files: [join(twice, "src/price.ts"), join(twice, "src/bump.ts")], root: twice, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: {
+      "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", []), params: [arg("p", { kind: "user", name: "P" })] }, { ...extern("again", []), params: [arg("q", { kind: "user", name: "Q" })] }], typeDecls: cyclic(int) },
+      "bump.ts": { functions: [{ ...fn("bump"), params: [arg("p", { kind: "user", name: "P" })], tsParams: simple("p") }, { ...fn("again"), params: [arg("q", { kind: "user", name: "Q" })], tsParams: simple("q") }], externs: [], typeDecls: cyclic(nat) },
+    }, audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec", "again_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] }), record("again_spec", "«price.types»", "axiom", { axioms: ["again_spec"] })], bump: [...provedAudit("bump", "bump"), ...provedAudit("bump", "again")] } }),
+  });
+  assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports bump from src\/bump\.ts, where its parameter p \(argument 1\) is .*, whose P the two files' Lean declares otherwise: /m);
+  assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports again from src\/bump\.ts, where its parameter q \(argument 1\) is .*, whose (?:P|Q) the two files' Lean declares otherwise: /m);
+  assert.doesNotMatch(both.text, /^proved {5}again {2}imported/m);
+
+  // A checked file that only assumes the function (an //@ extern there) proves nothing: the import needs its own TRUSTED comment.
+  const assumed = await lemmascriptTrust({
+    files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ audit, extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] }, "bump.ts": { functions: [], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] } } }),
+  });
+  assert.equal(assumed.ok, false, assumed.text);
+  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.doesNotMatch(assumed.text, /^proved {5}bump {2}imported/m);
 });
 
 test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {

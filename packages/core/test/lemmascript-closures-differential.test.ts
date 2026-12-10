@@ -43,6 +43,7 @@ function corpus(): Record<string, Case> {
     for (const [name, source] of Object.entries(importsAllowed)) cases[`import allowed: ${name}`] = repository(source);
     for (const [name, [source]] of Object.entries(importsRefused)) cases[`import refused: ${name}`] = repository(source);
     cases["import allowed: a helper whose contract the unit proves"] = repository(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]);
+    cases["import refused: a helper that types a parameter with //@ type, in the unit"] = repository(importsRefused["a helper that types a parameter with //@ type"]![0], ["src/lib/helpers.ts"]);
     const priced = (source: string): Case => ({ files: { "price.ts": source }, check: "price.ts", unit: ["price.ts"] });
     cases["extern: a default import with its contract"] = priced(contracted);
     cases["extern: a named import with its contract"] = priced(externNamed);
@@ -291,6 +292,8 @@ const explained: Record<string, { now: "refuses" | "accepts" | "rewords"; why: s
     "an import of a function with //@ in a string": { now: "accepts", why: "lsc reads `//@` in comments only; tree-sitter made a string's text a leaf, which the old check took for a contract when it began with `//@`" },
     "syntax: a using declaration": { now: "refuses", why: "a `using` binding is one the old patterns didn't know, so a closure over it passed; the check refuses what it doesn't classify" },
     "syntax: an await using declaration": { now: "refuses", why: "a `using` binding is one the old patterns didn't know, so a closure over it passed; the check refuses what it doesn't classify" },
+    "import refused: a helper that types a parameter with //@ type": { now: "rewords", why: "the importing file's Lean takes the helper as an opaque over its TypeScript types, so the axiom of its contract holds for values its //@ type rules out, which can prove anything (upstream LemmaScript#469); the old check refused it only for the contract the unit doesn't prove" },
+    "import refused: a helper that types a parameter with //@ type, in the unit": { now: "refuses", why: "the axiom over every Int stands though the unit proves the helper over Nat, which can prove anything (upstream LemmaScript#469); the old check took a contract the unit proves" },
     "syntax: a with statement": { now: "refuses", why: "inside `with`, any name may be a property of its object, which no reading by name can follow" },
 };
 for (const use of ["an exported function", "a function", "a default-exported function", "a module function expression", "an async function", "a generator", "a module arrow"]) {

@@ -55,6 +55,8 @@ export interface Findings {
   functionOf(binding: Binding): FunctionLike | undefined;
   /** Whether a `//@` annotation sits in `fn`, or in the comments right before the module statement that holds it. */
   annotated(fn: FunctionLike): boolean;
+  /** The `//@ type <name> <type>` lines among `fn`'s annotations that name one of its parameters or its result (`\\result`). */
+  typed(fn: FunctionLike): readonly { readonly name: string; readonly type: string; readonly line: number }[];
   /** The first problem in `fn` or a function inside it. */
   problemIn(fn: FunctionLike): Finding | undefined;
 }

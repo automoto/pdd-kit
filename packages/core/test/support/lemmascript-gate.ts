@@ -102,5 +102,6 @@ export const provedAudit = (stem: string, name: string, axioms: string[] = ["pro
   record(`${name}.spec`, `«${stem}.proof»`, "theorem", { type: `triple of ${name}`, axioms }),
   states(`${name}.spec`, `${name}.spec_triple`),
 ];
-export const fn = (name: string) => ({ name, line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [] });
-export const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", requires: [], ensures, impure: false });
+/** A function and an extern as lsc 0.6.19's report gives them: with no parameters, its arguments listed, and an Int result. */
+export const fn = (name: string) => ({ name, line: 1, params: [], tsParams: [], returnType: "number", returnTy: { kind: "int" }, requires: [], ensures: [], contract: [] });
+export const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", returnTy: { kind: "int" }, requires: [], ensures, impure: false });

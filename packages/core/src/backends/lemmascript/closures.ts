@@ -180,6 +180,11 @@ function functionVerdict(analysis: Analysis, fn: FunctionLike, file: string, sco
   const path = shown(scope, file);
   const own = analysis.problemIn(fn);
   if (own !== undefined) return { why: `whose \`${label}\` in ${path} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
+  const typed = analysis.typed(fn);
+  if (typed.length) {
+    const given = typed.map(entry => `${entry.name === "\\result" ? "its result" : `its parameter \`${entry.name}\``} the type \`${entry.type}\` (line ${entry.line})`).join(" and ");
+    return { why: `whose \`${label}\` in ${path} gives ${given} with a \`//@ type\` line, which the importing file's Lean drops: lsc writes an opaque \`${label}\` over the types TypeScript declares, and its \`//@\` contract as an axiom over every value of them, values the proof never covered, which can prove anything (upstream LemmaScript#469). Drop the \`//@ type\` line and state the bound as a \`//@ requires\`, or don't import the function` };
+  }
   if (analysis.annotated(fn) && !scope.unit.has(file)) return { why: `whose \`${label}\` in ${path} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${path} to the unit` };
   return {};
 }

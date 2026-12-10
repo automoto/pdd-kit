@@ -668,6 +668,8 @@ test("an import is allowed when a file of the repository exports it as a statele
         assert.match(found[0]!.detail, detail, name);
     }
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
+    const typed = await problems(importsRefused["a helper that types a parameter with //@ type"]![0], ["src/lib/helpers.ts"]);
+    assert.match(typed.map(problem => problem.detail).join("\n"), importsRefused["a helper that types a parameter with //@ type"]![1], "the importing file's axiom is over every Int, though the unit proves the helper");
 });
 
 test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", { skip: skipWithoutShell }, async t => {

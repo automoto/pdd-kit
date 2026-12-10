@@ -293,8 +293,8 @@ export async function fileFindings(ts, file, text, importReason) {
     for (const child of children) collect(child);
   };
   let collected = false;
-  /** Whether a `//@` annotation sits in `fn`, or in the comments right before the module statement that holds it, where lsc reads a function's contract. */
-  const annotated = fn => {
+  /** The `//@` comments in `fn`, or in the comments right before the module statement that holds it, where lsc reads a function's contract. */
+  const annotations = fn => {
     if (!collected) {
       collect(source);
       collected = true;
@@ -302,7 +302,23 @@ export async function fileFindings(ts, file, text, importReason) {
     const statement = source.statements.find(statement => within(statement, fn.node));
     const before = statement === undefined ? 0 : statement.pos;
     const after = statement === undefined ? 0 : statement.getStart(source);
-    return [...comments.values()].some(comment => /^\/\/@/.test(comment.text) && ((comment.pos >= fn.start && comment.end <= fn.node.end) || (comment.pos >= before && comment.end <= after)));
+    return [...comments.values()].filter(comment => /^\/\/@/.test(comment.text) && ((comment.pos >= fn.start && comment.end <= fn.node.end) || (comment.pos >= before && comment.end <= after)));
+  };
+  /** Whether a `//@` annotation sits in `fn`, or in the comments right before the module statement that holds it. */
+  const annotated = fn => annotations(fn).length > 0;
+  /**
+   * The `//@ type <name> <type>` lines among `fn`'s annotations that name one of its parameters or its result
+   * (`\\result`), which give that binder another type than TypeScript declares, as lsc reads them.
+   */
+  const typed = fn => {
+    const names = new Set(["\\result", ...fn.node.parameters.flatMap(parameter => namesOf(parameter.name))]);
+    const seen = new Set();
+    return annotations(fn).sort((a, b) => a.pos - b.pos).flatMap(comment => {
+      const found = /^\/\/@\s*type\s+(\S+)\s+(\S+)\s*$/.exec(comment.text.trim());
+      if (!found || !names.has(found[1]) || seen.has(found[1])) return [];
+      seen.add(found[1]);
+      return [{ name: found[1], type: found[2], line: source.getLineAndCharacterOfPosition(comment.pos).line + 1 }];
+    });
   };
 
   /** How the module exports `name`, read from its export statements, and the modules its `export *` statements hand on, which may export it when none of its own does. */
@@ -443,5 +459,5 @@ export async function fileFindings(ts, file, text, importReason) {
   for (const statement of source.statements) visitScopes(statement, false);
   scoped.sort((a, b) => a.line - b.line);
 
-  return { problems, scoped, exportOf, functionOf, annotated, problemIn };
+  return { problems, scoped, exportOf, functionOf, annotated, typed, problemIn };
 }
