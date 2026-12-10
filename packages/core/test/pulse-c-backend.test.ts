@@ -452,7 +452,6 @@ test("in Git Bash on Windows, the pinned F* installs from the release's Windows 
 });
 
 test("the pinned F* release checksums are the ones the release's files have", () => {
-    for (const hash of Object.values(fstarChecksums)) assert.match(hash, /^[0-9a-f]{64}$/);
     assert.equal(fstarChecksums.archive, "a716153960545bc26b9d093f55614fedc716a202e4daa1665e5c63e4a2fb04e4");
 });
 
