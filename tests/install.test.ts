@@ -5,6 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, re
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.sh, in a temporary HOME, against fake releases, a fake gh, npm and git, and a fake PDD Kit whose command
@@ -469,6 +470,25 @@ test("stops before any release request when node can't say which processor it ru
   assert.match(out, /Could not ask node which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
   assert.ok(!existsSync(w.app));
+});
+
+test("on every macOS and Linux machine a release is built for, asks for the archive the platform rule names, and refuses it before unpacking when its SHA-256 doesn't match SHA256SUMS", { skip }, () => {
+  const tar = spawnSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
+  for (const [system, arch, musl] of [["Darwin", "x64", false], ["Darwin", "arm64", false], ["Linux", "x64", false], ["Linux", "arm64", false], ["Linux", "x64", true], ["Linux", "arm64", true]] as const) {
+    const w = world();
+    // A tar that records each call, so an unpack before the check shows.
+    fakeCommand(w.bin, "tar", `exec ${tar} "$@"`);
+    const file = `pdd-kit-0.3.0-${platformName(system.toLowerCase(), arch, musl)}.tar.gz`;
+    writeFileSync(join(w.releases, "v0.3.0", file), "not the release this SHA256SUMS lists");
+    writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${"0".repeat(64)}  ${file}\n`);
+    const { status, out } = w.pipe([], { FAKE_OS: system, ...(musl ? { FAKE_MUSL: "1" } : {}), ...w.nodeArch(arch) });
+    assert.equal(status, 1, out);
+    assert.ok(out.includes(`error: ${file} does not match its SHA-256 in release v0.3.0's SHA256SUMS. Nothing was installed.`), out);
+    const downloads = w.calls().filter(call => call.startsWith("gh release download")).map(call => call.split(" -D ")[0]);
+    assert.deepEqual(downloads, ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", `gh release download v0.3.0 -R githubnext/pdd-kit -p ${file}`]);
+    assert.ok(!w.calls().some(call => call.startsWith("tar ") || call.startsWith("npm ")), w.calls().join("\n"));
+    assert.ok(!existsSync(w.app));
+  }
 });
 
 test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {

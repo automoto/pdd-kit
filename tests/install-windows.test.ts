@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
 
 // install.ps1 puts its command folder on the user's PATH in the registry, so these tests run only on throwaway CI machines.
 const skip = process.platform !== "win32" || !process.env.CI ? "install.ps1 runs on Windows, and these tests on CI only" : false;
@@ -321,6 +322,27 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
   assert.equal(status, 1);
   assert.match(out, /does not match its SHA-256/);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
+});
+
+test("on both Windows processors a release is built for, install.ps1 and install.cmd ask for the archive the platform rule names, and refuse it before unpacking when its SHA-256 doesn't match SHA256SUMS", { skip }, () => {
+  for (const arch of ["x64", "arm64"]) {
+    for (const via of ["install.ps1", "install.cmd"]) {
+      const w = world();
+      const file = `pdd-kit-0.3.0-${platformName("win32", arch, false)}.zip`;
+      writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${"0".repeat(64)}  ${file}\n`);
+      // install.cmd beside the downloaded install.ps1, outside any checkout, runs that installer.
+      cpSync(join(repo, "scripts", "install.cmd"), join(w.root, "install.cmd"));
+      const cmd = () => runCmd(join(w.root, "install.cmd"), ["-Minimal"], { cwd: w.root, env: w.env(w.nodeArch(arch)) });
+      const { status, out } = via === "install.ps1" ? w.ps1(["-Minimal"], w.nodeArch(arch)) : (ran => ({ status: ran.status, out: `${ran.stdout}${ran.stderr}` }))(cmd());
+      assert.equal(status, 1, `${via} ${arch}: ${out}`);
+      assert.ok(out.replace(/\r?\n/g, " ").includes(`${file} does not match its SHA-256 in release v0.3.0's SHA256SUMS. Nothing was installed.`), `${via} ${arch}: ${out}`);
+      const downloads = w.calls().filter(call => call.startsWith("gh release download")).map(call => call.split(" -D ")[0]);
+      assert.deepEqual(downloads, ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", `gh release download v0.3.0 -R githubnext/pdd-kit -p ${file}`], `${via} ${arch}`);
+      // npm ci runs on the unpacked copy, so a release that was never unpacked has no npm call.
+      assert.ok(!w.calls().some(call => call.startsWith("npm ")), `${via} ${arch}: ${w.calls().join("\n")}`);
+      assert.ok(!existsSync(w.app), `${via} ${arch}`);
+    }
+  }
 });
 
 test("an update removes only the files the installer put in the copy it replaces, and names the ones it keeps", { skip }, () => {
