@@ -67,6 +67,11 @@ lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
 
+-- src/backends/lemmascript/drift-rules.ts and its tests
+lean_lib DriftRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"

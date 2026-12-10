@@ -15,6 +15,7 @@ import { processFailure, runProcess, shellQuote } from "../../workflows/lib/proc
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
+import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
 
@@ -52,13 +53,12 @@ export type LscRun = {
 
 /** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
 function lscReason(stderr: string, stdout: string, fallback: string): string {
-  const errors = `${stderr}\n${stdout}`.split("\n").map(line => line.trim()).filter(line => line.startsWith("ERROR:"));
-  return errors.length ? errors.map(line => line.slice("ERROR:".length).trim()).join("; ") : fallback;
+  return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
 }
 
 /** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
 export function lscWarnings(stderr: string, stdout: string): string[] {
-  return `${stderr}\n${stdout}`.split("\n").map(line => line.trim()).filter(line => line.startsWith("WARNING:")).map(line => line.slice("WARNING:".length).trim());
+  return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
 }
 
 /**
@@ -254,5 +254,8 @@ export async function generateLean(file: string, cwd: string, signal: AbortSigna
 
 /** The generated files whose content differs from what the project holds, or that the project lacks: `lsc gen` reproduces the committed files byte for byte unless someone edited them. */
 export function driftOf(generated: Generated): string[] {
-  return [...generated.files].filter(([path, content]) => generated.before.get(path) !== content).map(([path]) => basename(path)).sort();
+  return driftedNames([...generated.files].map(([path, text]) => {
+    const committedText = generated.before.get(path);
+    return { name: basename(path), text, committed: committedText !== undefined, committedText: committedText ?? "" };
+  })).sort();
 }
