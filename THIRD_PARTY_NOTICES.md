@@ -105,3 +105,35 @@ their own installers when your machine has none. Each tool stays under its own l
 | OCaml and opam | [ocaml/ocaml](https://github.com/ocaml/ocaml), [ocaml/opam](https://github.com/ocaml/opam) | LGPL-2.1 with the OCaml linking exception |
 
 TLC and Apalache run on the Java runtime that your system already has; PDD Kit does not install one.
+
+## Tool set releases
+
+The `tools` workflow (`.github/workflows/tools.yml`) builds the listed tools for each platform and publishes them as
+a GitHub Release tagged `tools-YYYY.MM.DD[.n]`. Each archive in the release carries two things:
+
+- `licenses/`, with the license and notice files of everything the archive holds.
+- `pdd-kit-build.json`, which names the archive's upstream sources by URL and SHA-256 or by commit.
+
+The archives also hold these components:
+
+| Component | Archive | Project | License |
+| --- | --- | --- | --- |
+| LLVM and Clang 20.1.8 libraries, linked into `pal`, and Clang's builtin headers | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) | Apache-2.0 WITH LLVM-exception |
+| The Rust crates compiled into `pal`, listed in its `licenses/crates.txt` | `pal` | [crates.io](https://crates.io) | MIT, Apache-2.0, or both |
+| Rust 1.100.0 and rustup | `rust` | [rust-lang/rust](https://github.com/rust-lang/rust), [rust-lang/rustup](https://github.com/rust-lang/rustup) | MIT OR Apache-2.0 |
+| Eclipse Temurin JRE 21 | `temurin-jre` | [adoptium/jdk21u](https://github.com/adoptium/jdk21u) | GPL-2.0 WITH Classpath-exception-2.0. The release also carries the JRE's source archive, unchanged |
+| .NET runtime 10.0 | `dotnet-runtime` | [dotnet/runtime](https://github.com/dotnet/runtime) | MIT |
+| Roslyn and the other NuGet packages that `palcs` uses | `pal-csharp` | [dotnet/roslyn](https://github.com/dotnet/roslyn) and [nuget.org](https://www.nuget.org) | MIT |
+| The OCaml runtime, linked into F\* | `fstar` | [ocaml/ocaml](https://github.com/ocaml/ocaml) | LGPL-2.1 with the OCaml linking exception |
+| GMP 6.3.0 (macOS: built from source; Windows: the F\* release's DLL) | `fstar` | [gmplib.org](https://gmplib.org) | LGPL-3.0-or-later OR GPL-2.0-or-later |
+| zstd 1.5.7 (macOS) | `fstar` | [facebook/zstd](https://github.com/facebook/zstd) | BSD-3-Clause OR GPL-2.0 |
+| LemmaScript's npm dependencies | `lemmascript` | [npmjs.com](https://www.npmjs.com) | Each package's own license, kept in its folder |
+| Mathlib, Velvet and the other Lake packages that LemmaScript uses | `lemmascript-lake` | [leanprover-community/mathlib4](https://github.com/leanprover-community/mathlib4) and the packages LemmaScript's `lake-manifest.json` names | Each package's own license, kept in its folder (mathlib: Apache-2.0) |
+
+On Windows, the `pal` archive is PAL at its pinned commit plus two patches in `scripts/tools/pal/`:
+
+- `0001-windows-relocatable-resource-dir.patch` makes PAL find Clang's builtin headers beside `pal.exe`.
+- `0002-windows-msvc-unit-braces.patch` initializes `rust::Unit` with braces so clang++ 20 compiles PAL against MSVC's
+  C++ library.
+
+The archive carries both patches in `patches/`.

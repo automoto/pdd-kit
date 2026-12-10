@@ -1,0 +1,29 @@
+diff --git a/cpp/impl.cpp b/cpp/impl.cpp
+index 999d1249..29746b6b 100644
+--- a/cpp/impl.cpp
++++ b/cpp/impl.cpp
+@@ -8,6 +8,9 @@
+ #include "clang/Tooling/Tooling.h"
+ #ifndef _WIN32
+ #include <dlfcn.h>
++#else
++#include "llvm/Support/FileSystem.h"
++#include "llvm/Support/Path.h"
+ #endif
+ #include <map>
+ #include <optional>
+@@ -4348,6 +4351,14 @@ std::string getBinaryForResourcesPath() {
+ 
+ std::string getResourcesPath() {
+ #ifdef _WIN32
++  // A PAL that was moved, with Clang's resource directory beside it as
++  // <bin>/../lib/clang/<major>, uses that; otherwise the one it was built with.
++  std::string relocated =
++      GetResourcesPath(llvm::sys::fs::getMainExecutable(nullptr, nullptr));
++  llvm::SmallString<256> builtins(relocated);
++  llvm::sys::path::append(builtins, "include");
++  if (llvm::sys::fs::is_directory(builtins))
++    return relocated;
+   return PAL_CLANG_RESOURCE_DIR;
+ #else
+   return GetResourcesPath(getBinaryForResourcesPath());

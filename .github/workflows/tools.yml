@@ -1,0 +1,286 @@
+name: tools
+
+# PDD Kit's tool set: every proof tool the backends install, built or repackaged from pinned upstream inputs on each
+# platform's own hosted runner, installed into an empty tools folder and smoke-tested there, then checksummed, attested
+# and published as one GitHub Release. Its tag, tools-YYYY.MM.DD[.n], names the whole set; the core's artifact table
+# (packages/core/src/backends/install.ts) points at one tag.
+#
+# - A pushed tools-* tag builds everything from its checked inputs, with no cache, and publishes the release once:
+#   a prerelease that is never "latest", so the installers keep reading pdd-kit's own releases. An existing release is
+#   never replaced.
+# - A pull request that changes a pin, a family's scripts or this workflow, a manual run and the nightly run build and
+#   smoke-test the same set without publishing.
+#
+# Linux builds run on the oldest hosted Ubuntu they work on, ubuntu-22.04, so what we build runs there too; a family
+# whose upstream input needs a newer glibc (Verus's Z3; F*'s aarch64 release, which PAL's and pal-csharp's arm64 builds
+# check with) runs on 24.04. Each Linux archive records the glibc its binaries need, which the core checks first.
+
+on:
+  push:
+    tags:
+      - "tools-[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]"
+      - "tools-[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].*"
+  pull_request:
+    paths:
+      - .github/workflows/tools.yml
+      - .github/workflows/tools-family.yml
+      - scripts/tools/**
+      - packages/core/src/backends/verus/release.ts
+      - packages/core/src/backends/lemmascript/pins.ts
+      - packages/core/src/backends/lemmascript/lsc.ts
+      - packages/core/src/backends/lean-kit/pins.ts
+      - packages/core/src/backends/pulse-c/pal.ts
+      - packages/core/src/backends/pulse-c/toolchain.ts
+      - packages/core/src/backends/pulse-csharp/setup.ts
+      - packages/core/src/backends/tla/pins.ts
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tag:
+    name: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # A tag publishes only what main has: its commit must be on main, which takes reviewed pull requests alone. The full
+      # checkout brings every branch, origin/main included, with no credentials kept.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_type == 'tag'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag's commit is on main
+        if: github.ref_type == 'tag'
+        env:
+          SHA: ${{ github.sha }}
+        run: git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA isn't on main, so this tag publishes nothing"; exit 1; }
+      - name: The set's tag
+        id: tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then t="$REF_NAME"; else t="tools-$(date -u +%Y.%m.%d)"; fi
+          echo "$t" | grep -Eq '^tools-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$' || { echo "::error::$t isn't tools-YYYY.MM.DD[.n]"; exit 1; }
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+
+  fstar:
+    needs: tag
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: fstar
+      row: release
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"}]
+      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+
+  fstar-source:
+    needs: tag
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: fstar
+      row: source
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"}]
+
+  verus:
+    needs: tag
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: verus
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-24.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
+
+  tla:
+    needs: tag
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: tla
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04","any":true},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"}]
+      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+
+  lean:
+    needs: tag
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: lean
+      compression-level: "9"
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-22.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26","any":true},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"}]
+      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+
+  palcs:
+    needs: fstar-source
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: palcs
+      uses: fstar
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
+
+  pal:
+    needs: [fstar, verus]
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: pal
+      uses: fstar verus
+      platforms: >-
+        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"}]
+
+  checksums:
+    name: checksums
+    needs: [tag, fstar, fstar-source, verus, tla, lean, palcs, pal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # The pins the scripts read import the core's own dependencies: from the lockfile, with no install scripts.
+      - name: Dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: zips-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS, then tools-manifest.json
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          find dist -maxdepth 1 -name '*.json' -delete
+          # The set must be exactly what the code pins, on the platforms the families build: inventory.mjs names it.
+          node scripts/tools/inventory.mjs "$PWD" > "$RUNNER_TEMP/inventory.json"
+          node scripts/tools/manifest.mjs dist "$TAG" "$COMMIT" --inventory "$RUNNER_TEMP/inventory.json"
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  # Only a pushed tag attests, and this job runs no code of the build: it downloads the checked archives and attests
+  # each one named in SHA256SUMS.
+  attest:
+    name: attest
+    needs: checksums
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Attest the archives' build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+  # Publishes once: a tag that already has a release stops here, and nothing is replaced. The archives go up first,
+  # then SHA256SUMS, then tools-manifest.json, so the manifest's presence means the set is complete.
+  publish:
+    name: publish
+    needs: [tag, attest]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      # The bytes that go up are the ones the attestation names: each file's SHA-256 is the one SHA256SUMS lists, and
+      # each file has this workflow's provenance attestation.
+      - name: Check the files against SHA256SUMS and their attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          for f in $(cut -d' ' -f3 SHA256SUMS); do
+            gh attestation verify "$f" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/tools.yml" >/dev/null
+          done
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          # Write once: a tag that any release already has, draft or published, stops here. Listing the releases fails
+          # on any API error, so an error stops the run rather than reading as "no release".
+          tags="$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name')"
+          if printf '%s\n' "$tags" | grep -qxF "$TAG"; then
+            echo "::error::$TAG already has a release; a tool set is published once and never replaced"
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$REPO" --verify-tag --prerelease --latest=false --draft \
+            --title "Tool set $TAG" --notes "PDD Kit's proof tools, built from pinned upstream inputs and smoke-tested on each platform. tools-manifest.json lists each archive's inputs. Check an archive with: gh attestation verify <file> --repo $REPO --signer-workflow $REPO/.github/workflows/tools.yml"
+          # Every file SHA256SUMS names: the archives, and the source archives a license asks the release to carry.
+          for f in $(cut -d' ' -f3 SHA256SUMS); do gh release upload "$TAG" "$f" --repo "$REPO"; done
+          gh release upload "$TAG" SHA256SUMS --repo "$REPO"
+          gh release upload "$TAG" tools-manifest.json --repo "$REPO"
+          gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease --latest=false

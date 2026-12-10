@@ -105,3 +105,9 @@ export const rustupPin = {
     "win32-arm64": { triple: "aarch64-pc-windows-msvc", sha256: "407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9" },
   },
 } as const;
+
+/**
+ * The Z3 the Verus release bundles, as Verus's source at {@link verusRelease}'s commit names it
+ * (`source/cargo-verus-toolchains/src/external_deps.rs`), and the commit its tag `z3-<version>` names.
+ */
+export const verusZ3 = { version: "4.16.0", commit: "ddb49568d3520e99799e364fb22f35fc67d887b1" } as const;

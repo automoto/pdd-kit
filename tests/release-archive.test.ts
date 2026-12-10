@@ -46,6 +46,13 @@ test("PDD Kit's proofs of itself stay out of a release archive, and the Lean fil
   assert.ok(!proof(kept[0]!), "PddKitAudit.lean doesn't count as one");
 });
 
+test("the tool set's build scripts stay out of a release archive: only CI runs them", () => {
+  const shippedFiles = execFileSync("git", ["ls-files", "-z", "--", ...archivePathspecs], { cwd: repo, encoding: "utf8" }).split("\0");
+  const tools = execFileSync("git", ["ls-files", "-z", "--", "scripts/tools"], { cwd: repo, encoding: "utf8" }).split("\0").filter(file => file !== "");
+  assert.ok(tools.includes("scripts/tools/pack-zip.mjs"), "the tool set's scripts are tracked, so the check has something to check");
+  assert.deepEqual(shippedFiles.filter(file => file.startsWith("scripts/tools/")), [], "these tool set scripts would ship in a release archive");
+});
+
 test("the workflow's check fails on an unpacked archive that mentions a marker, naming the file, and passes a clean one", () => {
   const folder = join(scratch, "pdd-kit");
   mkdirSync(join(folder, "docs"), { recursive: true });

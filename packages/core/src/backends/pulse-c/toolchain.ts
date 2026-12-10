@@ -68,6 +68,61 @@ export const fstarWindows = {
     } satisfies FStarChecksums,
 } as const;
 
+/** A platform as Node names it, `${process.platform}-${process.arch}`, for the platforms the F* release ships. */
+export type FStarPlatform = "linux-x64" | "linux-arm64" | "darwin-arm64" | "darwin-x64" | "win32-x64";
+
+/**
+ * F* 2026.10.25's release archive for every platform it ships, with the SHA-256 the GitHub release lists for that asset,
+ * and the files inside it the install checks, hashed from what the archive holds under its `fstar` folder. krmllib is
+ * the same tree on every platform. The release has no archive for Windows on Arm.
+ */
+export const fstarReleases: Readonly<Record<FStarPlatform, { asset: string; checksums: FStarChecksums }>> = {
+    "linux-x64": { asset: `fstar-v${fstarPin.version}-Linux-x86_64.tar.gz`, checksums: fstarChecksums },
+    "linux-arm64": {
+        asset: `fstar-v${fstarPin.version}-Linux-aarch64.tar.gz`,
+        checksums: {
+            archive: "38050095f5027fa1a81f2d4416683b95323a2849c4a29f619a46770b9038177c",
+            "fstar.exe": "8ad7d91fc624f00ca0134647a1d365b4aaf105400815a9e79aeda0d8a5036c5c",
+            krml: "63d8c46de3f05ef55a683dbcac1191726a4a06203a162c065a1a241ef934ba2a",
+            krmllib: fstarChecksums.krmllib,
+            z3: "6dce083a0e4c40c58f1e7b00f675ff817ec44aec62543e980f9a41277ee80789",
+        },
+    },
+    "darwin-arm64": {
+        asset: `fstar-v${fstarPin.version}-Darwin-arm64.tar.gz`,
+        checksums: {
+            archive: "cdd215b977380b7b0b3c8a5e628a556042789406d8684128e4e074a3d2ecf1e1",
+            "fstar.exe": "5ebb04c2ee5df30726fd52a86710900dc5f6488337c8b40a2772f806f59d24c5",
+            krml: "dec0375223a9914f985130d59a97fff435a388b4745f317d07f6e452ed87bdb6",
+            krmllib: fstarChecksums.krmllib,
+            z3: "e1d8f06248cd2affc311e3218efe79c930e76c9d0b7905544a22218dbe771970",
+        },
+    },
+    "darwin-x64": {
+        asset: `fstar-v${fstarPin.version}-Darwin-x86_64.tar.gz`,
+        checksums: {
+            archive: "0f9bcbbca4e9e3cc6dda0bf70bfaef0775f7891dfb7da4b8964e066cb835a40d",
+            "fstar.exe": "9723f8fa496e9055d1b7dd20a4a4bb24a62fdf376267c8a76f2884cc4ba4d7ae",
+            krml: "559498135447c8ede1f7d7be0ef51227aa08d012fd28ea64f633e9d0e5f481ac",
+            krmllib: fstarChecksums.krmllib,
+            z3: "da0a90783ab1c28b5921b7c4ab4b573339fc91861ff303feefbf773abd0d32c0",
+        },
+    },
+    "win32-x64": { asset: `fstar-v${fstarPin.version}-Windows_NT-x86_64.zip`, checksums: fstarWindows.checksums },
+};
+
+/**
+ * The sources of the two libraries the macOS builds of fstar.exe and krml load from Homebrew's folders by absolute path
+ * (`/opt/homebrew/opt/gmp/lib/libgmp.10.dylib`, `…/zstd/lib/libzstd.1.dylib`, `/usr/local/…` on Intel), the versions
+ * whose library versions they record (GMP 16.0.0, zstd 1.5.7). pdd-kit's build compiles these and ships them beside the
+ * binaries, so F* starts on a Mac without Homebrew's. Linux loads the distribution's own libgmp.so.10 and libzstd.so.1;
+ * Windows' archive carries its libgmp-10.dll.
+ */
+export const fstarDarwinLibraries = [
+    { name: "gmp", version: "6.3.0", url: "https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz", sha256: "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898", dylib: "libgmp.10.dylib" },
+    { name: "zstd", version: "1.5.7", url: "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz", sha256: "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3", dylib: "libzstd.1.dylib" },
+] as const;
+
 /** An F* release archive pdd-kit installs from, and the checksums of it and of the files in it. */
 export type FStarBuild = { readonly archive: string; readonly checksums: FStarChecksums };
 
@@ -137,3 +192,10 @@ export const fstarInstallCommand = (builds: Readonly<Record<string, FStarBuild>>
  * which only a source build provides; the bundled one is the pair the release was built and tested with.
  */
 export const karamelPin = { tool: "krml", version: "98ffca53b25c8ac50f303dae87c083de65cc1db8", source: "bundled with F* 2026.10.25 (https://github.com/FStarLang/karamel)" } as const satisfies ToolPin;
+
+/** The license texts the F* release doesn't carry for what it holds: KaRaMeL's at the commit it bundles, and the OCaml runtime's at the 5.3.0 tag `fstar.exe --version` names. */
+export const fstarLicenseInputs = [
+    { name: "karamel-LICENSE-APACHE", url: `https://raw.githubusercontent.com/FStarLang/karamel/${karamelPin.version}/LICENSE-APACHE`, sha256: "1e54497733fe1359a5d075ed8e8e1f922cb8ece55fa9932b9e0c1e31ba9a5400" },
+    { name: "karamel-LICENSE-MIT", url: `https://raw.githubusercontent.com/FStarLang/karamel/${karamelPin.version}/LICENSE-MIT`, sha256: "508cb713f716a2fbcd19b69ee96675bdfe06336d1c6e4d4f5b6e409186acc076" },
+    { name: "ocaml-LICENSE", url: "https://raw.githubusercontent.com/ocaml/ocaml/1ccb919e35f8378834060c503ae953897fe0fb7f/LICENSE", sha256: "65f47d3bf5a921011ac7fa30f23d54f9dffbe7683921eeb116d5ce8dc26ff0c1" },
+] as const;

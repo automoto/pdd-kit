@@ -92,10 +92,15 @@ const generated = new Set([
   "packages/core/src/backends/verus/trust-gate-body.mjs",
 ]);
 
-/** Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures, and skills' vendored copies. */
+/**
+ * Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures,
+ * skills' vendored copies, and the tool set's build scripts (scripts/tools), which run only on GitHub-hosted runners in
+ * their own staging folders, never in a user's project or on a user's machine: a release archive leaves them out
+ * (scripts/release-archive.mjs).
+ */
 const leftOut = (file: string) =>
   generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
-  || file.startsWith("apps/") && file.includes("/skills/");
+  || file.startsWith("apps/") && file.includes("/skills/") || file.startsWith("scripts/tools/");
 const testFile = (file: string) => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file);
 
 /** The compiler options the guards read with: the repository's tsconfig, with JavaScript read too and nothing emitted. */
