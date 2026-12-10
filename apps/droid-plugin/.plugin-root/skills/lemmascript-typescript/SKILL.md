@@ -226,9 +226,16 @@ by a number built from number literals, arithmetic and `Math` calls, or held in 
 ever holds such a number. Call a function with such a parameter directly, by its name. `report` prints each as `ACCESSOR`.
 A value a caller outside the unit passes in stays the assumption, and `report` says so. A `Math` call counts as a number
 only while no file of the program names `Math` other than to read one of its members, as a member (`x.Math`,
-`x["Math"]`, a destructuring's `Math` key) or through the global object's type; a write through a computed key on an
-untyped value outside the unit is assumed not to replace a `Math` built-in. A `require` or `import()` in the unit's
-files, or in a file they import, makes no parameter a number.
+`x["Math"]`, a destructuring's `Math` key) or through the global object's type, and none takes hold of the global
+object: `globalThis`, `global`, `window` or `self` other than to read or write one other global by its name
+(`globalThis.fetch = …`, never `valueOf` or `__defineGetter__`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
+read of `constructor` by any key whose type may name it, other than to read its `name`, a `Reflect.get` or
+property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
+`node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
+reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
+replace one. Back that assumption in the project with lint rules such as ESLint's `no-new-func`, `no-extend-native`
+and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the same way. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
+other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
