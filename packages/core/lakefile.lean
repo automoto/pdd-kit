@@ -46,6 +46,11 @@ lean_lib ByteRules where
   roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
     `«byte-rules.test.proof»]
 
+-- src/workflows/lib/c-lex-rules.ts and its tests
+lean_lib CLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"

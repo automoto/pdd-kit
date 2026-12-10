@@ -5,6 +5,7 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import { cSegments, spliceAt, spliceOffsets } from "./c-lex-rules.ts";
 import { maskSpans } from "./mask-rules.ts";
 import { applied, keyOrder, sampledIndices } from "./mutant-rules.ts";
 import { rustCommentEnd, rustLifetimeEnd, rustLiteralEnd, rustNumberEnd } from "./rust-lex-rules.ts";
@@ -177,51 +178,55 @@ function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
 const nameStartAt = (text: string, at: number) => text[at] === "_" || (at < text.length && /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(at)!)));
 
 /**
- * C's tokens and the offsets that are code, by C's translation phases. Phase 2 comes first: each line that ends in a
- * backslash is joined to the next ({@link spliced}), so a splice can fall inside a name, inside the pair that opens or
- * closes a comment, or before an annotation's `(`, and a `//` comment goes on over it; the splices aren't code. Then a
- * `//` comment runs to its line's end, a block comment to its first close (they don't nest), and a string or char
- * literal runs on over escapes to its line's end at the latest. Trigraphs aren't read, as C23 and GNU C read none: a
- * `??/` is no backslash.
+ * C's tokens and the offsets that are code, as the mutation scanner reads C's translation phases and c-lex-rules.ts
+ * decides them ({@link spliceOffsets}, {@link cSegments}). Phase 2 comes first: each line that ends in a backslash is
+ * joined to the next, so a splice can fall inside a name, inside the pair that opens or closes a comment, or before an
+ * annotation's `(`, and a `//` comment goes on over it; the splices aren't code. Then a `//` comment runs to its line's
+ * end, a block comment to its first close (they don't nest), and a string or char literal stops just past its first
+ * unescaped matching quote or newline, or at the end: a backslash escapes the unit after it, so a newline that splicing
+ * leaves after a backslash doesn't end it. Trigraphs aren't read, as C23 and GNU C read none: a `??/` is no backslash.
  */
 function lexC(text: string): { code: boolean[]; tokens: Token[] } {
-    const offsets = spliced(text);
-    const logical = offsets.map(at => text[at]).join("");
-    const comment = (at: number) => {
-        if (logical.startsWith("//", at)) {
-            const end = logical.indexOf("\n", at);
-            return end === -1 ? logical.length : end;
-        }
-        if (!logical.startsWith("/*", at)) return undefined;
-        const end = logical.indexOf("*/", at + 2);
-        return end === -1 ? logical.length : end + 2;
-    };
-    const literal = (at: number) => (logical[at] === "\"" || logical[at] === "'" ? quotedEnd(logical, at, false) : undefined);
-    const tokens = tokenize(logical, comment, literal, () => undefined).map(token => ({ ...token, start: offsets[token.start]!, end: offsets[token.end - 1]! + 1 }));
+    const all = cUnits(text);
+    const offsets = spliceOffsets(all);
+    const read = Buffer.alloc(2 * offsets.length);
+    const units = Buffer.alloc(offsets.length);
+    offsets.forEach((at, k) => {
+        read.writeUInt16LE(text.charCodeAt(at), 2 * k);
+        units[k] = all.charCodeAt(at);
+    });
+    const logical = read.toString("utf16le");
+    const names = Buffer.alloc(offsets.length, "0");
+    const wides = Buffer.alloc(offsets.length, "0");
+    for (let at = 0; at < logical.length; at++) {
+        if (nameCharAt(logical, at)) names[at] = 0x31;
+        if (logical.codePointAt(at)! > 0xffff) wides[at] = 0x31;
+    }
+    const segments = cSegments(units.toString("latin1"), names.toString("latin1"), wides.toString("latin1"));
+    const tokens: Token[] = [];
+    segments.kinds.forEach((kind, k) => {
+        if (kind === "comment") return;
+        const start = segments.starts[k]!;
+        const end = segments.ends[k]!;
+        tokens.push({ text: logical.slice(start, end), kind: kind as Token["kind"], start: offsets[start]!, end: offsets[end - 1]! + 1 });
+    });
     const code = new Array<boolean>(text.length).fill(false);
-    for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = !isSplice(text, at);
+    for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = !spliceAt(all, at);
     return { code, tokens };
 }
 
 /**
- * The offset of each character C reads in `text` after joining each line that ends in a backslash to the next one
- * (translation phase 2): every offset but those of each backslash-newline, or backslash-CR-LF, pair.
+ * The text as c-lex-rules.ts reads it, a byte per UTF-16 code unit: each ASCII unit as itself, each other unit that `\s`
+ * reads as white space as a space, and each other unit as `~`.
  */
-function spliced(text: string): number[] {
-    const offsets: number[] = [];
+function cUnits(text: string): string {
+    const bytes = Buffer.alloc(text.length);
     for (let at = 0; at < text.length; at++) {
-        if (text[at] === "\\" && text[at + 1] === "\n") at++;
-        else if (text[at] === "\\" && text[at + 1] === "\r" && text[at + 2] === "\n") at += 2;
-        else offsets.push(at);
+        const unit = text.charCodeAt(at);
+        bytes[at] = unit < 0x80 ? unit : /\s/.test(text[at]!) ? 0x20 : 0x7e;
     }
-    return offsets;
+    return bytes.toString("latin1");
 }
-
-/** Whether the offset `at` is part of a line splice: a backslash before a newline, or the newline (or CR-LF) after one. */
-const isSplice = (text: string, at: number) =>
-    (text[at] === "\\" && (text[at + 1] === "\n" || (text[at + 1] === "\r" && text[at + 2] === "\n")))
-    || (text[at] === "\n" && (text[at - 1] === "\\" || (text[at - 1] === "\r" && text[at - 2] === "\\")))
-    || (text[at] === "\r" && text[at - 1] === "\\" && text[at + 1] === "\n");
 
 /** The offset just past the string or the escaped char literal that opens at `at`; with `lines`, it may run over lines. */
 function quotedEnd(text: string, at: number, lines: boolean): number {
