@@ -61,16 +61,16 @@ describe("missingModuleMessage", () => {
     assert.equal(fix, "Run PDD Kit's installer again: it downloads the release built for this computer.");
   });
 
-  test("says a release's own build didn't load on its platform, why, and where to report it, never to install Rust", () => {
+  test("says a release's own build didn't load on its platform, with only the codes, module, platform and version, and where to report it, never to install Rust", () => {
     const directory = nativesFolder({ loads: false });
     writeFileSync(join(directory, "pdd-kit-natives.linux-x64-gnu.node"), "");
-    const message = missingModuleMessage({ platform: "linux-x64-gnu", directory, failure: new Error("GLIBC_2.38 not found") });
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "9.9.9" }));
     assert.equal(
-      message,
+      missingModuleMessage({ platform: "linux-x64-gnu", directory, codes: ["MODULE_NOT_FOUND", "ERR_DLOPEN_FAILED"] }),
       [
         "PDD Kit can't load its native module for linux-x64-gnu.",
-        "Load errors: GLIBC_2.38 not found",
-        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.",
+        "Load errors: MODULE_NOT_FOUND, ERR_DLOPEN_FAILED; module pdd-kit-natives.linux-x64-gnu.node; platform linux-x64-gnu; PDD Kit 9.9.9",
+        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.",
       ].join("\n"),
     );
   });
@@ -82,13 +82,6 @@ describe("missingModuleMessage", () => {
     assert.doesNotMatch(message, /--include=optional/);
   });
 
-  test("quotes napi-rs's load failure without its reinstall advice or Node's require stacks", () => {
-    const napi = new Error("Cannot find native binding. npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). Please try `npm i` again after removing both package-lock.json and node_modules directory.");
-    napi.cause = new Error("Cannot find module './pdd-kit-natives.linux-x64-gnu.node'\nRequire stack:\n- /work/pdd-kit/packages/natives/index.js");
-    const message = missingModuleMessage({ platform: "linux-x64-gnu", directory: nativesFolder({ loads: false, crate: true }), failure: napi });
-    assert.match(message, /^Load errors: Cannot find native binding\. <- Cannot find module '\.\/pdd-kit-natives\.linux-x64-gnu\.node'$/m);
-    assert.doesNotMatch(message, /package-lock\.json|node_modules|npm\/cli\/issues|Require stack/);
-  });
 });
 
 describe("platformName", () => {
@@ -137,25 +130,29 @@ describe("ensureNativeModule", () => {
     assert.match(written, /isn't installed|no prebuilt native module/);
   });
 
-  test("says what to do even when the loader ends its process without an error, with what it printed as the load error", () => {
+  test("in a release, shows only the codes of loading the module's two places, never what the loader wrote, and never Rust", () => {
     const directory = nativesFolder({ loads: false });
-    writeFileSync(join(directory, "index.js"), "process.stderr.write('segfault in dlopen\\n'); process.exit(139);\n");
+    // A loader whose error holds what may be private: a path in the home folder and a token in a web address.
+    writeFileSync(join(directory, "index.js"), "throw new Error('Cannot find module /home/pat doe/secret/x.node from https://pat:ghp_token@example.com/?sig=abc');\n");
     writeFileSync(join(directory, `pdd-kit-natives.${platformName()}.node`), "");
     const { written, exitCode } = ensure(directory);
     assert.equal(exitCode, 1);
     assert.equal(
       written,
-      `PDD Kit can't load its native module for ${platformName()}.\nLoad errors: segfault in dlopen\nRun PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.\n`,
+      `PDD Kit can't load its native module for ${platformName()}.\n` +
+        `Load errors: MODULE_NOT_FOUND, ERR_DLOPEN_FAILED; module pdd-kit-natives.${platformName()}.node; platform ${platformName()}; PDD Kit unknown\n` +
+        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.\n",
     );
   });
 
-  test("names the loader's own error when a release's build doesn't load, and never Rust", () => {
+  test("says how the probe ended when the loader ends its process, and shows nothing it printed", () => {
     const directory = nativesFolder({ loads: false });
+    writeFileSync(join(directory, "index.js"), "process.stderr.write('/home/pat doe/secret\\n'); process.exit(139);\n");
     writeFileSync(join(directory, `pdd-kit-natives.${platformName()}.node`), "");
     const { written, exitCode } = ensure(directory);
     assert.equal(exitCode, 1);
-    assert.match(written, new RegExp(`^PDD Kit can't load its native module for ${platformName()}\\.\nLoad errors: Cannot find native binding\\.\nRun PDD Kit's installer again\\.`));
-    assert.doesNotMatch(written, /Rust|rustup|C compiler/);
+    assert.match(written, new RegExp(`^Load errors: EXIT_139; module pdd-kit-natives\\.${platformName()}\\.node; platform ${platformName()}; PDD Kit unknown$`, "m"));
+    assert.doesNotMatch(written, /pat doe|\/home\//);
   });
 
   test("does nothing when PDD_KIT_SKIP_NATIVE_BUILD is set", () => {

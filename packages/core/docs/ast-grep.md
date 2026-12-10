@@ -132,7 +132,7 @@ Each search has these limits:
 
 | The error starts with | Fix |
 | --- | --- |
-| `PDD Kit can't load its native module for PLATFORM.` | The `Load errors` line tells why. Run the PDD Kit installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. |
+| `PDD Kit can't load its native module for PLATFORM.` | The `Load errors` line gives the error codes. Run the PDD Kit installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. Remove any private path or secret from them first. |
 | `This PDD Kit was built for …, not for PLATFORM.` | Run the PDD Kit installer again on this computer. It downloads the release built for your computer. |
 | `PDD Kit can't load its native module: … isn't installed.` | Reinstall PDD Kit with its optional dependencies. In the PDD Kit folder, [`PDD_KIT_DIR`](../../../docs/reference/glossary.md#pdd_kit_dir), run `npm install --include=optional`. |
 | `PDD Kit has no prebuilt native module for PLATFORM` | No release has a build for your computer. Install PDD Kit from a Git checkout, and build the module there with `npm run build:native`. It needs Rust and a C compiler. See [Install from a checkout](../../../docs/getting-started/installation.md#install-from-a-checkout). |

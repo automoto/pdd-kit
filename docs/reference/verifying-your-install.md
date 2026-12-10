@@ -46,19 +46,21 @@ pdd-kit setup --dry-run
 ast_grep: PDD Kit's native module loads.
 ```
 
-If the module does not load, the output ends with the platform, the load error and what to do. For a release on Linux, it is similar to this:
+If the module does not load, the output ends with the platform, the error codes and what to do. For a release on Linux, it is similar to this:
 
 ```text
 ast_grep is unavailable: PDD Kit can't load its native module for linux-x64-gnu.
-  Load errors: …
-  Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.
+  Load errors: ERR_DLOPEN_FAILED; module pdd-kit-natives.linux-x64-gnu.node; platform linux-x64-gnu; PDD Kit 0.1.0-alpha.3
+  Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.
 ```
+
+The `Load errors` line holds only error codes, the module's file name, the platform and the PDD Kit version. It never holds the loader's own text, which can name private paths.
 
 In that case, do these steps:
 
 1. Run the installer again. On macOS or Linux, run `curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash`. On Windows, run `irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex` in PowerShell.
 1. Run `pdd-kit setup --dry-run` again, and restart your agent.
-1. If the module still does not load, [open an issue](https://github.com/githubnext/pdd-kit/issues). Include the output of `pdd-kit setup --dry-run`.
+1. If the module still does not load, [open an issue](https://github.com/githubnext/pdd-kit/issues). Include the output of `pdd-kit setup --dry-run`. Remove any private path or secret from it first.
 
 A release includes the module, so you need no compiler. Only a checkout builds the module, with Rust and a C compiler, as [CONTRIBUTING.md](../../CONTRIBUTING.md#prepare-a-checkout) says.
 

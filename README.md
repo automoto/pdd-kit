@@ -240,7 +240,7 @@ The following table shows what to do when the installer or setup prints a proble
 
 | The output says | Do this |
 | --- | --- |
-| `PDD Kit can't load its native module for PLATFORM` | The `Load errors` line tells why the [native module](docs/reference/glossary.md#native-module) of the release does not load. Run the installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. For other errors, see [Structural source search](packages/core/docs/ast-grep.md). |
+| `PDD Kit can't load its native module for PLATFORM` | The `Load errors` line gives the error codes of the [native module](docs/reference/glossary.md#native-module) of the release, which does not load. Run the installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. Remove any private path or secret from them first. For other errors, see [Structural source search](packages/core/docs/ast-grep.md). |
 | `No release of PDD Kit is built for this machine`, or a release `has no build for this machine` | No release has a build for your machine. To build PDD Kit from source, see [CONTRIBUTING.md](CONTRIBUTING.md). That build needs Rust and a C compiler. |
 | `… is not on PATH, and agents need pdd-kit there` | Run the command that the installer prints after this line, then open a new terminal. |
 | `not found: no claude in an absolute PATH folder`, or another agent | Install the agent, or put its command on your `PATH`. Then run `pdd-kit setup`. |
