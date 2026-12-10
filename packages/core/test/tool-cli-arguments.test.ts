@@ -823,6 +823,17 @@ test("pulse-c's own check passes each source and SPOT to PAL as one argument, wh
  * A stand-in for the clang PAL is built with, where pdd-setup vendors PAL under `project`: with -H it prints on stderr
  * each quoted header the file includes, looked for beside it, then in each -I folder, as `. <path>`.
  */
+/**
+ * A folder holding a stand-in `fstar.exe`, the one pulse-c's check runs on each module PAL wrote: it proves a module
+ * whose text is `verified` and fails any other, as F* fails a contract the code or a SPOT breaks.
+ */
+async function standInFStar(dir: string): Promise<string> {
+  const bin = join(dir, "fstar-bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "fstar.exe"), '#!/bin/sh\nfor f; do :; done\ngrep -qx verified "$f"\n', { mode: 0o755 });
+  return bin;
+}
+
 async function standInPalClang(project: string): Promise<void> {
   const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin");
   await mkdir(bin, { recursive: true });
@@ -843,8 +854,8 @@ test("pulse-c's own check verifies the SPOTs alone, never a test's main, so a SP
   await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x - 1 + 2; }\n");
   await writeFile(join(project, "tests", "ring_test.c"), "#include <assert.h>\n#include \"ring.h\"\nint main(void) { assert(inc(1) == 2); return 0; }\n");
   await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot: one comes back as two\nvoid spot_inc_one(void) { assert(inc(1) == 2); }\n");
-  // PAL where pdd-setup vendors it: a pal that refuses a test's main and a SPOT beside the sources, holds ring.c to its
-  // code, and the SPOT to the header's _ensures.
+  // PAL where pdd-setup vendors it: a pal that refuses a test's main and a SPOT beside the sources, and writes a module
+  // that F* proves only while ring.c keeps its code, and the SPOT only while the header keeps its _ensures.
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
   await mkdir(pal, { recursive: true });
   await writeFile(join(pal, "pal"), [
@@ -855,8 +866,10 @@ test("pulse-c's own check verifies the SPOTs alone, never a test's main, so a SP
     'case " $* " in *ring_test.c*) echo \'{"main": "a call to inc, which a specification cannot make"}\' > "$o/diagnostics.json"; exit 0;; esac',
     'case " $* " in *alias/*) echo \'{"inc": "defined twice"}\' > "$o/diagnostics.json"; exit 0;; esac',
     'case " $* " in *ring_spots.c*" src/ring.c"*|*" src/ring.c"*ring_spots.c*) echo \'{"spot": "translated beside the sources"}\' > "$o/diagnostics.json"; exit 0;; esac',
-    'case " $* " in *" src/ring.c "*) grep -qF \'return x - 1 + 2;\' src/ring.c || exit 1;; esac',
-    'case " $* " in *ring_spots.c*) grep -qF \'int inc(int x) _requires(x < 100) _ensures(return == x + 1);\' include/ring.h || exit 1;; esac',
+    "v=verified",
+    'case " $* " in *" src/ring.c "*) grep -qF \'return x - 1 + 2;\' src/ring.c || v=fails;; esac',
+    'case " $* " in *ring_spots.c*) grep -qF \'int inc(int x) _requires(x < 100) _ensures(return == x + 1);\' include/ring.h || v=fails;; esac',
+    'echo "$v" > "$o/Ring.fst"',
     "",
   ].join("\n"), { mode: 0o755 });
   await standInPalClang(project);
@@ -864,7 +877,8 @@ test("pulse-c's own check verifies the SPOTs alone, never a test's main, so a SP
   git(project, "add", "include", "src", "tests");
   git(project, "commit", "-q", "-m", "init");
   const out = join(dir, "out.json");
-  const run = (...args: string[]) => tool("pulse-c", "mutate", "--root", project, "--work", join(dir, "work"), "--out", out, ...args);
+  const fstar = await standInFStar(dir);
+  const run = (...args: string[]) => withPath(fstar, () => tool("pulse-c", "mutate", "--root", project, "--work", join(dir, "work"), "--out", out, ...args));
   // A mutated file named again as an --input under another name, through a link of the project's own, is one file.
   await symlink("src", join(project, "alias"));
   for (const args of [["--input", "tests/ring_spots.c", "--input", "tests/ring_test.c", "src/ring.c"], ["--input", "src/ring.c", "include/ring.h"], ["--input", "alias/ring.c", "src/ring.c"]]) {
@@ -886,7 +900,7 @@ test("pulse-c's own check exits 125 when PAL refuses to translate a mutant, so m
   await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
   await writeFile(join(project, "tests", "ring_spots.c"), "#include \"ring.h\"\n// pdd_spot: one comes back as two\nvoid spot_inc_one(void) { assert(inc(1) == 2); }\n");
   // PAL can't read the header once its + is a -: it says so in diagnostics.json, as the pinned PAL does for an error, and
-  // exits 0. Any other change to the header fails the check.
+  // exits 0. For any other change to the header, it writes a module that F* fails.
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
   await mkdir(pal, { recursive: true });
   await writeFile(join(pal, "pal"), [
@@ -895,7 +909,10 @@ test("pulse-c's own check exits 125 when PAL refuses to translate a mutant, so m
     '[ -n "$o" ] || exit 0',
     'mkdir -p "$o"; echo \'{}\' > "$o/diagnostics.json"',
     'if grep -qF \'return == x - 1\' include/ring.h; then echo \'{"include/ring.h": [{"severity": 1, "message": "unreadable"}]}\' > "$o/diagnostics.json"; exit 0; fi',
-    'grep -qF \'int inc(int x) _requires(x < 100) _ensures(return == x + 1);\' include/ring.h || exit 1',
+    // And PAL panics (exit 101) once the requires reads x <= 100: a crash on the files, which judges no contract either.
+    'if grep -qF \'_requires(x <= 100)\' include/ring.h; then echo "thread \'main\' panicked" >&2; exit 101; fi',
+    "v=verified; grep -qF 'int inc(int x) _requires(x < 100) _ensures(return == x + 1);' include/ring.h || v=fails",
+    'echo "$v" > "$o/Ring.fst"',
     "",
   ].join("\n"), { mode: 0o755 });
   await standInPalClang(project);
@@ -903,12 +920,15 @@ test("pulse-c's own check exits 125 when PAL refuses to translate a mutant, so m
   git(project, "add", "include", "src", "tests");
   git(project, "commit", "-q", "-m", "init");
   const out = join(dir, "out.json");
-  const ran = await tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "tests/ring_spots.c", "--input", "src/ring.c", "include/ring.h");
+  const ran = await withPath(await standInFStar(dir), () => tool("pulse-c", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "tests/ring_spots.c", "--input", "src/ring.c", "include/ring.h"));
   assert.equal(ran.code, 0, ran.err);
   const report = JSON.parse(await readFile(out, "utf8")) as { unviable: number; mutants: { after: string; outcome: string }[] };
-  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), [["int inc(int x) _requires(x < 100) _ensures(return == x - 1);", "unviable"]]);
-  assert.equal(report.unviable, 1);
-  assert.ok(report.mutants.filter(({ outcome }) => outcome === "killed").length >= 4, "the mutants PAL translates are judged, and killed");
+  assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), [
+    ["int inc(int x) _requires(x <= 100) _ensures(return == x + 1);", "unviable"],
+    ["int inc(int x) _requires(x < 100) _ensures(return == x - 1);", "unviable"],
+  ]);
+  assert.equal(report.unviable, 2);
+  assert.ok(report.mutants.filter(({ outcome }) => outcome === "killed").length >= 3, "the mutants PAL translates are judged by F*, and killed");
 });
 
 // A C file that includes a header the unit names, by another name that is the same file (include/ring.h → ring_impl.h),
