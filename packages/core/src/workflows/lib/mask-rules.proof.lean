@@ -1183,6 +1183,26 @@ prove_correct spotSingleQuotedStringRunsToItsQuote by
       | (have h := hq1 4 (by omega) (by omega) (by ev); revert h; ev; done)
   omega
 
+prove_correct spotJavaScriptSingleQuotedStringRunsToItsQuote by
+  velvet_vcgen [spotJavaScriptSingleQuotedStringRunsToItsQuote] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
+  have key : a.hiddenEnds[0]!.toNat = 5 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
+    have hlo : 0 < e := by omega
+    have hhi : e ≤ 6 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hq2 (by decide)).1; omega)
+      | (have h := (hq2 (by decide)).2.1; revert h; ev; done)
+      | (have h := hq1 4 (by omega) (by omega) (by ev); revert h; ev; done)
+  omega
+
 prove_correct spotEscapedQuoteStaysInTheString by
   velvet_vcgen [spotEscapedQuoteStaysInTheString] with expose_names
   obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)

@@ -358,58 +358,65 @@ method spotSingleQuotedStringRunsToItsQuote  returns (res : Int)
     let spans := _t18
     return spans.hiddenEnds[0]!
 
+method spotJavaScriptSingleQuotedStringRunsToItsQuote  returns (res : Int)
+  ensures ensures_1: (res = 5 : Prop)
+  do
+    let _t19 ← maskSpans #["'", "\"", "/", "*", "'", "x"] "javascript"
+    let spans := _t19
+    return spans.hiddenEnds[0]!
+
 method spotEscapedQuoteStaysInTheString  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t19 ← maskSpans #["\"", "\\", "\"", "\"", "x"] "c-like"
-    let spans := _t19
+    let _t20 ← maskSpans #["\"", "\\", "\"", "\"", "x"] "c-like"
+    let spans := _t20
     return spans.hiddenEnds[0]!
 
 method spotBlockCommentClosesAtItsFirstClose  returns (res : Int)
   ensures ensures_1: (res = 6 : Prop)
   do
-    let _t20 ← maskSpans #["/", "*", "/", "*", "*", "/", "*", "/"] "c-like"
-    let spans := _t20
+    let _t21 ← maskSpans #["/", "*", "/", "*", "*", "/", "*", "/"] "c-like"
+    let spans := _t21
     return spans.hiddenEnds[0]!
 
 method spotNestedCommentClosesAtItsMatch  returns (res : Int)
   ensures ensures_1: (res = 8 : Prop)
   do
-    let _t21 ← maskSpans #["/", "-", "/", "-", "-", "/", "-", "/", "x"] "lean"
-    let spans := _t21
+    let _t22 ← maskSpans #["/", "-", "/", "-", "-", "/", "-", "/", "x"] "lean"
+    let spans := _t22
     return spans.hiddenEnds[0]!
 
 method spotTripleQuotedStringClosesAtItsFirstTriple  returns (res : Int)
   ensures ensures_1: (res = 7 : Prop)
   do
-    let _t22 ← maskSpans #["'", "'", "'", "#", "'", "'", "'", "#", "'", "'", "'"] "python"
-    let spans := _t22
+    let _t23 ← maskSpans #["'", "'", "'", "#", "'", "'", "'", "#", "'", "'", "'"] "python"
+    let spans := _t23
     return spans.hiddenEnds[0]!
 
 method spotOrdinaryCSharpStringIsNoSpec  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t23 ← maskSpans #["\"", "x", "\""] "csharp"
-    let spans := _t23
+    let _t24 ← maskSpans #["\"", "x", "\""] "csharp"
+    let spans := _t24
     return (spans.specStarts).size
 
 method spotAttributeStringIsSpec  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t24 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
-    let spans := _t24
+    let _t25 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
+    let spans := _t25
     return (spans.specStarts).size
 
 method spotAttributeClosingQuoteHiddenAlone  returns (res : Int)
   ensures ensures_1: (res = 13 : Prop)
   do
-    let _t25 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
-    let spans := _t25
+    let _t26 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"] "csharp"
+    let spans := _t26
     return spans.hiddenEnds[1]!
 
 method spotOpenAttributeStringHidesItsLineBreak  returns (res : Int)
   ensures ensures_1: (res = 13 : Prop)
   do
-    let _t26 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\n", "y"] "csharp"
-    let spans := _t26
+    let _t27 ← maskSpans #["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\n", "y"] "csharp"
+    let spans := _t27
     return spans.hiddenEnds[1]!

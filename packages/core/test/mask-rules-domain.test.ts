@@ -18,14 +18,14 @@ function isCharLiteral(text: string, at: number): boolean {
   return text[at + 2] === "'" && text[at + 1] !== "'";
 }
 
-/** The scanner as it was in mutants.ts, with TypeScript's single quotes read as strings. */
+/** The scanner as it was in mutants.ts, with TypeScript's and JavaScript's single quotes read as strings. */
 function regexMasks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
   const spec = new Array<boolean>(text.length).fill(false);
   const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
   const mask = new Array<boolean>(text.length).fill(true);
   const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
   const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-  const cLike = language === "c-like" || language === "typescript" || language === "csharp";
+  const cLike = language === "c-like" || language === "typescript" || language === "javascript" || language === "csharp";
   const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
   const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
   const nests = language === "lean" || language === "tla" || language === "fstar";
@@ -72,7 +72,7 @@ function regexMasks(text: string, language: MutantLanguage): { code: boolean[]; 
       continue;
     }
     const char = text[at]!;
-    const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || language === "typescript" || isCharLiteral(text, at)));
+    const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || language === "typescript" || language === "javascript" || isCharLiteral(text, at)));
     if (quoted) {
       let scan = at + 1;
       while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
@@ -102,7 +102,7 @@ function spanMasks(text: string, language: MutantLanguage): { code: boolean[]; s
   return { code, spec };
 }
 
-const languages: MutantLanguage[] = ["c-like", "typescript", "csharp", "lean", "tla", "python", "fstar"];
+const languages: MutantLanguage[] = ["c-like", "typescript", "javascript", "csharp", "lean", "tla", "python", "fstar"];
 
 const pieces = ["//", "//@", "/*", "*/", "/-", "-/", "--", "(*", "*)", "\\*", "#", "\"", "'", "`", "\\", "\\\\", "\n", "\r", "\u2028", "\u2029",
   " ", "\t", "\u00a0", "\u3000", "x", "1", "u", "{", "}", "x41", "1F600", "'''", "\"\"\"", "[Requires(", "[Ensures(", ", LoopInvariant(  ",

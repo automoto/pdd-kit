@@ -30,7 +30,7 @@ def charLiteralAt (units : Array String) («at» : Int) : Bool :=
   unitIs units («at» + 1) "\\" ∧ (unitIs units («at» + 2) "u" ∧ unitIs units («at» + 3) "{" ∧ hexAt units («at» + 4) ∧ (pairAt units («at» + 5) "}" "'" ∨ hexAt units («at» + 5) ∧ pairAt units («at» + 6) "}" "'" ∨ hexAt units («at» + 5) ∧ hexAt units («at» + 6) ∧ pairAt units («at» + 7) "}" "'" ∨ hexAt units («at» + 5) ∧ hexAt units («at» + 6) ∧ hexAt units («at» + 7) ∧ pairAt units («at» + 8) "}" "'" ∨ hexAt units («at» + 5) ∧ hexAt units («at» + 6) ∧ hexAt units («at» + 7) ∧ hexAt units («at» + 8) ∧ pairAt units («at» + 9) "}" "'" ∨ hexAt units («at» + 5) ∧ hexAt units («at» + 6) ∧ hexAt units («at» + 7) ∧ hexAt units («at» + 8) ∧ hexAt units («at» + 9) ∧ pairAt units («at» + 10) "}" "'") ∨ unitIs units («at» + 2) "x" ∧ hexAt units («at» + 3) ∧ hexAt units («at» + 4) ∧ unitIs units («at» + 5) "'" ∨ lineUnitAt units («at» + 2) ∧ unitIs units («at» + 3) "'") ∨ ¬(unitIs units («at» + 1) "\\") ∧ unitIs units («at» + 2) "'" ∧ ¬(unitIs units («at» + 1) "'")
 
 def cLike (language : String) : Bool :=
-  language = "c-like" ∨ language = "typescript" ∨ language = "csharp"
+  language = "c-like" ∨ language = "typescript" ∨ language = "javascript" ∨ language = "csharp"
 
 def nests (language : String) : Bool :=
   language = "lean" ∨ language = "tla" ∨ language = "fstar"
@@ -51,7 +51,7 @@ def tripleAt (units : Array String) («at» : Int) (language : String) : Bool :=
   language = "python" ∧ (pairAt units «at» "\"" "\"" ∧ unitIs units («at» + 2) "\"" ∨ pairAt units «at» "'" "'" ∧ unitIs units («at» + 2) "'")
 
 def quoteAt (units : Array String) («at» : Int) (language : String) : Bool :=
-  unitIs units «at» "\"" ∨ cLike language ∧ unitIs units «at» "`" ∨ unitIs units «at» "'" ∧ (language = "python" ∨ language = "typescript" ∨ charLiteralAt units «at»)
+  unitIs units «at» "\"" ∨ cLike language ∧ unitIs units «at» "`" ∨ unitIs units «at» "'" ∧ (language = "python" ∨ language = "typescript" ∨ language = "javascript" ∨ charLiteralAt units «at»)
 
 def opensAt (units : Array String) («at» : Int) (language : String) : Bool :=
   specLineAt units «at» language ∨ lineCommentAt units «at» language ∨ blockOpenAt units «at» language ∨ tripleAt units «at» language ∨ quoteAt units «at» language

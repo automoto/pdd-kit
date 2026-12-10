@@ -71,11 +71,11 @@ function charLiteralAt(units: string[], at: number): boolean {
     || (!unitIs(units, at + 1, "\\") && unitIs(units, at + 2, "'") && !unitIs(units, at + 1, "'"));
 }
 
-/** Whether `language` reads `/*` block comments and backtick strings: TypeScript, C# and the other C-like languages. */
+/** Whether `language` reads `/*` block comments and backtick strings: TypeScript, JavaScript, C# and the other C-like languages. */
 //@ pure
 function cLike(language: string): boolean {
   //@ ensures \result === cLike(language)
-  return language === "c-like" || language === "typescript" || language === "csharp";
+  return language === "c-like" || language === "typescript" || language === "javascript" || language === "csharp";
 }
 
 /** Whether `language`'s block comments nest: Lean's `/-`, and TLA+'s and F*'s `(*`. */
@@ -127,13 +127,13 @@ function tripleAt(units: string[], at: number, language: string): boolean {
 
 /**
  * Whether a one-line or template string opens at `at`: a `"` in every language, a backtick in C-like ones, and a `'` in
- * Python and TypeScript, or where it opens a character literal.
+ * Python, TypeScript and JavaScript, or where it opens a character literal.
  */
 //@ pure
 function quoteAt(units: string[], at: number, language: string): boolean {
   //@ ensures \result === quoteAt(units, at, language)
   return unitIs(units, at, "\"") || (cLike(language) && unitIs(units, at, "`"))
-    || (unitIs(units, at, "'") && (language === "python" || language === "typescript" || charLiteralAt(units, at)));
+    || (unitIs(units, at, "'") && (language === "python" || language === "typescript" || language === "javascript" || charLiteralAt(units, at)));
 }
 
 /** Whether a comment, a string or a LemmaScript `//@` opens at `at`. */
@@ -468,6 +468,13 @@ export function spotSpecLineIsSpecToItsEnd(): number {
 //@ ensures \result === 5
 export function spotSingleQuotedStringRunsToItsQuote(): number {
   const spans = maskSpans(["'", "\"", "/", "*", "'", "x"], "typescript");
+  return spans.hiddenEnds[0]!;
+}
+
+// pdd_spot: in JavaScript too, a single-quoted string runs past a `"` and a `/*` inside it to its own quote, unit 5.
+//@ ensures \result === 5
+export function spotJavaScriptSingleQuotedStringRunsToItsQuote(): number {
+  const spans = maskSpans(["'", "\"", "/", "*", "'", "x"], "javascript");
   return spans.hiddenEnds[0]!;
 }
 

@@ -16,7 +16,7 @@ import type { MutationKind } from "./verdicts.ts";
  * and each also has a spec written into the code's own file: LemmaScript's `//@` lines in TypeScript, pal-csharp's spec
  * attributes in C#, PAL's annotation macros in C, and Verus's spec in Rust.
  */
-export type MutantLanguage = "c-like" | "typescript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
+export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -36,7 +36,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -647,6 +647,7 @@ function operators(language: MutantLanguage): Operator[] {
     switch (language) {
         case "c-like":
         case "typescript":
+        case "javascript":
         case "csharp":
         case "c":
         case "rust":
