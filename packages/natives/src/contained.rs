@@ -363,7 +363,7 @@ pub(crate) mod nt {
     pub(super) fn links(opened: &impl AsRawHandle) -> io::Result<(u32, bool)> {
         // SAFETY: FileStandardInfo reads into a FILE_STANDARD_INFO.
         let info: FILE_STANDARD_INFO = unsafe { query(opened, FileStandardInfo)? };
-        Ok((info.NumberOfLinks, info.DeletePending))
+        Ok((info.NumberOfLinks, info.DeletePending != 0))
     }
 
     /// Opens the folder `name` in `parent`, made first when `create` and nothing is there, to walk through or list, and
@@ -479,7 +479,7 @@ pub(crate) mod nt {
             deleted => return deleted,
         }
         // SAFETY: FileDispositionInfo takes a FILE_DISPOSITION_INFO.
-        unsafe { set(opened, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true }) }
+        unsafe { set(opened, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: 1 }) }
     }
 
     /// Removes `name` in `parent`, judged by the handle it opens there, never by what a listing said: a link as itself; a
@@ -1414,7 +1414,7 @@ mod staged {
         *replaced = None;
         // SAFETY: as above, with the older structure's flag in place of the flags.
         let status = unsafe {
-            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: replace };
+            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: u8::from(replace) };
             NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformation)
         };
         if status < 0 {
