@@ -24,11 +24,11 @@
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { legacyRoot } from "../layout.ts";
@@ -38,6 +38,8 @@ import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } f
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
+import { lscHome, lscPackage } from "./lsc-package.ts";
+import { lscPin } from "./pins.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -258,21 +260,17 @@ type Ts = {
 type TsNode = { kind: number; getStart(): number; [key: string]: unknown };
 
 /**
- * The TypeScript compiler the installed lsc translates with: lsc reads TypeScript through ts-morph, which carries it, so
- * the gate parses and resolves imports exactly as lsc's own compiler does. Undefined when lsc isn't on PATH as a
- * Node package (a fake one, say).
+ * The TypeScript compiler the pinned lsc translates with, from the lemmascript package pdd-kit installed (`lscPackage`):
+ * lsc reads TypeScript through ts-morph, which carries it, so the gate parses and resolves imports exactly as lsc's own
+ * compiler does. Undefined when that package isn't installed there.
  */
 export function lscTypeScript(env: NodeJS.ProcessEnv = process.env): Ts | undefined {
-  for (const folder of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    const lsc = join(folder, "lsc");
-    if (!existsSync(lsc)) continue;
-    try {
-      return (createRequire(realpathSync(lsc))("ts-morph") as { ts: Ts }).ts;
-    } catch {
-      return undefined;
-    }
+  try {
+    const { entry, morph } = lscPackage(lscPin.version, lscHome(env));
+    return (createRequire(entry)(morph) as { ts: Ts }).ts;
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 type Binding = { local: string; imported: string | "*" | "default"; specifier: string; line: number };
@@ -362,7 +360,7 @@ export type LemmascriptTrustOptions = {
   /** PddKitAudit.lean. */
   auditProgram: string;
   run?: Run;
-  /** The TypeScript compiler API; by default the one the lsc on PATH carries (see `lscTypeScript`). */
+  /** The TypeScript compiler API; by default the one the pinned lsc carries (see `lscTypeScript`). */
   typescript?: Ts;
   /**
    * How many files' Lean runs go at once, 1 by default: one Lean run already keeps more than a core busy and takes
@@ -445,11 +443,18 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   const extracted = new Map<string, Extracted>();
   const sources = new Map<string, SourceText>();
   const sites: Site[] = [];
+  // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
+  let lsc: string | undefined;
+  try {
+    lsc = lscPackage(lscPin.version, lscHome()).entry;
+  } catch (error) {
+    fail(`PROBLEM    the pinned lsc can't run, so nothing lsc assumes can be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const typescript = options.typescript ?? lscTypeScript();
   const resolutions = new Map<string, Record<string, unknown>>();
   let missingTypeScript = false;
   const needTypeScript = (why: string) => {
-    if (typescript === undefined && !missingTypeScript) { missingTypeScript = true; fail(`PROBLEM    TypeScript's compiler, which lsc carries, isn't on PATH, so ${why} can't be read`); }
+    if (typescript === undefined && !missingTypeScript) { missingTypeScript = true; fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`); }
     return typescript;
   };
 
@@ -457,7 +462,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const text = await readFile(file, "utf8").catch(() => undefined);
     if (text === undefined) { fail(`PROBLEM    ${show(file)} can't be read`); continue; }
     sources.set(file, readSourceText(file, text, "typescript"));
-    const result = await run(["lsc", "extract", file], root, env);
+    if (lsc === undefined) continue;
+    const result = await run([process.execPath, lsc, "extract", file], root, env);
     const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
     if (typeof report === "string") { fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`); continue; }
     extracted.set(file, report);
@@ -498,7 +504,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         } finally {
           await owned.close();
         }
-        const all = await run(["lsc", "extract", copy], root, env);
+        const all = await run([process.execPath, lsc!, "extract", copy], root, env);
         const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
         if (typeof every === "string") fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
         else for (const left of every.functions.filter(name => !report.functions.includes(name))) fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
@@ -598,7 +604,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       if (why.length) failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
     }
     const refuted = refutes.get(file);
-    if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, run, env, show, typescript })) if (result.ok) account.lines.push(result.line); else failed(result.line);
+    if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript })) if (result.ok) account.lines.push(result.line); else failed(result.line);
     return account;
   });
   for (const account of accounts) {
@@ -916,6 +922,8 @@ type RefuteCheckOptions = {
   root: string;
   pkg: string;
   lean: { lake: string; lean: string; env: NodeJS.ProcessEnv };
+  /** The pinned lsc's entry, which `run` starts with this Node.js. */
+  lsc: string;
   run: Run;
   env: NodeJS.ProcessEnv;
   show: (path: string) => string;
@@ -938,7 +946,7 @@ type RefuteCheckOptions = {
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
 async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string }[]> {
-  const { file, source, root, pkg, lean, run, env, show } = options;
+  const { file, source, root, pkg, lean, lsc, run, env, show } = options;
   /** One block per refuted SPOT, however many //@ skip lines it carries. */
   const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
   const whole = (why: string) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
@@ -969,7 +977,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const gen = await inTurn(async () => {
       await writeFile(paths.ts, copy.text, { flag: "wx" });
       try {
-        return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+        return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
       } finally {
         await rm(paths.ts, { force: true });
       }

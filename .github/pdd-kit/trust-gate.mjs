@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1645,6 +1645,173 @@ function searchPathOnly(env = process.env, platform = process.platform) {
 return { launchFile, notOnPath, childEnv, searchPathOnly };
 })();
 
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
+// backends/lemmascript/pins.ts
+const module_backends_lemmascript_pins = (() => {
+// The pins of LemmaScript's tools. It imports nothing, since the committed trust gate reads the lemmascript pin too.
+/** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
+const lscPin = {
+    version: "0.6.19",
+    tag: "v0.6.19",
+    commit: "b360450d23a5b82be14dd40a7e6d861cc537b5b0",
+    velvetCommit: "22ed7829f4a90e786eed9b193d29fe46e61fe949",
+    mathlib: "5ed2965256430c3649e86755f9576b54eca72435",
+    lean: "leanprover/lean4:v4.34.0",
+};
+/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
+const lscTsMorph = "25.0.1";
+return { lscPin, lscTsMorph };
+})();
+
+// backends/lemmascript/lsc-package.ts
+const module_backends_lemmascript_lsc_package = (() => {
+/**
+ * The lemmascript package pdd-kit installs for itself at the pin, read from the folder it installs it in, never from
+ * PATH: the `lsc` every run of it starts, and the compiled pipeline and ts-morph the soundness checks and the trust gate
+ * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
+ * since the committed trust gate carries it.
+ */
+const { leavesFolder } = module_leaves_folder;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
+const { toolsHome } = module_backends_tools_home;
+const { lscPin } = module_backends_lemmascript_pins;
+/** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
+const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
+/** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+/** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
+function inside(folder, path) {
+    const rel = relative(folder, path);
+    return rel !== "" && !leavesFolder(rel);
+}
+/**
+ * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
+ * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
+ * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
+ * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
+ * isn't the pinned package is never passed over for another lsc.
+ */
+function lscPackage(version, given) {
+    // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
+    // folder the install lines make, which they spell the same way.
+    const folder = resolve(given);
+    const stop = (why) => {
+        throw new Error(lscMissing(version, folder, why));
+    };
+    const real = (path, what) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return stop(`${what} isn't there`);
+        }
+    };
+    const home = real(folder, "the folder");
+    const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+    if (!inside(home, pkg))
+        stop(`node_modules/lemmascript leads to ${pkg}, outside the folder`);
+    let manifest;
+    try {
+        manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+    }
+    catch {
+        stop("node_modules/lemmascript has no package.json it can read");
+    }
+    if (manifest?.name !== "lemmascript")
+        stop(`node_modules/lemmascript's package.json names ${JSON.stringify(manifest?.name)}, not lemmascript`);
+    if (manifest?.version !== version)
+        stop(`node_modules/lemmascript is version ${String(manifest?.version)}`);
+    const bins = manifest?.bin;
+    const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
+    if (typeof bin !== "string")
+        return stop("its package.json names no lsc command");
+    const entry = real(resolve(pkg, bin), `its lsc command, ${bin},`);
+    if (!inside(pkg, entry) || !statSync(entry).isFile())
+        stop(`its lsc command, ${bin}, isn't a file inside the package`);
+    let morph = "";
+    try {
+        morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+    }
+    catch {
+        stop("lsc's ts-morph can't be found from it");
+    }
+    if (!inside(home, morph))
+        stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+    return { entry, dist: dirname(entry), morph };
+}
+/**
+ * `lscHome` as a JavaScript expression for `node -e`, for the shell lines of the commands pdd-kit prints: the folder from
+ * PDD_KIT_TOOLS_HOME, trimmed, else ~/.pdd-kit/tools, as tools-home.ts reads it, resolved as Node.js does. A test holds
+ * it to `lscHome`.
+ */
+const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", ${JSON.stringify(lscPin.version)})`;
+/**
+ * `lscPackage` as a script for `node -e <script>`, on the pinned version in `lscHome`'s folder (`lscHomeSource`), for the shell lines of the commands pdd-kit prints,
+ * which run without pdd-kit: it makes the same checks, prints the entry on success, and on failure prints the same
+ * message to standard error and exits 1. A test holds the two to the same verdicts and words.
+ */
+const lscPackageScript = [
+    'const { readFileSync, realpathSync, statSync } = require("node:fs");',
+    'const { createRequire } = require("node:module");',
+    'const { isAbsolute, join, relative, resolve } = require("node:path");',
+    `const version = ${JSON.stringify(lscPin.version)};`,
+    `const folder = ${lscHomeSource};`,
+    // No backtick, so the script prints whole inside the backticks of the commands knowledge shows.
+    'const stop = why => { process.stderr.write("lemmascript " + version + " isn\'t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit\'s LemmaScript knowledge prints\\n"); process.exit(1); };',
+    'const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\\\"; };',
+    'const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };',
+    'const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn\'t there"); } };',
+    'const home = real(folder, "the folder");',
+    'const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");',
+    'if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");',
+    'let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }',
+    'if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript\'s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");',
+    'if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));',
+    'const bins = manifest?.bin;',
+    'const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;',
+    'if (typeof bin !== "string") stop("its package.json names no lsc command");',
+    'const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");',
+    'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
+    'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
+    'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+    "process.stdout.write(entry);",
+].join("\n");
+return { lscHome, lscPackage, lscHomeSource, lscPackageScript };
+})();
+
 // backends/lemmascript/trust.ts
 const module_backends_lemmascript_trust = (() => {
 /**
@@ -1679,6 +1846,8 @@ const { readLeanCommands } = module_readers_lean_commands;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
+const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
+const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const childEnvironment = childEnv(env ?? process.env);
@@ -1888,23 +2057,18 @@ function externSites(source) {
     return found;
 }
 /**
- * The TypeScript compiler the installed lsc translates with: lsc reads TypeScript through ts-morph, which carries it, so
- * the gate parses and resolves imports exactly as lsc's own compiler does. Undefined when lsc isn't on PATH as a
- * Node package (a fake one, say).
+ * The TypeScript compiler the pinned lsc translates with, from the lemmascript package pdd-kit installed (`lscPackage`):
+ * lsc reads TypeScript through ts-morph, which carries it, so the gate parses and resolves imports exactly as lsc's own
+ * compiler does. Undefined when that package isn't installed there.
  */
 function lscTypeScript(env = process.env) {
-    for (const folder of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
-        const lsc = join(folder, "lsc");
-        if (!existsSync(lsc))
-            continue;
-        try {
-            return createRequire(realpathSync(lsc))("ts-morph").ts;
-        }
-        catch {
-            return undefined;
-        }
+    try {
+        const { entry, morph } = lscPackage(lscPin.version, lscHome(env));
+        return createRequire(entry)(morph).ts;
     }
-    return undefined;
+    catch {
+        return undefined;
+    }
 }
 const scriptKind = (ts, file) => {
     const extension = extname(file).toLowerCase();
@@ -2069,13 +2233,21 @@ async function lemmascriptTrust(options) {
     const extracted = new Map();
     const sources = new Map();
     const sites = [];
+    // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
+    let lsc;
+    try {
+        lsc = lscPackage(lscPin.version, lscHome()).entry;
+    }
+    catch (error) {
+        fail(`PROBLEM    the pinned lsc can't run, so nothing lsc assumes can be read: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const typescript = options.typescript ?? lscTypeScript();
     const resolutions = new Map();
     let missingTypeScript = false;
     const needTypeScript = (why) => {
         if (typescript === undefined && !missingTypeScript) {
             missingTypeScript = true;
-            fail(`PROBLEM    TypeScript's compiler, which lsc carries, isn't on PATH, so ${why} can't be read`);
+            fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`);
         }
         return typescript;
     };
@@ -2086,7 +2258,9 @@ async function lemmascriptTrust(options) {
             continue;
         }
         sources.set(file, readSourceText(file, text, "typescript"));
-        const result = await run(["lsc", "extract", file], root, env);
+        if (lsc === undefined)
+            continue;
+        const result = await run([process.execPath, lsc, "extract", file], root, env);
         const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
         if (typeof report === "string") {
             fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`);
@@ -2132,7 +2306,7 @@ async function lemmascriptTrust(options) {
                 finally {
                     await owned.close();
                 }
-                const all = await run(["lsc", "extract", copy], root, env);
+                const all = await run([process.execPath, lsc, "extract", copy], root, env);
                 const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
                 if (typeof every === "string")
                     fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
@@ -2258,7 +2432,7 @@ async function lemmascriptTrust(options) {
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined)
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript }))
                 if (result.ok)
                     account.lines.push(result.line);
                 else
@@ -2588,7 +2762,7 @@ function refuteCopy(source, skips, typescript) {
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
 async function refuteCheck(options) {
-    const { file, source, root, pkg, lean, run, env, show } = options;
+    const { file, source, root, pkg, lean, lsc, run, env, show } = options;
     /** One block per refuted SPOT, however many //@ skip lines it carries. */
     const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
     const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
@@ -2621,7 +2795,7 @@ async function refuteCheck(options) {
         const gen = await inTurn(async () => {
             await writeFile(paths.ts, copy.text, { flag: "wx" });
             try {
-                return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+                return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
             }
             finally {
                 await rm(paths.ts, { force: true });
@@ -6080,16 +6254,6 @@ function readDotnetSdks(listing) {
     return { records, unread };
 }
 return { readDotnetSdks };
-})();
-
-// backends/tools-home.ts
-const module_backends_tools_home = (() => {
-/**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools.
- */
-const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
-return { toolsHome };
 })();
 
 // backends/sh.ts

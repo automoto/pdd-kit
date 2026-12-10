@@ -63,7 +63,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | --- | --- | --- |
 | Verus, its Rust toolchain and rustup | `src/backends/verus/release.ts` | `verusRelease`, `verusRustPin`, `verusRustSrcPin`, `verusRustToolsPin`, `rustupPin` |
 | Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
-| LemmaScript | `src/backends/lemmascript/lsc.ts` | `lscPin` |
+| LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin` |
 | PAL | `src/backends/pulse-c/pal.ts` | `palPin` |
 | pal-csharp | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `karamelPin` |

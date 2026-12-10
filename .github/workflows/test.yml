@@ -518,9 +518,25 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
-      - name: 'Install the pinned lemmascript npm package'
+      - name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
         run: |
-          npm install --global lemmascript@0.6.19
+          /bin/sh -c 'set -eu
+          path_left="${PATH:-}:"
+          path_kept=
+          while [ -n "$path_left" ]; do
+            path_folder="${path_left%%:*}"
+            path_left="${path_left#*:}"
+            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
+          done
+          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
+          PATH="$path_kept"
+          export PATH
+          unset path_left path_kept path_folder
+          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
+          case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(command -p cygpath -u -- "$lsc_home")" ;; esac
+          mkdir -p -- "$lsc_home"
+          cd -- "$lsc_home"
+          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
 
       - name: 'Install the pinned elan'
         run: |
@@ -707,6 +723,30 @@ jobs:
           PATH="$path_kept"
           export PATH
           unset path_left path_kept path_folder
+          lsc_entry="$(node -e '\''const { readFileSync, realpathSync, statSync } = require("node:fs");
+          const { createRequire } = require("node:module");
+          const { isAbsolute, join, relative, resolve } = require("node:path");
+          const version = "0.6.19";
+          const folder = require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19");
+          const stop = why => { process.stderr.write("lemmascript " + version + " isn'\''\'\'''\''t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit'\''\'\'''\''s LemmaScript knowledge prints\n"); process.exit(1); };
+          const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\"; };
+          const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };
+          const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn'\''\'\'''\''t there"); } };
+          const home = real(folder, "the folder");
+          const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+          if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");
+          let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }
+          if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript'\''\'\'''\''s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");
+          if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));
+          const bins = manifest?.bin;
+          const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
+          if (typeof bin !== "string") stop("its package.json names no lsc command");
+          const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");
+          if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn'\''\'\'''\''t a file inside the package");
+          let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc'\''\'\'''\''s ts-morph can'\''\'\'''\''t be found from it"); }
+          if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");
+          process.stdout.write(entry);'\'')" || exit 1
+          lsc() { node "$lsc_entry" "$@"; }
           git ls-files '\''*.def.lean'\'' | while read -r generated; do source="${generated%.def.lean}.ts"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
 

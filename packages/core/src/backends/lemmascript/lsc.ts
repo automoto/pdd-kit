@@ -4,42 +4,37 @@
  * on the path it exits 1 with no message), so a reader runs `lake` and Lean's audit itself and uses `lsc` for what only it
  * can say: the translation, its refusals and what it read from the TypeScript.
  */
-import { constants } from "node:fs";
-import { access, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Check, Errors } from "typebox/value";
 
-import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
-import { onPath, pinnedToolHome, type PinnedTool } from "../install.ts";
-import { absolutePathFolders, programOnPath } from "../path-program.ts";
+import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
+import { absolutePathFolders } from "../path-program.ts";
+import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
+import { lscPin, lscTsMorph } from "./pins.ts";
 
-/** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
-export const lscPin = {
-  version: "0.6.19",
-  tag: "v0.6.19",
-  commit: "b360450d23a5b82be14dd40a7e6d861cc537b5b0",
-  velvetCommit: "22ed7829f4a90e786eed9b193d29fe46e61fe949",
-  mathlib: "5ed2965256430c3649e86755f9576b54eca72435",
-  lean: "leanprover/lean4:v4.34.0",
-} as const;
-
-/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
-export const lscTsMorph = "25.0.1";
+export { lscPin, lscTsMorph };
 
 /**
- * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, and a PATH of only its absolute
- * folders, so the `node` its `#!/usr/bin/env node` line looks up, and anything it runs, never comes from a relative or
- * empty entry, which names the folder it runs in.
+ * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, no LEMMASCRIPT, and a PATH of `launcher` first, a
+ * folder whose `lsc` runs the pinned entry, so the `lsc` lsc starts by name (claimcheck's `lsc extract`) is the pinned
+ * one too, then only PATH's absolute folders, so anything else it runs never comes from a relative or empty entry, which
+ * names the folder it runs in.
  */
-const lscEnv = (): NodeJS.ProcessEnv => {
+const lscEnv = (launcher: string): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env, LSC_RUN_LOG: "false" };
-  const folders = absolutePathFolders(env).join(delimiter);
+  const folders = [launcher, ...absolutePathFolders(env)].join(delimiter);
   // Windows reads PATH in any case, so it keeps the spelling it has; elsewhere PATH is the one by that exact name. Either
   // way, every other spelling goes, so the child sees one PATH alone.
   const key = process.platform === "win32" ? Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH" : "PATH";
   for (const name of Object.keys(env)) if (name !== key && name.toUpperCase() === "PATH") delete env[name];
   env[key] = folders;
+  // LEMMASCRIPT points claimcheck's `lsc extract` at a LemmaScript checkout's sources instead of lsc: never handed on.
+  for (const name of Object.keys(env)) if (name.toUpperCase() === "LEMMASCRIPT") delete env[name];
   return env;
 };
 
@@ -67,15 +62,35 @@ export function lscWarnings(stderr: string, stdout: string): string[] {
 
 /**
  * Runs `lsc <args>` in `cwd`, bounded by `timeoutMs` only when given: a translation or a check has no wall-clock limit.
- * The `lsc` is the one in PATH's absolute folders (`programOnPath`), run by its path, the one the soundness checks read
- * with: a relative or empty PATH entry names a folder the command runs in, and is never searched. A missing `lsc` is a
- * failed run that says so, never a throw, so a caller can report it.
+ * The `lsc` is the pinned package's entry in pdd-kit's own install of it (`lscHome`, read by `lscPackage`), run with this
+ * Node.js: the package the soundness checks read, whatever `lsc` PATH holds. One that isn't installed there is a failed
+ * run that says so, never a throw, so a caller can report it.
  */
 export async function runLsc(args: readonly string[], cwd: string, signal: AbortSignal, timeoutMs?: number): Promise<LscRun> {
   const command = ["lsc", ...args];
-  const lsc = programOnPath("lsc");
-  if (lsc === undefined) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: "could not start: no lsc is in PATH's absolute folders", warnings: [] };
-  const result = await runProcess([lsc, ...args], { cwd, timeoutMs, signal, env: lscEnv() });
+  // claimcheck starts `lsc extract` by name (midspiral/lemmascript-claimcheck#1). On Windows that lookup takes only an
+  // lsc.com or lsc.exe, never the launcher below, so it would find whatever later folder on PATH holds one: it doesn't
+  // run there.
+  if (process.platform === "win32" && args[0] === "claimcheck") return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: "on Windows, claimcheck's own lsc extract can't be bound to the pinned lsc, so pdd-kit doesn't run it", warnings: [] };
+  let entry: string;
+  try {
+    entry = lscPackage(lscPin.version, lscHome()).entry;
+  } catch (error) {
+    return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: ${error instanceof Error ? error.message : String(error)}`, warnings: [] };
+  }
+  // A launcher of the validated entry for this run alone, never the package's own node_modules/.bin, which nothing
+  // checked and which, missing, would leave the lookup to the next folder on PATH.
+  // It goes on PATH absolute, which no PATH separator splits: a relative or split entry would name another folder.
+  const made = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-"));
+  const launcher = resolve(made);
+  let result: Awaited<ReturnType<typeof runProcess>>;
+  try {
+    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${dirname(launcher)} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
+    await writeFile(join(made, "lsc"), `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"\n`, { mode: 0o755 });
+    result = await runProcess([process.execPath, entry, ...args], { cwd, timeoutMs, signal, env: lscEnv(launcher) });
+  } finally {
+    await rm(made, { recursive: true, force: true });
+  }
   const failure = processFailure(result, timeoutMs);
   return {
     command: command.join(" "),
@@ -87,33 +102,69 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
   };
 }
 
+/** npm's arguments that install the pinned lemmascript package into the folder it runs in. */
+const npmInstallArgs = ["install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`];
+
+/**
+ * The command pdd-kit's own install of the pinned lsc runs on `platform`: `npm`, except on Windows. There npm is a .cmd
+ * file, which a program started without a shell can't run, so it is npm's own JavaScript beside the running Node.js,
+ * `node_modules/npm/bin/npm-cli.js` in `execPath`'s folder, where Node's Windows installs keep it, run with that Node.js.
+ * When that file isn't there it throws ToolInstallStop, naming the path it looked for.
+ */
+export function lscInstallCommand(platform: NodeJS.Platform = process.platform, execPath = process.execPath): { argv: string[] } {
+  if (platform !== "win32") return { argv: ["npm", ...npmInstallArgs] };
+  const npm = join(dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${npm}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
+  return { argv: [execPath, npm, ...npmInstallArgs] };
+}
+
 /** The pinned `lsc` as pdd-kit installs it for itself: the lemmascript npm package in a folder of its own. */
 export const lscTool: PinnedTool = {
   tool: "lemmascript",
   version: lscPin.version,
+  // Installed only as `lscPackage` takes it, the package every run of lsc and every check read, so a folder it refuses is
+  // installed again rather than taken.
   installed: async dir => {
-    const pkg = await readFile(join(dir, "node_modules", "lemmascript", "package.json"), "utf8").catch(() => undefined);
-    const bin = await access(join(dir, "node_modules", ".bin", "lsc"), constants.X_OK).then(() => true, () => false);
     try {
-      return bin && pkg !== undefined && (JSON.parse(pkg) as { version?: unknown }).version === lscPin.version;
+      lscPackage(lscPin.version, dir);
+      return true;
     } catch {
       return false;
     }
   },
-  install: () => [{ argv: ["npm", "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`] }],
+  install: () => [lscInstallCommand()],
   hosts: ["registry.npmjs.org"],
   relocatable: true,
 };
 
+
+export const lscInstallLines: readonly string[] = [
+  // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
+  // with no `.` or `..` left, so mkdir and cd, which follow a link before a `..` differently, reach the one folder.
+  `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
+  'case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(command -p cygpath -u -- "$lsc_home")" ;; esac',
+  'mkdir -p -- "$lsc_home"',
+  'cd -- "$lsc_home"',
+  ["npm", ...npmInstallArgs].join(" "),
+];
+
 /**
- * Makes `lsc` on PATH the pinned one: the `lsc` already there when `lsc version` prints the pinned version, otherwise
- * the copy pdd-kit installs in its tools folder (see `pinnedToolHome`), put first on PATH for this process and what it
- * starts. An install that fails throws ToolInstallStop.
+ * Shell lines, after `absolutePathLines`, that make `lsc` in the lines after them a shell function running the pinned
+ * package pdd-kit installs (`lscHome`) by its entry, with Node.js: `node -e` finds the folder and checks the package as
+ * `lscPackage` does (`lscPackageScript`) and names the entry, so no `lsc` PATH holds is ever run. They stop when the
+ * package isn't there as pdd-kit installs it.
  */
-export async function pinnedLsc(cwd: string, signal: AbortSignal): Promise<void> {
-  const version = await runLsc(["version"], cwd, signal, 60_000);
-  if (version.ok && version.stdout.trim() === lscPin.version) return;
-  onPath(join(await pinnedToolHome(lscTool, signal), "node_modules", ".bin"));
+export const pinnedLscLines: readonly string[] = [
+  `lsc_entry="$(node -e ${shellQuote(lscPackageScript)})" || exit 1`,
+  'lsc() { node "$lsc_entry" "$@"; }',
+];
+
+/**
+ * Installs the pinned lemmascript package in pdd-kit's tools folder (`lscHome`, see `pinnedToolHome`) when it isn't there.
+ * An `lsc` on PATH, whatever its version, is never used. An install that fails throws ToolInstallStop.
+ */
+export async function pinnedLsc(signal: AbortSignal): Promise<void> {
+  await pinnedToolHome(lscTool, signal);
 }
 
 const clauses = Type.Array(Type.String());

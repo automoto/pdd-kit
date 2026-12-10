@@ -54,12 +54,10 @@
  * lsc pinned; otherwise it is refused. So a test the allowlist takes but lsc doesn't narrow, or narrows to another
  * variant, still can't pass.
  *
- * The lsc whose TypeScript compiler and pipeline are asked is the one `lsc gen` runs, the first runnable `lsc` on
- * PATH, tied to its lemmascript package by the link npm installs (union-fields.mjs `lscEntry`); and the Lean that
- * pipeline emits must be the Lean `gen` wrote, byte for byte, so the clauses checked are the ones that Lean proves. Any
- * other `lsc` is refused. On Windows npm installs a shim, not a link, so there a file with a union is refused even when
- * every read is allowed. The check runs only for a file whose types, as `lsc info --typed` reports them, include a
- * discriminated union or an alias.
+ * The lsc whose TypeScript compiler and pipeline are asked is the one `lsc gen` runs: the pinned lemmascript package
+ * pdd-kit installed in its tools folder (lsc-package.ts `lscPackage`), never an `lsc` on PATH. And the Lean that
+ * pipeline emits must be the Lean `gen` wrote, byte for byte, so the clauses checked are the ones that Lean proves. The
+ * check runs only for a file whose types, as `lsc info --typed` reports them, include a discriminated union or an alias.
  *
  * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the closure,
  * default, module-state and warning checks beside it: the trust gate (`lemmascriptTrust` and the CI gate) doesn't run
@@ -70,6 +68,7 @@ import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { lscPin, runLsc, type LscReport } from "./lsc.ts";
+import { lscHome, lscPackage } from "./lsc-package.ts";
 import type { UnionProblem } from "./union-fields.mjs";
 
 const probe = fileURLToPath(new URL("union-fields.mjs", import.meta.url));
@@ -155,7 +154,16 @@ function unlike(generated: ReadonlyMap<string, string>, emitted: Readonly<Record
  * gen` wrote for `file` by path, one problem saying why.
  */
 export async function unionFieldProblems(file: string, root: string, report: LscReport, generated: ReadonlyMap<string, string>, signal: AbortSignal): Promise<{ line?: number; detail: string }[]> {
-  const result = await runProcess([process.execPath, probe, lscPin.version, resolve(root, file)], { cwd: root, signal });
+  const asked = (why: string) => [{ detail: `it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: ${why}` }];
+  // The pinned package's files, found here where pdd-kit's own modules load, and handed to the probe, which runs as a
+  // plain Node.js script.
+  let lsc: { entry: string; dist: string; morph: string };
+  try {
+    lsc = lscPackage(lscPin.version, lscHome());
+  } catch (error) {
+    return asked(error instanceof Error ? error.message : String(error));
+  }
+  const result = await runProcess([process.execPath, probe, lsc.entry, lsc.dist, lsc.morph, resolve(root, file)], { cwd: root, signal });
   const failure = processFailure(result);
   let answer: { problems?: UnionProblem[]; lean?: Record<string, string>; problem?: string } | undefined;
   try {
@@ -164,9 +172,7 @@ export async function unionFieldProblems(file: string, root: string, report: Lsc
     answer = undefined;
   }
   const why = answer?.problems === undefined || answer.lean === undefined ? failure ?? answer?.problem ?? "it printed no answer" : unlike(generated, answer.lean);
-  if (why !== undefined || answer?.problems === undefined) {
-    return [{ detail: `it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: ${why}` }];
-  }
+  if (why !== undefined || answer?.problems === undefined) return asked(why ?? "it printed no answer");
   const lines = new Map(report.functions.map(entry => [entry.name, entry.line]));
   return answer.problems
     .map(problem => ({ line: problem.line ?? lines.get(problem.function), detail: detail(problem) }))

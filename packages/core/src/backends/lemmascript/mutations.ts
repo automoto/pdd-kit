@@ -32,15 +32,14 @@
  * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the other soundness
  * checks beside it; the trust gate doesn't run any of them yet.
  */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 
-import { programOnPath } from "../path-program.ts";
 import { externContracts } from "./closures.mjs";
-import { lscPin } from "./lsc.ts";
+import { lscHome, lscPackage } from "./lsc-package.ts";
 import { mutationProblems, type ExtractedFunction, type MutationProblem } from "./mutations.mjs";
-import { lscEntry } from "./union-fields.mjs";
+import { lscPin } from "./pins.ts";
 
 /** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
 type Morph = {
@@ -56,34 +55,21 @@ type Morph = {
 type LscProgram = { getSourceFile(name: string): { fileName: string } | undefined; getTypeChecker(): unknown };
 
 /**
- * The ts-morph of the lemmascript package behind the `lsc` that `runLsc` runs, the one in PATH's absolute folders
- * (`programOnPath`), tied to it at the pin as union-fields.mjs's `lscEntry` ties it (npm's link on Linux and macOS; on
- * Windows nothing ties them); or why there is none. It must resolve inside that package, or inside the node_modules
- * folder that holds it, where npm puts the package's own dependencies, never from a folder above them.
+ * The ts-morph of the pinned lemmascript package pdd-kit installed in `folder`, the package `runLsc` runs, read by
+ * lsc-package.ts's `lscPackage`; or why there is none.
  */
-export function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
-  const lsc = programOnPath("lsc", env);
-  let entry: string;
+export function lscMorph(folder: string): Morph | string {
+  const why = (error: unknown) => error instanceof Error ? error.message : String(error);
+  let found: { entry: string; morph: string };
   try {
-    entry = lscEntry(lscPin.version, { PATH: lsc === undefined ? "" : dirname(lsc) }).entry;
+    found = lscPackage(lscPin.version, folder);
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return why(error);
   }
-  const pkg = dirname(dirname(dirname(entry)));
-  const install = basename(dirname(pkg)) === "node_modules" ? dirname(pkg) : pkg;
-  const load = createRequire(entry);
-  let found: string;
   try {
-    found = realpathSync(load.resolve("ts-morph"));
-  } catch {
-    return `the lemmascript package the lsc on PATH runs, ${pkg}, carries no ts-morph`;
-  }
-  const inside = relative(install, found);
-  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return `the lsc on PATH would load ts-morph from ${found}, outside its own install, ${install}`;
-  try {
-    return load("ts-morph") as Morph;
+    return createRequire(found.entry)(found.morph) as Morph;
   } catch (error) {
-    return `the ts-morph of the lsc on PATH, ${found}, doesn't load: ${error instanceof Error ? error.message : String(error)}`;
+    return `the ts-morph of the pinned lsc, ${found.morph}, doesn't load: ${why(error)}`;
   }
 }
 
@@ -120,8 +106,8 @@ function detail(problem: MutationProblem): string {
  * when an `//@ extern` line of `file` names it too, since lsc reports an imported function it makes opaque the same
  * way. The program is the one lsc reads `file` in.
  */
-export function changeProblems(file: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
-  const morph = lscMorph(env);
+export function changeProblems(file: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, folder = lscHome()): { line?: number; detail: string }[] {
+  const morph = lscMorph(folder);
   if (typeof morph === "string") return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
   const files = new Map([...unit].map(([other, lines]) => [resolve(other), lines] as const).filter(([other]) => existsSync(other)));

@@ -16,14 +16,13 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { toolsHome } from "../src/backends/install.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptTrust, lscTypeScript } from "../src/backends/lemmascript/trust.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { specQualityTools } from "../src/backends/spec-quality-tools.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { extern, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
+import { extern, fakeLscTools, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { external, iface, palcsOut, palOut, proved, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { projectSpellings, type Spelling } from "./support/spellings.ts";
@@ -42,6 +41,11 @@ if (process.platform === "win32") {
 
 // LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
 process.env.ELAN_HOME = await fakeElanHome();
+
+// And lsc only as the pinned package pdd-kit installs in its tools folder, never one on PATH: a stand-in there, whose
+// runs fakeRun answers. The test that needs TypeScript's compiler reads the one the real pinned lsc carries, where pdd-kit
+// installed it on this machine.
+const installedTools = await fakeLscTools();
 
 const signal = new AbortController().signal;
 
@@ -155,9 +159,9 @@ test("the LemmaScript trust account shows each file by one path however the proj
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, which the LemmaScript gate reads imports with. */
-const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
 
-test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
+test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false }, async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
     "lakefile.lean": "",

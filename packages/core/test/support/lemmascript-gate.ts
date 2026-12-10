@@ -7,8 +7,31 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
+import { toolsHome } from "../../src/backends/install.ts";
 import type { Run } from "../../src/backends/lemmascript/trust.ts";
+import { temporary } from "./hermetic.ts";
+import { fakeLscPackage } from "./lemmascript-project.ts";
 import { programFile } from "./stand-in.ts";
+
+/** The entry of the stand-in lsc package that fakeLscTools installed, which fakeRun answers for. */
+let fakeLsc: string | undefined;
+
+/**
+ * Puts a stand-in for the pinned lsc package in a tools folder of its own, and points PDD_KIT_TOOLS_HOME at that folder
+ * for the rest of the process: the gate runs lsc only as that package's entry, with this Node.js, never an lsc on PATH.
+ * Returns the tools folder it replaced, where the real pinned lsc may be installed, for the tests that read the
+ * TypeScript compiler it carries.
+ */
+export async function fakeLscTools(): Promise<string> {
+  const installed = toolsHome();
+  const tools = temporary("pdd-kit-gate-tools-");
+  process.env.PDD_KIT_TOOLS_HOME = tools;
+  fakeLsc = await fakeLscPackage(tools, "process.exit(1);");
+  return installed;
+}
+
+/** `argv` as the stand-ins read it: the pinned lsc, which the gate runs as this Node.js and the stand-in package's entry, as `lsc`. */
+export const asLsc = (argv: readonly string[]): string[] => argv[0] === process.execPath && argv[1] === fakeLsc ? ["lsc", ...argv.slice(2)] : [...argv];
 
 /** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
 export const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lake"));
@@ -131,7 +154,8 @@ export async function fakeCommands(kind: string, file: string, required: string,
 
 /** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
 export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
-  return async (argv, cwd) => {
+  return async (run, cwd) => {
+    const argv = asLsc(run);
     const [tool, command] = argv;
     if (tool === "lsc" && command === "gen") {
       const refute = answers.refute ?? {};

@@ -50,27 +50,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/mutations.ts",
-    "symbol": "lscMorph",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/trust.ts",
-    "symbol": "lscTypeScript",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/union-fields.mjs",
-    "symbol": "lscEntry",
-    "count": 1,
-    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/core/src/backends/pulse-c/tools.ts",
     "symbol": "run",
     "count": 2,
@@ -222,13 +201,6 @@
     "symbol": "unzip",
     "count": 1,
     "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
-  },
-  {
-    "rule": "PI-2",
-    "file": "packages/core/src/backends/lemmascript/mutations.ts",
-    "symbol": "lscMorph",
-    "count": 1,
-    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
   },
   {
     "rule": "PI-2",

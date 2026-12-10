@@ -6,7 +6,7 @@ import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
-import { lscPin, pinnedLsc } from "./lsc.ts";
+import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
@@ -176,7 +176,7 @@ export function lemmascriptCheckoutLines(vendor: string, lemmascript: { reposito
   ];
 }
 
-const npmInstall: Command = { argv: ["npm", "install", "--global", `lemmascript@${lscPin.version}`] };
+const lscInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscInstallLines].join("\n")] };
 const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")] };
 const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")] };
 const checkouts: Command = {
@@ -233,6 +233,7 @@ const ready: Command = {
   argv: [posixSh, "-c", [
     "set -eu",
     ...absolutePathLines,
+    ...pinnedLscLines,
     ...pinnedLeanLines(),
     '"$LAKE" --version',
     'w="$(mktemp -d)"',
@@ -266,6 +267,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
     argv: [posixSh, "-c", [
       "set -eu",
       ...absolutePathLines,
+      ...pinnedLscLines,
       ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
@@ -307,6 +309,7 @@ const regenerate: Command = {
   argv: [posixSh, "-c", [
     "set -eu",
     ...absolutePathLines,
+    ...pinnedLscLines,
     "git ls-files '*.def.lean' | while read -r generated; do source=\"${generated%.def.lean}.ts\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
@@ -377,13 +380,13 @@ export const lemmascript = {
   title: "LemmaScript on Lean, verifying the TypeScript in place",
   languages: ["javascript"],
   supports: (unit, signal, cwd?: string) => lemmascriptSupports(unit, cwd ?? process.cwd(), signal),
-  ensureTool: (cwd, signal) => pinnedLsc(cwd, signal),
-  setup: { pins, layout: lemmascriptLayout, install: [npmInstall, elan, toolchain, checkouts], ready },
+  ensureTool: (_cwd, signal) => pinnedLsc(signal),
+  setup: { pins, layout: lemmascriptLayout, install: [lscInstall, elan, toolchain, checkouts], ready },
   translators: [lsc],
   commands: { check: unit => generateAndBuild(unit, false), prove: unit => generateAndBuild(unit, true) },
   ci: {
     install: [
-      { name: "Install the pinned lemmascript npm package", run: npmInstall, cacheKey: [lscPin.version] },
+      { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },
       { name: "Install the pinned elan, checking its release archive's SHA-256 before it runs", run: elan, cacheKey: [elanPin.version] },
       { name: "Install the Lean toolchain the package pins where elan finds it, checking its release archive's SHA-256 before it is unpacked", run: toolchain, cacheKey: [lscPin.lean] },
       { name: "Check out LemmaScript's tag and Velvet's lemma2 commit under .pdd-kit/vendor", run: checkouts, cacheKey: [lscPin.commit, lscPin.velvetCommit] },

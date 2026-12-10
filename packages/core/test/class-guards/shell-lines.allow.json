@@ -99,6 +99,20 @@
   },
   {
     "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "runLsc",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-c/extraction.ts",
     "symbol": "extractorCommand",
     "count": 6,

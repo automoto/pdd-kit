@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { accessorProblems, type AccessorProblem } from "./accessors.mjs";
+import { lscHome } from "./lsc-package.ts";
 import { lscMorph, lscProgram } from "./mutations.ts";
 
 /** The plain-data assumption, as `report` prints it. */
@@ -56,8 +57,8 @@ function detail(problem: AccessorProblem): string {
  * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
  * can't be read). `unit` is the unit's files, read beside it so the calls each makes count.
  */
-export function accessorProblemsIn(file: string, unit: readonly string[] = [file], env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
-  const morph = lscMorph(env);
+export function accessorProblemsIn(file: string, unit: readonly string[] = [file], folder = lscHome()): { line?: number; detail: string }[] {
+  const morph = lscMorph(folder);
   if (typeof morph === "string") return [{ detail: `can't be read for accessors and proxies, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
   if (!existsSync(path)) return [{ detail: "can't be read for accessors and proxies" }];

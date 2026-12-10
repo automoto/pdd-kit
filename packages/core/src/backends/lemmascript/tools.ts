@@ -15,7 +15,7 @@ import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { changeProblems } from "./mutations.ts";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
-import { driftOf, generateLean, lscExtract, lscPin, runLsc } from "./lsc.ts";
+import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
 
@@ -59,8 +59,10 @@ const report: BackendTool = {
     const file = resolve(cwd, names[0]!);
     const shown = names[0]!;
     const lines: string[] = [];
+    // The pinned lsc in pdd-kit's tools folder, installed there first when it isn't, as resolution does.
+    await pinnedLsc(signal);
     const version = await runLsc(["version"], cwd, signal, 60_000);
-    if (!version.ok && version.why.includes("could not start")) throw new Error(`lsc isn't installed or isn't on PATH (${version.why}). Run pdd-setup, which installs LemmaScript's lsc at its pin.`);
+    if (!version.ok && version.why.includes("could not start")) throw new Error(`The pinned lsc didn't start: ${version.why}.`);
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
     // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
     // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.

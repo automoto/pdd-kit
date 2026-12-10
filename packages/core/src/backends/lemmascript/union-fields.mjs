@@ -1,10 +1,12 @@
 // Checks where a LemmaScript file reads a field of a discriminated union, against an allowlist pdd-kit can trust, and
 // asks the pinned lsc's own pipeline for the Lean it emits and the clauses it parsed. Run as
-// `node union-fields.mjs <pinned lsc version> <file.ts>`: it prints `{ "problems": [...], "lean": {...} }` or
-// `{ "problem": "..." }`. union-fields.ts says why the allowlist is what it is.
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+// `node union-fields.mjs <lsc entry> <its pipeline folder> <its ts-morph> <file.ts>`, the pinned package's files as
+// union-fields.ts finds them (lsc-package.ts `lscPackage`): it prints `{ "problems": [...], "lean": {...} }` or
+// `{ "problem": "..." }`. It imports only Node's own modules, since it runs as a plain Node.js script wherever pdd-kit is
+// installed, under node_modules too. union-fields.ts says why the allowlist is what it is.
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Each rule a read or a binding breaks, as union-fields.ts words it. */
@@ -661,56 +663,17 @@ export function pureBuiltins(builtins) {
   return Object.entries(builtins).filter(([, spec]) => spec.pure && (spec.argIsKey || ["bool", "int"].includes(spec.ret({ kind: "array", elem: { kind: "unknown" } }, [], { inSpec: false })?.kind))).map(([id]) => id);
 }
 
-/* ---------- The lsc that `lsc gen` runs ---------- */
-
-/** Whether `path` is a file this process may execute, as an exec search on PATH takes it: a regular file, links followed, with execute permission. */
-function runnable(path) {
-  try {
-    if (!statSync(path).isFile()) return false;
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
+/* ---------- The pinned lsc's pipeline ---------- */
 
 /**
- * The pinned lemmascript package behind the `lsc` that `lsc gen` runs: the first runnable `lsc` in the absolute folders
- * of `env.PATH`, as `runLsc` finds it (a relative or empty entry names a folder the command runs in, and is never
- * searched), which must resolve, links followed, to exactly the `bin` entry of a lemmascript package at `version`. So `ts-morph` comes from its own tree. A wrapper, a
- * shim or a copy that can't be tied to its package is refused, and so is any `lsc` on Windows, where no link ties the
- * command to its package.
- */
-export function lscEntry(version, env = process.env, platform = process.platform) {
-  if (platform === "win32") throw new Error("on Windows the lsc command can't be tied to the lemmascript package it runs");
-  for (const folder of (env.PATH ?? "").split(delimiter).filter(entry => isAbsolute(entry))) {
-    const lsc = join(folder, "lsc");
-    if (!runnable(lsc)) continue;
-    const entry = realpathSync(lsc);
-    const root = dirname(dirname(dirname(entry)));
-    let manifest;
-    try {
-      manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    } catch {
-      manifest = undefined;
-    }
-    const bin = typeof manifest?.bin === "string" ? manifest.bin : manifest?.bin?.lsc;
-    if (manifest?.name !== "lemmascript" || typeof bin !== "string" || resolve(root, bin) !== entry) throw new Error(`the lsc on PATH, ${lsc}, runs ${entry}, which isn't the lsc of a lemmascript package`);
-    if (manifest.version !== version) throw new Error(`the lsc on PATH, ${lsc}, is lemmascript ${manifest.version}, not ${version}`);
-    return { entry, dist: dirname(entry) };
-  }
-  throw new Error("no runnable lsc is on PATH");
-}
-
-/**
- * lsc's own pipeline for `file`, as `lsc gen --backend=lean` runs it (tools/src/lsc.ts, `runFile`): the TypeScript
- * program it reads, its Typed IR (functions and type declarations) and the Lean it emits, by the file names `gen`
+ * lsc's own pipeline for `file`, as `lsc gen --backend=lean` runs it (tools/src/lsc.ts, `runFile`), from the pinned
+ * package whose `entry`, pipeline folder `dist` and ts-morph `morphFile` union-fields.ts found, the one `gen` ran: the
+ * TypeScript program it reads, its Typed IR (functions and type declarations) and the Lean it emits, by the file names `gen`
  * writes. The caller compares that Lean with what `gen` wrote, so the clauses checked are the ones in that Lean.
  */
-async function pipeline(version, file) {
-  const { entry, dist } = lscEntry(version);
+async function pipeline(entry, dist, morphFile, file) {
   const load = name => import(pathToFileURL(join(dist, name)).href);
-  const morph = createRequire(entry)("ts-morph");
+  const morph = createRequire(entry)(morphFile);
   const { loadConfigOptions, parseFileOptions, resolveOptions } = await load("config.js");
   const { SourceProjects } = await load("source-projects.js");
   const { extractModule } = await load("extract.js");
@@ -747,9 +710,9 @@ async function pipeline(version, file) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [version, file] = process.argv.slice(2);
+  const [entry, dist, morph, file] = process.argv.slice(2);
   try {
-    const { ts, program, source, typed, decls, lean, pure } = await pipeline(version, resolve(file));
+    const { ts, program, source, typed, decls, lean, pure } = await pipeline(entry, dist, morph, resolve(file));
     const allowed = [];
     const functionEffects = new Map();
     const problems = [...codeProblems(ts, program, source, typed.typeDecls ?? [], allowed, { pure }, functionEffects), ...clauseProblems(typed.functions ?? [], typed.typeDecls ?? [], allowed, functionEffects)];

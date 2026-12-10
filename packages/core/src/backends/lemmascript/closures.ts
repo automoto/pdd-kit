@@ -88,6 +88,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { externContracts, fileFindings } from "./closures.mjs";
 import type { Binding, Findings, FunctionLike, ImportOf } from "./closures.mjs";
 import { resolveImport, tsconfigAliases } from "./imports.ts";
+import { lscHome } from "./lsc-package.ts";
 import { lscMorph } from "./mutations.ts";
 
 export { externContracts };
@@ -117,11 +118,11 @@ type Scope = { ts: unknown; root: string; aliases: Awaited<ReturnType<typeof tsc
  * Why the TypeScript in `file` has a closure that captures what it may not, or a function that uses module-scope
  * state, one plain sentence for each closure or function and name, or nothing when it has none. Its imports are read
  * inside `root` (the file's folder when none is given), and `unit` names the files the unit itself verifies. The
- * TypeScript is read with the compiler of the lsc on PATH, the pinned one, which parses it as lsc does. When that
+ * TypeScript is read with the compiler of the pinned lsc pdd-kit installed (`lscMorph`), which parses it as lsc does. When that
  * compiler can't be loaded, or fails on a file, the file is refused as unreadable.
  */
 export async function closureProblems(file: string, signal: AbortSignal, where: { root?: string; unit?: readonly string[] } = {}): Promise<ClosureProblem[]> {
-  const morph = lscMorph(process.env);
+  const morph = lscMorph(lscHome());
   if (typeof morph === "string") return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   let analysis: Analysis | Unreadable;
   try {

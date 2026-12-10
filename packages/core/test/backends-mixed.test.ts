@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, symlink } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -77,9 +77,9 @@ test("the mixed project's verified units each run their own checker in the same 
     t.after(() => rm(cwd, { recursive: true, force: true }));
     const resolutions = await resolveFixture(cwd);
     const restore = await fakeTools();
-    const savedToolsHome = process.env.PDD_KIT_TOOLS_HOME;
     process.env.PATH = `${process.env.PATH}${delimiter}${javaDirectory()}`;
-    process.env.PDD_KIT_TOOLS_HOME = tools;
+    // One tools folder for both: the fake lsc fakeTools installs, and the real TLA+ tools, linked in from theirs.
+    for (const tool of await readdir(tools)) await symlink(join(tools, tool), join(process.env.PDD_KIT_TOOLS_HOME!, tool));
     try {
         for (const id of new Set(resolutions.flatMap(resolution => resolution.backend === null ? [] : [resolution.backend]))) await (registry as readonly ProofBackend[]).find(backend => backend.id === id)?.ensureTool?.(cwd, signal());
         const run = (command: Command) => spawnSync(command.argv[0]!, command.argv.slice(1), { cwd: join(cwd, command.cwd ?? "."), encoding: "utf8", env: process.env, timeout: 600_000 });
@@ -95,7 +95,5 @@ test("the mixed project's verified units each run their own checker in the same 
         assert.match(clamp!, /Built .*clamp\.def/);
     } finally {
         restore();
-        if (savedToolsHome === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
-        else process.env.PDD_KIT_TOOLS_HOME = savedToolsHome;
     }
 });

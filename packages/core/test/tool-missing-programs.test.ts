@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const bin = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "bin", "pdd-kit.mjs");
@@ -28,7 +29,8 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
   const cases: [string[], RegExp][] = [
     [["verus", "report", "--crate", home], /^verus report couldn't run: cargo isn't installed or isn't on PATH \(.+\)\. Install Rust with rustup; pdd-setup installs the toolchain Verus pins\.\n$/],
     [["verus", "build", "--crate", home], /^verus build couldn't run: cargo isn't installed or isn't on PATH /],
-    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lsc isn't installed or isn't on PATH \(.+\)\. Run pdd-setup, which installs LemmaScript's lsc at its pin\.\n$/],
+    // The pinned lsc isn't in the tools folder, and npm, which installs it there, isn't on PATH.
+    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed, and installing it into \S+ failed: `npm install [^`]+` could not start: .+ or install it with pdd-setup\. Then run this again\.\n$/],
     [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which clones PAL at [0-9a-f]{40} and builds it\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
     [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-setup, which builds pal-csharp's palcs at its pin\.\n$/],
@@ -134,7 +136,8 @@ test("lemmascript report with an lsc that starts but whose version fails reports
   await symlink(process.execPath, join(onlyNode, "node"));
   await writeFile(join(home, "a.ts"), "export function f(x: number): number { return x; }\n");
   const calls = join(home, "calls.log");
-  await writeFile(join(onlyNode, "lsc"), `#!/bin/sh\necho "lsc $*" >> ${JSON.stringify(calls)}\necho "lsc: broken setup" >&2\nexit 1\n`, { mode: 0o755 });
+  // The pinned lsc where pdd-kit installs it, which starts and fails.
+  await fakeLscPackage(join(home, "tools"), `require("node:fs").appendFileSync(${JSON.stringify(calls)}, ["lsc", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.error("lsc: broken setup");\nprocess.exit(1);`);
   const lsc = await new Promise<{ code: number; stdout: string; stderr: string }>(done => {
     execFile(process.execPath, [bin, "tool", "lemmascript", "report", "a.ts"], { cwd: home, env: { HOME: home, PATH: onlyNode, PDD_KIT_TOOLS_HOME: join(home, "tools") }, timeout: 120_000 }, (error, stdout, stderr) =>
       done({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }));

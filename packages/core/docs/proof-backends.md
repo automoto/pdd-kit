@@ -324,6 +324,7 @@ Several plans can prove one crate in parallel, each on its own branch. First, wh
 PDD Kit installs each pinned proof tool the first time a request needs it, and checks it against its pin:
 
 - **Tools folder:** `~/.pdd-kit/tools/<tool>/<version>/`. To use another folder, set `PDD_KIT_TOOLS_HOME`.
+- **LemmaScript's `lsc`:** PDD Kit runs only the copy in its tools folder, and so does the committed trust gate. An `lsc` on your `PATH` is ignored, even one at the pinned version. On Windows, `pdd-kit tool lemmascript report` skips claimcheck, because its own `lsc extract` cannot be pinned to that copy.
 - **PAL and `palcs` checkouts:** PDD Kit selects the checkout that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names. Without the variable, it selects the one in `.pdd-kit/vendor/` in your project, which setup can make. If that checkout is not built at the pinned commit, PDD Kit installs one in the tools folder.
 - **Offline:** To work offline, set `ATOMIC_OFFLINE=1` or `PI_OFFLINE=1`. PDD Kit then downloads nothing, and stops if a tool is missing. An empty value, `0`, `false`, `no`, or `off` leaves offline mode off.
 - **Source:** To read a tool's source at the exact pinned version, run `pdd-kit tool BACKEND source`.

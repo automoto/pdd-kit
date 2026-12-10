@@ -30,7 +30,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
   assert.ok(script.includes(`${findUnzipLines.join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
-  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
+  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
   assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
   assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));

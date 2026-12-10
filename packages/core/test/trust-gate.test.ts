@@ -9,9 +9,9 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { toolsHome } from "../src/backends/install.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
@@ -22,7 +22,7 @@ import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
-import { extern, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
+import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -44,6 +44,11 @@ if (process.platform === "win32") {
 
 // LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
 process.env.ELAN_HOME = await fakeElanHome();
+
+// And lsc only as the pinned package pdd-kit installs in its tools folder, never one on PATH: a stand-in there, whose
+// runs the gate's tests answer (see fakeRun). The tests that need TypeScript's compiler read the one the real pinned lsc
+// carries, where pdd-kit installed it on this machine.
+const installedTools = await fakeLscTools();
 
 /** A scratch project of `files`; a Lake package among them names the pinned toolchain in its lean-toolchain unless it says otherwise. */
 async function project(t: TestContext, files: Record<string, string>): Promise<string> {
@@ -1107,8 +1112,8 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the tests that need it skip. */
-const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
-const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
+const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
+const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false;
 
 test("LemmaScript: every function has the theorem prove_correct states, an //@ extern carries its TRUSTED comment, and an import is proved only by a checked file, else its import carries one too, with a contract or without", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
@@ -1330,7 +1335,8 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
   const copies: { copy: string; outside: string[] }[] = [];
   const run: Run = async (argv, cwd, env) => {
-    if (argv[0] === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
+    const [tool, , file] = asLsc(argv);
+    if (tool === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(file ?? "")) copies.push({ copy: file!, outside: await readdir(outside) });
     return fake(argv, cwd, env);
   };
   await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
@@ -1425,7 +1431,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   const files = ["src/clamp.ts", "src/clamp.test.ts"];
   const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
   const runs: string[][] = [];
-  const gate = (refute: FakeRefute = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push([...argv]); return fakeRun({ ...answers, refute })(argv, cwd, env); } });
+  const gate = (refute: FakeRefute = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push(asLsc(argv)); return fakeRun({ ...answers, refute })(argv, cwd, env); } });
   const where = (name: string, line: number) => `${name} {2}src/clamp\\.test\\.ts:${line} {2}`;
   const scratchLeft = async () => (await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute"));
 
@@ -1611,10 +1617,11 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   const copy = refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), typescript!);
   assert.ok("text" in copy, JSON.stringify(copy));
   assert.deepEqual(copy.text.split("\n").filter((line, index) => line !== text.split("\n")[index]), ["//  lean-module labelspots", "//  skip"]);
-  const lsc = join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin", "lsc");
+  // The real pinned lsc, where pdd-kit installed it on this machine, run as pdd-kit runs it.
+  const lsc = lscPackage(lscPin.version, join(installedTools, "lemmascript", lscPin.version)).entry;
   const extract = async (name: string, body: string) => {
     await writeFile(join(root, "src", name), body);
-    return (JSON.parse((await execFileAsync(lsc, ["extract", join(root, "src", name)], { cwd: root, env: { ...process.env, LSC_RUN_LOG: "false" } })).stdout) as { functions: unknown[] }).functions;
+    return (JSON.parse((await execFileAsync(process.execPath, [lsc, "extract", join(root, "src", name)], { cwd: root, env: { ...process.env, LSC_RUN_LOG: "false" } })).stdout) as { functions: unknown[] }).functions;
   };
   const skipOff = await extract("skipoff.test.ts", text.replace("//@ skip", "//  skip"));
   assert.equal(JSON.stringify(await extract("copy.test.ts", copy.text)), JSON.stringify(skipOff), "lsc reads the copy exactly as the test file with its //@ skip off");

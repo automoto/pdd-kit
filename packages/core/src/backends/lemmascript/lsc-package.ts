@@ -1,0 +1,112 @@
+/**
+ * The lemmascript package pdd-kit installs for itself at the pin, read from the folder it installs it in, never from
+ * PATH: the `lsc` every run of it starts, and the compiled pipeline and ts-morph the soundness checks and the trust gate
+ * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
+ * since the committed trust gate carries it.
+ */
+import { readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
+
+import { leavesFolder } from "../../leaves-folder.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { toolsHome } from "../tools-home.ts";
+import { lscPin } from "./pins.ts";
+
+/** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
+export const lscHome = (env: NodeJS.ProcessEnv = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
+
+/** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
+const lscMissing = (version: string, folder: string, why: string) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+
+/** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
+function inside(folder: string, path: string): boolean {
+  const rel = relative(folder, path);
+  return rel !== "" && !leavesFolder(rel);
+}
+
+/**
+ * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
+ * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
+ * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
+ * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
+ * isn't the pinned package is never passed over for another lsc.
+ */
+export function lscPackage(version: string, given: string): { entry: string; dist: string; morph: string } {
+  // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
+  // folder the install lines make, which they spell the same way.
+  const folder = resolve(given);
+  const stop = (why: string): never => {
+    throw new Error(lscMissing(version, folder, why));
+  };
+  const real = (path: string, what: string) => {
+    try {
+      return realPathAsStored(path);
+    } catch {
+      return stop(`${what} isn't there`);
+    }
+  };
+  const home = real(folder, "the folder");
+  const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+  if (!inside(home, pkg)) stop(`node_modules/lemmascript leads to ${pkg}, outside the folder`);
+  let manifest: { name?: unknown; version?: unknown; bin?: unknown } | undefined;
+  try {
+    manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as typeof manifest;
+  } catch {
+    stop("node_modules/lemmascript has no package.json it can read");
+  }
+  if (manifest?.name !== "lemmascript") stop(`node_modules/lemmascript's package.json names ${JSON.stringify(manifest?.name)}, not lemmascript`);
+  if (manifest?.version !== version) stop(`node_modules/lemmascript is version ${String(manifest?.version)}`);
+  const bins = manifest?.bin;
+  const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? (bins as Record<string, unknown>).lsc : undefined;
+  if (typeof bin !== "string") return stop("its package.json names no lsc command");
+  const entry = real(resolve(pkg, bin), `its lsc command, ${bin},`);
+  if (!inside(pkg, entry) || !statSync(entry).isFile()) stop(`its lsc command, ${bin}, isn't a file inside the package`);
+  let morph = "";
+  try {
+    morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+  } catch {
+    stop("lsc's ts-morph can't be found from it");
+  }
+  if (!inside(home, morph)) stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+  return { entry, dist: dirname(entry), morph };
+}
+
+/**
+ * `lscHome` as a JavaScript expression for `node -e`, for the shell lines of the commands pdd-kit prints: the folder from
+ * PDD_KIT_TOOLS_HOME, trimmed, else ~/.pdd-kit/tools, as tools-home.ts reads it, resolved as Node.js does. A test holds
+ * it to `lscHome`.
+ */
+export const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", ${JSON.stringify(lscPin.version)})`;
+
+/**
+ * `lscPackage` as a script for `node -e <script>`, on the pinned version in `lscHome`'s folder (`lscHomeSource`), for the shell lines of the commands pdd-kit prints,
+ * which run without pdd-kit: it makes the same checks, prints the entry on success, and on failure prints the same
+ * message to standard error and exits 1. A test holds the two to the same verdicts and words.
+ */
+export const lscPackageScript = [
+  'const { readFileSync, realpathSync, statSync } = require("node:fs");',
+  'const { createRequire } = require("node:module");',
+  'const { isAbsolute, join, relative, resolve } = require("node:path");',
+  `const version = ${JSON.stringify(lscPin.version)};`,
+  `const folder = ${lscHomeSource};`,
+  // No backtick, so the script prints whole inside the backticks of the commands knowledge shows.
+  'const stop = why => { process.stderr.write("lemmascript " + version + " isn\'t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit\'s LemmaScript knowledge prints\\n"); process.exit(1); };',
+  'const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\\\"; };',
+  'const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };',
+  'const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn\'t there"); } };',
+  'const home = real(folder, "the folder");',
+  'const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");',
+  'if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");',
+  'let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }',
+  'if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript\'s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");',
+  'if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));',
+  'const bins = manifest?.bin;',
+  'const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;',
+  'if (typeof bin !== "string") stop("its package.json names no lsc command");',
+  'const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");',
+  'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
+  'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
+  'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+  "process.stdout.write(entry);",
+].join("\n");

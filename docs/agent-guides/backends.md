@@ -70,7 +70,7 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 - Each pin is in code, with a SHA-256 checksum, an exact version, or a Git commit. See the [pin table](core.md#pins-live-in-code-only).
 - Each backend's pin files, under `packages/core/src/backends/`, are these:
   - **Verus:** `verus/release.ts`.
-  - **LemmaScript:** `lemmascript/lsc.ts`, and `lean-kit/pins.ts` for the Lean toolchain and elan.
+  - **LemmaScript:** `lemmascript/pins.ts`, and `lean-kit/pins.ts` for the Lean toolchain and elan.
   - **Pulse for C:** `pulse-c/pal.ts` and `pulse-c/toolchain.ts`.
   - **Pulse for C#:** `pulse-csharp/setup.ts`.
   - **TLA+:** `tla/pins.ts`.
@@ -94,10 +94,11 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 - For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
 - When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set to a value other than empty, `0`, `false`, `no`, or `off`, `pinnedToolHome()` downloads nothing. It throws `ToolInstallStop` when a pin is missing.
 - `pdd-kit tool BACKEND source` (`source.ts`) clones the tool's upstream repository at its exact pinned commit.
+- LemmaScript runs `lsc` only from the pinned package in its tools folder. `lscPackage()` in `lemmascript/lsc-package.ts` reads that package and the ts-morph beside it. It fails closed when either is missing, or when a link takes either out of that folder. `runLsc()`, the closure, accessor, union and change checks, and the trust gate all use it. The ready check, check, prove and CI steps add `pinnedLscLines` after `absolutePathLines`. These lines make `lsc` a shell function that runs the package's entry with Node.js. An `lsc` on `PATH` is never run.
 - A relative or empty `PATH` entry names the folder that a command runs in, where a project could put a program of its own. These parts take a program that is not pinned, such as `git`, only from an absolute folder on `PATH`:
   - LemmaScript's ready check, check, prove, checkouts and CI steps name their shell as `posixSh` (`/bin/sh`, in `sh.ts`). They start with `absolutePathLines` (in `path-program.ts`), which keeps only the absolute folders of `PATH` and stops when none is left. The elan and Lean installs also name `posixSh`, and run their tools with `command -p`.
   - `mutate` runs the backend's own check in `posixSh`, or on Windows in Git for Windows' `sh.exe` by its full path (`shProgram` in `sh.ts`). It runs a `--check` that you give in `posixSh`, or on Windows in the `cmd.exe` that `programOnPath` finds.
-  - The trust gate, the LemmaScript report and Pulse for C call `programOnPath(name)` and start the path that it returns.
+  - The trust gate, the LemmaScript report and Pulse for C call `programOnPath(name)` for unpinned programs, such as `git`, and run the returned path.
   - The other backends' commands still name `sh`. The printed `npm install` and `pdd-kit` lines name their program, and the agent's shell finds it.
 
 ## Trust gates

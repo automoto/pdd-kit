@@ -39,7 +39,7 @@ export async function lemmascriptSupports(unit: Unit, root: string, signal: Abor
     return { ok: false, reasons: (isTypeScript(sourcePath(unit)) ? foreign : [sourcePath(unit)]).map(notTypeScript) };
   }
   const { existing: files } = await filesOnDisk(unitFiles(unit), root);
-  if (files.length) await pinnedLsc(root, signal);
+  if (files.length) await pinnedLsc(signal);
   const closures: string[] = [];
   for (const file of files) {
     for (const problem of accessorProblemsIn(resolve(root, file), files.map(other => resolve(root, other)))) closures.push(`${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`);

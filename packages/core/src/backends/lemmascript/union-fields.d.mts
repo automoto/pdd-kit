@@ -46,6 +46,3 @@ export function leanProblems(decls: unknown, typeDecls: readonly unknown[], allo
 
 /** The ids of lsc's builtins (its `BUILTINS` table) it lowers to a pure expression whose result can't hold an argument. */
 export function pureBuiltins(builtins: Record<string, unknown>): string[];
-
-/** The pinned lemmascript package's `lsc` entry and compiled pipeline folder, behind the first runnable `lsc` on `env.PATH`. Throws when it can't be tied to such a package. */
-export function lscEntry(version: string, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform): { entry: string; dist: string };

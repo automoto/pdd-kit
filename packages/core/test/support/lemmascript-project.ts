@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,32 +11,50 @@ import { writeStandIn } from "./stand-in.ts";
 const fixtures = fileURLToPath(new URL("../fixtures/lemmascript/", import.meta.url));
 const pddKit = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.url));
 
-/** Puts a fake `lsc` and a fake `lake` on PATH, with this checkout's `pdd-kit`, and returns what restores PATH. */
+/**
+ * A stand-in for the pinned lemmascript package as npm installs it where pdd-kit does, in the tools folder `tools`: the
+ * package at the pin, whose lsc entry runs `script`, linked from node_modules/.bin/lsc, with ts-morph beside it, this
+ * checkout's devDependency, the version the pinned lsc carries (see the test that compares them). Returns the entry's real
+ * path, which the gate and the checks run with Node.js.
+ */
+export async function fakeLscPackage(tools: string, script: string): Promise<string> {
+  const home = join(tools, "lemmascript", lscPin.version);
+  const pkg = join(home, "node_modules", "lemmascript");
+  await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+  await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\n${script}\n`, { mode: 0o755 });
+  await mkdir(join(home, "node_modules", ".bin"));
+  await symlink(join(pkg, "tools", "dist", "lsc.js"), join(home, "node_modules", ".bin", "lsc"));
+  await mkdir(join(home, "node_modules", "ts-morph"), { recursive: true });
+  await writeFile(join(home, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
+  return realpath(join(pkg, "tools", "dist", "lsc.js"));
+}
+
+/**
+ * Installs a fake `lsc` where pdd-kit installs the pinned one, in a PDD_KIT_TOOLS_HOME of its own, and puts a fake `lake`
+ * on PATH, with this checkout's `pdd-kit`; returns what restores PATH and PDD_KIT_TOOLS_HOME.
+ */
 export async function fakeTools(): Promise<() => void> {
   const bin = temporary("pdd-kit-fake-lemmascript-");
   await writeFile(join(bin, "lake"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`);
   await chmod(join(bin, "lake"), 0o755);
-  // The fake lsc as npm installs the real one: the bin of a lemmascript package at the pin, linked from bin/lsc, with
-  // ts-morph beside the package in its node_modules, where the checks load it from. This checkout's devDependency is
-  // the version the pinned lsc carries (see the test that compares them).
-  const pkg = join(bin, "node_modules", "lemmascript");
-  await mkdir(join(pkg, "tools", "dist"), { recursive: true });
-  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
-  await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(join(fixtures, "lsc.mjs")).href)});\n`, { mode: 0o755 });
-  await symlink(join(pkg, "tools", "dist", "lsc.js"), join(bin, "lsc"));
-  await mkdir(join(bin, "node_modules", "ts-morph"), { recursive: true });
-  await writeFile(join(bin, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
+  const tools = join(bin, "tools");
+  await fakeLscPackage(tools, `import(${JSON.stringify(pathToFileURL(join(fixtures, "lsc.mjs")).href)});`);
   await writeFile(join(bin, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(pddKit)} "$@"\n`);
   await chmod(join(bin, "pdd-kit"), 0o755);
   const path = process.env.PATH;
   const elanHome = process.env.ELAN_HOME;
+  const toolsHome = process.env.PDD_KIT_TOOLS_HOME;
   // Only the fake tools and the directory of node itself: a real lsc or lake on the machine can't answer.
   process.env.PATH = `${bin}${delimiter}${dirname(process.execPath)}${delimiter}/usr/bin${delimiter}/bin`;
   process.env.ELAN_HOME = await fakeElanHome();
+  process.env.PDD_KIT_TOOLS_HOME = tools;
   return () => {
     process.env.PATH = path;
-    if (elanHome === undefined) delete process.env.ELAN_HOME;
-    else process.env.ELAN_HOME = elanHome;
+    for (const [name, value] of [["ELAN_HOME", elanHome], ["PDD_KIT_TOOLS_HOME", toolsHome]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   };
 }
 

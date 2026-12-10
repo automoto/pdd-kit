@@ -949,7 +949,9 @@ test("an offline session installs nothing and says what is missing", async t => 
 });
 
 test("lsc is installed as the pinned lemmascript npm package in a folder of its own", () => {
-    assert.deepEqual(lscTool.install("x").map(command => command.argv), [["npm", "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`]]);
+    // On Windows npm is a .cmd file, which a program started without a shell can't run, so it's npm's own JavaScript beside this Node.js.
+    const npm = process.platform === "win32" ? [process.execPath, join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")] : ["npm"];
+    assert.deepEqual(lscTool.install("x").map(command => command.argv), [[...npm, "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`]]);
     assert.deepEqual(lscTool.hosts, ["registry.npmjs.org"]);
 });
 
