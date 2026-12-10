@@ -179,6 +179,11 @@ lean_lib RustTextRules where
   srcDir := "src/backends/verus"
   roots := #[`«rust-text-rules.types», `«rust-text-rules.def», `«rust-text-rules.spec», `«rust-text-rules.proof», `«rust-text-rules.test.def»]
 
+-- src/backends/verus/scaffold-rules.ts and its tests
+lean_lib ScaffoldRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«scaffold-rules.types», `«scaffold-rules.def», `«scaffold-rules.spec», `«scaffold-rules.proof», `«scaffold-rules.test.def»]
+
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"

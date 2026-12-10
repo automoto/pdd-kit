@@ -12,6 +12,7 @@ import { specModuleName } from "./account.ts";
 import { bundleVersion } from "./environment.ts";
 import { closingBracket } from "./rust-text-rules.ts";
 import { maskRust } from "./rusttext.ts";
+import { anyLine, manifestPlan, tableEnd, tableStart, withDeclaration, type LineTest } from "./scaffold-rules.ts";
 import { pinnedVerus } from "./support.ts";
 
 const quickTimeoutMs = 120_000;
@@ -31,21 +32,22 @@ const lintLine = "unexpected_cfgs = { level = \"warn\", check-cfg = ['cfg(verus_
 
 export type ScaffoldInput = { crate: string; name?: string };
 
-/** The text of a TOML table, from its header to the next header, and where it starts and ends. */
-function table(text: string, header: string): { start: number; end: number; body: string } | undefined {
+/** A TOML table of `text`, split at `\n`: its header's line, and the line after its last (scaffold-rules.ts). */
+function table(text: string, header: string): { lines: string[]; start: number; end: number } | undefined {
   const lines = text.split("\n");
-  const at = lines.findIndex(line => line.trim() === `[${header}]`);
-  if (at === -1) return undefined;
-  let end = at + 1;
-  while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
-  return { start: at, end, body: lines.slice(at + 1, end).join("\n") };
+  const start = tableStart(lines, header);
+  return start < 0 ? undefined : { lines, start, end: tableEnd(lines, start) };
 }
+
+/** Whether a line of the table `found` passes `test` for `key`; false with no table. */
+const tableHas = (found: ReturnType<typeof table>, test: LineTest, key: string, marks = "") =>
+  found !== undefined && anyLine(found.lines, found.start + 1, found.end, test, key, marks);
 
 /** `text` with `line` added as the first line of table `header`, or with the table appended when there is none. */
 function addToTable(text: string, header: string, line: string): string {
   const found = table(text, header);
   if (found === undefined) return `${text.trimEnd()}\n\n[${header}]\n${line}\n`;
-  const lines = text.split("\n");
+  const lines = found.lines;
   lines.splice(found.start + 1, 0, line);
   return lines.join("\n");
 }
@@ -53,36 +55,37 @@ function addToTable(text: string, header: string, line: string): string {
 /**
  * The manifest with what Verus needs in place: the `vstd` dependency line the installed `cargo verus new` writes,
  * `verify = true` under `[package.metadata.verus]`, and the `cfg(verus_only)` lint. Each is added only when missing,
- * and `notes` says what it left for a person.
+ * and `notes` says what it left for a person. What it adds and notes is `manifestPlan`'s, from what the manifest holds.
  */
 export function manifestInPlace(text: string, vstdLine: string): { text: string; added: string[]; notes: string[] } {
+  const metadata = table(text, "package.metadata.verus");
+  const rust = table(text, "lints.rust");
+  const plan = manifestPlan(
+    tableHas(table(text, "dependencies"), "sets", "vstd", "=."),
+    tableHas(metadata, "trueLine", "verify"),
+    tableHas(metadata, "sets", "verify", "="),
+    tableHas(table(text, "lints"), "true", "workspace"),
+    rust !== undefined,
+    tableHas(rust, "holds", "pdd_refute"),
+    tableHas(rust, "sets", "unexpected_cfgs", "="),
+  );
   let out = text;
   const added: string[] = [];
   const notes: string[] = [];
-  if (!/^\s*vstd\s*[=.]/m.test(table(out, "dependencies")?.body ?? "")) {
+  if (plan.addVstd) {
     out = addToTable(out, "dependencies", vstdLine);
     added.push(`the dependency ${vstdLine}`);
   }
-  const metadata = table(out, "package.metadata.verus");
-  if (!/^\s*verify\s*=\s*true\s*$/m.test(metadata?.body ?? "")) {
-    if (/^\s*verify\s*=/m.test(metadata?.body ?? "")) notes.push("[package.metadata.verus] sets verify to something other than true: Verus checks nothing in the crate until it is true");
-    else {
-      out = addToTable(out, "package.metadata.verus", "verify = true");
-      added.push("verify = true under [package.metadata.verus]");
-    }
+  if (plan.noteVerify) notes.push("[package.metadata.verus] sets verify to something other than true: Verus checks nothing in the crate until it is true");
+  if (plan.addVerify) {
+    out = addToTable(out, "package.metadata.verus", "verify = true");
+    added.push("verify = true under [package.metadata.verus]");
   }
-  const lints = table(out, "lints");
-  const rust = table(out, "lints.rust");
-  if (/^\s*workspace\s*=\s*true/m.test(lints?.body ?? "")) notes.push(`the crate takes its lints from its workspace: add 'cfg(verus_only)', 'cfg(verus_keep_ghost)' and 'cfg(pdd_refute, values(any()))' to check-cfg of unexpected_cfgs under the workspace's [workspace.lints.rust], or a plain build warns about them`);
-  else if (rust === undefined) {
+  if (plan.noteWorkspaceLints) notes.push(`the crate takes its lints from its workspace: add 'cfg(verus_only)', 'cfg(verus_keep_ghost)' and 'cfg(pdd_refute, values(any()))' to check-cfg of unexpected_cfgs under the workspace's [workspace.lints.rust], or a plain build warns about them`);
+  if (plan.noteUnexpectedCfgs) notes.push("[lints.rust] already sets unexpected_cfgs: add 'cfg(verus_only)', 'cfg(verus_keep_ghost)' and 'cfg(pdd_refute, values(any()))' to its check-cfg, or a plain build warns about them");
+  if (plan.addLint) {
     out = addToTable(out, "lints.rust", lintLine);
     added.push("the cfg lint for verus_only, verus_keep_ghost and pdd_refute under [lints.rust]");
-  } else if (!rust.body.includes("pdd_refute")) {
-    if (/^\s*unexpected_cfgs\s*=/m.test(rust.body)) notes.push("[lints.rust] already sets unexpected_cfgs: add 'cfg(verus_only)', 'cfg(verus_keep_ghost)' and 'cfg(pdd_refute, values(any()))' to its check-cfg, or a plain build warns about them");
-    else {
-      out = addToTable(out, "lints.rust", lintLine);
-      added.push("the cfg lint for verus_only, verus_keep_ghost and pdd_refute under [lints.rust]");
-    }
   }
   return { text: out.endsWith("\n") ? out : `${out}\n`, added, notes };
 }
@@ -105,11 +108,7 @@ export function rootWithSpecModule(text: string): string | undefined {
     header = at;
   }
   for (const comment of comments) if (comment.start < at && /^(?:\/\/!|\/\*!)/.test(comment.text)) header = Math.max(header, comment.end);
-  const declaration = `#[cfg(verus_only)]\nmod ${specModuleName};\n`;
-  if (header === 0) return `${declaration}\n${text}`;
-  const lineEnd = text.indexOf("\n", header);
-  const cut = lineEnd < 0 ? text.length : lineEnd + 1;
-  return `${text.slice(0, cut)}\n${declaration}${text.slice(cut).startsWith("\n") ? "" : "\n"}${text.slice(cut)}`;
+  return withDeclaration(text, header, `#[cfg(verus_only)]\nmod ${specModuleName};\n`);
 }
 
 /** Writes `text` to `path` unless something is there, and says so in `written`. */
@@ -152,7 +151,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     if (fresh && input.name === undefined) throw new UsageError(`${manifest} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
     const name = input.name ?? basename(crate);
     if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
-    if (existing !== undefined && !/^\s*\[package\]\s*$/m.test(existing)) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
+    if (existing !== undefined && tableStart(existing.split("\n"), "package") < 0) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
 
     // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
     let bundle: string;
