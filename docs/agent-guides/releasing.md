@@ -22,7 +22,7 @@ This guide is for maintainers who publish a release: one archive per platform, S
 
 `pdd-kit/` holds the tagged commit's files minus tests, CI workflows and the native module's Rust and grammar sources. It adds `packages/natives/pdd-kit-natives.NAPI_PLATFORM.node`, where `NAPI_PLATFORM` is napi-rs's platform name, such as `linux-x64-gnu`. The workflow fails if a marketplace manifest (`.claude-plugin/`, `.factory-plugin/`, `.github/plugin/`, `.agents/plugins/`) or a compiled grammar's license is missing. It also fails if a file mentions the release install test's stand-in for `gh`. `scripts/release-archive.mjs` lists what the archive holds, and `tests/release-archive.test.ts` checks the same files on every pull request. There is no `node_modules`: the installer runs `npm ci --omit=dev --ignore-scripts`.
 
-A musl or Windows arm64 archive holds the same files, byte for byte, as its glibc or x64 sibling, but its own native module. The `checksums` job checks this with `node scripts/release-archive.mjs compare`.
+A musl or Windows arm64 archive holds the same files, byte for byte, as its glibc or x64 sibling, but its own native module. The `checksums` job checks this with `node scripts/release-archive.mjs compare`. It also compares each file's permission bits, but as unpacked, not as the archive records them. The job unpacks each archive as the runner's user, and `tar -x` without `-p` clears the bits of that user's umask. So two archives whose recorded modes differ only in those bits compare alike.
 
 </details>
 

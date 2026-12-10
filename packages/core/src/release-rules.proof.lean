@@ -135,7 +135,7 @@ prove_correct archiveDifferences by
     subst hjj
     refine ⟨i, hi, ?_⟩
     simp only [Pure.sameEntry, decide_eq_true_eq]
-    exact ⟨hs'.1.symm, hs'.2.1.symm, hs'.2.2.symm⟩
+    exact ⟨hs'.1.symm, hs'.2.1.symm, hs'.2.2.1.symm, hs'.2.2.2.symm⟩
   · intro h i j hi hj hma hmb
     simp only [Array.size_append] at h
     have h3 : a_3.size = 0 := by omega
@@ -192,6 +192,13 @@ prove_correct spotOwnModulesEqual by
 
 prove_correct spotBytesDiffer by
   velvet_vcgen [spotBytesDiffer] with (expose_names; try finish)
+  all_goals
+    simp only [decide_eq_false_iff_not]
+    intro h
+    (refine absurd (ensures_1 h) ?_; decide)
+
+prove_correct spotModeDiffers by
+  velvet_vcgen [spotModeDiffers] with (expose_names; try finish)
   all_goals
     simp only [decide_eq_false_iff_not]
     intro h

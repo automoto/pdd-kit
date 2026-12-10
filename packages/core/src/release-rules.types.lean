@@ -14,6 +14,7 @@ deriving Repr, Inhabited, DecidableEq
 structure ArchiveEntry where
   name : String
   kind : EntryKind
+  mode : Int
   content : String
 deriving Repr, Inhabited, DecidableEq
 
@@ -62,7 +63,7 @@ def isNativeModule (entry : ArchiveEntry) : Bool :=
   isNativeModuleName entry.name ∧ entry.kind = EntryKind.file
 
 def sameEntry (x : ArchiveEntry) (y : ArchiveEntry) : Bool :=
-  x.name = y.name ∧ x.kind = y.kind ∧ x.content = y.content
+  x.name = y.name ∧ x.kind = y.kind ∧ x.mode = y.mode ∧ x.content = y.content
 
 def moduleCount (entries : Array ArchiveEntry) (n : Nat) : Int :=
   if n = 0 ∨ n > entries.size then

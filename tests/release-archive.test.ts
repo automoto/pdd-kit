@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -158,6 +158,25 @@ test("compare passes two unpacked archives that differ only in their native modu
   const twoModules = unpacked("two-modules", "pdd-kit-natives.linux-x64-musl.node", files);
   writeFileSync(join(twoModules, "packages", "natives", "pdd-kit-natives.linux-x64-gnu.node"), "gnu bytes");
   assert.match(compare(glibc, twoModules).stderr, /holds 2 native modules, not one/);
+});
+
+test("compare names a file whose permission bits differ, such as a lost executable bit", { skip: process.platform === "win32" ? "a Windows file has no executable bit" : false }, () => {
+  const unpacked = (name: string, module: string, mode: number) => {
+    const folder = join(scratch, "compare-modes", name, "pdd-kit");
+    mkdirSync(join(folder, "packages", "natives"), { recursive: true });
+    mkdirSync(join(folder, "bin"), { recursive: true });
+    writeFileSync(join(folder, "packages", "natives", module), `${module} bytes`);
+    writeFileSync(join(folder, "bin", "pdd-kit"), "#!/bin/sh\n");
+    chmodSync(join(folder, "bin", "pdd-kit"), mode);
+    return folder;
+  };
+  const compare = (a: string, b: string) => spawnSync(process.execPath, [script, "compare", a, b], { encoding: "utf8" });
+  const glibc = unpacked("glibc", "pdd-kit-natives.linux-x64-gnu.node", 0o755);
+  const same = compare(glibc, unpacked("musl", "pdd-kit-natives.linux-x64-musl.node", 0o755));
+  assert.equal(same.status, 0, same.stderr);
+  const lost = compare(glibc, unpacked("lost", "pdd-kit-natives.linux-x64-musl.node", 0o644));
+  assert.equal(lost.status, 1);
+  assert.match(lost.stderr, /bin\/pdd-kit differs/);
 });
 
 test("compare reads a link as a link, never following it: one in only one archive, or to another target, is a difference", { skip: process.platform === "win32" ? "an archive's link is a POSIX symbolic link" : false }, () => {

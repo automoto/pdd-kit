@@ -62,7 +62,7 @@ method holdsEntry (entries : Array ArchiveEntry) (entry : ArchiveEntry) returns 
   ensures ensures_1: (res = (∃ j : Nat, j < entries.size ∧ Pure.sameEntry entries[j]! entry) : Prop)
   do
     let mut k : Nat := 0
-    while k < entries.size && !((entries[k]!).name = entry.name && (entries[k]!).kind = entry.kind && (entries[k]!).content = entry.content)
+    while k < entries.size && !((entries[k]!).name = entry.name && (entries[k]!).kind = entry.kind && (entries[k]!).mode = entry.mode && (entries[k]!).content = entry.content)
       invariant invariant_1: (k ≤ entries.size : Prop)
       invariant invariant_2: (∀ j : Nat, j < k → ¬(Pure.sameEntry entries[j]! entry) : Prop)
       decreasing entries.size - k
@@ -283,8 +283,8 @@ method isPrerelease (version : String) returns (res : Bool)
 method spotOwnModulesEqual  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }, { name := "README.md", kind := EntryKind.file, content := "aa" }]
+    let mut a : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, mode := 420, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }, { name := "README.md", kind := EntryKind.file, mode := 420, content := "aa" }]
     let _t20 ← archiveDifferences a b
     let mut differences : Array ArchiveDifference := _t20
     return differences.size = 0
@@ -292,73 +292,82 @@ method spotOwnModulesEqual  returns (res : Bool)
 method spotBytesDiffer  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, content := "ab" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }]
+    let mut a : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, mode := 420, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "README.md", kind := EntryKind.file, mode := 420, content := "ab" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
     let _t21 ← archiveDifferences a b
     let mut differences : Array ArchiveDifference := _t21
+    return differences.size = 0
+
+method spotModeDiffers  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let mut a : Array ArchiveEntry := #[{ name := "bin/pdd-kit", kind := EntryKind.file, mode := 493, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "bin/pdd-kit", kind := EntryKind.file, mode := 420, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let _t22 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t22
     return differences.size = 0
 
 method spotLinkForFile  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.link, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.file, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }]
-    let _t22 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t22
+    let mut a : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.link, mode := 0, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.file, mode := 0, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let _t23 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t23
     return differences.size = 0
 
 method spotExtraFile  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "extra.md", kind := EntryKind.file, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }]
-    let _t23 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t23
+    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "extra.md", kind := EntryKind.file, mode := 420, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let _t24 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t24
     return differences.size = 0
 
 method spotCopiedModule  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "11" }]
-    let _t24 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t24
+    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let _t25 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t25
     return differences.size = 0
 
 method spotSameModule  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "22" }]
-    let _t25 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t25
+    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let _t26 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t26
     return differences.size = 0
 
 method spotTwoModules  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }, { name := "packages/natives/pdd-kit-natives.linux-arm64-musl.node", kind := EntryKind.file, content := "33" }]
-    let _t26 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t26
+    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }, { name := "packages/natives/pdd-kit-natives.linux-arm64-musl.node", kind := EntryKind.file, mode := 493, content := "33" }]
+    let _t27 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t27
     return differences.size = 0
 
 method spotLinkedModule  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.link, content := "11" }]
-    let _t27 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t27
+    let mut a : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.link, mode := 0, content := "11" }]
+    let _t28 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t28
     return differences.size = 0
 
 method spotPipeInBoth  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let mut a : Array ArchiveEntry := #[{ name := "pipe", kind := EntryKind.other, content := "" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "pipe", kind := EntryKind.other, content := "" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, content := "22" }]
-    let _t28 ← archiveDifferences a b
-    let mut differences : Array ArchiveDifference := _t28
+    let mut a : Array ArchiveEntry := #[{ name := "pipe", kind := EntryKind.other, mode := 0, content := "" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
+    let mut b : Array ArchiveEntry := #[{ name := "pipe", kind := EntryKind.other, mode := 0, content := "" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let _t29 ← archiveDifferences a b
+    let mut differences : Array ArchiveDifference := _t29
     return differences.size = 0
 
 method spotGrammarSourceLeftOut  returns (res : Bool)

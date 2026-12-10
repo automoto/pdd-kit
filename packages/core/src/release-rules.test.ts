@@ -17,6 +17,7 @@ import {
   spotLicenseFolderLeftOut,
   spotLinkForFile,
   spotLinkedModule,
+  spotModeDiffers,
   spotOneMarkerCount,
   spotOneMarkerName,
   spotOtherFileShips,
@@ -49,6 +50,13 @@ export function refuteOwnModulesEqual(): boolean {
 //@ ensures \result === true
 export function refuteBytesDiffer(): boolean {
   return spotBytesDiffer();
+}
+
+// pdd_refute: lost_executable_bit_compares_equal
+//@ skip
+//@ ensures \result === true
+export function refuteModeDiffers(): boolean {
+  return spotModeDiffers();
 }
 
 // pdd_refute: link_read_as_the_file_it_names
@@ -242,6 +250,7 @@ export function refuteStableFlag(): boolean {
 
 test("spotOwnModulesEqual", () => assert.equal(spotOwnModulesEqual(), true));
 test("spotBytesDiffer", () => assert.equal(spotBytesDiffer(), false));
+test("spotModeDiffers", () => assert.equal(spotModeDiffers(), false));
 test("spotLinkForFile", () => assert.equal(spotLinkForFile(), false));
 test("spotExtraFile", () => assert.equal(spotExtraFile(), false));
 test("spotCopiedModule", () => assert.equal(spotCopiedModule(), false));

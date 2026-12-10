@@ -9,8 +9,8 @@
 //                                                    the release test's stand-in for gh
 //   node scripts/release-archive.mjs compare <sibling> <folder>
 //                                                    exits 1, naming each difference, unless two unpacked pdd-kit
-//                                                    folders hold the same files with the same bytes, but each its own
-//                                                    native module
+//                                                    folders hold the same files with the same bytes and, as unpacked,
+//                                                    the same permission bits, but each its own native module
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join, sep } from "node:path";
@@ -69,12 +69,15 @@ function filesUnder(folder, at = "") {
 }
 
 /**
- * Every entry under `folder` but its folders, as what it is: a file by the SHA-256 of its bytes, a link by its target's
- * bytes, never followed, and anything else by its kind alone. Each is named by its path's
+ * Every entry under `folder` but its folders, as what it is: a file by its permission bits and the SHA-256 of its
+ * bytes, a link by its target's bytes, never followed, and anything else by its kind alone. Each is named by its path's
  * own bytes relative to the folder, joined with `/` and held one byte per character (latin1), since a POSIX name or
  * link target is bytes: two that read alike as UTF-8 stay two. Each entry's kind is the folder listing's, and a file is
  * read through the handle it is opened with, never through a link, and only when that handle is a file; an entry that
  * changed between the listing and its read is "changed". A folder lists each name once, so no two entries share a name.
+ * A file's permission bits are its read, write and run bits as unpacked, never the mode its archive entry records:
+ * unpacking can change them, as `tar -x` without `-p` clears the bits of the user's umask. So two archives whose
+ * entries record modes that unpacking makes alike compare alike.
  */
 function entriesUnder(folder, at = Buffer.alloc(0)) {
   const top = Buffer.from(`${folder}${sep}`);
@@ -83,11 +86,11 @@ function entriesUnder(folder, at = Buffer.alloc(0)) {
     const path = at.length ? Buffer.concat([at, Buffer.from("/"), entry.name]) : entry.name;
     const full = Buffer.concat([top, path]);
     const name = path.toString("latin1");
-    const as = (kind, content = "") => [{ name, kind, content }];
+    const as = (kind, mode = 0, content = "") => [{ name, kind, mode, content }];
     if (entry.isDirectory()) return entriesUnder(folder, path);
     if (entry.isSymbolicLink()) {
       try {
-        return as("link", readlinkSync(full, { encoding: "buffer" }).toString("hex"));
+        return as("link", 0, readlinkSync(full, { encoding: "buffer" }).toString("hex"));
       } catch {
         return as("changed");
       }
@@ -101,8 +104,9 @@ function entriesUnder(folder, at = Buffer.alloc(0)) {
       return as("changed");
     }
     try {
-      if (!fstatSync(handle).isFile()) return as("changed");
-      return as("file", createHash("sha256").update(readFileSync(handle)).digest("hex"));
+      const stat = fstatSync(handle);
+      if (!stat.isFile()) return as("changed");
+      return as("file", stat.mode & 0o777, createHash("sha256").update(readFileSync(handle)).digest("hex"));
     } finally {
       closeSync(handle);
     }
@@ -114,9 +118,9 @@ const shown = name => Buffer.from(name, "latin1").toString("utf8");
 
 /**
  * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each entry
- * that is only in one of them, or that differs in its bytes, its link's target or its kind; an entry that is neither a
- * file, a folder nor a link; and a native module that isn't one per archive, or is the same in both, by its name or by
- * its bytes. None when they hold the same entries, but each its own native module.
+ * that is only in one of them, or that differs in its bytes, its link's target, its kind or its permission bits; an
+ * entry that is neither a file, a folder nor a link; and a native module that isn't one per archive, or is the same in
+ * both, by its name or by its bytes. None when they hold the same entries, but each its own native module.
  * The rule in packages/core/src/release-rules.ts, proved with LemmaScript, decides them.
  */
 export function archiveDifferences(sibling, folder) {

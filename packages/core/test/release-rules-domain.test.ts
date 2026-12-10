@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
+import { basename, posix } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -19,8 +19,8 @@ import {
 // archive entry's name is its path's bytes, one per character, so every character is below 256 and both readings index
 // it alike. The version, tag and path rules test only ASCII characters, which are one code unit each, and no half of a
 // surrogate pair is one of them, so a character outside ASCII, astral or not, fails the same test in both readings. A
-// file's path never ends in /. No number comes in. Lean has no character for an unpaired surrogate, so strings that
-// hold one are checked here against the scripts' earlier rules.
+// file's path never ends in /. A mode is a whole number from 0 to 511, compared only for equality. Lean has no
+// character for an unpaired surrogate, so strings that hold one are checked here against the scripts' earlier rules.
 
 const marker = "gh-release-" + "shim";
 const variable = "PDD_KIT_RELEASE_" + "TEST";
@@ -29,12 +29,13 @@ const variable = "PDD_KIT_RELEASE_" + "TEST";
 const versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 const modulePattern = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
-const earlierShipped = (path: string) => !path.startsWith("packages/natives/vendor/") || /^(?:LICENSE|NOTICE)/.test(basename(path));
+// The earlier rule's basename split at \ too on Windows, where no file name holds one, so it matched POSIX's there.
+const earlierShipped = (path: string) => !path.startsWith("packages/natives/vendor/") || /^(?:LICENSE|NOTICE)/.test(posix.basename(path));
 const earlierMarkers = (text: string) => [marker, variable].filter(each => text.includes(each));
 
-/** The earlier comparison, over each archive's entries keyed by name. */
+/** The earlier comparison, over each archive's entries keyed by name, with a file's permission bits beside its bytes. */
 function earlierDifferences(a: ArchiveEntry[], b: ArchiveEntry[]): string[] {
-  const value = (entry: ArchiveEntry) => (entry.kind === "file" || entry.kind === "link" ? `${entry.kind} ${entry.content}` : entry.kind);
+  const value = (entry: ArchiveEntry) => (entry.kind === "file" ? `file ${entry.mode} ${entry.content}` : entry.kind === "link" ? `link ${entry.content}` : entry.kind);
   const read = (entries: ArchiveEntry[]) => {
     const files = new Map(entries.map(entry => [entry.name, value(entry)]));
     return { files, modules: [...files].filter(([file, kind]) => modulePattern.test(file) && kind.startsWith("file ")).map(([file]) => file) };
@@ -52,7 +53,8 @@ function earlierDifferences(a: ArchiveEntry[], b: ArchiveEntry[]): string[] {
   for (const module of x.modules.filter(module => y.modules.includes(module))) problems.push(`A and B both hold the native module ${basename(module)}`);
   for (const ours of x.modules) {
     for (const theirs of y.modules) {
-      if (ours !== theirs && x.files.get(ours) === y.files.get(theirs)) problems.push(`the native modules ${basename(ours)} and ${basename(theirs)} have the same bytes`);
+      // Two modules' sameness is their bytes, whatever their permission bits.
+      if (ours !== theirs && x.files.get(ours)!.split(" ")[2] === y.files.get(theirs)!.split(" ")[2]) problems.push(`the native modules ${basename(ours)} and ${basename(theirs)} have the same bytes`);
     }
   }
   for (const [file, kind] of x.files) {
@@ -154,7 +156,7 @@ test("the archive comparison names what the earlier one named, on thousands of b
     for (const name of names) {
       if (next(3) === 0) continue;
       const kind = kinds[next(kinds.length)]!;
-      entries.push({ name, kind, content: kind === "file" || kind === "link" ? ["aa", "bb"][next(2)]! : "" });
+      entries.push({ name, kind, mode: kind === "file" ? [420, 493][next(2)]! : 0, content: kind === "file" || kind === "link" ? ["aa", "bb"][next(2)]! : "" });
     }
     return entries;
   };
@@ -164,16 +166,17 @@ test("the archive comparison names what the earlier one named, on thousands of b
     assert.deepEqual(written(archiveDifferences(a, b)), earlierDifferences(a, b), JSON.stringify({ a, b }));
   }
   // Two archives with each its own native module and the same other entries compare equal.
-  const module = (platform: string, content: string): ArchiveEntry => ({ name: `packages/natives/pdd-kit-natives.${platform}.node`, kind: "file", content });
-  const readme: ArchiveEntry = { name: "README.md", kind: "file", content: "aa" };
+  const module = (platform: string, content: string): ArchiveEntry => ({ name: `packages/natives/pdd-kit-natives.${platform}.node`, kind: "file", mode: 493, content });
+  const readme: ArchiveEntry = { name: "README.md", kind: "file", mode: 420, content: "aa" };
   assert.deepEqual(archiveDifferences([readme, module("linux-x64-gnu", "11")], [module("linux-x64-musl", "22"), { ...readme }]), []);
   assert.deepEqual(written(archiveDifferences([readme, module("linux-x64-gnu", "11")], [{ ...readme, content: "ab" }, module("linux-x64-musl", "22")])), ["README.md differs"]);
+  assert.deepEqual(written(archiveDifferences([readme, module("linux-x64-gnu", "11")], [{ ...readme, mode: 493 }, module("linux-x64-musl", "22")])), ["README.md differs"]);
 });
 
 test("each difference names its kind, the archive it is in, its entry, and a native module count only where one is meant", () => {
-  const module = (platform: string, content: string): ArchiveEntry => ({ name: `packages/natives/pdd-kit-natives.${platform}.node`, kind: "file", content });
-  const a: ArchiveEntry[] = [{ name: "README.md", kind: "file", content: "aa" }, { name: "pipe", kind: "other", content: "" }, module("linux-x64-gnu", "11")];
-  const b: ArchiveEntry[] = [{ name: "extra.md", kind: "file", content: "bb" }, { name: "README.md", kind: "link", content: "aa" }, module("linux-x64-musl", "11"), module("linux-arm64-musl", "33")];
+  const module = (platform: string, content: string): ArchiveEntry => ({ name: `packages/natives/pdd-kit-natives.${platform}.node`, kind: "file", mode: 493, content });
+  const a: ArchiveEntry[] = [{ name: "README.md", kind: "file", mode: 420, content: "aa" }, { name: "pipe", kind: "other", mode: 0, content: "" }, module("linux-x64-gnu", "11")];
+  const b: ArchiveEntry[] = [{ name: "extra.md", kind: "file", mode: 420, content: "bb" }, { name: "README.md", kind: "link", mode: 0, content: "aa" }, module("linux-x64-musl", "11"), module("linux-arm64-musl", "33")];
   const none = { other: "", count: 0 };
   assert.deepEqual(archiveDifferences(a, b), [
     { what: "other", side: 0, name: "pipe", ...none },
