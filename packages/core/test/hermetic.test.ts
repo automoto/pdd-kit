@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -54,7 +54,7 @@ test("a folder from temporary() or shortSocketFolder() is there for the test's a
   assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
 });
 
-test("home() is a home a git commit takes its author from, and bash started there runs no start-up file", () => {
+test("home() is a home a git commit takes its author from, whose shell start-up files are empty", () => {
   const folder = home();
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), HOME: folder, USERPROFILE: folder, XDG_CONFIG_HOME: join(folder, ".config") };
   const repository = temporary();
@@ -62,10 +62,8 @@ test("home() is a home a git commit takes its author from, and bash started ther
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "first");
   assert.equal(git("log", "-1", "--format=%an <%ae>"), "pdd-kit tests <tests@example.com>");
-  if (windows) return;
-  // Node's default stdio gives bash a socket for stdin, which makes Debian's and Ubuntu's bash read ~/.bashrc.
-  const shell = spawnSync("bash", ["-c", 'printf %s "$PATH"'], { env: { HOME: folder, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
-  assert.equal(shell.stdout, "/usr/bin:/bin");
+  // Empty, not missing, so a program that starts bash without --norc and --noprofile reads nothing of the person's there.
+  for (const file of [".bashrc", ".profile"]) assert.equal(readFileSync(join(folder, file), "utf8"), "", file);
 });
 
 test("shortSocketFolder() holds a Unix socket with an 80-byte name, however long the runner's temporary folder", { skip: windows && "Windows names its pipes, not folders" }, async () => {
