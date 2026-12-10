@@ -1,0 +1,20 @@
+{
+  "replay": [
+    "node",
+    "replay.mjs"
+  ],
+  "coverage": [
+    "node",
+    "coverage.mjs"
+  ],
+  "files": [
+    "packages/setup/src/index.ts",
+    "packages/setup/src/uninstall.ts",
+    "packages/setup/src/agents.ts",
+    "packages/setup/src/machine.ts",
+    "models/tla/SetupProtocol/SetupProtocol.tla",
+    "models/tla/SetupProtocol/crosscheck/TraceSetupProtocol.tla",
+    "models/tla/SetupProtocol/crosscheck/replay.mjs",
+    "models/tla/SetupProtocol/crosscheck/coverage.mjs"
+  ]
+}
