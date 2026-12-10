@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 
 import { systemLine } from "../src/backends/system.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
@@ -499,11 +499,6 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN 
     const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
     assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
     const relative = "isn't an absolute path on this system";
-    // The one environment every Lean and Lake process gets, from a Windows environment with every spelling.
-    const pinnedToolchain = { home: "C:\\elan", folder: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0", bin: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin", lean: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe" };
-    const windowsEnv = { Path: "C:\\Windows", lake_override_lean: "true", Lake_Override_Lean: "true", LAKE_OVERRIDE_LEAN: "true", lean_sysroot: "D:\\other", Elan_Home: "D:\\other", elan_toolchain: "other", Lean_CC: "D:\\cc.exe", curl: "D:\\curl.exe", KEPT: "yes" };
-    const child = pinnedLeanChildEnvironment(windowsEnv, pinnedToolchain, "win32");
-    assert.deepEqual(child, { KEPT: "yes", Path: `${pinnedToolchain.bin};C:\\Windows`, ELAN_HOME: "C:\\elan", ELAN_TOOLCHAIN: "leanprover/lean4:v4.34.0", LAKE_OVERRIDE_LEAN: "false", LEAN: pinnedToolchain.lean, LEAN_SYSROOT: pinnedToolchain.folder, ELAN: "" });
     // On Linux and macOS, by their rules.
     for (const [env, says] of [[{ ELAN_HOME: "" }, "ELAN_HOME is set but empty"], [{ ELAN_HOME: "elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "C:/elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "\\\\server\\share" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "/x/elan-home\n" }, "ELAN_HOME holds a control character"], [{ ELAN_HOME: "/x/elan-home:/usr/bin" }, "ELAN_HOME holds PATH's separator"], [{ HOME: "" }, "ELAN_HOME isn't set and HOME is empty"], [{}, "ELAN_HOME isn't set and HOME is empty"], [{ HOME: "home" }, `HOME ${relative}`]] as const) {
       const refused = await pinnedLeanInstalled(env, "linux");

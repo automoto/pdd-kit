@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { isFolderName, type ToolSource } from "../source.ts";
 import { leanToolchainPin } from "./pins.ts";
+import { toolchainParts, toolchainTag } from "./toolchain-rules.ts";
 
 const officialLean = "leanprover/lean4";
 
@@ -22,15 +23,12 @@ const taggedFolder = (repository: string, tag: string) =>
  * an owner, repository or tag that isn't one safe folder name.
  */
 export function parseToolchain(toolchain: string): { repository: string; tag: string } | undefined {
-  const text = toolchain.trim();
-  const [repository, version] = text.includes(":") ? text.split(/:(.*)/s) as [string, string] : [officialLean, text];
-  const parts = repository.split("/");
-  if (parts.length !== 2 || !parts.every(isFolderName)) return undefined;
+  const parts = toolchainParts(toolchain.trim());
+  if (!parts.ok || !isFolderName(parts.owner) || !isFolderName(parts.name)) return undefined;
   // elan reads a bare release number, with or without the repository before it, as that release's tag.
-  const release = /^v?(\d+\.\d+\.\d+(?:-rc\d+)?)$/.exec(version);
-  const tag = release ? `v${release[1]}` : version;
-  if (!isFolderName(tag) || /^(?:stable|nightly|beta)$/.test(tag)) return undefined;
-  return { repository, tag };
+  const tag = toolchainTag(parts.version);
+  if (!tag.ok || !isFolderName(tag.tag)) return undefined;
+  return { repository: `${parts.owner}/${parts.name}`, tag: tag.tag };
 }
 
 /**

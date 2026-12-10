@@ -262,6 +262,11 @@ lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
+-- src/backends/lean-kit/toolchain-rules.ts and its tests
+lean_lib ToolchainRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«toolchain-rules.types», `«toolchain-rules.def», `«toolchain-rules.spec», `«toolchain-rules.proof», `«toolchain-rules.test.types», `«toolchain-rules.test.spec», `«toolchain-rules.test.def», `«toolchain-rules.test.proof»]
+
 -- src/tree-digest-rules.ts and its tests
 lean_lib TreeDigestRules where
   srcDir := "src"

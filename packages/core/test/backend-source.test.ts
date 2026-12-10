@@ -307,13 +307,9 @@ test("a Lean toolchain is read the ways elan names one, at the pinned commit whe
   assert.deepEqual(pinned.skip, ["stage0"]);
   const other = leanToolchainSource("leanprover/lean4:v4.40.0")!;
   assert.deepEqual([other.version, other.tag, other.commit], ["v4.40.0", "v4.40.0", undefined], "another toolchain is fetched by its tag");
-  assert.deepEqual(parseToolchain("v4.20.0"), { repository: "leanprover/lean4", tag: "v4.20.0" });
-  assert.deepEqual(parseToolchain("4.20.0-rc2"), { repository: "leanprover/lean4", tag: "v4.20.0-rc2" });
-  assert.deepEqual(parseToolchain("leanprover/lean4:4.20.0"), { repository: "leanprover/lean4", tag: "v4.20.0" }, "elan reads a bare version after the colon as its tag");
-  assert.deepEqual(parseToolchain("leanprover/lean4:4.34.0"), parseToolchain("leanprover/lean4:v4.34.0"));
   assert.equal(leanToolchainSource("leanprover/lean4:4.34.0")!.commit, leanToolchainPin.commit, "the pinned toolchain written without its v is still the pin");
   for (const unsafe of ["../lean4:v4.34.0", "leanprover/..:v4.34.0", "a..b/lean4:v4.34.0", ".hidden/lean4:v4.34.0"]) assert.equal(parseToolchain(unsafe), undefined, unsafe);
-  for (const unreadable of ["stable", "leanprover/lean4:stable", "leanprover/lean4:..", "leanprover/lean4:a/b", ""]) assert.equal(parseToolchain(unreadable), undefined, unreadable);
+  for (const unreadable of ["leanprover/lean4:..", "leanprover/lean4:a/b", ""]) assert.equal(parseToolchain(unreadable), undefined, unreadable);
   const fork = leanToolchainSource("myfork/lean4:v4.34.0")!;
   const forkFolder = `v4.34.0+${createHash("sha256").update("myfork/lean4:v4.34.0").digest("hex")}`;
   assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", forkFolder, undefined, "v4.34.0"]);

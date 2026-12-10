@@ -6,6 +6,7 @@ import { posix, win32 } from "node:path";
 import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
+import { keptVariables, leanOverrides, pathIndex, pinnedSettings } from "./toolchain-rules.ts";
 
 /** A pin's release archives, by the target each is built for. */
 type Archives = Readonly<Record<string, { file: string; sha256: string }>>;
@@ -205,7 +206,7 @@ export function pinnedLeanLines(): string[] {
     `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
     // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
     // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-    unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
+    unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides()]),
     'LAKE_OVERRIDE_LEAN=false',
     'LEAN="$lean_bin/lean$exe"',
     'LEAN_SYSROOT="$lean_home"',
@@ -236,13 +237,6 @@ export function pinnedLeanPackageLines(): string[] {
   ];
 }
 
-/**
- * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
- * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
- * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
- */
-export const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"] as const;
-
 /** The pinned toolchain as a check found it: the elan home, the toolchain's folder, its `bin`, and its lean. */
 export type PinnedToolchain = { home: string; folder: string; bin: string; lean: string };
 
@@ -250,18 +244,17 @@ export type PinnedToolchain = { home: string; folder: string; bin: string; lean:
  * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
  * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
  * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
- * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. Which variables
+ * go, and what the toolchain's own are, are toolchain-rules.ts's rules; each name is compared in upper case as Node
+ * writes it.
  */
-export function pinnedLeanChildEnvironment(env: NodeJS.ProcessEnv, pinned: PinnedToolchain, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv & { ELAN_HOME: string; ELAN_TOOLCHAIN: string } {
-  const replaced = new Set<string>(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
-  const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-  const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
-  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
-  return {
-    ...kept,
-    [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
-    LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
-  };
+export function pinnedLeanChildEnvironment(env: NodeJS.ProcessEnv, pinned: PinnedToolchain, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const entries = Object.entries(env);
+  const uppers = entries.map(([name]) => name.toUpperCase());
+  const kept = keptVariables(uppers);
+  const [pathName, path] = entries[pathIndex(uppers)] ?? ["PATH", undefined];
+  const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, leanToolchainPin.toolchain, pinned.lean, pinned.folder, platform === "win32");
+  return Object.fromEntries([...entries.filter((_, at) => kept[at]), ...settings.map(({ name, value }) => [name, value] as const)]);
 }
 
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
@@ -301,7 +294,7 @@ export async function pinnedLeanInstalled(env: NodeJS.ProcessEnv = process.env, 
  * How lake or lean may run, as `pinnedLeanInstalled` and `pinnedLeanEnvironment` say: the pinned toolchain's own `lake`
  * and `lean`, by absolute path, and the environment to run them with, or why not.
  */
-export type PinnedLean = { lake: string; lean: string; env: NodeJS.ProcessEnv & { ELAN_HOME: string; ELAN_TOOLCHAIN: string } } | { problem: string };
+export type PinnedLean = { lake: string; lean: string; env: NodeJS.ProcessEnv } | { problem: string };
 
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
