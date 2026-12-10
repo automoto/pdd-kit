@@ -283,26 +283,26 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
           let _t5 ← lineCommentAt units «at» language
           if _t5 then
             let _t6 ← lineEnd units «at»
-            let stop := _t6
+            let lineStop := _t6
             hiddenStarts := Array.push hiddenStarts «at»
-            hiddenEnds := Array.push hiddenEnds stop
-            «at» := stop
+            hiddenEnds := Array.push hiddenEnds lineStop
+            «at» := lineStop
           else
             let _t7 ← blockOpenAt units «at» language
             if _t7 then
               let _t8 ← blockEnd units «at» language
-              let stop := _t8
+              let blockStop := _t8
               hiddenStarts := Array.push hiddenStarts «at»
-              hiddenEnds := Array.push hiddenEnds stop
-              «at» := stop
+              hiddenEnds := Array.push hiddenEnds blockStop
+              «at» := blockStop
             else
               let _t9 ← tripleAt units «at» language
               if _t9 then
                 let _t10 ← tripleEnd units «at»
-                let stop := _t10
+                let tripleStop := _t10
                 hiddenStarts := Array.push hiddenStarts «at»
-                hiddenEnds := Array.push hiddenEnds stop
-                «at» := stop
+                hiddenEnds := Array.push hiddenEnds tripleStop
+                «at» := tripleStop
               else
                 let _t11 ← quoteAt units «at» language
                 if _t11 then

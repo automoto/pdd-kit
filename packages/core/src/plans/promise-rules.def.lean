@@ -187,8 +187,8 @@ method commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
     if closer ≠ "" then
       let close := JSString.indexOf trimmed closer
       let «end» := if close ≥ 0 then close else trimmed.length
-      let start := if «end» > 0 && JSString.slice trimmed 0 1 = "*" then 1 else 0
-      return { comment := true, start := start, «end» := «end», closer := if close ≥ 0 then "" else closer }
+      let blockStart := if «end» > 0 && JSString.slice trimmed 0 1 = "*" then 1 else 0
+      return { comment := true, start := blockStart, «end» := «end», closer := if close ≥ 0 then "" else closer }
     if style = 1 && JSString.slice trimmed 0 3 = "//@" then
       let _t4 ← contractEnd trimmed spaces
       let words := _t4
@@ -198,8 +198,8 @@ method commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
     if style = 1 && JSString.slice trimmed 0 2 = "//" then
       let _t5 ← runEnd trimmed 0 "/"
       let slashes := _t5
-      let start := if JSString.slice trimmed slashes (slashes + 1) = "!" then slashes + 1 else slashes
-      return { comment := true, start := start, «end» := trimmed.length, closer := "" }
+      let lineStart := if JSString.slice trimmed slashes (slashes + 1) = "!" then slashes + 1 else slashes
+      return { comment := true, start := lineStart, «end» := trimmed.length, closer := "" }
     if style = 1 && JSString.slice trimmed 0 2 = "/*" then
       let _t6 ← blockCut trimmed "*/"
       return _t6

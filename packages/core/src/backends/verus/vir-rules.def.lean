@@ -451,8 +451,8 @@ method readVirSegment (segment : String) returns (res : VirSegmentRead)
       return _t25
     if mark = "tdis%" || mark = "vdis%" then
       let _t26 ← digitRun segment 5
-      let run := _t26
-      let «end» := run.«at»
+      let disRun := _t26
+      let «end» := disRun.«at»
       if «end» > 5 && JSString.slice segment 5 6 ≠ "0" && JSString.slice segment «end» («end» + 1) = "%" && «end» + 1 < segment.length then
         let _t27 ← segmentRead "name" (mark = "tdis%") (JSString.slice segment 5 «end») (JSString.slice segment («end» + 1) segment.length) false
         return _t27
@@ -460,15 +460,15 @@ method readVirSegment (segment : String) returns (res : VirSegmentRead)
       return _t28
     if mark = "ctor%" && JSString.slice segment 5 6 ≠ "0" then
       let _t29 ← digitRun segment 5
-      let run := _t29
-      if run.«at» = segment.length then
+      let ctorRun := _t29
+      if ctorRun.«at» = segment.length then
         let _t30 ← segmentRead "unnamed" false "" segment false
         return _t30
     let _t31 ← isNumberedMark mark
     if _t31 && segment.length > mark.length then
       let _t32 ← digitRun segment mark.length
-      let run := _t32
-      if run.«at» = segment.length then
+      let numberRun := _t32
+      if numberRun.«at» = segment.length then
         let _t33 ← segmentRead "unnamed" false "" segment (mark = "foreign_mod%")
         return _t33
     if segment = "" || mark ≠ "" then

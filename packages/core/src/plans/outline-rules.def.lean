@@ -212,18 +212,18 @@ method readTag (line : String) returns (res : TagReading)
                 «at» := line.length
               else
                 let _t19 ← decodeEntities (JSString.slice line (v + 1) close)
-                let value := _t19
+                let quotedValue := _t19
                 names := Array.push names attrName
-                values := Array.push values value
+                values := Array.push values quotedValue
                 «at» := close + 1
             else
               let _t20 ← runFrom line v 7
               let unquoted := _t20
               let u := v + unquoted.n
               let _t21 ← decodeEntities (JSString.slice line v u)
-              let value := _t21
+              let bareValue := _t21
               names := Array.push names attrName
-              values := Array.push values value
+              values := Array.push values bareValue
               «at» := u
     if done then
       let _t22 ← tagRead ok name names values selfClosing (JSString.slice line restFrom line.length)

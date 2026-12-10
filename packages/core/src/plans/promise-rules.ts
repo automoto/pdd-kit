@@ -192,8 +192,8 @@ export function commentCut(trimmed: string, style: number, closer: string, space
   if (closer !== "") {
     const close = trimmed.indexOf(closer);
     const end = close >= 0 ? close : trimmed.length;
-    const start = end > 0 && trimmed.slice(0, 1) === "*" ? 1 : 0;
-    return { comment: true, start: start, end: end, closer: close >= 0 ? "" : closer };
+    const blockStart = end > 0 && trimmed.slice(0, 1) === "*" ? 1 : 0;
+    return { comment: true, start: blockStart, end: end, closer: close >= 0 ? "" : closer };
   }
   if (style === 1 && trimmed.slice(0, 3) === "//@") {
     const words = contractEnd(trimmed, spaces);
@@ -202,8 +202,8 @@ export function commentCut(trimmed: string, style: number, closer: string, space
   }
   if (style === 1 && trimmed.slice(0, 2) === "//") {
     const slashes = runEnd(trimmed, 0, "/");
-    const start = trimmed.slice(slashes, slashes + 1) === "!" ? slashes + 1 : slashes;
-    return { comment: true, start: start, end: trimmed.length, closer: "" };
+    const lineStart = trimmed.slice(slashes, slashes + 1) === "!" ? slashes + 1 : slashes;
+    return { comment: true, start: lineStart, end: trimmed.length, closer: "" };
   }
   if (style === 1 && trimmed.slice(0, 2) === "/*") return blockCut(trimmed, "*/");
   if (style === 2 && trimmed.slice(0, 2) === "\\*") {

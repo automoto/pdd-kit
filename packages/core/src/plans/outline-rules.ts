@@ -339,17 +339,17 @@ export function readTag(line: string): TagReading {
             done = true;
             at = line.length;
           } else {
-            const value = decodeEntities(line.slice(v + 1, close));
+            const quotedValue = decodeEntities(line.slice(v + 1, close));
             names.push(attrName);
-            values.push(value);
+            values.push(quotedValue);
             at = close + 1;
           }
         } else {
           const unquoted = runFrom(line, v, 7);
           const u = v + unquoted.n;
-          const value = decodeEntities(line.slice(v, u));
+          const bareValue = decodeEntities(line.slice(v, u));
           names.push(attrName);
-          values.push(value);
+          values.push(bareValue);
           at = u;
         }
       }

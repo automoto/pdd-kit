@@ -867,8 +867,8 @@ function spanEndAt(chars, at) {
     if (c === "/" && next === "*")
         return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
     // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-    const wordBefore = isAsciiWordChar(charAt(chars, at - 1));
-    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordBefore)) {
+    const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
         const raw = rawStringEnd(chars, at);
         if (raw > 0)
             return { end: raw, comment: false, lineComment: false };
@@ -1089,8 +1089,8 @@ function verusOpenAt(code, i) {
     //@ type i nat
     //@ ensures \result === verusOpenRule(code, i)
     // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-    const wordBefore = isAsciiWordChar(code.slice(i - 1, i));
-    if (i > 0 && wordBefore)
+    const wordCharBefore = isAsciiWordChar(code.slice(i - 1, i));
+    if (i > 0 && wordCharBefore)
         return 0;
     if (code.slice(i, i + 5) !== "verus")
         return 0;
@@ -2681,21 +2681,21 @@ function readVirSegment(segment) {
     if (mark === "t%" && segment.length > 2)
         return segmentRead("name", true, "", segment.slice(2, segment.length), false);
     if (mark === "tdis%" || mark === "vdis%") {
-        const run = digitRun(segment, 5);
-        const end = run.at;
+        const disRun = digitRun(segment, 5);
+        const end = disRun.at;
         if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
             return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
         }
         return segmentRead("bad", false, "", segment, false);
     }
     if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
-        const run = digitRun(segment, 5);
-        if (run.at === segment.length)
+        const ctorRun = digitRun(segment, 5);
+        if (ctorRun.at === segment.length)
             return segmentRead("unnamed", false, "", segment, false);
     }
     if (isNumberedMark(mark) && segment.length > mark.length) {
-        const run = digitRun(segment, mark.length);
-        if (run.at === segment.length)
+        const numberRun = digitRun(segment, mark.length);
+        if (numberRun.at === segment.length)
             return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
     }
     if (segment === "" || mark !== "")

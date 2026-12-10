@@ -144,16 +144,16 @@ export function readPosixLine(line: string): PosixLine {
   let sizeEnd = valueEnd + 1;
   let size = "";
   if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
-    const first = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-    let hex = sizeEnd < line.length && first;
-    while (hex) {
+    const sizeFirst = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+    let sizeHex = sizeEnd < line.length && sizeFirst;
+    while (sizeHex) {
       //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
       //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
-      //@ invariant hex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+      //@ invariant sizeHex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
       //@ decreases line.length - sizeEnd
       sizeEnd = sizeEnd + 1;
-      const next = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-      hex = sizeEnd < line.length && next;
+      const sizeNext = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+      sizeHex = sizeEnd < line.length && sizeNext;
     }
     size = line.slice(valueEnd + 1, sizeEnd);
   }

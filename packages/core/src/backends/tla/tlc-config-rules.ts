@@ -208,18 +208,18 @@ export function tlcConfigTokens(text: string): string[] {
     } else if (isSpaceChar(text.slice(at, at + 1))) {
       at = at + 1;
     } else if (text.slice(at, at + 1) === "\"") {
-      const end = stringEnd(text, at);
-      if (end === 0) break;
-      tokens.push(text.slice(at, end));
-      at = end;
+      const quoteEnd = stringEnd(text, at);
+      if (quoteEnd === 0) break;
+      tokens.push(text.slice(at, quoteEnd));
+      at = quoteEnd;
     } else {
-      const end = wordEnd(text, at);
-      if (end === at) {
+      const runEnd = wordEnd(text, at);
+      if (runEnd === at) {
         tokens.push(text.slice(at, at + 1));
         at = at + 1;
       } else {
-        tokens.push(text.slice(at, end));
-        at = end;
+        tokens.push(text.slice(at, runEnd));
+        at = runEnd;
       }
     }
   }

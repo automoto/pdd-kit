@@ -348,8 +348,8 @@ export function spanEndAt(chars: string[], at: number): SpanEnd {
   if (c === "/" && next === "/") return { end: lineCommentEnd(chars, at), comment: true, lineComment: true };
   if (c === "/" && next === "*") return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
   // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-  const wordBefore = isAsciiWordChar(charAt(chars, at - 1));
-  if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordBefore)) {
+  const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
+  if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
     const raw = rawStringEnd(chars, at);
     if (raw > 0) return { end: raw, comment: false, lineComment: false };
     if (opensByteLiteral(chars, at)) return { end: quotedEnd(chars, at + 1), comment: false, lineComment: false };
@@ -562,8 +562,8 @@ export function verusOpenAt(code: string, i: number): Offset {
   //@ type i nat
   //@ ensures \result === verusOpenRule(code, i)
   // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-  const wordBefore = isAsciiWordChar(code.slice(i - 1, i));
-  if (i > 0 && wordBefore) return 0;
+  const wordCharBefore = isAsciiWordChar(code.slice(i - 1, i));
+  if (i > 0 && wordCharBefore) return 0;
   if (code.slice(i, i + 5) !== "verus") return 0;
   const bang = skipSpaces(code, i + 5);
   if (code.slice(bang, bang + 1) !== "!") return 0;

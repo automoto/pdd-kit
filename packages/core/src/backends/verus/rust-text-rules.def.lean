@@ -215,8 +215,8 @@ method spanEndAt (chars : Array String) («at» : Nat) returns (res : SpanEnd)
       return { «end» := _t10, comment := true, lineComment := false }
     let _t12 ← charAt chars («at» - 1)
     let _t11 ← isAsciiWordChar _t12
-    let wordBefore := _t11
-    if (c = "r" || c = "b" || c = "c") && !(«at» > 0 && wordBefore) then
+    let wordCharBefore := _t11
+    if (c = "r" || c = "b" || c = "c") && !(«at» > 0 && wordCharBefore) then
       let _t13 ← rawStringEnd chars «at»
       let raw := _t13
       if raw > 0 then
@@ -389,8 +389,8 @@ method verusOpenAt (code : String) (i : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.verusOpenRule code i : Prop)
   do
     let _t25 ← isAsciiWordChar (JSString.slice code (i - 1) i)
-    let wordBefore := _t25
-    if i > 0 && wordBefore then
+    let wordCharBefore := _t25
+    if i > 0 && wordCharBefore then
       return 0
     if JSString.slice code i (i + 5) ≠ "verus" then
       return 0

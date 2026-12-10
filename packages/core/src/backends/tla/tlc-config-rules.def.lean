@@ -204,20 +204,20 @@ method tlcConfigTokens (text : String) returns (res : Array String)
             «at» := «at» + 1
           else if JSString.slice text «at» («at» + 1) = "\"" then
             let _t12 ← stringEnd text «at»
-            let «end» := _t12
-            if «end» = 0 then
+            let quoteEnd := _t12
+            if quoteEnd = 0 then
               break
-            tokens := Array.push tokens (JSString.slice text «at» «end»)
-            «at» := «end»
+            tokens := Array.push tokens (JSString.slice text «at» quoteEnd)
+            «at» := quoteEnd
           else
             let _t13 ← wordEnd text «at»
-            let «end» := _t13
-            if «end» = «at» then
+            let runEnd := _t13
+            if runEnd = «at» then
               tokens := Array.push tokens (JSString.slice text «at» («at» + 1))
               «at» := «at» + 1
             else
-              tokens := Array.push tokens (JSString.slice text «at» «end»)
-              «at» := «end»
+              tokens := Array.push tokens (JSString.slice text «at» runEnd)
+              «at» := runEnd
     return tokens
 
 method isConfigKeyword (token : String) returns (res : Bool)

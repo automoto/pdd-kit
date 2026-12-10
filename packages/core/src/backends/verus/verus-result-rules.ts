@@ -267,24 +267,24 @@ export function movedLinesFrom(lines: string[], at: number, mode: number, depth:
   if (at >= lines.length) return moved;
   const line = lines[at]!;
   if (mode === 1) {
-    const after = line.indexOf("*/") >= 0 ? 0 : 1;
-    return movedLinesFrom(lines, at + 1, after, depth, [...moved, true]);
+    const commentNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, commentNext, depth, [...moved, true]);
   }
   if (mode === 2) {
-    const inside = bracketsFrom(line, 0, depth);
-    const after = inside <= 0 ? 0 : 2;
-    return movedLinesFrom(lines, at + 1, after, inside, [...moved, true]);
+    const stillInside = bracketsFrom(line, 0, depth);
+    const attributeNext = stillInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, attributeNext, stillInside, [...moved, true]);
   }
   if (line === "" || (line.slice(0, 2) === "//" && line.slice(0, 3) !== "//!" && line.slice(0, 3) !== "///")) return movedLinesFrom(lines, at + 1, 0, depth, [...moved, false]);
   if (line.slice(0, 3) === "//!") return movedLinesFrom(lines, at + 1, 0, depth, [...moved, true]);
   if (line.slice(0, 3) === "/*!") {
-    const after = line.indexOf("*/") >= 0 ? 0 : 1;
-    return movedLinesFrom(lines, at + 1, after, depth, [...moved, true]);
+    const openedNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, openedNext, depth, [...moved, true]);
   }
   if (line.slice(0, 3) === "#![") {
-    const inside = bracketsFrom(line, 0, 0);
-    const after = inside <= 0 ? 0 : 2;
-    return movedLinesFrom(lines, at + 1, after, inside, [...moved, true]);
+    const openInside = bracketsFrom(line, 0, 0);
+    const openNext = openInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, openNext, openInside, [...moved, true]);
   }
   return moved;
 }

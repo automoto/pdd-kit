@@ -589,20 +589,20 @@ export function readVirSegment(segment: string): VirSegmentRead {
   const mark = markOf(segment);
   if (mark === "t%" && segment.length > 2) return segmentRead("name", true, "", segment.slice(2, segment.length), false);
   if (mark === "tdis%" || mark === "vdis%") {
-    const run = digitRun(segment, 5);
-    const end = run.at;
+    const disRun = digitRun(segment, 5);
+    const end = disRun.at;
     if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
       return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
     }
     return segmentRead("bad", false, "", segment, false);
   }
   if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
-    const run = digitRun(segment, 5);
-    if (run.at === segment.length) return segmentRead("unnamed", false, "", segment, false);
+    const ctorRun = digitRun(segment, 5);
+    if (ctorRun.at === segment.length) return segmentRead("unnamed", false, "", segment, false);
   }
   if (isNumberedMark(mark) && segment.length > mark.length) {
-    const run = digitRun(segment, mark.length);
-    if (run.at === segment.length) return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
+    const numberRun = digitRun(segment, mark.length);
+    if (numberRun.at === segment.length) return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
   }
   if (segment === "" || mark !== "") return segmentRead("bad", false, "", segment, false);
   return segmentRead("name", false, "", segment, false);

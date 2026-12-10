@@ -106,13 +106,13 @@ def movedLinesFrom (lines : Array String) («at» : Nat) (mode : Int) (depth : I
   else
     let line := lines[«at»]!
     if mode = 1 then
-      let after := if JSString.indexOf line "*/" ≥ 0 then 0 else 1
-      movedLinesFrom lines («at» + 1) after depth (moved ++ #[true])
+      let commentNext := if JSString.indexOf line "*/" ≥ 0 then 0 else 1
+      movedLinesFrom lines («at» + 1) commentNext depth (moved ++ #[true])
     else
       if mode = 2 then
-        let inside := bracketsFrom line 0 depth
-        let after := if inside ≤ 0 then 0 else 2
-        movedLinesFrom lines («at» + 1) after inside (moved ++ #[true])
+        let stillInside := bracketsFrom line 0 depth
+        let attributeNext := if stillInside ≤ 0 then 0 else 2
+        movedLinesFrom lines («at» + 1) attributeNext stillInside (moved ++ #[true])
       else
         if line = "" ∨ JSString.slice line 0 2 = "//" ∧ JSString.slice line 0 3 ≠ "//!" ∧ JSString.slice line 0 3 ≠ "///" then
           movedLinesFrom lines («at» + 1) 0 depth (moved ++ #[false])
@@ -121,13 +121,13 @@ def movedLinesFrom (lines : Array String) («at» : Nat) (mode : Int) (depth : I
             movedLinesFrom lines («at» + 1) 0 depth (moved ++ #[true])
           else
             if JSString.slice line 0 3 = "/*!" then
-              let after := if JSString.indexOf line "*/" ≥ 0 then 0 else 1
-              movedLinesFrom lines («at» + 1) after depth (moved ++ #[true])
+              let openedNext := if JSString.indexOf line "*/" ≥ 0 then 0 else 1
+              movedLinesFrom lines («at» + 1) openedNext depth (moved ++ #[true])
             else
               if JSString.slice line 0 3 = "#![" then
-                let inside := bracketsFrom line 0 0
-                let after := if inside ≤ 0 then 0 else 2
-                movedLinesFrom lines («at» + 1) after inside (moved ++ #[true])
+                let openInside := bracketsFrom line 0 0
+                let openNext := if openInside ≤ 0 then 0 else 2
+                movedLinesFrom lines («at» + 1) openNext openInside (moved ++ #[true])
               else
                 moved
 termination_by lines.size - «at»

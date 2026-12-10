@@ -101,19 +101,19 @@ method readPosixLine (line : String) returns (res : PosixLine)
     let mut size : String := ""
     if value ≠ "" && valueEnd < line.length && JSString.slice line valueEnd (valueEnd + 1) = " " then
       let _t2 ← isHexDigit (JSString.slice line sizeEnd (sizeEnd + 1))
-      let first := _t2
-      let mut hex : Bool := sizeEnd < line.length && first
-      while hex
+      let sizeFirst := _t2
+      let mut sizeHex : Bool := sizeEnd < line.length && sizeFirst
+      while sizeHex
         invariant invariant_10: (valueEnd + 1 ≤ sizeEnd : Prop)
         invariant invariant_11: (sizeEnd ≤ line.length : Prop)
         invariant invariant_12: (∀ i : Nat, valueEnd + 1 ≤ i → i < sizeEnd → Pure.isHexDigit (JSString.slice line i (i + 1)) : Prop)
-        invariant invariant_13: (hex ↔ sizeEnd < line.length ∧ Pure.isHexDigit (JSString.slice line sizeEnd (sizeEnd + 1)) : Prop)
+        invariant invariant_13: (sizeHex ↔ sizeEnd < line.length ∧ Pure.isHexDigit (JSString.slice line sizeEnd (sizeEnd + 1)) : Prop)
         decreasing line.length - sizeEnd
       do
         sizeEnd := sizeEnd + 1
         let _t3 ← isHexDigit (JSString.slice line sizeEnd (sizeEnd + 1))
-        let next := _t3
-        hex := sizeEnd < line.length && next
+        let sizeNext := _t3
+        sizeHex := sizeEnd < line.length && sizeNext
       size := JSString.slice line (valueEnd + 1) sizeEnd
     let mut blank : Bool := true
     let mut i : Nat := if value = "" then «end» + 2 else if size = "" then valueEnd else sizeEnd

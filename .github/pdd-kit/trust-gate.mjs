@@ -6309,16 +6309,16 @@ function readPosixLine(line) {
     let sizeEnd = valueEnd + 1;
     let size = "";
     if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
-        const first = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-        let hex = sizeEnd < line.length && first;
-        while (hex) {
+        const sizeFirst = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+        let sizeHex = sizeEnd < line.length && sizeFirst;
+        while (sizeHex) {
             //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
             //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
-            //@ invariant hex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+            //@ invariant sizeHex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
             //@ decreases line.length - sizeEnd
             sizeEnd = sizeEnd + 1;
-            const next = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-            hex = sizeEnd < line.length && next;
+            const sizeNext = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+            sizeHex = sizeEnd < line.length && sizeNext;
         }
         size = line.slice(valueEnd + 1, sizeEnd);
     }
@@ -11881,8 +11881,8 @@ function spanEndAt(chars, at) {
     if (c === "/" && next === "*")
         return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
     // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-    const wordBefore = isAsciiWordChar(charAt(chars, at - 1));
-    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordBefore)) {
+    const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
         const raw = rawStringEnd(chars, at);
         if (raw > 0)
             return { end: raw, comment: false, lineComment: false };
@@ -12103,8 +12103,8 @@ function verusOpenAt(code, i) {
     //@ type i nat
     //@ ensures \result === verusOpenRule(code, i)
     // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-    const wordBefore = isAsciiWordChar(code.slice(i - 1, i));
-    if (i > 0 && wordBefore)
+    const wordCharBefore = isAsciiWordChar(code.slice(i - 1, i));
+    if (i > 0 && wordCharBefore)
         return 0;
     if (code.slice(i, i + 5) !== "verus")
         return 0;
@@ -13695,21 +13695,21 @@ function readVirSegment(segment) {
     if (mark === "t%" && segment.length > 2)
         return segmentRead("name", true, "", segment.slice(2, segment.length), false);
     if (mark === "tdis%" || mark === "vdis%") {
-        const run = digitRun(segment, 5);
-        const end = run.at;
+        const disRun = digitRun(segment, 5);
+        const end = disRun.at;
         if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
             return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
         }
         return segmentRead("bad", false, "", segment, false);
     }
     if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
-        const run = digitRun(segment, 5);
-        if (run.at === segment.length)
+        const ctorRun = digitRun(segment, 5);
+        if (ctorRun.at === segment.length)
             return segmentRead("unnamed", false, "", segment, false);
     }
     if (isNumberedMark(mark) && segment.length > mark.length) {
-        const run = digitRun(segment, mark.length);
-        if (run.at === segment.length)
+        const numberRun = digitRun(segment, mark.length);
+        if (numberRun.at === segment.length)
             return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
     }
     if (segment === "" || mark !== "")
