@@ -5,7 +5,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -59,6 +59,9 @@ async function project(t: TestContext, files: Record<string, string>): Promise<s
 }
 
 const lastLine = (text: string) => text.trimEnd().split("\n").at(-1);
+
+/** Whether a clang is on PATH: the stand-in PAL's clang reads a compile command with it, as clang's driver does (`-###`). */
+const hasClang = spawnSync("clang", ["--version"], { stdio: "ignore" }).status === 0;
 
 test("a TRUSTED comment counts only as a line comment in the comments directly above its site, one per site, and every other one is a stray", () => {
   const source = readSourceText("/r/a.c", [
@@ -477,7 +480,7 @@ async function emptyPalOut(root: string, out = "out") {
   return dir;
 }
 
-test("pulse-c: a compilation database whose command names a C file other than by the absolute path PAL is given, as a path relative to its directory does, is refused, since PAL then keeps none of the file", async t => {
+test("pulse-c: a compilation database whose command names a C file other than by the absolute path PAL is given, as a path relative to its directory does, is refused, since PAL then keeps none of the file", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
   const root = await project(t, {
     "src/pal.h": testPalHeader,
     "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
@@ -492,7 +495,14 @@ test("pulse-c: a compilation database whose command names a C file other than by
   await emptyPalOut(root);
   const relative = await gate();
   assert.equal(relative.ok, false, relative.text);
-  assert.ok(relative.text.split("\n").includes(`PAL        src/a.c  compile_commands.json's command for it names it ../src/a.c, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${join(root, "src/a.c").replace(/\\/g, "/")}: write the command with the file's absolute path, as CMake and Bear do`), relative.text);
+  assert.ok(relative.text.split("\n").includes(`PAL        src/a.c  compile_commands.json's command for it can't be read as PAL reads it: its words never spell ${join(root, "src/a.c")} as the absolute path PAL is given, and PAL translates none of a file its command names any other way: write the command with the file's absolute path, as CMake and Bear do`), relative.text);
+
+  // An option's operand that names the file is no file the driver compiles: here the driver compiles a.c through a link.
+  await symlink(join(root, "src"), join(root, "alias"), "dir");
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: join(root, "build"), file: "../src/a.c", arguments: [cc, "-std=c17", "-c", "../alias/a.c", "-MT", join(root, "src/a.c"), "-o", "a.o"] }]));
+  const operand = await gate();
+  assert.equal(operand.ok, false, operand.text);
+  assert.match(operand.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it compiles \.\.\/alias\/a\.c, and PAL translates none/m, operand.text);
 
   await database(join(root, "src/a.c"));
   await rm(join(root, "out"), { recursive: true });
@@ -502,7 +512,127 @@ test("pulse-c: a compilation database whose command names a C file other than by
   assert.match(absolute.text, /^linked {5}pay {2}src\/a\.o holds T pay/m);
 });
 
-test("pulse-c: the file is compared with the database as PAL spells its input, `.` parts dropped and `..` kept, whether the gate is given it absolute or from the current folder", { skip: process.platform === "win32" ? "Windows resolves `..` in an input, as GetFullPathName does" : false }, async t => {
+// The file is taken out of a command's other words where one spells it as PAL's input; an option's operand that spells
+// it too can't be told from it by its spelling, so the gate refuses the command instead of dropping the operand.
+test("pulse-c: a database command that spells the file in an option's operand too is refused, since the file can't be taken out of it alone", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  const cc = process.env.CC || "cc";
+  const source = join(root, "src/a.c");
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [cc, "-include", source, "-c", source] }]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  const gate = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
+  assert.equal(gate.ok, false, gate.text);
+  assert.match(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words spell \S*src\/a\.c 2 times/m);
+});
+
+// clang reads every word after a command's `--` as an input: the gate's own flags go before it, and the file after it.
+const clangPath = ["clang-20", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
+test("pulse-c: a database command with -- before its source is read by PAL's preprocessor and the build's alike, every flag before the -- and the file after it", { skip: clangPath === undefined && "no clang, whose command lines take --" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [clangPath, "-std=c17", "-c", "--", join(root, "src/a.c")] }]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  // PAL's clang is a clang here, as it is in PAL's checkout, since cc may not take --.
+  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\nexec '${clangPath}' "$@"\n`, { mode: 0o755 });
+  const gate = await palTrust({ runs: [{ files: [join(root, "src/a.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(gate.ok, true, gate.text);
+  assert.match(gate.text, /^linked {5}pay {2}src\/a\.o holds T pay/m);
+});
+
+// What the reading can't rebuild as clang reads it is refused: an argument file clang expands in its words' place, a -x
+// after the file, which clang applies to no file but a rebuilt command, the file last, would apply to it, and a target the
+// compiler's name gives, which clang's tooling puts first when LLVM knows it.
+test("pulse-c: a database command with an argument file, a -x after its source, or a target in its compiler's name is refused, since the gate can't rebuild it as clang reads it", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    "args.rsp": "-std=c17\n",
+  });
+  const cc = process.env.CC || "cc";
+  const source = join(root, "src/a.c");
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  const gate = async (words: string[]) => {
+    await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: words }]));
+    return palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
+  };
+  const refused = (text: string) => /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: (.*)$/m.exec(text)?.[1];
+  assert.match(refused((await gate([cc, "@args.rsp", "-c", source])).text) ?? "", /^it reads words from the argument file @args\.rsp/);
+  assert.match(refused((await gate([cc, "-c", source, "-x", "c++"])).text) ?? "", /^its -x comes after the file/);
+  assert.match(refused((await gate([join(root, "no-such", "arm-none-eabi-gcc-13"), "-c", source])).text) ?? "", /^its compiler's name begins with arm-none-eabi, .*--target=arm-none-eabi/);
+  assert.equal(refused((await gate([join(root, "no-such", "arm-none-eabi-gcc-13"), "--target=arm-none-eabi", "-c", source])).text), undefined, "a command that names its target itself");
+});
+
+// A command the reading can't rebuild is refused before any compiler runs on it, in either form of database: neither the
+// build's compiler nor PAL's clang is started, so an argument file is never opened.
+test("pulse-c: a database command or compile_flags.txt that reads an argument file is refused before any compiler runs", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : false }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    "args.rsp": "-std=c17\n",
+  });
+  const source = join(root, "src/a.c");
+  const log = join(root, "launched.log");
+  const logging = join(root, "bin", "cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\necho clang >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const gate = () => palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
+  for (const write of [
+    () => writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [logging, "@args.rsp", "-c", source] }])),
+    async () => { await rm(join(root, "compile_commands.json")); await writeFile(join(root, "src", "compile_flags.txt"), "@../args.rsp\n"); },
+  ]) {
+    await write();
+    const result = await gate();
+    assert.equal(result.ok, false, result.text);
+    assert.match(result.text, /^PAL {8}src\/a\.c {2}\S*(?:compile_commands\.json|compile_flags\.txt)'s command for it can't be read as PAL reads it: it reads words from the argument file @/m, result.text);
+    assert.equal(existsSync(log), false, `no compiler runs: ${existsSync(log) ? await readFile(log, "utf8") : ""}`);
+  }
+});
+
+// The command the gate checks is the one both preprocessors run: a database that changes after the check, here while
+// the driver is asked which file it compiles, changes nothing the gate runs.
+test("pulse-c: the preprocessors run the database command the gate checked, never one read again after the check", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  const source = join(root, "src/a.c");
+  const log = join(root, "launched.log");
+  const swapped = join(root, "bin", "swapped-cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(swapped, `#!/bin/sh\necho swapped >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const database = join(root, "compile_commands.json");
+  await writeFile(database, JSON.stringify([{ directory: root, file: "src/a.c", arguments: [process.env.CC || "cc", "-c", source] }]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  // PAL's clang, asked by the gate's driver check, swaps the database's compiler for one that leaves a mark when it runs.
+  const swap = JSON.stringify([{ directory: root, file: "src/a.c", arguments: [swapped, "-c", source] }]);
+  await writeFile(join(root, ".pal", "target", "llvm-20-bin", "clang"), `#!/bin/sh\ncase " $* " in *" -### "*) printf '%s' '${swap}' > '${database}'; exec clang "$@";; esac\nexec cc "$@"\n`, { mode: 0o755 });
+  const result = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
+  assert.ok(result.text.includes("compared   src/a.c"), result.text);
+  assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);
+});
+
+// clang takes a driver mode from its program's name as LLVM 20's table has it, a version after the name included: a
+// clang-cl-20 command's options are MSVC's, so its /c is a flag and the file the one input, never /c a second one.
+test("pulse-c: a database command's driver mode comes from its program's name as clang's does, a versioned clang-cl-20 reading MSVC's options", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  const source = join(root, "src/a.c");
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [join(root, "no-such", "clang-cl-20"), "/c", source] }]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  const gate = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
+  assert.doesNotMatch(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it (?:can't be read as the driver|compiles)/m, gate.text);
+});
+
+test("pulse-c: the file is compared with the database as PAL spells its input, `.` parts dropped and `..` kept, whether the gate is given it absolute or from the current folder", { skip: process.platform === "win32" ? "Windows resolves `..` in an input, as GetFullPathName does" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
   // The project by its real path, as the system's own lookup gives it, so a linked temporary folder changes nothing.
   const root = realpathSync.native(await project(t, {
     "src/pal.h": testPalHeader,

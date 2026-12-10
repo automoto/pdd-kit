@@ -878,7 +878,7 @@ test("real PAL and F*: a compilation database whose command names a C file relat
         const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
         return { code: result.code, out: result.out.split("\n").filter(line => !line.startsWith("{")).join("\n") };
     };
-    const refused = /^PAL {8}src\/ring\.c {2}compile_commands\.json's command for it names it \.\.\/src\/ring\.c, and PAL translates none of a file its command names any other way than as the absolute path PAL is given/m;
+    const refused = /^PAL {8}src\/ring\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words never spell \S*src\/ring\.c as the absolute path PAL is given, and PAL translates none of a file its command names any other way/m;
     for (const [name, body, ci] of [["relative-wrong", "x + 5", false], ["relative-right", "x + 1", false], ["relative-ci", "x + 1", true]] as const) {
         const result = await run(name, "relative", body, ci);
         assert.equal(result.code, 1, `${name}:\n${result.out}`);

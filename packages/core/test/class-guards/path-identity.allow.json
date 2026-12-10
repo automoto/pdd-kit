@@ -449,6 +449,13 @@
   },
   {
     "rule": "PI-4",
+    "file": "packages/core/src/backends/pulse-c/build.ts",
+    "symbol": "palSpelled",
+    "count": 1,
+    "reason": "PAL's own spelling of a file on Windows (src/vfs.rs at the pinned commit), compared with a compilation database's words as PAL compares them: it names no repository path and keys nothing."
+  },
+  {
+    "rule": "PI-4",
     "file": "packages/core/src/backends/pulse-c/trust.ts",
     "symbol": "palSpelling",
     "count": 1,

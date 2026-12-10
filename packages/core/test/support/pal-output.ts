@@ -42,14 +42,15 @@ export const testPalHeader = [
 
 /**
  * A stand-in for PAL's checkout under `root`: its test/pal.h, and the clang PAL was built with, which here is the
- * system's own cc, so the gate's two readings of the C differ only by what C2PULSE makes of it.
+ * system's own cc, so the gate's two readings of the C differ only by what C2PULSE makes of it; but for the driver's
+ * `-###`, which tells a file it compiles from an option's operand, and is clang's own.
  */
 export async function fakePal(root: string): Promise<string> {
   const home = join(root, ".pal");
   await mkdir(join(home, "test"), { recursive: true });
   await mkdir(join(home, "target", "llvm-20-bin"), { recursive: true });
   await writeFile(join(home, "test", "pal.h"), testPalHeader);
-  writeStandIn(join(home, "target", "llvm-20-bin", "clang"), "#!/bin/sh\nexec cc \"$@\"\n");
+  writeStandIn(join(home, "target", "llvm-20-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
   return home;
 }
 

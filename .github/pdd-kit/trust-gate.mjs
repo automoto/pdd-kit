@@ -18,7 +18,7 @@
 // pdd-kit trust gate for: lemmascript, verus
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -3320,7 +3320,7 @@ function shellWords(command) {
         else if (char === "\"") {
             index++;
             for (; index < command.length && command[index] !== "\""; index++)
-                word += command[index] === "\\" && /["\\$`]/.test(command[index + 1] ?? "") ? command[++index] : command[index];
+                word += command[index] === "\\" && /["\\$\x60]/.test(command[index + 1] ?? "") ? command[++index] : command[index];
             started = true;
         }
         else {
@@ -3333,65 +3333,208 @@ function shellWords(command) {
     return words;
 }
 /**
+ * The `--driver-mode=` clang takes from a program's name, as its driver does when no flag gives one (clang's
+ * `ToolChain::getTargetAndModeFromProgramName` and `Driver::getDriverMode` in LLVM 20, which PAL's ClangTool runs): the
+ * first of clang's suffixes the name ends with, tried again without `.exe`, then without a trailing version, then
+ * without its last `-part`. None for a C compiler's name, or one clang doesn't know.
+ */
+function driverMode(program) {
+    const windows = process.platform === "win32";
+    let name = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        name = name.toLowerCase();
+    const suffixes = [["clang"], ["clang++", "g++"], ["clang-c++", "g++"], ["clang-cc"], ["clang-cpp", "cpp"], ["clang-g++", "g++"], ["clang-gcc"], ["clang-cl", "cl"], ["cc"], ["cpp", "cpp"], ["cl", "cl"], ["++", "g++"], ["flang", "flang"], ["flang-new", "flang"], ["clang-dxc", "dxc"]];
+    const find = (candidate) => suffixes.find(([suffix]) => candidate.endsWith(suffix));
+    let found = find(name);
+    if (found === undefined && name.endsWith(".exe"))
+        found = find(name = name.slice(0, -4));
+    if (found === undefined)
+        found = find(name = name.replace(/[0-9.]+$/, ""));
+    if (found === undefined && name.includes("-"))
+        found = find(name.slice(0, name.lastIndexOf("-")));
+    return found?.[1] === undefined ? undefined : "--driver-mode=" + found[1];
+}
+/**
+ * The target clang's tooling reads from a program's name (clang's addTargetAndModeForProgramName and
+ * ToolChain::getTargetAndModeFromProgramName in LLVM 20, which PAL's database runs through): what comes before the last
+ * `-` ahead of the driver suffix the name ends with, found as `driverMode` finds it (arm-none-eabi-gcc-13 gives
+ * arm-none-eabi). None when the name has no such part. Clang puts `--target=` it first only when it is a target LLVM
+ * knows, which the reading can't ask, so a command whose program's name has one must give its target itself.
+ */
+function programTarget(program) {
+    const windows = process.platform === "win32";
+    let original = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        original = original.toLowerCase();
+    const suffixes = ["clang", "clang++", "clang-c++", "clang-cc", "clang-cpp", "clang-g++", "clang-gcc", "clang-cl", "cc", "cpp", "cl", "++", "flang", "flang-new", "clang-dxc"];
+    const at = (candidate) => {
+        const suffix = suffixes.find(one => candidate.endsWith(one));
+        return suffix === undefined ? -1 : candidate.length - suffix.length;
+    };
+    let name = original;
+    let pos = at(name);
+    if (pos < 0 && name.endsWith(".exe"))
+        pos = at(name = name.slice(0, -4));
+    if (pos < 0)
+        pos = at(name = name.replace(/[0-9.]+$/, ""));
+    if (pos < 0 && name.includes("-"))
+        pos = at(name.slice(0, name.lastIndexOf("-")));
+    const last = pos < 0 ? -1 : original.lastIndexOf("-", pos);
+    return last < 0 ? undefined : original.slice(0, last);
+}
+/** A path as PAL spells it in what it compares: with `/` for `\` on Windows. */
+function palSpelled(path) {
+    return process.platform === "win32" ? path.split("\\").join("/") : path;
+}
+/**
+ * A database's command for `file`, from its compiler (none for compile_flags.txt) and its other words. The words are
+ * split at the first `--` before any is read, as clang's driver reads every word after it as an input. Output flags are
+ * taken out before it, as PAL's ClangTool takes them out. The file is taken out where a word spells it exactly as PAL's
+ * input, which must be one word, never an option's operand as well: the driver's input (see `driverInput`) is the one
+ * the check and the gate compare with PAL's.
+ */
+function databaseEntry(database, directory, compiler, words, file) {
+    const marker = words.indexOf("--");
+    const before = marker < 0 ? words : words.slice(0, marker);
+    const tail = marker < 0 ? undefined : words.slice(marker + 1);
+    const isFile = (word) => palSpelled(word) === palSpelled(file);
+    const spelled = words.filter(isFile).length;
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    // What the reading can't rebuild as clang reads it: words an argument file holds, which clang reads in its place; a -x
+    // after the file, which the rebuilt command would put before it, where it changes the file's language; and a target
+    // the program's name gives, which clang's tooling puts first when LLVM knows it.
+    const indirect = words.find(word => word.startsWith("@"));
+    const at = before.findIndex(isFile);
+    const language = at < 0 ? undefined : before.slice(at + 1).find(word => word.startsWith("-x") || word.startsWith("--language"));
+    const target = compiler === undefined || words.some(word => word.startsWith("--target=") || word === "-target") ? undefined : programTarget(compiler);
+    const problem = indirect !== undefined ? "it reads words from the argument file " + indirect + ", which the reading doesn't expand as clang does"
+        : compiler === undefined ? undefined
+            : spelled === 0 ? "its words never spell " + file + " as the absolute path PAL is given, and PAL translates none of a file its command names any other way: write the command with the file's absolute path, as CMake and Bear do"
+                : spelled !== 1 ? "its words spell " + file + " " + spelled + " times, so the file it compiles can't be told from an option's operand"
+                    : language !== undefined ? "its " + language + " comes after the file, where clang applies it to no file, and the rebuilt command, the file last, would apply it to the file: put it before the file"
+                        : target !== undefined ? "its compiler's name begins with " + target + ", which clang reads as the target to compile for when LLVM knows it: give the command --target=" + target + ", or name the compiler without it"
+                            : undefined;
+    return {
+        database, directory, compiler, flags: withoutOutput(before.filter(word => !isFile(word))),
+        ...compiler === undefined ? {} : { words: [...words] },
+        ...tail === undefined ? {} : { after: tail.filter(word => !isFile(word)) },
+        ...mode === undefined ? {} : { mode },
+        ...problem === undefined ? {} : { problem },
+    };
+}
+/**
  * The command the nearest compilation database above `file` gives it, as clang's `autoDetectFromSource`, which PAL
  * uses, finds it: none when there is no database, and why when the database has no single entry for the file.
  */
 async function databaseCommand(file) {
+    return databaseLookup(file);
+}
+/**
+ * `databaseCommand`'s reading, synchronous and in plain JavaScript once its types are taken out, so `databaseScript`
+ * carries its very text.
+ */
+function databaseLookup(given) {
+    // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
+    const file = resolve(given);
     for (let dir = dirname(file);; dir = dirname(dir)) {
         const json = join(dir, "compile_commands.json");
         if (existsSync(json)) {
             let entries;
             try {
-                entries = JSON.parse(await readFile(json, "utf8"));
+                entries = JSON.parse(readFileSync(json, "utf8"));
             }
             catch (error) {
-                return `${json} can't be read: ${error instanceof Error ? error.message : String(error)}`;
+                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
             }
             const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
             if (mine.length !== 1)
-                return `${json} has ${mine.length ? "more than one entry" : "no entry"} for ${file}, so PAL has no single command for it`;
+                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
             const entry = mine[0];
             const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-            const directory = resolve(dir, entry.directory ?? ".");
-            const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
-            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
+            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
         }
+        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
         const flags = join(dir, "compile_flags.txt");
         if (existsSync(flags))
-            return { database: flags, directory: dir, compiler: undefined, flags: (await readFile(flags, "utf8")).split(/\r?\n/).filter(Boolean) };
+            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
         if (dirname(dir) === dir)
             return undefined;
     }
 }
-/** A compile command's flags with the file it compiles, `-c` and `-o <file>` taken out. */
-function withoutOutput(flags, file, directory) {
+/**
+ * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
+ * it, or why there is no such input: `-###` prints each job as one line of quoted words, the `-cc1` job ending in `-x`,
+ * the input's language, and the input.
+ */
+function compiledInput(printed) {
+    const jobs = printed.split(/\r?\n/).filter(line => /^\s*"[^"]*"\s+"-cc1"(?:\s|$)/.test(line));
+    if (jobs.length !== 1)
+        return { problem: "the driver makes " + jobs.length + " compiler jobs of it, where PAL needs one" };
+    const job = [...jobs[0].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1].replace(/\\(.)/g, "$1"));
+    const [x, , input] = job.slice(-3);
+    if (x !== "-x" || input === undefined)
+        return { problem: "the driver's compiler job ends in no input" };
+    return { input };
+}
+/**
+ * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
+ * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
+ * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't
+ * be told. Only the driver tells a file it compiles from an option's operand that names the same file. The driver runs
+ * in the command's mode, its last `--driver-mode=` or the one clang takes from the compiler's name (`driverMode`).
+ */
+async function driverInput(command, directory, compiler, words) {
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    const argv = [palClang(command), ...mode === undefined ? [] : [mode], "-###", "-fsyntax-only", ...words];
+    const ran = await runCommand(argv, directory);
+    if (ran.code !== 0)
+        return { problem: `${showCommand(argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}` };
+    return compiledInput(`${ran.stdout}${ran.stderr}`);
+}
+/**
+ * A compile command's flags as PAL's ClangTool runs them, by the argument adjusters every ClangTool applies (clang's
+ * Tooling.cpp and ArgumentsAdjusters.cpp in LLVM 20, which the pinned PAL links): no output (`-o` with its value, and
+ * any flag that starts with `-o`), no `-c`, `-S`, `-save-temps` or diagnostic colors (with a `-Xclang` before one), and
+ * no dependency file (`-MF`, `-MT` and `-MQ` with their values, any other flag that starts with `-M`, and
+ * `/showIncludes`). So a command that writes a dependency file beside its object writes none here.
+ */
+function withoutOutput(flags) {
     const kept = [];
     for (let index = 0; index < flags.length; index++) {
         const flag = flags[index];
-        if (flag === "-o")
+        if (flag === "-o" || flag === "-MF" || flag === "-MT" || flag === "-MQ")
             index++;
-        else if (flag === "-c" || flag.startsWith("-o") && flag.length > 2)
+        else if (flag.startsWith("-o") || flag.startsWith("-M") || flag.startsWith("/showIncludes") || flag.startsWith("-showIncludes"))
             continue;
-        else if (!flag.startsWith("-") && resolve(directory, flag) === file)
-            continue;
+        else if (flag === "-c" || flag === "-S" || flag.startsWith("-save-temps") || flag.startsWith("--save-temps") || flag.startsWith("-fcolor-diagnostics") || flag.startsWith("-fdiagnostics-color")) {
+            if (kept.at(-1) === "-Xclang")
+                kept.pop();
+        }
         else
             kept.push(flag);
     }
     return kept;
 }
-/** The preprocessor as PAL runs it on `file`, printing what PAL reads with `-E`, and with `mode`'s further flags. */
+/**
+ * The preprocessor as PAL runs it on `file`, printing what PAL reads with `-E`, and with `mode`'s further flags: in the
+ * database's driver mode, and every flag before a database command's `--`, with the file after it.
+ */
 function palPreprocessor(command, database, file, cwd, mode = []) {
     return {
-        argv: [palClang(command), ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [], "-E", ...mode, file, ...command.includes.flatMap(header => ["-include", header])],
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [],
+            "-E", ...mode, ...command.includes.flatMap(header => ["-include", header]), ...database?.after === undefined ? [] : ["--", ...database.after], file,
+        ],
         cwd: database?.directory ?? cwd,
     };
 }
 /** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
 const envWords = (name) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
-/** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
+/** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file and before a database command's `--`; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
 function buildCommand(database, includes, file, mode, cwd) {
     if (database !== undefined)
-        return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, file], cwd: database.directory };
+        return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, ...database.after === undefined ? [] : ["--", ...database.after], file], cwd: database.directory };
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
@@ -3458,7 +3601,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -4185,7 +4328,7 @@ const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { readDepfile } = module_readers_depfile;
 const { symbolClass } = module_readers_nm;
-const { buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
@@ -4310,10 +4453,10 @@ async function repositoryCFiles(root) {
 }
 /**
  * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
- * be read. The build's assert is read from its expansion of a probe, built the same way.
+ * be read. The build's assert is read from its expansion of a probe, built the same way. `database` is the command the
+ * gate checked for the file, never one read again: what both preprocessors run is what was checked.
  */
-async function readBoth(file, command, cwd, expansions) {
-    const database = await databaseCommand(file);
+async function readBoth(file, command, cwd, expansions, database) {
     if (typeof database === "string")
         return database;
     const includes = buildIncludes(command);
@@ -4500,7 +4643,12 @@ async function palTrust(options) {
                 if (!databases.has(file))
                     databases.set(file, databaseCommand(file));
                 const database = await databases.get(file);
-                return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
+                if (typeof database === "string")
+                    return { reason: database, compiled: false };
+                // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
+                if (database?.problem !== undefined)
+                    return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
+                return objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
             })());
         }
         return symbols.get(file);
@@ -4660,10 +4808,26 @@ async function palTrust(options) {
             if (!databases.has(file))
                 databases.set(file, databaseCommand(file));
             const database = await databases.get(file);
-            if (typeof database === "object" && database.named !== undefined && (!database.named.length || database.named.some(name => palSpelling(name) !== input))) {
-                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it ${database.named.length ? `names it ${database.named.join(" and ")}` : "doesn't name it"}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+            // A command the reading can't rebuild as clang reads it is refused before any compiler runs on it: its driver, its
+            // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
+            // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
+            // the build's command and PAL's preprocessor without that option's operand.
+            if (typeof database === "object" && database.problem !== undefined) {
+                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                continue;
             }
-            const reading = await readBoth(file, command, cwd, expansions);
+            if (typeof database === "object" && database.words !== undefined) {
+                const driven = await driverInput(command, database.directory, database.compiler, database.words);
+                if ("problem" in driven) {
+                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    continue;
+                }
+                if (palSpelling(driven.input) !== input) {
+                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    continue;
+                }
+            }
+            const reading = await readBoth(file, command, cwd, expansions, database);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
                 // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
