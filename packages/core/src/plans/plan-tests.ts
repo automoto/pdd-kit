@@ -155,7 +155,7 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
     else {
       const lines = text.split("\n");
       declared.set(file, modelDeclarations(text, language).map(({ name, line }) =>
-        ({ name, line, test: testName.test(name.split(".").at(-1)!) || markedAbove(lines, line), language })));
+        ({ name, line, test: testName(name.split(".").at(-1)!) || markedAbove(lines, line), language })));
     }
   }
   // The native search reports each file by its real path, so files are named from where the repository really is.
@@ -170,7 +170,7 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
       const lines = files.get(file)?.split("\n") ?? [];
       const found = declared.get(file) ?? [];
       found.push({
-        name, line: match.startLine, test: testName.test(name) || markedAbove(lines, match.startLine), language,
+        name, line: match.startLine, test: testName(name) || markedAbove(lines, match.startLine), language,
         text: [...linesAbove(lines, match.startLine), ...linesOf(lines, match.startLine, match.text, language)].join("\n"),
       });
       declared.set(file, found);

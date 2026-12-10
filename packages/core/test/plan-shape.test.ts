@@ -1066,6 +1066,12 @@ test("in the repository, a contract or a model whose comment is a tested invaria
     const check = await checkPlan(plan(), undefined, { tests: { repo: dir, planDir: dir } });
     assert.equal(planFails(check), false, "a question never refuses the plan");
     assert.match(planCheckMessage(check), /Check these 2 before building:\n- "The renewal email is sent once": `src\/loans\.rs:1` has a contract with no invariant comments/);
+    // pdd-kit tool plan check, which alone prints the questions, passes the plan and prints them after its verdict.
+    await writeFile(join(dir, "plan.md"), plan());
+    const out: string[] = [];
+    const io = { out: (text: string) => out.push(text), err: (text: string) => out.push(text) };
+    assert.equal(await runTool("plan", "check", ["--repo", dir, join(dir, "plan.md")], io), 0, out.join(""));
+    assert.match(out.join(""), /plan\.md: it has create-plan-artifact's shape: [^\n]*\nCheck these 2 before building:\n- "The renewal email is sent once"/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

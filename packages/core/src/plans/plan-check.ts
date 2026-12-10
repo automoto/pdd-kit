@@ -12,6 +12,7 @@ import {
 } from "./contract-names.ts";
 import { planShapeMessage, planShapeProblems, type ShapeProblem } from "./plan-shape.ts";
 import { planTestProblems, type TestsCheck, type TestsPlace } from "./plan-tests.ts";
+import { mergeUnread, planVerdict } from "./plan-verdict-rules.ts";
 
 /** How a plan is checked: with `tests`, in the repository its tests are read from. */
 export interface PlanCheckOptions {
@@ -38,8 +39,7 @@ export async function checkPlan(text: string, signal?: AbortSignal, options: Pla
   const reads: AnnotationReads = new Map();
   const names = await unexplainedContractNames(markdown, signal, reads);
   const shape = await planShapeProblems(markdown, signal, reads);
-  const unread = [...names.unread];
-  for (const entry of shape.unread) if (!unread.some(known => known.contracts === entry.contracts)) unread.push(entry);
+  const unread = mergeUnread(names.unread, shape.unread);
   const tests: TestsCheck = options.tests ? await planTestProblems(markdown, options.tests, signal) : { problems: [] };
   return {
     misses: names.misses, shape: [...shape.problems, ...tests.problems], unread,
@@ -49,7 +49,8 @@ export async function checkPlan(text: string, signal?: AbortSignal, options: Pla
 }
 
 /** Whether a plan fails a check, as opposed to leaving some contracts unread. */
-export const planFails = (check: PlanCheckResult) => check.misses.length > 0 || check.shape.length > 0;
+export const planFails = (check: PlanCheckResult) =>
+  planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined) === "fails";
 
 /** What a plan's writer is told to fix, then what wasn't read. */
 export function planCheckMessage(check: PlanCheckResult): string {

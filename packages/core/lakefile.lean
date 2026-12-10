@@ -75,3 +75,9 @@ lean_lib ProcessStatRules where
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
+
+-- src/plans/plan-verdict-rules.ts and its tests
+lean_lib PlanVerdictRules where
+  srcDir := "src/plans"
+  roots := #[`«plan-verdict-rules.types», `«plan-verdict-rules.def», `«plan-verdict-rules.proof»,
+    `«plan-verdict-rules.test.types», `«plan-verdict-rules.test.def», `«plan-verdict-rules.test.proof»]

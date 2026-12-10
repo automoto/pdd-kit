@@ -5,7 +5,8 @@ import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { checkPlan, planCheckMessage, planFails, questionsMessage } from "../plans/plan-check.ts";
+import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
+import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 
@@ -333,7 +334,8 @@ async function checkPlans(
       const tests = { repo: repo === undefined ? await repositoryRoot(dirname(resolve(file)), signal) : resolve(repo), planDir: dirname(resolve(file)) };
       const check = await checkPlan(await readFile(file, "utf8"), signal, { tests });
       // Contracts or tests it couldn't read leave the plan unchecked, never passed.
-      if (planFails(check) || check.unread.length || check.untested !== undefined) {
+      const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
+      if (verdict !== "passes") {
         failed = true;
         io.out(`${file}\n${planCheckMessage(check)}\n`);
       } else io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);

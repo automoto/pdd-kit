@@ -1360,7 +1360,7 @@ export async function planShapeProblems(
             ? await declared(grammar, await codeOf(grammar, whole))
             : modelDeclarations(block.text, block.language).map(({ name }) => name);
           const marker = testMarkers.find(marker => block.text.includes(marker));
-          const test = names.find(name => testName.test(name)) ?? (marker === undefined ? undefined : names[0] ?? marker);
+          const test = names.find(name => testName(name)) ?? (marker === undefined ? undefined : names[0] ?? marker);
           if (test !== undefined) {
             report(at, "test-in-spec", { found: test });
             break;

@@ -3,6 +3,10 @@
  * calls the concrete examples the checker proves from the spec alone, pdd-kit's SPOTs, tests.
  */
 
+import {
+  boldLabelText, groupKindOf, groupLabelOf, isRefutedTestName, isTestNameText, sectionReferenceOf,
+} from "./plan-verdict-rules.ts";
+
 /** The plan's sections, in order: its Summary's bullets, its entrypoints with their Descriptions and invariants, and its folded Glossary. */
 export const summaryTitle = "Summary";
 export const entrypointsTitle = "Entrypoints";
@@ -38,15 +42,13 @@ export const invariantTitleLimit = 200;
  * against and the formal model it is checked through, as they apply, then its tests. A group's label is a paragraph
  * of its own.
  */
-export const groupLabel = (kind: "tests" | "spec" | "model", count = 1) =>
-  kind === "tests" ? "Tests" : `Formal ${kind}${count > 1 ? "s" : ""}`;
+export const groupLabel = (kind: "tests" | "spec" | "model", count = 1) => groupLabelOf(kind, count);
 
 /** The group a paragraph opens, when it is a group's bold label: `**Tests**`, `**Formal spec**`, `**Formal models**`. */
 export function groupOf(paragraph: string): { kind: "tests" | "spec" | "model"; label: string } | undefined {
-  const label = /^\*\*([^*]+?):?\*\*:?$/.exec(paragraph.trim())?.[1]?.trim();
-  if (label === "Tests") return { kind: "tests", label };
-  if (label === "Formal spec" || label === "Formal specs") return { kind: "spec", label };
-  if (label === "Formal model" || label === "Formal models") return { kind: "model", label };
+  const label = boldLabelText(paragraph.trim()).trim();
+  const kind = groupKindOf(label);
+  if (kind === "tests" || kind === "spec" || kind === "model") return { kind, label };
   return undefined;
 }
 
@@ -90,7 +92,7 @@ export const empiricalTags: readonly string[] = ["unit", "integration", "propert
  * a digit (`spotDistance`, `SpotWriteRead`); and a claim the checker must refuse, `refuted_` then the rest
  * (`refuted_customer_runs_sql`). A test may instead carry one of the markers below in the comment or attribute above it.
  */
-export const testName = /^(?:[Ss]pot(?:_|[A-Z0-9])|refuted_)/;
+export const testName = (name: string) => isTestNameText(name);
 
 /**
  * The markers the backends' skills write above a test: `pdd_spot` in the comment of a test the checker proves
@@ -99,10 +101,10 @@ export const testName = /^(?:[Ss]pot(?:_|[A-Z0-9])|refuted_)/;
 export const testMarkers: readonly string[] = ["pdd_spot", "pdd_refute"];
 
 /** Whether a test's name is a claim the checker must refuse, whose scenario is tagged `@refuted`. */
-export const refutedTest = (name: string) => /^refuted_/.test(name);
+export const refutedTest = (name: string) => isRefutedTestName(name);
 
 /** The Gherkin tags of a test that drives a browser, a desktop app or a terminal, which shows its storyboard. */
 export const computerUseTags: readonly string[] = ["agent-browser", "agent-desktop", "herdr", "tmux"];
 
 /** How a message names a heading: by its § number when it has one, as `§2.1.1 Entrypoint: …`, else in quotes. */
-export const sectionReference = (title: string) => /^\d/.test(title) ? `§${title}` : `"${title}"`;
+export const sectionReference = (title: string) => sectionReferenceOf(title);
