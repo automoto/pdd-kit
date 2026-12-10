@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, NativeModuleMissing } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
@@ -217,24 +217,52 @@ export type GateState = { served: Set<GateBackend>; wanted: Set<GateBackend>; re
  * backends it serves and `backend`. A checkout with CRLF line endings, as Git on Windows writes one, holds the same files.
  */
 export async function trustGateState(folder: string, backend: GateBackend): Promise<GateState> {
+  const linked = await linkedGate(folder, backend);
+  if (linked !== undefined) return linked;
+  // Each file is read through folder handles bound once, from the repository's top, as the gate is written: a link put on
+  // the way after the check above is refused, never followed, so the state can't be decided by files outside the project.
+  const files = await gateHandles(folder);
+  try {
+    return await stateThrough(files, folder, backend);
+  } finally {
+    files.close();
+  }
+}
+
+/** The `linked` state of `folder`'s trust gate when a link is on the way to its files, said with the link, or nothing. */
+async function linkedGate(folder: string, backend: GateBackend): Promise<GateState | undefined> {
   for (const name of [trustGateFile, auditProgramFile]) {
     const linked = await linkOnTheWay(folder, join(folder, name));
     if (linked !== undefined) return { state: "linked", ...linked, served: new Set(), wanted: new Set([backend]), retired: false };
   }
-  const found = await readFile(join(folder, trustGateFile), "utf8").catch(() => undefined);
+  return undefined;
+}
+
+/** How `folder`'s trust gate stands for `backend`, as {@link trustGateState} says, read through the folder handles `files`. */
+async function stateThrough(files: ContainedWrites, folder: string, backend: GateBackend): Promise<GateState> {
+  const found = await files.read(join(folder, trustGateFile));
   const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
-  // The earlier trust-check.mjs is read only when it is a file of its own: a link, or anything else, is never opened for it.
+  // The earlier trust-check.mjs is read only when it is a file of its own: a link, which the handles refuse, or anything
+  // else, is never opened for it, and only means there is no earlier check to retire.
   const retiredFile = join(folder, retiredVerusCheck);
-  const retired = (await lstat(retiredFile).catch(() => undefined))?.isFile() === true && isRetiredVerusCheck(await readFile(retiredFile, "utf8").catch(() => ""));
+  const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck(await files.read(retiredFile) ?? "");
   const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
   if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
   if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
   for (const [name, text] of await committed(served)) {
-    const on = await readFile(join(folder, name), "utf8").catch(() => undefined);
+    const on = await files.read(join(folder, name));
     if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
     if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
   }
   return { state: retired ? "leftover" : "current", served, wanted, retired };
+}
+
+/** The folder handles a trust gate in `folder` is read and written through, bound once from the repository's top. */
+async function gateHandles(folder: string): Promise<ContainedWrites> {
+  return await containedWrites(folder).catch((error: unknown) => {
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    throw new Error(`reading and writing the trust gate needs PDD Kit's native module, which reaches a project's files through folder handles, so nothing was read or written.\n${error.message}`);
+  });
 }
 
 /**
@@ -302,27 +330,31 @@ export function trustGateAdvice(folder: string, backend: GateBackend, gate: Gate
  * command that removes it. It exits 0 when it wrote the gate, or the gate is current, and 1 when `check` finds it isn't.
  */
 export async function writeTrustGate(folder: string, backend: GateBackend, check = false): Promise<{ text: string; exitCode: number }> {
-  const gate = await trustGateState(folder, backend);
+  const linked = await linkedGate(folder, backend);
+  // A link on the way is a refusal, said as an error, not a gate's state to report.
+  if (linked !== undefined) throw new Error(trustGateAdvice(folder, backend, linked));
+  // The state that decides the rewrite, and the rewrite, go through the same folder handles, bound once from the
+  // repository's top: a checkout swapped in between can't be rewritten from another checkout's gate.
+  const handles = await gateHandles(folder);
+  try {
+    return await writeThrough(handles, folder, backend, check);
+  } finally {
+    handles.close();
+  }
+}
+
+/** {@link writeTrustGate} for a gate no link leads to, read and written through the folder handles `handles`. */
+async function writeThrough(handles: ContainedWrites, folder: string, backend: GateBackend, check: boolean): Promise<{ text: string; exitCode: number }> {
+  const gate = await stateThrough(handles, folder, backend);
   const path = join(folder, trustGateFile);
   const serving = [...gate.wanted].join(", ");
   if (gate.state === "current") return { text: `${path} is the current trust gate for ${serving}.`, exitCode: 0 };
-  // A link on the way is a refusal, said as an error, not a gate's state to report.
-  if (gate.state === "linked") throw new Error(trustGateAdvice(folder, backend, gate));
   if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
   if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
   const files = await committed(gate.wanted);
-  // Each file is replaced whole through folder handles bound once, from the repository's top, making the folders on the
-  // way: no link committed there, or swapped in while this writes, is followed, and a reader sees the old file or the new
-  // one, never part of either.
-  const writes = await containedWrites(folder).catch((error: unknown) => {
-    if (!(error instanceof NativeModuleMissing)) throw error;
-    throw new Error(`writing the trust gate needs PDD Kit's native module, which writes a project's files through folder handles, so nothing was written.\n${error.message}`);
-  });
-  try {
-    for (const [name, text] of files) await writes.replace(join(folder, name), Buffer.from(text));
-  } finally {
-    writes.close();
-  }
+  // Each file is replaced whole through the handles, making the folders on the way: no link committed there, or swapped in
+  // while this writes, is followed, and a reader sees the old file or the new one, never part of either.
+  for (const [name, text] of files) await handles.replace(join(folder, name), Buffer.from(text));
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {
     text: [
