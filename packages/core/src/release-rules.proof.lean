@@ -180,11 +180,22 @@ prove_correct isPrerelease by
   velvet_vcgen [isPrerelease] with (expose_names; try finish)
   all_goals simp [Pure.isPrerelease]
 
+prove_correct spotFile by
+  velvet_vcgen [spotFile] with finish
+
+prove_correct spotModule by
+  velvet_vcgen [spotModule] with finish
+
+prove_correct spotEntry by
+  velvet_vcgen [spotEntry] with finish
+
 prove_correct spotOwnModulesEqual by
   velvet_vcgen [spotOwnModulesEqual] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_true_eq]
+    try simp only [decide_eq_true_eq]
     apply ensures_6
+    all_goals subst_vars
     all_goals first
       | decide
       | (intro i j hi hj; revert j; revert i; decide)
@@ -192,66 +203,72 @@ prove_correct spotOwnModulesEqual by
 
 prove_correct spotBytesDiffer by
   velvet_vcgen [spotBytesDiffer] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_1 h) ?_; decide)
+    (refine absurd (ensures_1_4 h) ?_; subst_vars; decide)
 
 prove_correct spotModeDiffers by
   velvet_vcgen [spotModeDiffers] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_1 h) ?_; decide)
+    (refine absurd (ensures_1_3 h) ?_; subst_vars; decide)
 
 prove_correct spotLinkForFile by
   velvet_vcgen [spotLinkForFile] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_1 h) ?_; decide)
+    (refine absurd (ensures_1_4 h) ?_; subst_vars; decide)
 
 prove_correct spotExtraFile by
   velvet_vcgen [spotExtraFile] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_2 h) ?_; decide)
+    (refine absurd (ensures_2 h) ?_; subst_vars; decide)
 
 prove_correct spotCopiedModule by
   velvet_vcgen [spotCopiedModule] with (expose_names; try finish)
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_5 h 0 0 (by decide) (by decide) (by decide) (by decide)) ?_; decide)
+    (have hm := ensures_5 h 0 0; subst_vars; exact absurd (hm (by decide) (by decide) (by decide) (by decide)) (by decide))
 
 prove_correct spotSameModule by
   velvet_vcgen [spotSameModule] with (expose_names; try finish)
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_5 h 0 0 (by decide) (by decide) (by decide) (by decide)) ?_; decide)
+    (have hm := ensures_5 h 0 0; subst_vars; exact absurd (hm (by decide) (by decide) (by decide) (by decide)) (by decide))
 
 prove_correct spotTwoModules by
   velvet_vcgen [spotTwoModules] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_3 h) ?_; simp (config := { decide := true }) [Pure.moduleCount])
+    (refine absurd (ensures_3 h) ?_; subst_vars; simp (config := { decide := true }) [Pure.moduleCount])
 
 prove_correct spotLinkedModule by
   velvet_vcgen [spotLinkedModule] with (expose_names; try finish)
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_4 h) ?_; decide)
+    (refine absurd (ensures_4 h) ?_; subst_vars; decide)
 
 prove_correct spotPipeInBoth by
   velvet_vcgen [spotPipeInBoth] with (expose_names; try finish)
+  all_goals (try (intro i j hij hj; subst_vars; revert hij; revert i; revert hj; revert j; decide))
   all_goals
-    simp only [decide_eq_false_iff_not]
+    try simp only [decide_eq_false_iff_not]
     intro h
-    (refine absurd (ensures_4 h) ?_; decide)
+    (refine absurd (ensures_4 h) ?_; subst_vars; decide)
 
 prove_correct spotGrammarSourceLeftOut by
   velvet_vcgen [spotGrammarSourceLeftOut] with (expose_names; try finish)

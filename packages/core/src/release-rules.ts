@@ -410,16 +410,40 @@ export function isPrerelease(version: string): boolean {
 // contract into another module with those helpers unqualified and without their module, so a spot in
 // release-rules.test.ts can't build.
 
+/** A spot's file `name`, of permission bits 0644 and bytes `content`. */
+//@ pure
+export function spotFile(name: string, content: string): ArchiveEntry {
+  // Note: a call is the entry itself, which the spots' proofs rely on.
+  //@ ensures \result === spotFile(name, content)
+  return { name: name, kind: "file", mode: 420, content: content };
+}
+
+/** A spot's native module for `platform`, of permission bits 0755 and bytes `content`. */
+//@ pure
+export function spotModule(platform: string, content: string): ArchiveEntry {
+  // Note: a call is the entry itself, which the spots' proofs rely on.
+  //@ ensures \result === spotModule(platform, content)
+  return { name: "packages/natives/pdd-kit-natives." + platform + ".node", kind: "file", mode: 493, content: content };
+}
+
+/** A spot's entry `name` of kind `kind`, with no permission bits. */
+//@ pure
+export function spotEntry(name: string, kind: EntryKind, content: string): ArchiveEntry {
+  // Note: a call is the entry itself, which the spots' proofs rely on.
+  //@ ensures \result === spotEntry(name, kind, content)
+  return { name: name, kind: kind, mode: 0, content: content };
+}
+
 // pdd_spot: two archives that hold the same files, each with its own native module, compare equal.
 //@ ensures \result === true
 export function spotOwnModulesEqual(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "README.md", kind: "file", mode: 420, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotFile("README.md", "aa"),
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
-    { name: "README.md", kind: "file", mode: 420, content: "aa" },
+    spotModule("linux-x64-musl", "22"),
+    spotFile("README.md", "aa"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -429,12 +453,12 @@ export function spotOwnModulesEqual(): boolean {
 //@ ensures \result === false
 export function spotBytesDiffer(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "README.md", kind: "file", mode: 420, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotFile("README.md", "aa"),
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "README.md", kind: "file", mode: 420, content: "ab" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
+    spotFile("README.md", "ab"),
+    spotModule("linux-x64-musl", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -445,11 +469,11 @@ export function spotBytesDiffer(): boolean {
 export function spotModeDiffers(): boolean {
   const a: ArchiveEntry[] = [
     { name: "bin/pdd-kit", kind: "file", mode: 493, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "bin/pdd-kit", kind: "file", mode: 420, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
+    spotFile("bin/pdd-kit", "aa"),
+    spotModule("linux-x64-musl", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -459,12 +483,12 @@ export function spotModeDiffers(): boolean {
 //@ ensures \result === false
 export function spotLinkForFile(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "CLAUDE.md", kind: "link", mode: 0, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotEntry("CLAUDE.md", "link", "aa"),
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "CLAUDE.md", kind: "file", mode: 0, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
+    spotEntry("CLAUDE.md", "file", "aa"),
+    spotModule("linux-x64-musl", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -474,11 +498,11 @@ export function spotLinkForFile(): boolean {
 //@ ensures \result === false
 export function spotExtraFile(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "extra.md", kind: "file", mode: 420, content: "aa" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
+    spotFile("extra.md", "aa"),
+    spotModule("linux-x64-musl", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -488,10 +512,10 @@ export function spotExtraFile(): boolean {
 //@ ensures \result === false
 export function spotCopiedModule(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-musl", "11"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -501,10 +525,10 @@ export function spotCopiedModule(): boolean {
 //@ ensures \result === false
 export function spotSameModule(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "22" },
+    spotModule("linux-x64-gnu", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -514,11 +538,11 @@ export function spotSameModule(): boolean {
 //@ ensures \result === false
 export function spotTwoModules(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
-    { name: "packages/natives/pdd-kit-natives.linux-arm64-musl.node", kind: "file", mode: 493, content: "33" },
+    spotModule("linux-x64-musl", "22"),
+    spotModule("linux-arm64-musl", "33"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -528,10 +552,10 @@ export function spotTwoModules(): boolean {
 //@ ensures \result === false
 export function spotLinkedModule(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "link", mode: 0, content: "11" },
+    spotEntry("packages/natives/pdd-kit-natives.linux-x64-musl.node", "link", "11"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;
@@ -541,12 +565,12 @@ export function spotLinkedModule(): boolean {
 //@ ensures \result === false
 export function spotPipeInBoth(): boolean {
   const a: ArchiveEntry[] = [
-    { name: "pipe", kind: "other", mode: 0, content: "" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
+    spotEntry("pipe", "other", ""),
+    spotModule("linux-x64-gnu", "11"),
   ];
   const b: ArchiveEntry[] = [
-    { name: "pipe", kind: "other", mode: 0, content: "" },
-    { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
+    spotEntry("pipe", "other", ""),
+    spotModule("linux-x64-musl", "22"),
   ];
   const differences = archiveDifferences(a, b);
   return differences.length === 0;

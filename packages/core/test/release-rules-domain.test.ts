@@ -3,6 +3,7 @@ import { basename, posix } from "node:path";
 import { test } from "node:test";
 
 import {
+  allDigitsTo,
   type ArchiveDifference,
   type ArchiveEntry,
   archiveDifferences,
@@ -95,6 +96,13 @@ function sequence(seed: number): (n: number) => number {
 const astral = ["\u{1F600}", "\u{10000}", "\u{1D7CE}"];
 const lone = ["\uD800", "\uDFFF", "\uDC00\uD800"];
 
+test("a text has no n digits when it has fewer than n characters, though the version rule never asks past its end", () => {
+  assert.equal(allDigitsTo("5", 2), false);
+  assert.equal(allDigitsTo("", 1), false);
+  assert.equal(allDigitsTo("55", 2), true);
+  assert.equal(allDigitsTo("5x", 1), true);
+});
+
 test("the version and tag rules take what the earlier patterns took, on named versions and thousands of built ones", () => {
   const named = ["0.0.0", "0.2.0", "10.20.30", "0.2.0-rc.1", "1.0.0-alpha.1.2", "1.0.0-0", "1.0.0-00", "01.0.0", "0.01.0", "0.0.01", "0.2", "0.2.0.1",
     "0.2.0-", "0.2.0-rc..1", "0.2.0-.rc", "0.2.0-rc.", "0.2.0-rc-1", "0.2.0+build.1", "0.2.0 ", " 0.2.0", "", "v0.2.0", "0.2.0-r\u00e9", "0.2.0-\u{1D7CE}", "\uff10.2.0", "0.2.0-\uD800"];
@@ -185,5 +193,18 @@ test("each difference names its kind, the archive it is in, its entry, and a nat
     { what: "differs", side: 0, name: "README.md", ...none },
     { what: "onlyIn", side: 0, name: "pipe", ...none },
     { what: "onlyIn", side: 1, name: "extra.md", ...none },
+  ]);
+});
+
+test("a changed entry, a link under a native module's name and a module both archives hold are each named exactly", () => {
+  const gnu = "packages/natives/pdd-kit-natives.linux-x64-gnu.node";
+  const musl = "packages/natives/pdd-kit-natives.linux-x64-musl.node";
+  const a: ArchiveEntry[] = [{ name: "x", kind: "changed", mode: 0, content: "" }, { name: gnu, kind: "file", mode: 493, content: "11" }];
+  const b: ArchiveEntry[] = [{ name: gnu, kind: "file", mode: 493, content: "22" }, { name: musl, kind: "link", mode: 0, content: "11" }];
+  assert.deepEqual(archiveDifferences(a, b), [
+    { what: "changed", side: 0, name: "x", other: "", count: 0 },
+    { what: "moduleNotFile", side: 1, name: musl, other: "", count: 0 },
+    { what: "sameModule", side: 0, name: gnu, other: "", count: 0 },
+    { what: "onlyIn", side: 0, name: "x", other: "", count: 0 },
   ]);
 });

@@ -120,4 +120,13 @@ def releaseTagOf (version : String) : String :=
 def isPrerelease (version : String) : Bool :=
   JSString.indexOf version "-" ≥ 0
 
+def spotFile (name : String) (content : String) : ArchiveEntry :=
+  { name := name, kind := EntryKind.file, mode := 420, content := content }
+
+def spotModule (platform : String) (content : String) : ArchiveEntry :=
+  { name := "packages/natives/pdd-kit-natives." ++ platform ++ ".node", kind := EntryKind.file, mode := 493, content := content }
+
+def spotEntry (name : String) (kind : EntryKind) (content : String) : ArchiveEntry :=
+  { name := name, kind := kind, mode := 0, content := content }
+
 end Pure
