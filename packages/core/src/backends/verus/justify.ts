@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
 import { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
@@ -93,15 +94,6 @@ function lineStarts(code: string): (offset: number) => number {
   };
 }
 
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path: string) => path.replace(/<[^]*$/, "").trim().split("::").at(-1)!.trim().replace(/^r#/, "");
-
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner: string) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
-
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code: string, start: number): boolean {
   const inner = /#\s*!/y;
@@ -173,7 +165,7 @@ export function traitImpls(source: Source): { at: number; line: number; trait: s
     if (!split) continue;
     const line = lines(match.index!);
     const external = regions.some(region => region.start <= match.index! && match.index! < region.end);
-    const written = lastSegment(split[1]!.replace(/^\s*!/, ""));
+    const written = lastSegmentOf(split[1]!.replace(/^\s*!/, ""));
     const where = /\bwhere\b/.exec(split[2]!);
     found.push({ at: match.index!, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2]! : split[2]!.slice(0, where.index)).trim(), outside: !inVerus(source, match.index!) || external });
   }
@@ -189,17 +181,6 @@ export function pastAttributes(code: string, at: number): number {
     at = closingBracket(code, at + outer[0].length - 1);
   }
 }
-
-/**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes: ReadonlySet<string> = new Set([
-  "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-  "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-  "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
 
 /** A `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` inside `verus!`; `refused` says why it can't be taken on trust. */
 export type BuildOnlyAttribute = { start: number; end: number; attribute: string; names: string[]; item: string; line: number; refused?: string };
@@ -217,37 +198,27 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
   const found: BuildOnlyAttribute[] = [];
   for (const attribute of attributes(source.code)) {
     if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start)) continue;
-    const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-    if (!listed) continue;
-    const payload = listed[1]!.trim();
-    let depth = 0;
-    let comma = false;
-    for (const char of payload) {
-      if ("([{".includes(char)) depth++;
-      else if (")]}".includes(char)) depth--;
-      else if (char === "," && depth === 0) comma = true;
-    }
-    // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-    const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+    const listed = readBuildOnly(plainAttribute(attribute.inner));
+    if (!listed.listed) continue;
+    const payload = listed.payload;
+    const path = attributePathOf(payload);
     const start = pastAttributes(source.code, attribute.end);
     const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-    const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-      : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-      : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+    const refusal = buildOnlyRefusal(payload, path, item !== null);
+    const refused = refusal === "several" ? "it names more than one attribute, or none"
+      : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+      : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
       : undefined;
-    const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-    const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+    const names = namesOf(payload, path);
     found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1]!.length : attribute.end), ...refused === undefined ? {} : { refused } });
   }
   return found;
 }
 
-const mentions = (text: string, name: string) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
-
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 export function listedBuildOnlyAttributes(sources: readonly Source[]): ({ source: Source } & BuildOnlyAttribute)[] {
   return sources.flatMap(source => buildOnlyAttributes(source)
-    .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+    .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
     .map(found => ({ source, ...found })));
 }
 
@@ -278,22 +249,6 @@ export function listedBuildOnlyModules(sources: readonly Source[]): Map<string, 
   return names;
 }
 
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
-
-/**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
- */
-function linkingOf(inner: string): { name: string; how: "applied" | "conditional" | "unread" } | undefined {
-  const plain = plainAttribute(inner);
-  if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain)) return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-  const name = linkingName.exec(plain)?.[1];
-  if (name === undefined) return undefined;
-  return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
-}
-
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
@@ -305,7 +260,9 @@ function linkingOf(inner: string): { name: string; how: "applied" | "conditional
 export function linkingAttributes(source: Source): { name: string; how: "applied" | "conditional" | "unread"; line: number }[] {
   return attributes(source.code).flatMap(attribute => {
     const found = linkingOf(attribute.inner);
-    return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+    if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread") return [];
+    const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+    return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
   });
 }
 
@@ -394,8 +351,8 @@ function linkingPlaces(text: string): { name: string; at: number; spelled: strin
   const macros = macroBodies(code);
   return attributes(code).flatMap(attribute => {
     const plain = plainAttribute(attribute.inner);
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined) return [];
+    const name = firstLinkingName(plain);
+    if (name === "") return [];
     let itemAt: number;
     let item: string | undefined;
     if (isInnerAttribute(code, attribute.start)) {

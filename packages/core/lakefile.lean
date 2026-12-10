@@ -15,6 +15,11 @@ lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
 
+-- src/backends/verus/attribute-rules.ts and its tests
+lean_lib AttributeRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«attribute-rules.types», `«attribute-rules.def», `«attribute-rules.spec», `«attribute-rules.proof», `«attribute-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"

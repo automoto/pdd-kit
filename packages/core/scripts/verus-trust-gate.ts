@@ -19,7 +19,7 @@ import { verusGateBody } from "../src/backends/trust-kit/file.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it: those of src/backends/verus/, and the readers they use. */
-export const verusGateModules = ["platform-rules", "system", "unzip", "rusttext", "derives", "ascii", "vir", "trust", "justify", "expand", "verus-run", "account"];
+export const verusGateModules = ["platform-rules", "system", "unzip", "rusttext", "derives", "ascii", "vir", "trust", "attribute-rules", "justify", "expand", "verus-run", "account"];
 
 /** Which of verusGateModules are readers, under src/readers/, which the Verus modules import as `../../readers/<name>.js`. */
 export const verusGateReaders: ReadonlySet<string> = new Set(["verus-run"]);
