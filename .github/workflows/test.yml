@@ -69,6 +69,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.ubuntu) }}
     timeout-minutes: 30
+    env:
+      # The runner that also installs the newest release, with the steps the install job shares.
+      RELEASE_TEST: ${{ matrix.node == '24' && matrix.shard == 1 }}
     defaults:
       run:
         shell: bash
@@ -152,11 +155,66 @@ jobs:
           node bin/pdd-kit.mjs tool lemmascript trust-gate --check
           node bin/pdd-kit.mjs tool verus trust-gate --check
 
-      # The install jobs install the newest release on macOS and Windows.
-      - name: Install the newest release with this checkout's installer
-        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
+      # The newest published release's archive for this machine and its SHA256SUMS, fetched once for each tag and kept in
+      # the Actions cache, since a published release never changes. The installers below get them from
+      # tests/support/gh-release-shim.mjs, so they download nothing through GitHub's API, whose budget every job of
+      # every run in this repository shares. When gh can't name the newest release as a tag, the job fails; it never
+      # skips. A job runs these steps where its RELEASE_TEST is true: this job's first Node 24 runner, and the install
+      # job's runners on macOS and Windows that install the newest release.
+      - &newest-release
+        name: Name the newest release and this machine's archive
+        id: newest
+        if: env.RELEASE_TEST == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "gh release list named no release tag: \"$tag\"" >&2; exit 1; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) platform=linux-x64 ;; Linux-ARM64) platform=linux-arm64 ;; macOS-ARM64) platform=darwin-arm64 ;;
+            macOS-X64) platform=darwin-x64 ;; Windows-X64) platform=win32-x64 ;;
+            *) echo "no release archive is built for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+
+      - &newest-release-restore
+        name: Restore the newest release's files for this machine
+        id: release-files
+        if: env.RELEASE_TEST == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-files
+          key: release-files-${{ steps.newest.outputs.tag }}-${{ steps.newest.outputs.platform }}
+
+      - &newest-release-download
+        name: Download the newest release's files for this machine
+        id: release-download
+        if: env.RELEASE_TEST == 'true' && steps.release-files.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.newest.outputs.tag }}
+          PLATFORM: ${{ steps.newest.outputs.platform }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/release-files" -p SHA256SUMS -p "pdd-kit-*-$PLATFORM.*"
+
+      - &newest-release-save
+        name: Keep the newest release's files for this machine
+        if: steps.release-download.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-files
+          key: release-files-${{ steps.newest.outputs.tag }}-${{ steps.newest.outputs.platform }}
+
+      - &newest-release-install
+        name: Install the newest release with this checkout's installer
+        if: env.RELEASE_TEST == 'true'
         env:
           PDD_KIT_RELEASE_TEST: "1"
+          PDD_KIT_RELEASE_TEST_PUBLISHED: "1"
+          PDD_KIT_RELEASE_TEST_TAG: ${{ steps.newest.outputs.tag }}
+          PDD_KIT_RELEASE_TEST_ASSETS: ${{ runner.temp }}/release-files
           GH_TOKEN: ${{ github.token }}
         run: node --test --test-force-exit tests/release-install.test.ts
 
@@ -272,6 +330,8 @@ jobs:
           - { os: windows-latest, part: newest release, release: true }
           - { os: macos-latest, tests: tests/install.test.ts, release: true }
     timeout-minutes: 45
+    env:
+      RELEASE_TEST: ${{ matrix.release == true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,12 +363,11 @@ jobs:
         if: matrix.tests
         run: node .github/scripts/test-shard.ts --by-name ${{ contains(matrix.part, '/') && matrix.part || '1/1' }} ${{ matrix.tests }}
 
-      - name: Install the newest release with this checkout's installer
-        if: matrix.release
-        env:
-          PDD_KIT_RELEASE_TEST: "1"
-          GH_TOKEN: ${{ github.token }}
-        run: node --test --test-force-exit tests/release-install.test.ts
+      - *newest-release
+      - *newest-release-restore
+      - *newest-release-download
+      - *newest-release-save
+      - *newest-release-install
 
       # The Atomic and Pi packages' tests, where paths differ from Linux: macOS's temporary folder is behind a link, and
       # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test is left out
