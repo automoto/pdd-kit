@@ -9,69 +9,69 @@ set_option velvet.semantics.termination "total"
 method spotMuslName  returns (res : String)
   ensures ensures_1: (res = "linux-x64-musl" : Prop)
   do
-    return Pure.spotMuslName 
+    return Pure.spotMuslName
 
 method spotGlibcName  returns (res : String)
   ensures ensures_1: (res = "linux-arm64" : Prop)
   do
-    return Pure.spotGlibcName 
+    return Pure.spotGlibcName
 
 method spotMuslTakesMuslBuild  returns (res : String)
   ensures ensures_1: (res = "linux-x64-musl" : Prop)
   do
-    return Pure.spotMuslTakesMuslBuild 
+    return Pure.spotMuslTakesMuslBuild
 
 method spotMuslRefusesGlibcBuild  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotMuslRefusesGlibcBuild 
+    return Pure.spotMuslRefusesGlibcBuild
 
 method spotArmWindowsEmulates  returns (res : String)
   ensures ensures_1: (res = "win32-x64" : Prop)
   do
-    return Pure.spotArmWindowsEmulates 
+    return Pure.spotArmWindowsEmulates
 
 method spotArmWindowsOwnBuild  returns (res : String)
   ensures ensures_1: (res = "win32-arm64" : Prop)
   do
-    return Pure.spotArmWindowsOwnBuild 
+    return Pure.spotArmWindowsOwnBuild
 
 method spotArmMacRefusesX64  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotArmMacRefusesX64 
+    return Pure.spotArmMacRefusesX64
 
 method spotRowTakesArmWindows  returns (res : String)
   ensures ensures_1: (res = "MINGW*-ARM64-* | MINGW*-x86_64" : Prop)
   do
-    return Pure.spotRowTakesArmWindows 
+    return Pure.spotRowTakesArmWindows
 
 method spotRowKeepsArmApart  returns (res : String)
   ensures ensures_1: (res = "MINGW*-x86_64" : Prop)
   do
-    return Pure.spotRowKeepsArmApart 
+    return Pure.spotRowKeepsArmApart
 
 method spotRowAbsent  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRowAbsent 
+    return Pure.spotRowAbsent
 
 method spotLabelGlibc  returns (res : String)
   ensures ensures_1: (res = "linux-x64 with glibc" : Prop)
   do
-    return Pure.spotLabelGlibc 
+    return Pure.spotLabelGlibc
 
 method spotLabelMusl  returns (res : String)
   ensures ensures_1: (res = "linux-x64-musl" : Prop)
   do
-    return Pure.spotLabelMusl 
+    return Pure.spotLabelMusl
 
 method spotLabelNoArch  returns (res : String)
   ensures ensures_1: (res = "linux-" : Prop)
   do
-    return Pure.spotLabelNoArch 
+    return Pure.spotLabelNoArch
 
 method spotLabelDarwin  returns (res : String)
   ensures ensures_1: (res = "darwin-arm64" : Prop)
   do
-    return Pure.spotLabelDarwin 
+    return Pure.spotLabelDarwin

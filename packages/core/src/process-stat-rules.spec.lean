@@ -137,9 +137,14 @@ theorem digitsValue_nonneg (s : String) (i j : Nat) (hij : i ≤ j) (h : Pure.al
 theorem digit_le_nine (c : String) (h : 0 ≤ JSString.indexOf "0123456789" c) :
     JSString.indexOf "0123456789" c ≤ 9 := by
   have hne : JSString.indexOf "0123456789" c ≠ -1 := by omega
-  have := (JSString.indexOf_lt_length "0123456789" c hne).2
-  have hl : ("0123456789" : String).length = 10 := by decide
-  rw [hl] at this
-  omega
+  by_cases hc : c.toList = []
+  · have h0 : JSString.indexOf "0123456789" c = 0 := by
+      unfold JSString.indexOf
+      simp [hc]
+    omega
+  · have := (JSString.indexOf_lt_length "0123456789" c hne hc).2
+    have hl : ("0123456789" : String).length = 10 := by decide
+    rw [hl] at this
+    omega
 
 end ProcessStatRules

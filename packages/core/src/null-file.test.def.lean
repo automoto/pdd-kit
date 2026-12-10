@@ -9,9 +9,9 @@ set_option velvet.semantics.termination "total"
 method spotWindowsNul  returns (res : String)
   ensures ensures_1: (res = "NUL" : Prop)
   do
-    return Pure.spotWindowsNul 
+    return Pure.spotWindowsNul
 
 method spotLinuxDevNull  returns (res : String)
   ensures ensures_1: (res = "/dev/null" : Prop)
   do
-    return Pure.spotLinuxDevNull 
+    return Pure.spotLinuxDevNull

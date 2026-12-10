@@ -36,19 +36,21 @@ prove_correct lastParenEnd by
 
 prove_correct skipSpace by
   velvet_vcgen [skipSpace] with (expose_names; try finish)
-  · rw [invariant_4] at h_done_with
-    rw [← invariant_3]; exact (spaceEnd_here text k h_done_with).symm
-  · rw [invariant_4] at h_loop
-    rw [spaceEnd_skip text k h_loop.1 h_loop.2]; exact invariant_3
+  all_goals first
+    | (rw [invariant_4] at h_done_with
+       rw [← invariant_3]; exact (spaceEnd_here text k h_done_with).symm)
+    | (rw [invariant_4] at h_loop
+       rw [spaceEnd_skip text k h_loop.1 h_loop.2]; exact invariant_3)
 
 prove_correct skipWord by
   velvet_vcgen [skipWord] with (expose_names; try finish)
-  · rw [invariant_4] at h_done_with
-    rw [← invariant_3]
-    refine (wordEnd_here text k ?_).symm
-    intro hc; apply h_done_with; exact ⟨hc.1, by simp [hc.2]⟩
-  · rw [invariant_4] at h_loop
-    rw [wordEnd_skip text k h_loop.1 (by simpa using h_loop.2)]; exact invariant_3
+  all_goals first
+    | (rw [invariant_4] at h_done_with
+       rw [← invariant_3]
+       refine (wordEnd_here text k ?_).symm
+       intro hc; apply h_done_with; exact ⟨hc.1, by simp [hc.2]⟩)
+    | (rw [invariant_4] at h_loop
+       rw [wordEnd_skip text k h_loop.1 (by simpa using h_loop.2)]; exact invariant_3)
 
 prove_correct groupFromDigits by
   velvet_vcgen [groupFromDigits] with (expose_names; try finish)

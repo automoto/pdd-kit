@@ -53,8 +53,11 @@ method skipSpace (text : String) (i : Nat) returns (res : Nat)
   ensures ensures_1: (res = Pure.spaceEnd text i : Prop)
   do
     let mut k : Nat := i
-    let _t0 ← isStatSpace (JSString.slice text k (k + 1))
-    let mut more : Bool := k < text.length && _t0
+    let mut _branch0 : Bool := k < text.length
+    if _branch0 then
+      let _t0 ← isStatSpace (JSString.slice text k (k + 1))
+      _branch0 := _t0
+    let mut more : Bool := _branch0
     while more
       invariant invariant_1: (i ≤ k : Prop)
       invariant invariant_2: (k ≤ text.length : Prop)
@@ -63,8 +66,11 @@ method skipSpace (text : String) (i : Nat) returns (res : Nat)
       decreasing text.length - k
     do
       k := k + 1
-      let _t1 ← isStatSpace (JSString.slice text k (k + 1))
-      more := k < text.length && _t1
+      let mut _branch1 : Bool := k < text.length
+      if _branch1 then
+        let _t1 ← isStatSpace (JSString.slice text k (k + 1))
+        _branch1 := _t1
+      more := _branch1
     return k
 
 method skipWord (text : String) (i : Nat) returns (res : Nat)
@@ -72,8 +78,11 @@ method skipWord (text : String) (i : Nat) returns (res : Nat)
   ensures ensures_1: (res = Pure.wordEnd text i : Prop)
   do
     let mut k : Nat := i
-    let _t2 ← isStatSpace (JSString.slice text k (k + 1))
-    let mut more : Bool := k < text.length && !(_t2)
+    let mut _branch2 : Bool := k < text.length
+    if _branch2 then
+      let _t2 ← isStatSpace (JSString.slice text k (k + 1))
+      _branch2 := !(_t2)
+    let mut more : Bool := _branch2
     while more
       invariant invariant_1: (i ≤ k : Prop)
       invariant invariant_2: (k ≤ text.length : Prop)
@@ -82,8 +91,11 @@ method skipWord (text : String) (i : Nat) returns (res : Nat)
       decreasing text.length - k
     do
       k := k + 1
-      let _t3 ← isStatSpace (JSString.slice text k (k + 1))
-      more := k < text.length && !(_t3)
+      let mut _branch3 : Bool := k < text.length
+      if _branch3 then
+        let _t3 ← isStatSpace (JSString.slice text k (k + 1))
+        _branch3 := !(_t3)
+      more := _branch3
     return k
 
 method groupFromDigits (text : String) (i : Nat) (j : Nat) returns (res : Int)

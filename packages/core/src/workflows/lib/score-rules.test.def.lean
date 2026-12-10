@@ -9,159 +9,159 @@ set_option velvet.semantics.termination "total"
 method spotTenthTimedOutIsFull  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotTenthTimedOutIsFull 
+    return Pure.spotTenthTimedOutIsFull
 
 method spotTooManyTimeoutsRefused  returns (res : String)
   ensures ensures_1: (res = "too many timeouts: 3 of its 20 mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again" : Prop)
   do
-    return Pure.spotTooManyTimeoutsRefused 
+    return Pure.spotTooManyTimeoutsRefused
 
 method spotStoppedAtSurvivorIsPartial  returns (res : String)
   ensures ensures_1: (res = "it is partial: it stopped at its first survivor, after 5 of 20 mutants; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotStoppedAtSurvivorIsPartial 
+    return Pure.spotStoppedAtSurvivorIsPartial
 
 method spotPartialWithoutStopIsSample  returns (res : String)
   ensures ensures_1: (res = "it is partial: it stopped at the end of its --sample, after 7 of 20 mutants; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotPartialWithoutStopIsSample 
+    return Pure.spotPartialWithoutStopIsSample
 
 method spotStoppedAtBudgetIsPartial  returns (res : String)
   ensures ensures_1: (res = "it is partial: it stopped when its --budget ran out, after 9 of 20 mutants; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotStoppedAtBudgetIsPartial 
+    return Pure.spotStoppedAtBudgetIsPartial
 
 method spotShortRunRefused  returns (res : String)
   ensures ensures_1: (res = "it ran 19 of the 20 mutants it chose; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotShortRunRefused 
+    return Pure.spotShortRunRefused
 
 method spotOverRunRefused  returns (res : String)
   ensures ensures_1: (res = "it ran 21 of the 20 mutants it chose; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotOverRunRefused 
+    return Pure.spotOverRunRefused
 
 method spotCachedRunRefused  returns (res : String)
   ensures ensures_1: (res = "it reused 1 outcomes from a cache, which only an iteration run reads; run mutate again without --sample or --budget" : Prop)
   do
-    return Pure.spotCachedRunRefused 
+    return Pure.spotCachedRunRefused
 
 method spotAbnormalEndRefused  returns (res : String)
   ensures ensures_1: (res = "1 of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again" : Prop)
   do
-    return Pure.spotAbnormalEndRefused 
+    return Pure.spotAbnormalEndRefused
 
 method spotTenthOfTimeoutsAllowed  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotTenthOfTimeoutsAllowed 
+    return Pure.spotTenthOfTimeoutsAllowed
 
 method spotPlanInPlaceNeedsSpecOnly  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPlanInPlaceNeedsSpecOnly 
+    return Pure.spotPlanInPlaceNeedsSpecOnly
 
 method spotPlanModelNeedsSpecModelAndDifferential  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPlanModelNeedsSpecModelAndDifferential 
+    return Pure.spotPlanModelNeedsSpecModelAndDifferential
 
 method spotProveExtractionNeedsCodeAndDifferential  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotProveExtractionNeedsCodeAndDifferential 
+    return Pure.spotProveExtractionNeedsCodeAndDifferential
 
 method spotProveModelNeedsModelAndDifferential  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotProveModelNeedsModelAndDifferential 
+    return Pure.spotProveModelNeedsModelAndDifferential
 
 method spotTrustedBoundaryNeedsNothing  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotTrustedBoundaryNeedsNothing 
+    return Pure.spotTrustedBoundaryNeedsNothing
 
 method spotScoreCountsJudgedNonEquivalents  returns (res : Int)
   ensures ensures_1: (res = 18 : Prop)
   do
-    return Pure.spotScoreCountsJudgedNonEquivalents 
+    return Pure.spotScoreCountsJudgedNonEquivalents
 
 method spotFifthOfClaimsAllowed  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFifthOfClaimsAllowed 
+    return Pure.spotFifthOfClaimsAllowed
 
 method spotWantsEveryJudgeableSite  returns (res : Int)
   ensures ensures_1: (res = 10 : Prop)
   do
-    return Pure.spotWantsEveryJudgeableSite 
+    return Pure.spotWantsEveryJudgeableSite
 
 method spotJustEnoughSitesWantTheMinimum  returns (res : Int)
   ensures ensures_1: (res = 10 : Prop)
   do
-    return Pure.spotJustEnoughSitesWantTheMinimum 
+    return Pure.spotJustEnoughSitesWantTheMinimum
 
 method spotNoJudgeableSiteWantsNone  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotNoJudgeableSiteWantsNone 
+    return Pure.spotNoJudgeableSiteWantsNone
 
 method spotMoreUnviableThanSitesWantsNone  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotMoreUnviableThanSitesWantsNone 
+    return Pure.spotMoreUnviableThanSitesWantsNone
 
 method spotZeroMinimumWantsNone  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotZeroMinimumWantsNone 
+    return Pure.spotZeroMinimumWantsNone
 
 method spotNoSitesRefused  returns (res : CountProblem)
   ensures ensures_1: (res = CountProblem.«no-sites» : Prop)
   do
-    return Pure.spotNoSitesRefused 
+    return Pure.spotNoSitesRefused
 
 method spotOneUnjudgedMutantRefused  returns (res : CountProblem)
   ensures ensures_1: (res = CountProblem.«none-judged» : Prop)
   do
-    return Pure.spotOneUnjudgedMutantRefused 
+    return Pure.spotOneUnjudgedMutantRefused
 
 method spotHalfUnviableAllowed  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotHalfUnviableAllowed 
+    return Pure.spotHalfUnviableAllowed
 
 method spotMostlyUnviableRefused  returns (res : CountProblem)
   ensures ensures_1: (res = CountProblem.«too-many-unviable» : Prop)
   do
-    return Pure.spotMostlyUnviableRefused 
+    return Pure.spotMostlyUnviableRefused
 
 method spotOneShortIsTooFew  returns (res : CountProblem)
   ensures ensures_1: (res = CountProblem.«too-few» : Prop)
   do
-    return Pure.spotOneShortIsTooFew 
+    return Pure.spotOneShortIsTooFew
 
 method spotUndecidedClaimPends  returns (res : Standing)
   ensures ensures_1: (res = Standing.pending : Prop)
   do
-    return Pure.spotUndecidedClaimPends 
+    return Pure.spotUndecidedClaimPends
 
 method spotRejectedClaimIsGap  returns (res : Standing)
   ensures ensures_1: (res = Standing.gap : Prop)
   do
-    return Pure.spotRejectedClaimIsGap 
+    return Pure.spotRejectedClaimIsGap
 
 method spotConfirmedClaimClears  returns (res : Standing)
   ensures ensures_1: (res = Standing.cleared : Prop)
   do
-    return Pure.spotConfirmedClaimClears 
+    return Pure.spotConfirmedClaimClears
 
 method spotUnclaimedSurvivorIsGap  returns (res : Standing)
   ensures ensures_1: (res = Standing.gap : Prop)
   do
-    return Pure.spotUnclaimedSurvivorIsGap 
+    return Pure.spotUnclaimedSurvivorIsGap
 
 method spotGateStatuses  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotGateStatuses 
+    return Pure.spotGateStatuses
