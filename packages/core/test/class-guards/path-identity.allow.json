@@ -115,7 +115,7 @@
     "rule": "PI-1",
     "file": "packages/core/src/backends/spec-quality-tools.ts",
     "symbol": "mutate.run.runCheck",
-    "count": 3,
+    "count": 2,
     "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
   },
   {

@@ -19,6 +19,7 @@ import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { csharpProjectFiles, palcsIrFile } from "./trust.ts";
 import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { pulseCsharpSources } from "./sources.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 
 export const pulseCsharpLayout = {
@@ -122,7 +123,7 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
     const matches: { csproj: string; compiled: string[] }[] = [];
     for (const csproj of projects) {
         const inside = await realPathWithin(root, csproj);
-        if (inside === undefined) throw new Error(`${relative(root, csproj)} leads out of the project, so its compilation isn't the project's.`);
+        if (inside === undefined) throw new Error(`${pathFrom(root, csproj)} leads out of the project, so its compilation isn't the project's.`);
         const path = join(root, inside);
         const listed = await csharpProjectFiles(path, dirname(path));
         if (typeof listed === "string") throw new Error(listed);

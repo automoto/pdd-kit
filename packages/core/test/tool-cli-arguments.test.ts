@@ -13,6 +13,7 @@ import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
+import { writeStandIn } from "./support/stand-in.ts";
 
 async function folder(t: TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pdd-kit-tool-args-"));
@@ -500,7 +501,7 @@ test("no command the project's git config names runs in a copy's git", async t =
   const hooks = join(dir, "hooks");
   await mkdir(hooks);
   await writeFile(join(hooks, "post-index-change"), `#!/bin/sh\ntouch ${JSON.stringify(ran)}\n`, { mode: 0o755 });
-  await writeFile(join(dir, "included"), `[core]\n\tfsmonitor = ${hook}\n`);
+  await writeFile(join(dir, "included"), `[core]\n\tfsmonitor = ${JSON.stringify(hook)}\n`);
   git(project, "config", "include.path", join(dir, "included"));
   git(project, "config", "core.hooksPath", hooks);
   await mutateWith({ line: "git status --porcelain >/dev/null; git update-index -q --refresh; grep -qF 'x + 1' src/lib.rs" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs");
@@ -562,9 +563,23 @@ test("mutate refuses the backend's own check when the copy holds a link out of i
   await symlink(outside, join(project, "packages", "app", "node_modules"));
   await assert.rejects(run("grep -qF 'x + 1' src/lib.rs"), /packages\/app\/node_modules is a link out of the project's copy/);
   await rm(join(project, "packages"), { recursive: true });
-  // A relative link that stays inside the snapshot leads out of a tree copied from it.
+  // A relative link that stays inside the snapshot leads out of a tree copied from it. Windows makes it a link for a file,
+  // since its target isn't there when it is made, and can't open that link to a folder, which a check's sh follows all
+  // the same: there mutate can't tell where it leads, and refuses it as such.
   await symlink(join("..", "snapshot", "src"), join(project, "crate"));
-  await assert.rejects(run("grep -qF 'x + 1' crate/lib.rs"), /crate is a link out of the project's copy/);
+  await assert.rejects(run("grep -qF 'x + 1' crate/lib.rs"), process.platform === "win32" ? /crate is a link mutate can't follow to its end in the project's copy/ : /crate is a link out of the project's copy/);
+});
+
+// A link whose end can't be read, as a loop's can't, may lead anywhere, so it is refused as one that leads out.
+test("mutate refuses the backend's own check when the copy holds a link it can't follow to its end", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  await symlink("loop-b", join(project, "loop-a"));
+  await symlink("loop-a", join(project, "loop-b"));
+  await assert.rejects(mutateWith({ line: "grep -qF 'x + 1' src/lib.rs" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
+    /loop-[ab] is a link mutate can't follow to its end in the project's copy/);
 });
 
 // A check can leave in the tree, or in the Rust build folder mutate keeps, what the next one reads: so each distinct check
@@ -610,7 +625,8 @@ async function standInDotnet(dir: string, sdk: string, compile: readonly string[
   const bin = join(dir, "dotnet-bin");
   await mkdir(bin, { recursive: true });
   const items = JSON.stringify({ Items: { Compile: compile.map(file => ({ FullPath: file })), PackageReference: [{ Identity: "Pal.Annotations" }] } });
-  await writeFile(join(bin, "dotnet"), `#!/bin/sh\ncase "$1" in --version) echo ${JSON.stringify(sdk)};; msbuild) pwd -P > '${join(dir, "msbuild-folder")}'; printf '%s\\n' '${items}';; *) exit 1;; esac\n`, { mode: 0o755 });
+  // Git for Windows' sh names the folder the Windows way with pwd -W; elsewhere pwd has no -W.
+  writeStandIn(join(bin, "dotnet"), `#!/bin/sh\ncase "$1" in --version) echo ${JSON.stringify(sdk)};; msbuild) { pwd -W 2>/dev/null || pwd -P; } > '${join(dir, "msbuild-folder")}'; printf '%s\\n' '${items}';; *) exit 1;; esac\n`);
   return bin;
 }
 
@@ -654,7 +670,7 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   assert.equal(passed.code, 0, passed.err);
   // MSBuild reads the project in its own folder, where the project's global.json picks the SDK its build uses, and mutate
   // names that SDK.
-  assert.equal((await readFile(join(dir, "good", "msbuild-folder"), "utf8")).trim(), await realpath(join(project, "src")));
+  assert.equal(await realpath((await readFile(join(dir, "good", "msbuild-folder"), "utf8")).trim()), await realpath(join(project, "src")));
   assert.match(passed.out, new RegExp(`\\nSources: the Compile items of src/App\\.csproj, evaluated in its folder by \\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")}, the SDK dotnet selects in that folder\\.\\n`));
   const report = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
   assert.ok(report.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs Counter.Tests/CounterSpots.cs "), report.check);
@@ -717,9 +733,12 @@ test("pulse-c's own check passes each source and SPOT to PAL as one argument, wh
   await writeFile(join(project, "src", "my ring.c"), "#include \"ring.h\"\nint twice(int x) _ensures(return == x + x) { return x + x; }\n");
   await writeFile(join(project, "tests", "café spots.c"), "#include \"../src/ring.h\"\n// pdd_spot\nvoid spot(void) { assert(inc(1) == 2); }\n");
   await writeFile(join(project, "-spots.c"), "#include \"src/ring.h\"\n// pdd_spot\nvoid spot2(void) { assert(inc(2) == 3); }\n");
-  // A quoted include's name ends at its quote, so a > in it is part of the name.
-  await writeFile(join(project, "src", "odd>ring.h"), "#include \"pal.h\"\nint dec(int x) _ensures(return == x - 1);\n");
-  await writeFile(join(project, "tests", "gt_spots.c"), "#include \"../src/odd>ring.h\"\n// pdd_spot\nvoid spot3(void) { assert(dec(2) == 1); }\n");
+  // A quoted include's name ends at its quote, so a > in it is part of the name. Windows allows no > in a file's name.
+  const greater = process.platform !== "win32";
+  if (greater) {
+    await writeFile(join(project, "src", "odd>ring.h"), "#include \"pal.h\"\nint dec(int x) _ensures(return == x - 1);\n");
+    await writeFile(join(project, "tests", "gt_spots.c"), "#include \"../src/odd>ring.h\"\n// pdd_spot\nvoid spot3(void) { assert(dec(2) == 1); }\n");
+  }
   const log = join(dir, "pal.log");
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
   await mkdir(pal, { recursive: true });
@@ -733,7 +752,7 @@ test("pulse-c's own check passes each source and SPOT to PAL as one argument, wh
   assert.ok(runs.some(run => run.endsWith("[src/my ring.c]")), "the source, one argument");
   assert.ok(runs.some(run => run.endsWith("[tests/café spots.c]")), "the SPOT git would quote, as it is named");
   assert.ok(runs.some(run => run.endsWith("[./-spots.c]")), "the SPOT whose name starts with -, never an option");
-  assert.ok(runs.some(run => run.endsWith("[tests/gt_spots.c]")), "the SPOT that includes a header with > in its name");
+  assert.ok(!greater || runs.some(run => run.endsWith("[tests/gt_spots.c]")), "the SPOT that includes a header with > in its name");
   assert.ok(!runs.some(run => run.includes("[src/my]") || run.includes("\\")), "no name in parts, nor git's quoting");
   // A code run's prove leaves out the --input SPOTs, and still verifies the SPOTs it finds itself, as the CI step does.
   await writeFile(log, "");
@@ -995,15 +1014,15 @@ test("mutate takes a file or an --input named through a --root that is a link, o
   for (const [file, input] of [[join(linked, "src", "lib.rs"), join(linked, "src", "spots.rs")], [join(project, "src", "lib.rs"), join(project, "src", "spots.rs")], ["src/lib.rs", "src/spots.rs"]]) {
     await mutateWith({ line: "grep -qF 'x + 1' src/lib.rs" }, "--kind", "code", "--root", linked, "--work", join(dir, "work"), "--out", out, "--input", input!, file!);
     const report = JSON.parse(await readFile(out, "utf8")) as { files: { path: string }[]; inputs: { path: string }[] };
-    assert.deepEqual(report.files.map(({ path }) => path), [join("src", "lib.rs")], file);
-    assert.deepEqual(report.inputs.map(({ path }) => path), [join("src", "spots.rs")], input);
+    assert.deepEqual(report.files.map(({ path }) => path), ["src/lib.rs"], file);
+    assert.deepEqual(report.inputs.map(({ path }) => path), ["src/spots.rs"], input);
   }
   // One file named both ways in one run is one file, and so is one --input.
   const once = (await readFile(out, "utf8").then(text => JSON.parse(text) as { mutants: unknown[] })).mutants.length;
   await mutateWith({ line: "grep -qF 'x + 1' src/lib.rs" }, "--kind", "code", "--root", linked, "--work", join(dir, "work"), "--out", out,
     "--input", join(linked, "src", "spots.rs"), "--input", join(project, "src", "spots.rs"), "--input", "src/../src/spots.rs", join(linked, "src", "lib.rs"), join(project, "src", "lib.rs"), "src/lib.rs");
   const both = JSON.parse(await readFile(out, "utf8")) as { files: { path: string }[]; inputs: { path: string }[]; mutants: unknown[] };
-  assert.deepEqual([both.files.map(({ path }) => path), both.inputs.map(({ path }) => path), both.mutants.length], [[join("src", "lib.rs")], [join("src", "spots.rs")], once]);
+  assert.deepEqual([both.files.map(({ path }) => path), both.inputs.map(({ path }) => path), both.mutants.length], [["src/lib.rs"], ["src/spots.rs"], once]);
   // Every name a mutated file is given by is held to the rules on its own, though another name of it is taken: one through
   // a link of the project's own to a folder is refused.
   await symlink("src", join(project, "alias"));
@@ -1016,7 +1035,7 @@ test("mutate takes a file or an --input named through a --root that is a link, o
     ["--kind", "code", "--root", linked, "--work", join(dir, "work"), "--out", out, "--input", join(dir, "other-link", "src", "helper.rs"), "--input", "src/helper.rs", "src/lib.rs"],
     new AbortController().signal, { command: (_, files) => ({ line: `test ${JSON.stringify(files.join(" "))} = "src/lib.rs src/helper.rs" && grep -qF 'x + 1' src/lib.rs` }), together: true });
   await together;
-  assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as { inputs: { path: string }[] }).inputs.map(({ path }) => path), [join("src", "helper.rs")]);
+  assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as { inputs: { path: string }[] }).inputs.map(({ path }) => path), ["src/helper.rs"]);
   // Through the link, a path that leaves the project, by .. or by a link of the project's own to a folder outside it.
   await mkdir(join(dir, "elsewhere"));
   await writeFile(join(dir, "elsewhere", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");

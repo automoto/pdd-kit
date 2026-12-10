@@ -223,13 +223,17 @@ const { fromRelative } = module_path_rules;
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
  * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
  * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
- * neither resolves throws, as realpathSync does.
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
  */
-function realPathAsStored(path) {
+function realPathAsStored(path, systemOnly = false) {
     try {
         return realpathSync.native(path);
     }
-    catch {
+    catch (error) {
+        if (systemOnly)
+            throw error;
         return realpathSync(path);
     }
 }
