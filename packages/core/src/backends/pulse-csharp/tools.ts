@@ -6,6 +6,7 @@ import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
+import { justifiedLine } from "../trust-kit/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { dotnetSdk } from "./dotnet.ts";
 import { ilCallees, palDefinedIn } from "./il.ts";
@@ -133,7 +134,7 @@ const trustHelp: ToolHelp = {
     "pdd-kit tool pulse-csharp trust --out /tmp/palcs-out \\",
     "  --palcs ~/.pdd-kit/tools/pal-csharp src/Ledger.cs",
   ].join("\n"),
-  expectedOutput: "assumptions: 0\ntrust account: justified",
+  expectedOutput: `assumptions: 0\n${justifiedLine}`,
 };
 
 const trust = trustTool("pulse-csharp", trustHelp);

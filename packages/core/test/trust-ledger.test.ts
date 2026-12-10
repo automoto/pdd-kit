@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { TrustLedger } from "../src/backends/trust-kit/ledger.ts";
+
+test("an account whose every source gave obligations, each with evidence of its kind and key, ends justified", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/clamp.ts");
+  assert.equal(ledger.obligation("src/clamp.ts", "proof", "clamp", "src/clamp.ts:4"), undefined);
+  ledger.obligation("src/clamp.ts", "refuted", "spotWrong", "src/clamp.test.ts:20");
+  ledger.evidence("proof", "clamp", "PddKitAudit");
+  ledger.evidence("refuted", "spotWrong", "lake build");
+  assert.deepEqual(ledger.verdict(), { lines: ["trust account: justified"], justified: true });
+});
+
+test("an account given no source isn't justified, and one whose source holds nothing is, on its obligation source's word", () => {
+  assert.deepEqual(new TrustLedger().verdict(), {
+    lines: [
+      "EMPTY      the account was given nothing to check: an account with no source proves nothing",
+      "trust account: 1 problem(s): read the lines above",
+    ],
+    justified: false,
+  });
+  const declared = new TrustLedger();
+  declared.source("src/types.ts");
+  assert.equal(declared.nothingToCheck("src/types.ts"), undefined);
+  assert.deepEqual(declared.verdict(), { lines: ["trust account: justified"], justified: true });
+});
+
+test("a source no obligation came from, with no word that it holds none, is named and counted even when every obligation is covered", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/a.c");
+  ledger.source("src/b.c");
+  ledger.obligation("src/a.c", "defined", "add", "src/a.c:3");
+  ledger.evidence("defined", "add", "Func_add");
+  assert.deepEqual(ledger.verdict(), {
+    lines: [
+      "SKIPPED    src/b.c: no obligation was enumerated from it, and nothing says it holds none",
+      "trust account: 1 problem(s): read the lines above",
+    ],
+    justified: false,
+  });
+});
+
+test("an obligation or a declaration that names a source the account wasn't given is refused, and its line comes back", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/a.ts");
+  ledger.obligation("src/a.ts", "proof", "f", "src/a.ts:1");
+  ledger.evidence("proof", "f", "PddKitAudit");
+  assert.equal(ledger.obligation("src/b.ts", "proof", "g", "src/b.ts:1"), "UNKNOWN    src/b.ts: not a source the account was given");
+  ledger.evidence("proof", "g", "PddKitAudit");
+  assert.equal(ledger.nothingToCheck("src/a.ts "), "UNKNOWN    src/a.ts : not a source the account was given");
+  assert.deepEqual(ledger.verdict(), { lines: ["trust account: 2 problem(s): read the lines above"], justified: false });
+});
+
+test("an obligation with no evidence, or evidence of another kind, and evidence for nothing each get a line and count", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/clamp.ts");
+  ledger.obligation("src/clamp.ts", "proof", "clamp", "src/clamp.ts:4");
+  ledger.obligation("src/clamp.ts", "proof", "wrap", "src/clamp.ts:12");
+  ledger.evidence("refuted", "clamp", "lake build");
+  ledger.evidence("proof", "wrap", "PddKitAudit");
+  assert.deepEqual(ledger.verdict(), {
+    lines: [
+      "UNPROVED   src/clamp.ts:4  proof clamp: the tools' output holds no evidence for it",
+      "STRAY      lake build  refuted clamp: evidence for nothing the account had to check",
+      "trust account: 2 problem(s): read the lines above",
+    ],
+    justified: false,
+  });
+});
+
+test("a problem, an unread record or a source read in part gives back its line and keeps a covered account from being justified", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/clamp.ts");
+  ledger.obligation("src/clamp.ts", "proof", "clamp", "src/clamp.ts:4");
+  ledger.evidence("proof", "clamp", "PddKitAudit");
+  assert.equal(ledger.refusal("ESCAPE     src/clamp.ts:6 admit"), "ESCAPE     src/clamp.ts:6 admit");
+  assert.equal(ledger.unread("nm -P lists a symbol of class ?"), "nm -P lists a symbol of class ?");
+  assert.equal(ledger.incomplete("PROBLEM    src/b.o can't be read"), "PROBLEM    src/b.o can't be read");
+  assert.deepEqual(ledger.verdict(), { lines: ["trust account: 3 problem(s): read the lines above"], justified: false });
+});
+
+test("a reader's records come through the ledger, each record it couldn't read recorded as unread and printed", () => {
+  const ledger = new TrustLedger();
+  ledger.source("src/a.o");
+  ledger.obligation("src/a.o", "defined", "add", "src/a.c:3");
+  ledger.evidence("defined", "add", "Func_add");
+  const lines: string[] = [];
+  const symbols = ledger.records({ records: ["add T"], unread: ["nm -P lists `add ?`, a class it doesn't know"] }, "src/a.o", lines);
+  assert.deepEqual(symbols, ["add T"]);
+  assert.deepEqual(lines, ["UNREAD     src/a.o: nm -P lists `add ?`, a class it doesn't know"]);
+  assert.deepEqual(ledger.verdict(), { lines: ["trust account: 1 problem(s): read the lines above"], justified: false });
+  const clean = new TrustLedger();
+  clean.source("src/a.o");
+  clean.obligation("src/a.o", "defined", "add", "src/a.c:3");
+  clean.evidence("defined", "add", "Func_add");
+  assert.deepEqual(clean.records({ records: [1, 2], unread: [] }, "src/a.o", lines), [1, 2]);
+  assert.deepEqual(clean.verdict(), { lines: ["trust account: justified"], justified: true });
+});
+
+test("only a ledger the door made can be judged: an object shaped like one has no private facts", () => {
+  const forged = Object.create(TrustLedger.prototype) as TrustLedger;
+  assert.throws(() => forged.verdict(), TypeError);
+  assert.throws(() => TrustLedger.prototype.verdict.call({ sources: ["a.ts"], empty: ["a.ts"] } as unknown as TrustLedger), TypeError);
+});

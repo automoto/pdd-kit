@@ -10,6 +10,7 @@ import { pinnedToolHome, toolsHome } from "../install.ts";
 import { scaffoldCrate } from "./scaffold.ts";
 import { buildEnvironment, cargoPackages, configEntries, filesWithExpect, missingVerus, noFiles, trustAccount, type RunCommand } from "./account.ts";
 import { trustGateAdvice, trustGateFolderOf, trustGateState } from "../trust-kit/file.ts";
+import { justifiedLine } from "../trust-kit/ledger.ts";
 import { trustGateTool } from "../trust-kit/tools.ts";
 
 const quickTimeoutMs = 120_000;
@@ -168,7 +169,7 @@ const trustHelp: ToolHelp = {
     { term: "125", description: "The trust account isn't justified only because cargo or rustc refused a target (no verification result counts an error) and no target's verification failed: no contract was checked." },
   ],
   example: "pdd-kit tool verus trust --crate backend",
-  expectedOutput: "verified targets: backend (lib)\nassumptions: 0\ntrust account: justified",
+  expectedOutput: `verified targets: backend (lib)\nassumptions: 0\n${justifiedLine}`,
 };
 
 const trust: BackendGate = {

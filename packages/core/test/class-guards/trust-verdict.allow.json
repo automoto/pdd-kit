@@ -1,0 +1,16 @@
+[
+  { "rule": "TV-1", "file": "packages/core/src/backends/trust-kit/sites.ts", "symbol": "verdict", "count": 2, "reason": "the count-based verdict, removed once the LemmaScript, pulse-c and pulse-csharp accounts decide through the ledger" },
+  { "rule": "TV-2", "file": "packages/core/src/backends/trust-kit/sites.ts", "symbol": "verdict", "count": 1, "reason": "the count-based verdict, removed once the LemmaScript, pulse-c and pulse-csharp accounts decide through the ledger" },
+  { "rule": "TV-2", "file": "packages/core/src/backends/lemmascript/trust.ts", "symbol": "lemmascriptTrust", "count": 1, "reason": "the LemmaScript account counts its problems until it moves to the ledger" },
+  { "rule": "TV-2", "file": "packages/core/src/backends/pulse-c/trust.ts", "symbol": "palTrust", "count": 1, "reason": "the pulse-c account counts its problems until it moves to the ledger" },
+  { "rule": "TV-2", "file": "packages/core/src/backends/pulse-csharp/trust.ts", "symbol": "palcsTrust", "count": 1, "reason": "the pulse-csharp account counts its problems until it moves to the ledger" },
+  { "rule": "TV-1", "file": "packages/core/src/backends/verus/account.ts", "symbol": "<module>", "count": 1, "reason": "Verus's account makes its own last line until it moves to the ledger" },
+  { "rule": "TV-1", "file": "packages/core/src/backends/verus/account.ts", "symbol": "trustAccount", "count": 10, "reason": "Verus's account makes its own last line until it moves to the ledger" },
+  { "rule": "TV-1", "file": "packages/core/src/backends/verus/trust.ts", "symbol": "trustMatches", "count": 1, "reason": "Verus's comparison with an expected trust list makes its own last line until the account moves to the ledger" },
+  { "rule": "TV-1", "file": "packages/core/src/backends/verus/trust.ts", "symbol": "compareTrust", "count": 1, "reason": "Verus's comparison with an expected trust list makes its own last line until the account moves to the ledger" },
+  { "rule": "TV-3", "file": "packages/core/src/backends/pulse-c/build.ts", "symbol": "objectSymbols", "count": 3, "reason": "pulse-c folds the nm reader's unread lines into its refusal reason until the pulse-c account moves to the ledger" },
+  { "rule": "TV-3", "file": "packages/core/src/backends/pulse-c/trust.ts", "symbol": "readBoth.read", "count": 1, "reason": "pulse-c folds the dependency-file reader's unread lines into its DRIFT line until the pulse-c account moves to the ledger" },
+  { "rule": "TV-3", "file": "packages/core/src/backends/fstar-kit/report.ts", "symbol": "readFStarMessages", "count": 1, "reason": "passes the F* reader's unread lines on as unreadable, which the pulse-c and pulse-csharp accounts refuse on, until those accounts move to the ledger" },
+  { "rule": "TV-3", "file": "packages/core/src/backends/fstar-kit/report.ts", "symbol": "describeFStarOutput", "count": 1, "reason": "describes F*'s output for a person to read, in the tools' report and check output, never in a trust account's verdict" },
+  { "rule": "TV-3", "file": "packages/core/src/backends/pulse-csharp/dotnet.ts", "symbol": "pinnedDotnet", "count": 1, "reason": "picks the pinned .NET SDK before any tool runs and takes none when `dotnet --list-sdks` prints a line it can't read; it decides no trust account" }
+]

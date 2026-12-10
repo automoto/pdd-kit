@@ -92,3 +92,8 @@ lean_lib PlanVerdictRules where
   srcDir := "src/plans"
   roots := #[`«plan-verdict-rules.types», `«plan-verdict-rules.def», `«plan-verdict-rules.proof»,
     `«plan-verdict-rules.test.types», `«plan-verdict-rules.test.def», `«plan-verdict-rules.test.proof»]
+
+-- src/backends/trust-kit/ledger-rules.ts and its tests
+lean_lib LedgerRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
