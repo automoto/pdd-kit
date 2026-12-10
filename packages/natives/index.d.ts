@@ -75,6 +75,15 @@ export interface AstGrepResult {
   filesWithMatches: number
 }
 
+/**
+ * A folder [`contained_open`] bound: the number the writes below it name it by, and the folder it checked it is, as
+ * `device:number`, the one it was given.
+ */
+export interface ContainedBound {
+  folder: number
+  checked: string
+}
+
 /** Lets bound folder `folder` go; a write below it after this fails. */
 export declare function containedClose(folder: number): void
 
@@ -112,7 +121,7 @@ export declare function containedIdentity(folder: number): string
  * a folder on the way, isn't there, else `file`, `folder` or `other`. A link on the way, or at the name itself, is
  * refused, so what a decision sees is what a write below the same folder would reach.
  */
-export declare function containedKind(folder: number, parts: Array<string>): string
+export declare function containedKind(folder: number, parts: Array<string>): Promise<string>
 
 /**
  * The entries of the folder `parts` names below bound folder `folder`, read through the same handles a write walks and
@@ -121,20 +130,21 @@ export declare function containedKind(folder: number, parts: Array<string>): str
  * that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
  * one ending in a dot or a space), is left out, so every name listed can be removed by that name.
  */
-export declare function containedList(folder: number, parts: Array<string>): Array<ContainedEntry> | null
+export declare function containedList(folder: number, parts: Array<string>): Promise<Array<ContainedEntry> | null>
 
 /**
  * Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
- * writes below it name it by.
+ * writes below it name it by, with the folder it checked. `found` is the folder found there, as `device:number`: the
+ * folder opened must be it.
  */
-export declare function containedOpen(from: string): number
+export declare function containedOpen(from: string, found: string): Promise<ContainedBound>
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
  * walks, and which file it is, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the
  * file, is refused, and so is anything but a regular file.
  */
-export declare function containedRead(folder: number, parts: Array<string>): ContainedText | null
+export declare function containedRead(folder: number, parts: Array<string>): Promise<ContainedText | null>
 
 /**
  * Removes what `parts` names below bound folder `folder`, through the same handles a write walks: a file; a link as
@@ -142,7 +152,7 @@ export declare function containedRead(folder: number, parts: Array<string>): Con
  * or a folder on the way, isn't there. A link on the way is refused and nothing is removed; there is no fallback to a
  * path.
  */
-export declare function containedRemove(folder: number, parts: Array<string>): boolean
+export declare function containedRemove(folder: number, parts: Array<string>): Promise<boolean>
 
 /**
  * Replaces the file `parts` names below bound folder `folder` with `bytes`, making every missing folder on the way.
@@ -160,7 +170,7 @@ export declare function containedRemove(folder: number, parts: Array<string>): b
  * checked is held open until the move is done, and a move that replaced another file fails, saying so, with the new
  * file in place; one whose checked file was removed, rather than moved away, isn't seen.
  */
-export declare function containedReplace(folder: number, parts: Array<string>, bytes: Buffer): void
+export declare function containedReplace(folder: number, parts: Array<string>, bytes: Buffer): Promise<void>
 
 /** A file's text, and which file it was read from. */
 export interface ContainedText {
@@ -178,7 +188,7 @@ export interface ContainedText {
  * to it, unless something is already there under its name, even a link: false then. A folder on the way that is a link
  * is refused.
  */
-export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): boolean
+export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): Promise<boolean>
 
 /** A job [`install_job_open`] opened: its id, and whether it was there already, held by another process. */
 export interface InstallJob {

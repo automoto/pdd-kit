@@ -516,9 +516,10 @@ test("a write is refused for a part that isn't one name before any folder on its
   const root = await folder(t);
   // The native module itself: contained-writes.ts resolves each path first, and `resolve` removes a .. inside it.
   const addon = await loadNativeBinding();
-  const bound = addon.containedOpen(root);
+  const found = await stat(root, { bigint: true });
+  const bound = (await addon.containedOpen(root, `${found.dev}:${found.ino}`)).folder;
   try {
-    assert.throws(() => addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
+    await assert.rejects(addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
   } finally {
     addon.containedClose(bound);
   }
@@ -596,6 +597,18 @@ test("pdd-kit tool verus scaffold refuses, before it writes anything, when PDD K
   assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "pub fn f() {}\n");
 });
 
+test("a link on the way to the folder the writes start from that can't be followed, as into a folder that can't be read, stops the binding: only a link that leads nowhere reads as missing", { skip: needsNativeAddon || (windows ? "Windows has no mode bits that lock a folder this way" : false) || (process.getuid?.() === 0 ? "root reads any folder" : false) }, async t => {
+  const root = await folder(t);
+  await mkdir(join(root, "locked", "inside"), { recursive: true });
+  await symlink(join(root, "locked", "inside"), join(root, "link"));
+  await chmod(join(root, "locked"), 0o000);
+  try {
+    await assert.rejects(containedWrites(join(root, "link", "new.txt")), { code: "EACCES" });
+  } finally {
+    await chmod(join(root, "locked"), 0o700);
+  }
+});
+
 test("a lookup the native module answers in another shape, as one built from older sources does, stops, naming what it gave and how to rebuild it, never the answer itself", native, async t => {
   const root = await folder(t);
   await writeFile(join(root, "notes.txt"), "private text\n");
@@ -604,6 +617,9 @@ test("a lookup the native module answers in another shape, as one built from old
     ["containedRead", "read", "() => \"private text\\n\"", "a string, where this PDD Kit takes a file's text and which file it is"],
     ["containedKind", "kind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
     ["containedList", "list", "() => [{ name: \"notes.txt\" }]", "a list of another shape, where this PDD Kit takes a list of names, each with its kind"],
+    // A module built before the open checked the folder it binds answers with the folder's number, at once or later.
+    ["containedOpen", "read", "() => 1", "a number, where this PDD Kit takes a folder bound, checked to be the one found"],
+    ["containedOpen", "read", "async () => 1", "a number, where this PDD Kit takes a folder bound, checked to be the one found"],
   ] as const;
   for (const [name, lookup, answer, said] of cases) {
     const older = join(root, `${name}.mjs`);
@@ -617,11 +633,11 @@ test("a lookup the native module answers in another shape, as one built from old
       "",
     ].join("\n"));
     const probe = `const { containedWrites } = await import(${JSON.stringify(new URL("../src/backends/contained-writes.ts", import.meta.url).href)});
-const files = await containedWrites(${JSON.stringify(join(root, "new"))});
-try { await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files.close(); }`;
+let files;
+try { files = await containedWrites(${JSON.stringify(join(root, "new"))}); await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files?.close(); }`;
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, "--input-type=module", "-e", probe], { encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 0, `${name}: ${run.stderr}`);
-    assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it: in the PDD Kit checkout, .+, run npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
     assert.doesNotMatch(run.stdout, /private text/, `${name}: the answer itself stays out of the message`);
   }
 });
