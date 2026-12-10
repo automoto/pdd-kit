@@ -4,10 +4,12 @@
  * above it (and, in C#, the attribute lines among them), and every TRUSTED comment sits on one. Where several sites
  * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
  * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
- * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
- * committed trust gate carries it.
+ * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
+ * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
+import { maskC } from "./c-comments.ts";
 import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
 export type Language = "typescript" | "c" | "csharp";
@@ -23,11 +25,12 @@ export type LineComment = { line: number; text: string };
  */
 export type SourceText = { path: string; language: Language; lines: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
 
-/** A C or C# character literal: one character or escape sequence between quotes. */
+/** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
+  if (language === "c") return maskC(text);
   const out = text.split("");
   const plain = text.split("");
   const comments: LineComment[] = [];
@@ -65,7 +68,7 @@ export function maskSource(text: string, language: Language): { code: string; un
       const close = text.indexOf("*/", at + 2);
       end = close < 0 ? text.length : close + 2;
       blank(at, end, true);
-    } else if (language !== "typescript" && startOfLine && char === "#") {
+    } else if (language === "csharp" && startOfLine && char === "#") {
       // A preprocessor line, with its backslash continuations: none of it is code the gates read.
       end = at;
       while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\"))) end++;
@@ -86,8 +89,7 @@ export function maskSource(text: string, language: Language): { code: string; un
       end = quotedEnd(text, at, char);
       blank(at + 1, end - 1);
     } else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-      // In C and C#, a quote opens a literal only when one closes it a character or an escape later: in the Pulse text
-      // of an annotation, `x'` and `'a` are names.
+      // In C#, a quote opens a literal only when one closes it a character or an escape later.
       end = at + charLiteral.exec(text.slice(at, at + 16))![0].length;
       blank(at + 1, end - 1);
     } else {
@@ -155,8 +157,15 @@ function attributeOnlyLines(code: string): Set<number> {
 }
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const { code, uncommented, comments } = maskSource(normalized, language);
+  // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
+  const normalize = (written: string) => written.replace(/\r\n?/g, "\n");
+  const normalized = normalize(text);
+  // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+  // where the text has it, so they split into the same lines.
+  const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+  const code = language === "c" ? normalize(masked.code) : masked.code;
+  const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+  const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
   const lines = normalized.split("\n");
   const codeLines = code.split("\n");
   const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set<number>();
