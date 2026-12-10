@@ -47,6 +47,12 @@ export class Secret {
   /** The credential, for writing to a child process's standard input. */
   stdin(): string;
   /**
+   * Whether `other` holds the same credential, whatever origin each is bound to: their whole texts compared in constant
+   * time, so the time taken says nothing of where they differ. Neither one's bytes leave; an object that isn't a Secret
+   * is never the same.
+   */
+  sameAs(other: Secret): boolean;
+  /**
    * `Bearer <credential>`, the `authorization` header value that carries the credential to `url`: only when `url`'s
    * origin, with ws(s) taken as http(s), is exactly the one it is bound to, so a host spelled with a trailing dot is
    * another origin; in plain http only straight to this machine's loopback, with neither HTTP_PROXY nor http_proxy set in

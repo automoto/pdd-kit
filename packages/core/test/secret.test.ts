@@ -36,6 +36,35 @@ test("a credential leaves only through a child's environment, its standard input
   assert.throws(() => secret.headerFor("https://packages.example.com./-/tools/t/f.tgz"), /other than its own/, "a trailing dot is another origin");
 });
 
+test("sameAs says whether two credentials are one, their whole texts compared, whatever origin each is bound to", () => {
+  const secret = Secret.of(raw)!;
+  const of = (text: string) => Secret.of(`${raw}${text}`)!;
+  assert.equal(secret.sameAs(secret), true);
+  assert.equal(secret.sameAs(Secret.of(raw, { origin: "https://packages.example.com" })!), true, "the same credential bound to an origin");
+  assert.equal(of("-1").sameAs(of("-2")), false, "the same length, one character apart");
+  assert.equal(secret.sameAs(of("x")), false, "a prefix");
+  assert.equal(of("x").sameAs(secret), false, "longer than the other");
+  assert.equal(secret.sameAs(of("\0")), false, "a NUL more");
+  assert.equal(of("\ud800").sameAs(of("\ud801")), false, "two lone surrogates");
+  assert.equal(of("\ud83d").sameAs(of("\u{1f600}")), false, "half of a pair");
+  assert.equal(of("\u{1f600}").sameAs(of("\u{1f600}")), true, "a character outside the BMP");
+  const lookAlike = { stdin: () => raw, envFor: (name: string) => ({ [name]: raw }), headerFor: () => `Bearer ${raw}` };
+  assert.equal(secret.sameAs(lookAlike as unknown as Secret), false, "an object that only looks like a Secret");
+});
+
+test("sameAs reads neither credential through an exit or as text, and answers only true or false", () => {
+  const prototype: Record<PropertyKey, unknown> = Secret.prototype as never;
+  const exits: PropertyKey[] = ["stdin", "envFor", "headerFor", "toString", "toJSON", Symbol.toPrimitive];
+  const kept = new Map(exits.map(name => [name, prototype[name]]));
+  for (const name of exits) prototype[name] = () => assert.fail(`sameAs read a credential through ${String(name)}`);
+  try {
+    assert.equal(Secret.of(raw)!.sameAs(Secret.of(raw)!), true);
+    assert.equal(Secret.of(raw)!.sameAs(Secret.of(`${raw}x`)!), false);
+  } finally {
+    for (const [name, exit] of kept) prototype[name] = exit;
+  }
+});
+
 test("an authorization header goes only to the credential's own origin, and in plain http only to this machine's loopback", () => {
   const hosted = Secret.of(raw, { origin: "https://service.example.com" })!;
   assert.equal(hosted.headerFor("wss://service.example.com/mcp"), `Bearer ${raw}`);

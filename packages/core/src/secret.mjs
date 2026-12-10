@@ -2,6 +2,8 @@
 // origin the credential is bound to; everywhere else it shows as `***`. Plain JavaScript, so a bare `node` running one of
 // pdd-kit's scripts from node_modules loads it too. secret.d.mts types it.
 
+import { Buffer } from "node:buffer";
+import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 
@@ -115,6 +117,22 @@ export class Secret {
 
   stdin() {
     return this.#value;
+  }
+
+  sameAs(other) {
+    if (typeof other !== "object" || other === null || !(#value in other)) return false;
+    // UTF-16 code units, as JavaScript compares text, so lone surrogates stay apart. Both are padded to the longer one's
+    // length, so the time taken says nothing of where they differ; it grows with that length alone.
+    const mine = Buffer.from(this.#value, "utf16le");
+    const theirs = Buffer.from(other.#value, "utf16le");
+    const length = Math.max(mine.length, theirs.length);
+    const left = Buffer.alloc(length);
+    const right = Buffer.alloc(length);
+    mine.copy(left);
+    theirs.copy(right);
+    const sameBytes = timingSafeEqual(left, right);
+    const sameLength = mine.length === theirs.length;
+    return sameBytes && sameLength;
   }
 
   headerFor(url, env = process.env) {
