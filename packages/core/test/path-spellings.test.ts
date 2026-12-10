@@ -8,11 +8,11 @@
  * Where an entry point still prints something else for one way of naming, knownDifferences says so and why, and the
  * harness checks that it still does: once the entry point is fixed, its entry has to go, so the list only shrinks.
  */
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -34,7 +34,7 @@ for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
 // Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, as the trust-gate tests do.
 if (process.platform === "win32") {
-  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-cc-"));
+  const bin = temporary("pdd-kit-spellings-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
   writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
@@ -58,8 +58,8 @@ const knownDifferences: Record<string, string> = {
 
 /** A scratch project of `files`, and the ways to name it, with `alias` a link inside it to its folder `lib`. */
 async function spelledProject(t: TestContext, files: Record<string, string>): Promise<{ root: string; spellings: Spelling[] }> {
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-"));
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-spelling-links-"));
+  const scratch = temporary("pdd-kit-spellings-");
+  const links = temporary("pdd-kit-spelling-links-");
   t.after(() => Promise.all([rm(scratch, { recursive: true, force: true }), rm(links, { recursive: true, force: true })]));
   const root = join(scratch, "project-folder");
   for (const [path, text] of Object.entries(files)) {
@@ -196,7 +196,7 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     "lib/cases.json": "[[2, 3]]\n",
     "check.mjs": "import { readFileSync } from 'node:fs';\nimport { increment } from './lib/inc.js';\nfor (const [x, y] of JSON.parse(readFileSync('lib/cases.json', 'utf8'))) if (increment(x) !== y) process.exit(1);\n",
   });
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-runs-"));
+  const scratch = temporary("pdd-kit-spellings-runs-");
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const { mutate } = specQualityTools("model", []);
   const node = JSON.stringify(process.execPath);

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const run = promisify(execFile);
 const repository = fileURLToPath(new URL("..", import.meta.url));
-const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-vendor-"));
+const scratch = temporary("pdd-kit-vendor-");
 after(() => rm(scratch, { recursive: true, force: true }));
 
 /** A copy of the script and two skills, laid out as in the repository, so a test never writes into this checkout. */

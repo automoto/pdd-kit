@@ -6,6 +6,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from "node
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 
 type Json = Record<string, any>;
@@ -444,7 +445,7 @@ test("a new agent's plugin entry alone gives the launcher and the session hook i
 const claudeAvailable = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;
 
 test("Claude Code accepts the plugin and its marketplace", { skip: claudeAvailable ? false : "claude isn't installed" }, () => {
-  const home = mkdtempSync(join(tmpdir(), "pdd-kit-claude-home-"));
+  const home = temporary("pdd-kit-claude-home-");
   const env = {
     ...process.env,
     HOME: home,

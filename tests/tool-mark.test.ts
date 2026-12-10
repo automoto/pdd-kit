@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 
 import { pinnedToolHome, platformOf, type PinnedTool } from "../packages/core/src/backends/install.ts";
 import { verusBundleName, verusInstallLines } from "../packages/core/src/backends/verus/account.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { zip } from "../packages/core/test/support/zip.ts";
 import { skip, world } from "../packages/setup/test/world.ts";
 
@@ -19,7 +20,7 @@ import { skip, world } from "../packages/setup/test/world.ts";
 // differently (a record inside other text, a record nested in another, the same record indented), so every place reads
 // every mark below, and they all agree.
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-tool-mark-"));
+const scratch = temporary("pdd-kit-tool-mark-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const version = "0.2099.01.01.0000000";

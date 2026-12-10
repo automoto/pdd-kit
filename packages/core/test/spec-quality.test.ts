@@ -1,10 +1,11 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 
@@ -384,7 +385,7 @@ type LexedToken = { kind: "word" | "number" | "literal" | "lifetime" | "punct"; 
  * is one token; and a punctuation character is one token, as a proc macro sees it.
  */
 async function rustcTokens(sources: readonly string[]): Promise<LexedToken[][]> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-rustc-lexer-"));
+    const root = temporary("pdd-kit-rustc-lexer-");
     try {
         await mkdir(join(root, "dump", "src"), { recursive: true });
         await mkdir(join(root, "run", "src"), { recursive: true });
@@ -598,9 +599,9 @@ test("requiredRuns lists the kinds a stage needs in the order spec, model, code,
 
 /** A worktree holding the scripted Increment unit's spec, model and harness, and a verifier's scratch directory. */
 async function project() {
-    const cwd = await mkdtemp(join(tmpdir(), "spec-quality-"));
+    const cwd = temporary("spec-quality-");
     await writeQualityFiles(cwd);
-    const scratch = join(await mkdtemp(join(tmpdir(), "spec-quality-scratch-")), "verify-a-1");
+    const scratch = join(temporary("spec-quality-scratch-"), "verify-a-1");
     await mkdir(scratch, { recursive: true });
     return { cwd, scratch };
 }

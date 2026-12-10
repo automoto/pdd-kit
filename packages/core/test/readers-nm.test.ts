@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -94,7 +94,7 @@ for (const { compiler, source, target, only } of compilers) {
   for (const nm of ["nm", "llvm-nm"]) {
     test(`readers: ${nm} of ${source} as ${compiler} compiles it${target ? ` for ${target}` : ""}, live, reads whole and agrees with the C`, async t => {
       if (only !== undefined && process.platform !== only) return t.skip(`${source} needs ${only}'s object format`);
-      const dir = await mkdtemp(join(tmpdir(), "pdd-kit-nm-reader-"));
+      const dir = temporary("pdd-kit-nm-reader-");
       t.after(() => rm(dir, { recursive: true, force: true }));
       const env = { ...process.env, LC_ALL: "C" };
       const made = spawnSync(compiler, [...target ? [`--target=${target}`] : [], "-c", "-O0", "-fno-common", join(corpus, source), "-o", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });

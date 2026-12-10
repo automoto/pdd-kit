@@ -1,7 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -19,7 +20,7 @@ const posix = process.platform === "win32" ? "the shells here are POSIX shells" 
  * the environment has neither SHLVL, which would hide the first, nor a .bashrc of the person running the tests.
  */
 async function decoyHome(t: { after(fn: () => Promise<void>): void }) {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-bashrc-"));
+  const root = temporary("pdd-kit-bashrc-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const decoy = join(root, "decoy");
   const mark = join(root, "decoy-ran");

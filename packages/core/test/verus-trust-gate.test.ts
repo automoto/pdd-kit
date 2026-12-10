@@ -1,3 +1,4 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -69,7 +70,7 @@ test("the trust gate a Verus-only project commits imports only Node's own module
     assert.doesNotMatch(script, /verusRustPin|rustupPin|verusSource/, "and carries no pin but the Verus release's");
     assert.match(script, /^\/\/ pdd-kit trust gate for: verus$/m);
     assert.doesNotMatch(script, /trustGateModule|kitGate/, "no LemmaScript, pulse-c or pulse-csharp code");
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-gate-"));
+    const dir = temporary("pdd-kit-verus-gate-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, trustGateFile), script);
     await execFileAsync(process.execPath, ["--check", join(dir, trustGateFile)]);
@@ -207,7 +208,7 @@ const verdict = (text: string) => text.trimEnd().split("\n").at(-1);
 test("differential, on logs Verus wrote: the committed gate prints exactly what `pdd-kit tool verus trust --expect` prints, and exits 0 only when the tool's last line says the account matches", async t => {
     const lemmas = "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n";
     const items = ["assume_specification core::time::impl&%0::as_secs", "external increment::ExtStruct", "external increment::OutsideStruct", "external increment::ext_inside", "external increment::impl&%1::m", "external increment::outside_plain", "external_body increment::Hidden", "external_body increment::impl&%0::trusted"].join("\n");
-    const partial = join(await mkdtemp(join(tmpdir(), "pdd-kit-partial-")), "partial.vir");
+    const partial = join(temporary("pdd-kit-partial-"), "partial.vir");
     t.after(() => rm(dirname(partial), { recursive: true, force: true }));
     await writeFile(partial, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replace(/\(arch_word_bits[^\n]*\n?$/, ""));
     // The second crate of a workspace: the items log, as the crate `items` it is audited as would have it.
@@ -444,7 +445,7 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
 });
 
 test("pdd-kit tool verus trust-gate writes the gate into the project's .github/pdd-kit/, says when it is already current, rewrites a stale one; --check compares without writing and exits 1 unless it is current and serves Verus", async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-write-"));
+    const root = temporary("pdd-kit-trust-gate-write-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = join(root, ".github", "pdd-kit");
     const written = join(folder, trustGateFile);
@@ -682,7 +683,7 @@ const realVerus = process.env.PDD_VERUS_BIN === undefined ? "set PDD_VERUS_BIN t
 test("real Verus, differential: on the fixture crate unchanged, with an injected external_body, assume, admit or assume_specification, with a trusted.txt line extra or missing, and with a non-ASCII name Verus's logger can't take, the committed gate and `pdd-kit tool verus trust --expect` print the same account and reach the same verdict", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-differential");
     const commit = (JSON.parse(await readFile(join(dirname(process.env.PDD_VERUS_BIN!), "version.json"), "utf8")) as { verus: { commit: string } }).verus.commit;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-gate-real-"));
+    const dir = temporary("pdd-kit-verus-gate-real-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await cp(join(fixtures, "project"), dir, { recursive: true });
     const crate = join(dir, "verified", "verus");
@@ -758,7 +759,7 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
     assert.match(rootless, /^UNREAD increment --bin tool: cargo metadata names no root file for the binary/m, "with no root file, no TRUSTED attribute can be told to stand for a linking attribute it builds");
     assert.equal(verdict(rootless), "trust account: NOT JUSTIFIED");
 
-    const toolCrate = join(await mkdtemp(join(tmpdir(), "pdd-kit-glue-")), "tool-crate.vir");
+    const toolCrate = join(temporary("pdd-kit-glue-"), "tool-crate.vir");
     t.after(() => rm(dirname(toolCrate), { recursive: true, force: true }));
     await writeFile(toolCrate, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replaceAll("increment::", "tool::"));
     const verified = await glueOutput(toolCrate, plain);

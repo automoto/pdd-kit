@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { verusBundleName } from "../packages/core/src/backends/verus/account.ts";
 import { verusRelease } from "../packages/core/src/backends/verus/release.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { skillsRoot } from "./support/skills.ts";
 
 const core = join(skillsRoot, "core");
@@ -143,7 +143,7 @@ function verusBundle(folder: string, version: string, commit: string): void {
 }
 
 test("the skills' fresh-shell line runs the pinned bundle's cargo-verus, from any folder name, and stops on empty output, another release, or a pdd-kit in the project", { skip: process.platform === "win32" ? "the line is for a POSIX shell" : false }, async t => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-environment-line-"));
+  const root = temporary("pdd-kit-environment-line-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const pddKit = fileURLToPath(new URL("../packages/core/bin/pdd-kit.mjs", import.meta.url));
   const line = freshShellLine(await skill("pdd-setup"));
@@ -207,7 +207,7 @@ function powershellFreshShell(text: string): string {
 const pwsh = process.platform === "win32" ? undefined : spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim() || undefined;
 
 test("pdd-setup's PowerShell form runs the pinned bundle's cargo-verus, from a folder name with spaces and straight or curly quotes, and stops on another release", { skip: pwsh ? false : "no pwsh on PATH outside Windows" }, async t => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-environment-powershell-"));
+  const root = temporary("pdd-kit-environment-powershell-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const pddKit = fileURLToPath(new URL("../packages/core/bin/pdd-kit.mjs", import.meta.url));
   const script = powershellFreshShell(await skill("pdd-setup"));

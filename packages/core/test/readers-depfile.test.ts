@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -22,7 +22,7 @@ const openedFiles = (text: string, cwd: string) => {
 for (const compiler of ["gcc", "clang"]) {
   const found = spawnSync(compiler, ["--version"], { stdio: "ignore" }).status === 0;
   test(`pulse-c: the files ${compiler}'s own -MD dependency file names are the files it opened, a space, # and $ in their names included`, { skip: found ? false : `${compiler} isn't on PATH` }, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-depfile-"));
+    const dir = temporary("pdd-kit-depfile-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await mkdir(join(dir, "my dir"));
     await writeFile(join(dir, "my dir", "odd#name.h"), "int odd;\n");
@@ -41,7 +41,7 @@ for (const compiler of ["gcc", "clang"]) {
 // two names that don't exist, and refuses. A Windows file name can't hold a tab, and macOS's gcc is clang.
 const gnu = /Free Software Foundation/.test(spawnSync("gcc", ["--version"], { encoding: "utf8" }).stdout ?? "");
 test("pulse-c: the file with a tab in its name that GCC's own -MD dependency file names is the file it opened", { skip: process.platform === "win32" ? "a Windows file name can't hold a tab" : gnu ? false : "GCC isn't on PATH as gcc" }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-depfile-"));
+  const dir = temporary("pdd-kit-depfile-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "tab\tname.h"), "int tabbed;\n");
   await writeFile(join(dir, "a.c"), "#include \"tab\tname.h\"\nint main(void) { return tabbed; }\n");

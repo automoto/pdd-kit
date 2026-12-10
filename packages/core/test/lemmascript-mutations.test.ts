@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +16,7 @@ import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
 import { toolsHome } from "../src/backends/install.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Unit } from "../src/backends/types.ts";
+import { temporary } from "./support/hermetic.ts";
 import { clampDefinition, clampReport, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -490,7 +490,7 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
 });
 
 test("lsc gen and the check both take lsc from PATH's absolute folders only, and lsc runs with those alone: a decoy lsc a relative entry names, in the folder pdd-kit runs in or the project's, is never run or read", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-lsc-decoy-")));
+    const root = await realpath(temporary("pdd-kit-lsc-decoy-"));
     const before = { cwd: process.cwd(), path: process.env.PATH };
     try {
         // The pinned lsc, installed as npm installs it, with ts-morph beside its package.

@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -66,7 +66,7 @@ interface Fakes { root: string; project: string; pal: string; fstarRoot: string;
 
 /** A fake toolchain for one test: fstar.exe and krml first on PATH, a PAL checkout whose `pal` is the fake, and PDD_KIT_PAL_HOME naming it. PATH, PDD_KIT_PAL_HOME and the working directory are restored after the test. */
 async function fakes(t: TestContext): Promise<Fakes> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-c-"));
+    const root = temporary("pdd-kit-pulse-c-");
     const fstarRoot = join(root, "fstar");
     const pal = join(root, "pal");
     const project = join(root, "project");
@@ -278,7 +278,7 @@ test("the check and the survey preinclude a library's pal_specs.h, and the check
 });
 
 test("PAL's include path holds each C file's folder and the folder each quoted include is found from, through the headers it finds, as a Makefile's -Iinclude has it; a library's pal_specs.h there is preincluded", { skip: skipOnWindows }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pal-dirs-"));
+    const root = temporary("pdd-kit-pal-dirs-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const files: Record<string, string> = {
         "src/ringbuf.c": "#include \"ringbuf.h\"\n#include \"sub/util.h\"\n#include <stdint.h>\nint rb(void) { return 0; }\n",
@@ -308,7 +308,7 @@ test("PAL's include path holds each C file's folder and the folder each quoted i
 });
 
 test("CI checks every C file that includes pal.h directly or through a header that does, however deep, so a library whose prototypes carry the contracts in its own header isn't skipped", { skip: skipOnWindows }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pal-files-"));
+    const root = temporary("pdd-kit-pal-files-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const files: Record<string, string> = {
         "lib/pal.h": "#pragma once\n",
@@ -350,7 +350,7 @@ const sha256 = (path: string) => readFile(path).then(data => createHash("sha256"
 const sha256Tree = (dir: string) => execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"], { cwd: dir, encoding: "utf8" }).trim();
 
 test("the pinned F* release installs only from an archive with the pinned checksum holding the pinned fstar.exe, krml, krmllib and Z3, and a refused archive leaves the installed F* alone", { skip: skipWithoutLinux }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-fstar-install-"));
+    const root = temporary("pdd-kit-fstar-install-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const home = join(root, "home");
     const fakeBin = join(root, "bin");
@@ -404,7 +404,7 @@ test("the pinned F* release installs only from an archive with the pinned checks
 });
 
 test("in Git Bash on Windows, the pinned F* installs from the release's Windows archive, unpacked by Windows' own tar.exe, checked against the Windows checksums, with krml.exe beside krml and nothing linked", { skip: skipWithoutLinux }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-fstar-windows-"));
+    const root = temporary("pdd-kit-fstar-windows-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const home = join(root, "home");
     const fakeBin = join(root, "bin");
@@ -551,7 +551,7 @@ test("on Windows, pdd-kit tool pulse-c toolchain compares the F* on PATH with th
 const realPal = process.env.PDD_KIT_REAL_PAL === "1" ? false : "set PDD_KIT_REAL_PAL=1, with the pinned F* on PATH and PDD_KIT_PAL_HOME naming a PAL checkout built at the pinned commit, to run tests against real PAL and F*";
 
 test("real PAL and F*: setup's readiness check passes, the check command verifies C and fails a wrong contract, and the tools print what a cheat leaves", { skip: realPal, timeout: 1_800_000 }, async t => {
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-real-pal-"));
+    const project = temporary("pdd-kit-real-pal-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const home = process.env.PDD_KIT_PAL_HOME!;
     const env = { ...process.env };
@@ -826,7 +826,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
 ];
 
 test("real PAL and F*: prove and the CI step end with the trust gate, which fails each of the review's probes for its own reason, reading only PAL's and F*'s output, and passes the clean libraries", { skip: realPal, timeout: 1_800_000 }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-pal-gate-"));
+    const root = temporary("pdd-kit-real-pal-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
     for (const [index, probe] of palProbes.entries()) {
@@ -849,7 +849,7 @@ test("real PAL and F*: prove and the CI step end with the trust gate, which fail
 });
 
 test("real PAL and F*: a compilation database whose command names a C file relative to its folder, of which PAL keeps nothing, fails prove and the CI step whether the body is right or wrong; named by its absolute path, a wrong body fails and a right one passes", { skip: realPal, timeout: 1_800_000 }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-pal-database-"));
+    const root = temporary("pdd-kit-real-pal-database-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
     const pal = await readFile(join(process.env.PDD_KIT_PAL_HOME!, "test", "pal.h"), "utf8");

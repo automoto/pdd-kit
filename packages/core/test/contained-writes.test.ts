@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { renameSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -29,7 +29,7 @@ const bound = new WeakMap<TestContext, ContainedWrites[]>();
  * after that, since Windows can't remove a folder that a handle holds without delete sharing.
  */
 async function folder(t: TestContext): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-contained-"));
+  const root = temporary("pdd-kit-contained-");
   t.after(async () => {
     for (const files of bound.get(t) ?? []) files.close();
     await rm(root, { recursive: true, force: true });

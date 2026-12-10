@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 
 import { astGrepTool, runAstGrep } from "../src/index.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
+import { temporary } from "./support/hermetic.ts";
 
 
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -37,7 +37,7 @@ describe("ast_grep", () => {
   });
 
   test("names a file in a folder whose name starts with `..` relative to the working folder, and one outside it through `..` by its full path", { skip: needsNativeAddon }, async () => {
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-ast-grep-dots-"));
+    const scratch = temporary("pdd-kit-ast-grep-dots-");
     try {
       const cwd = join(scratch, "project");
       await mkdir(join(cwd, "..cache"), { recursive: true });
@@ -78,7 +78,7 @@ describe("ast_grep", () => {
 
   test("preserves matches when the directory walker reports a non-fatal entry error", { skip: needsNativeAddon }, async () => {
     if (process.platform === "win32" || process.getuid?.() === 0) return;
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-natives-walk-error-"));
+    const root = temporary("pdd-kit-natives-walk-error-");
     const denied = join(root, "denied");
     await mkdir(denied);
     await writeFile(join(root, "ok.rs"), "fn ok_entry() { }\n", "utf8");
@@ -218,7 +218,7 @@ describe("ast_grep", () => {
   });
 
   test("reports Python syntax recovered with missing nodes as a non-fatal parse error", { skip: needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-python-parse-error-"));
+    const root = temporary("pdd-kit-python-parse-error-");
     const sourcePath = join(root, "broken.py");
     await writeFile(sourcePath, "async def broken(:\n    pass\n", "utf8");
 

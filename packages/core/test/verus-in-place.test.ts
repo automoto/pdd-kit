@@ -1,3 +1,4 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -275,7 +276,7 @@ test("a module only the build compiles is unverified code verified code can't re
     assert.deepEqual(differences(`${base}${glue}pub mod other { use crate::routes as r; }\n`, `${base}pub mod other { }\n`), ["COMPILED OUT UNDER THE VERIFIER probe::other: use crate::routes as r;", "BUILD-ONLY MODULE probe::routes: use crate::routes as r; glob-imports or renames it"]);
     assert.deepEqual(differences(`${base}${glue}`, `${base}pub fn routes() -> u64 { 0 }\n`), ["COMPILED ONLY FOR THE VERIFIER probe: pub fn routes() -> u64 {0}", "BUILD-ONLY MODULE probe::routes: the verifier compiles another item named routes in its place"], "a module whose name the verifier gives to something else is a swap, not build-only code");
 
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-only-mod-"));
+    const dir = temporary("pdd-kit-build-only-mod-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "lib.rs"), [
         "pub mod handlers;",
@@ -324,7 +325,7 @@ test("every impl of a build's expansion is found wherever it is written, a funct
 // expanded items) and its reading of a source's trait impls, on a run of 100,000 adversarial pieces, takes time that
 // grows linearly from a run of 1,000 (see assertLinearTime).
 test("the trust account's passes over a project's text take time that grows linearly with it, on runs of `  extern\"\"`, `pub(`, `::a` paths, `impl` heads, `#[` attributes and items after `//!` comments", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linear-"));
+    const dir = temporary("pdd-kit-linear-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const pieces: Record<string, string> = {
         extern: "  extern\"\"",
@@ -359,7 +360,7 @@ test("the trust account's passes over a project's text take time that grows line
 });
 
 test("each item's marker goes after the item before it and after its module's own doc comments (`//!`, `/*!`), which rustc reads only before the module's first item, and before the item's own attributes and `///` docs", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-item-marks-"));
+    const dir = temporary("pdd-kit-item-marks-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     /** `text` with `<M>` where each item's marker goes. */
     const marked = async (text: string) => {
@@ -378,7 +379,7 @@ test("each item's marker goes after the item before it and after its module's ow
 });
 
 test("an attribute the build alone applies, #[cfg_attr(not(verus_keep_ghost), <attr>)] on an item inside verus!, is an assumption whose TRUSTED comment must name the attribute; a list of them, the inverse cfg, or one outside verus! is none", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-only-"));
+    const dir = temporary("pdd-kit-build-only-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
@@ -455,7 +456,7 @@ test("an attribute the build alone applies, #[cfg_attr(not(verus_keep_ghost), <a
 });
 
 test("rustc reads a raw identifier as its plain name, so r#path, r#cfg and a raw prelude path are refused as rustc's own attributes, and a raw derive or macro is named plainly", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-only-raw-"));
+    const dir = temporary("pdd-kit-build-only-raw-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
@@ -496,7 +497,7 @@ test("rustc reads a raw identifier as its plain name, so r#path, r#cfg and a raw
 });
 
 test("every attribute check reads raw identifiers by their plain names: a raw cfg_attr or cfg of the build alone, a raw verifier::external, and a hand-written automatically_derived, raw or through cfg_attr", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-raw-checks-"));
+    const dir = temporary("pdd-kit-raw-checks-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
@@ -530,7 +531,7 @@ test("every attribute check reads raw identifiers by their plain names: a raw cf
 });
 
 test("an attribute links or installs its item wherever a linking attribute's name stands in it as a whole word, or when its name can't be read: written raw, spaced, inside unsafe(…), through cfg_attr, inside its item, or a macro's #[$attr]; a longer name, or one in a string, is none", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-raw-"));
+    const dir = temporary("pdd-kit-linking-raw-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
@@ -566,7 +567,7 @@ test("an attribute links or installs its item wherever a linking attribute's nam
 });
 
 test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-sites-"));
+    const dir = temporary("pdd-kit-linking-sites-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const files: Record<string, string[]> = {
         "main.rs": [
@@ -739,7 +740,7 @@ test("only ghost items may be the verifier's alone: the spec module holds only g
 });
 
 test("a refuted test is named in code, never in a comment or a string elsewhere", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-refutes-"));
+    const dir = temporary("pdd-kit-refutes-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, '//! Note: refuted tests use #[cfg(pdd_refute = "demo")].\nconst DOC: &str = "pdd_refute = \\"also_not\\"";\n#[cfg(pdd_refute = "inc_is_five")]\n#[test]\nfn refute() {}\n');
@@ -747,7 +748,7 @@ test("a refuted test is named in code, never in a comment or a string elsewhere"
 });
 
 test("an assume, an admit or an assume_termination fails whatever TRUSTED comment sits on it, and a place Verus reports outside the sources read fails too", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-assume-"));
+    const dir = temporary("pdd-kit-assume-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, ["verus! {", "proof fn lie() ensures false {", "    // TRUSTED: trust me.", "    assume(false);", "}", "} // verus!", ""].join("\n"));
@@ -760,7 +761,7 @@ test("an assume, an admit or an assume_termination fails whatever TRUSTED commen
 });
 
 test("each trusted item takes a TRUSTED line of its own and each TRUSTED line is one item's: impls written at one place (a derive's) take the `// TRUSTED(<trait>): …` line naming their trait, a plain line serves an impl written alone, two items written on one line need one each, and a line no item takes is stray", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-impls-"));
+    const dir = temporary("pdd-kit-impls-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
@@ -828,7 +829,7 @@ test("each trusted item takes a TRUSTED line of its own and each TRUSTED line is
 });
 
 test("a place Verus or rustc names resolves only to the project's own sources: never outside its root, through a symbolic link out of it, or into build output such as a build script's OUT_DIR", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-resolve-"));
+    const dir = temporary("pdd-kit-resolve-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const root = join(dir, "repo");
     await mkdir(join(root, "crate", "src"), { recursive: true });
@@ -850,7 +851,7 @@ test("a place Verus or rustc names resolves only to the project's own sources: n
 });
 
 test("a file of the project named in another case where names compare without case, or by its 8.3 short path on Windows, is still the project's", async t => {
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "pdd-kit-resolve-spelling-")));
+    const dir = realpathSync.native(temporary("pdd-kit-resolve-spelling-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const root = join(dir, "repository");
     const crate = join(root, "crate");
@@ -867,7 +868,7 @@ test("a file of the project named in another case where names compare without ca
 });
 
 test("a unit's Rust file named in another case where names compare without case, or by its 8.3 short path on Windows, is in the crate it is in", async t => {
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "pdd-kit-crate-spelling-")));
+    const dir = realpathSync.native(temporary("pdd-kit-crate-spelling-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const root = join(dir, "repository");
     await mkdir(join(root, "backend", "src"), { recursive: true });
@@ -879,7 +880,7 @@ test("a unit's Rust file named in another case where names compare without case,
 });
 
 test("a build script is trust: its TRUSTED comment sits at the top of build.rs", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-rs-"));
+    const dir = temporary("pdd-kit-build-rs-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "build.rs"), "fn main() { println!(\"cargo::rustc-cfg=sneaky\"); }\n");
     const bare = justify([], [await readSource(join(dir, "build.rs"))], dir, dir, undefined, [join(dir, "build.rs")]);
@@ -955,7 +956,7 @@ test("every assumption Verus's log names carries its TRUSTED comment: a spec of 
 });
 
 test("a unit's crate is the nearest folder above its first .rs file with a [package] manifest, a workspace member and not the workspace, or the project root", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-crate-folder-"));
+    const dir = temporary("pdd-kit-crate-folder-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await mkdir(join(dir, "backend", "src"), { recursive: true });
     await writeFile(join(dir, "Cargo.toml"), "[workspace]\nmembers = [\"backend\"]\n");
@@ -978,7 +979,7 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
     assert.equal(commandCrate({ files: [file] }, root), crateFolder({ files: [file] }, root), "inside, a command runs where routing says");
     if (process.platform !== "win32") {
         // A link in the project to a crate elsewhere: routing reads it as it always has, and a command doesn't run there.
-        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-crate-elsewhere-"));
+        const elsewhere = temporary("pdd-kit-crate-elsewhere-");
         t.after(() => rm(elsewhere, { recursive: true, force: true }));
         await mkdir(join(elsewhere, "src"), { recursive: true });
         await writeFile(join(elsewhere, "Cargo.toml"), "[package]\nname = \"elsewhere\"\n");
@@ -988,7 +989,7 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
         assert.throws(() => commandCrate({ files: ["vendor/src/planned/new.rs"] }, dir), /is outside the project/, "a file a plan will create there too");
         // The crate elsewhere through the link, and its source folder a link back into the project: the file is the
         // project's, and its crate isn't, so a command doesn't run there.
-        const linked = await mkdtemp(join(tmpdir(), "pdd-kit-crate-linked-"));
+        const linked = temporary("pdd-kit-crate-linked-");
         t.after(() => rm(linked, { recursive: true, force: true }));
         await mkdir(join(dir, "kept-source"), { recursive: true });
         await writeFile(join(dir, "kept-source", "lib.rs"), "fn f() {}\n");
@@ -1041,7 +1042,7 @@ async function scaffoldProject(t: TestContext): Promise<{ root: string; calls: (
     // added last, must put back the PATH the test started with, not fakeVerus's.
     const original = process.env.PATH;
     await fakeVerus(t);
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-"));
+    const root = temporary("pdd-kit-scaffold-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const bin = join(root, ".bin");
     await mkdir(bin);
@@ -1113,7 +1114,7 @@ test("scaffold decides through the folder handles it writes through: a spec modu
     await mkdir(join(crate, "src"), { recursive: true });
     await writeFile(join(crate, "Cargo.toml"), "[package]\nname = \"backend\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
     await writeFile(join(crate, "src", "lib.rs"), "pub fn f() {}\n");
-    const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
+    const outside = temporary("pdd-kit-scaffold-outside-");
     t.after(() => rm(outside, { recursive: true, force: true }));
     await mkdir(join(outside, "verus_specs"));
     await writeFile(join(outside, "verus_specs", "mod.rs"), "// elsewhere\n");
@@ -1167,7 +1168,7 @@ async function realProbe(t: TestContext, name: string, shared?: string): Promise
     await cp(join(probes, name), dir, { recursive: true });
     for (const extra of ["crate.vir", "edition", "dependencies", "beside", "workspace"]) await rm(join(dir, extra), { recursive: true, force: true });
     for (const outside of (await readdir(probes)).filter(entry => /^outside_.*\.rs$/.test(entry))) await cp(join(probes, outside), join(root, outside));
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-real-new-"));
+    const scratch = temporary("pdd-kit-real-new-");
     await execFileAsync("cargo", ["verus", "new", "--lib", "probe"], { cwd: scratch });
     const vstdLine = /^vstd = .*$/m.exec(await readFile(join(scratch, "probe", "Cargo.toml"), "utf8"))![0];
     await rm(scratch, { recursive: true, force: true });
@@ -1221,7 +1222,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
     t.after(() => { process.env.PATH = saved; });
     // One crate folder for every probe, so the account's own target directory, one per checkout, builds vstd once.
-    const shared = await mkdtemp(join(tmpdir(), "pdd-kit-real-probes-"));
+    const shared = temporary("pdd-kit-real-probes-");
     t.after(() => rm(shared, { recursive: true, force: true }));
     const expected: Record<string, RegExp> = {
         e1a_cfg_attr_multi: /^COMPILED OUT UNDER THE VERIFIER .*hidden_from_verus/m,
@@ -1413,7 +1414,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     }
     // A path dependency outside the project: the copy holds the project and the dependency, and no other folder beside
     // them, which isn't read either (a sibling's broken spec changes nothing).
-    const parent = await mkdtemp(join(tmpdir(), "pdd-kit-real-outside-"));
+    const parent = temporary("pdd-kit-real-outside-");
     t.after(() => rm(parent, { recursive: true, force: true }));
     await mkdir(join(parent, "project"));
     await mkdir(join(parent, "unrelated_sibling", "src"), { recursive: true });
@@ -1426,7 +1427,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     assert.match(outside.lines.join("\n"), /\(in a copy with each opaque external_type_specification #\[verus::trusted\]\): 0 assume or admit written in the crate/);
     // A crate opened through a linked folder, as a temporary folder on macOS is: each copy is of the folders cargo names,
     // with their links followed, and every place in it is found the same way.
-    const linked = await mkdtemp(join(tmpdir(), "pdd-kit-real-linked-"));
+    const linked = temporary("pdd-kit-real-linked-");
     t.after(() => rm(linked, { recursive: true, force: true }));
     await realProbe(t, "v8_r4_type_spec_resolution", join(linked, "real"));
     await symlink(join(linked, "real"), join(linked, "link"));
@@ -1450,7 +1451,7 @@ test("real Verus: each rule of the last review is what fails its probe, since th
     const saved = process.env.PATH;
     process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
     t.after(() => { process.env.PATH = saved; });
-    const shared = await mkdtemp(join(tmpdir(), "pdd-kit-real-rules-"));
+    const shared = temporary("pdd-kit-real-rules-");
     t.after(() => rm(shared, { recursive: true, force: true }));
     const account = async (name: string, edit: (text: string) => string, file = "lib.rs") => {
         const dir = await realProbe(t, name, shared);
@@ -1496,13 +1497,13 @@ test("real Verus: the impl table: each row's impl, by where it comes from, where
     const saved = process.env.PATH;
     process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
     t.after(() => { process.env.PATH = saved; });
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-table-"));
+    const root = temporary("pdd-kit-real-table-");
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "tbl_macros", "src"), { recursive: true });
     await mkdir(join(root, "probe", "src"), { recursive: true });
     await writeFile(join(root, "tbl_macros", "Cargo.toml"), "[package]\nname = \"tbl_macros\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n");
     await writeFile(join(root, "tbl_macros", "src", "lib.rs"), tableMacros);
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-real-new-"));
+    const scratch = temporary("pdd-kit-real-new-");
     await execFileAsync("cargo", ["verus", "new", "--lib", "probe"], { cwd: scratch });
     const vstdLine = /^vstd = .*$/m.exec(await readFile(join(scratch, "probe", "Cargo.toml"), "utf8"))![0];
     await rm(scratch, { recursive: true, force: true });
@@ -1558,7 +1559,7 @@ test("real Verus: a new crate scaffold makes, with its spec module as scaffold w
     const saved = process.env.PATH;
     process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
     t.after(() => { process.env.PATH = saved; });
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-real-scaffold-"));
+    const dir = temporary("pdd-kit-real-scaffold-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "fresh");
     const made = await scaffoldCrate({ crate, name: "fresh" }, signal());
@@ -1787,7 +1788,7 @@ test("real Verus: router glue the pinned Verus can't compile, a build-only modul
 
 /** A project with a proc-macro crate whose `component` writes a props struct before the function, as a UI framework's does, and a probe crate using it with `lib` as its root. */
 async function buildOnlyProject(t: TestContext, lib: string): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-build-only-"));
+    const root = temporary("pdd-kit-real-build-only-");
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "bo_macros", "src"), { recursive: true });
     await mkdir(join(root, "probe", "src"), { recursive: true });
@@ -1802,7 +1803,7 @@ async function buildOnlyProject(t: TestContext, lib: string): Promise<string> {
         "}",
         "",
     ].join("\n"));
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-real-new-"));
+    const scratch = temporary("pdd-kit-real-new-");
     await execFileAsync("cargo", ["verus", "new", "--lib", "probe"], { cwd: scratch });
     const vstdLine = /^vstd = .*$/m.exec(await readFile(join(scratch, "probe", "Cargo.toml"), "utf8"))![0];
     await rm(scratch, { recursive: true, force: true });

@@ -1,7 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import type { TestContext } from "node:test";
+import { temporary } from "./hermetic.ts";
 
 /**
  * For the rest of the test: an offline session (ATOMIC_OFFLINE=1) whose pdd-kit tools folder (PDD_KIT_TOOLS_HOME) is a
@@ -9,7 +8,7 @@ import type { TestContext } from "node:test";
  * one that has the tool built in ~/.pdd-kit/tools or a CI runner that caches it included. Both are put back after.
  */
 export async function offlineWithNoTools(t: TestContext): Promise<string> {
-    const tools = await mkdtemp(join(tmpdir(), "pdd-kit-no-tools-"));
+    const tools = temporary("pdd-kit-no-tools-");
     const saved = { ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
     process.env.ATOMIC_OFFLINE = "1";
     process.env.PDD_KIT_TOOLS_HOME = tools;

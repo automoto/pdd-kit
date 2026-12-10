@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -14,6 +13,7 @@ import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
 import { buildGuardLine, systemLine } from "../src/backends/system.ts";
+import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 
 const posix = process.platform === "linux" || process.platform === "darwin";
@@ -29,7 +29,7 @@ const standIn = '#!/bin/sh\nprintf "%s " "$@" > "$MARK"\n';
  * without rustup: what they exit with and print, and the words the stand-in ran with, when it ran.
  */
 function install(pin: RustupInitPin, extra: Record<string, string> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-"));
+  const root = temporary("pdd-kit-rustup-");
   try {
     const folder = join(root, "archive", pin.version, here!.triple);
     mkdirSync(folder, { recursive: true });
@@ -105,7 +105,7 @@ test("pdd-kit's own install stops with ToolInstallStop where it would need rustu
   assert.equal(stop.message, "verus 1.0 needs rustup, which isn't on PATH, and pdd-kit pins no rustup-init of rustup 1.29.3 for freebsd-x64, so nothing was installed: install rustup, then run this again.");
   assert.doesNotThrow(() => requirePinnedRustup("verus", "1.0", "rustup", { PATH: "" }, "linux", "arm64"));
   if (!posix) return;
-  const bin = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-path-"));
+  const bin = temporary("pdd-kit-rustup-path-");
   try {
     writeFileSync(join(bin, "rustup"), "#!/bin/sh\n");
     chmodSync(join(bin, "rustup"), 0o755);
@@ -125,7 +125,7 @@ test("a mirror with a user or password is refused before anything runs, so no pr
 });
 
 test("a mirror with a token in its path or query still installs, an @ in the query included, and no program's arguments hold any part of its address, as strace sees every one", { skip: skipInstall }, () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-tokens-"));
+  const root = temporary("pdd-kit-rustup-tokens-");
   try {
     const mirror = join(root, "pdd-kit-path-token");
     const folder = join(mirror, "archive", "9.9.9", here!.triple);
@@ -166,7 +166,7 @@ test("a mirror address that isn't https:// or file://, names no host after https
 });
 
 test("a mirror address with a quote or a backslash reaches curl quoted as its configuration quotes a value", { skip: skipInstall }, () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-quote-"));
+  const root = temporary("pdd-kit-rustup-quote-");
   try {
     const mirror = join(root, 'a"b\\c');
     const folder = join(mirror, "archive", "9.9.9", here!.triple);
@@ -191,7 +191,7 @@ test("Verus's CI installs rustup with the same checked bootstrap as setup, then 
   assert.deepEqual(verus.setup.install[0], guarded, "setup runs the same command");
   const channel = verus.ci.install[verus.ci.install.indexOf(bootstrap!) + 1]!;
   assert.match(channel.name, /Rust channel/);
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-ci-"));
+  const root = temporary("pdd-kit-rustup-ci-");
   try {
     // A stand-in rustup-init that installs a stand-in rustup where rustup-init puts it, which logs every call.
     const installer = `#!/bin/sh\nmkdir -p "$CARGO_HOME/bin"\nprintf '#!/bin/sh\\necho "$*" >> "%s"\\n' "$LOG" > "$CARGO_HOME/bin/rustup"\nchmod +x "$CARGO_HOME/bin/rustup"\n`;

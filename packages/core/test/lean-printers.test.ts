@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ const skipOnWindows = process.platform === "win32" ? "the fake lake is a shell s
 
 /** A `lake` that prints `output` and exits `status`, on PATH for `run`. */
 async function withLake(script: string, run: () => Promise<void>) {
-    const bin = await mkdtemp(join(tmpdir(), "pdd-kit-fake-lake-"));
+    const bin = temporary("pdd-kit-fake-lake-");
     await writeFile(join(bin, "lake"), script);
     await chmod(join(bin, "lake"), 0o755);
     const path = process.env.PATH;
@@ -60,12 +60,12 @@ test("the axiom printer lists what Lean's audit found: a sorry, a declared axiom
         constant({ name: "Inc.Model.f", module: "Inc.Model", implemented_by: "Inc.Model.secret" }),
         constant({ name: "Inc.Env.Helper", module: "Inc.Env" }),
     ];
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-axioms-"));
+    const dir = temporary("pdd-kit-axioms-");
     try {
         await writeFile(join(dir, "fake-audit.jsonl"), `${audit.join("\n")}\n`);
         await writeFile(join(dir, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
         process.env.ELAN_HOME = await fakeElanHome();
-        const bin = await mkdtemp(join(tmpdir(), "pdd-kit-fake-lake-"));
+        const bin = temporary("pdd-kit-fake-lake-");
         await writeFile(join(bin, "lake"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`);
         await chmod(join(bin, "lake"), 0o755);
         const path = process.env.PATH;

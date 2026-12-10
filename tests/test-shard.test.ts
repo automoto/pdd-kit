@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { byName, part, topLevelNames } from "../.github/scripts/test-shard.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", ".github", "scripts", "test-shard.ts");
 
@@ -44,7 +44,7 @@ test("each file runs on its own, its names spread over the runners, and the last
 });
 
 test("run by name over three runners, every test of two files runs exactly once, also one named like another file's test or like a top-level test given to another runner", () => {
-  const dir = mkdtempSync(join(tmpdir(), "test-shard-"));
+  const dir = temporary("test-shard-");
   try {
     const marks = join(dir, "marks");
     const first = join(dir, "first.test.mjs");

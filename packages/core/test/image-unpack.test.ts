@@ -1,10 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -23,7 +23,7 @@ const posixLinks = { skip: needsLinks || (process.platform === "win32" ? "on Win
 function unpack(t: TestContext, entries: ZipEntry[], options: { zip64?: boolean } = {}) {
   // By its real path, so the only links followed are those the archive makes, however many links lead to the temporary
   // folder: the chain below counts them against the system's limit.
-  const box = realpathSync(mkdtempSync(join(tmpdir(), "pdd-kit-unzip-")));
+  const box = realpathSync(temporary("pdd-kit-unzip-"));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const archive = join(box, "archive.zip");
   writeFileSync(archive, zip(entries, options));

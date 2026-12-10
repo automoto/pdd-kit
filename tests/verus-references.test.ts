@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { ownCopy, snapshot } from "./support/crate-copy.ts";
 import { skillsRoot } from "./support/skills.ts";
@@ -19,7 +19,7 @@ async function exampleBlocks(): Promise<string[]> {
 
 /** Runs the Verus at PDD_VERUS_BIN on one library file and returns its exit code and output. */
 async function verify(source: string): Promise<{ status: number | null; output: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-verus-async-"));
+  const dir = temporary("pdd-verus-async-");
   try {
     const file = join(dir, "example.rs");
     await writeFile(file, source);
@@ -138,7 +138,7 @@ test("real Verus verifies the entrypoints reference's handler and component in c
 });
 
 test("the crate examples run on a copy: a run that fails after writing leaves the caller's crates as they were, and its copy is removed", async () => {
-  const caller = await mkdtemp(join(tmpdir(), "pdd-kit-caller-crates-"));
+  const caller = temporary("pdd-kit-caller-crates-");
   try {
     await mkdir(join(caller, "axum_probe", "src"), { recursive: true });
     await writeFile(join(caller, "axum_probe", "src", "lib.rs"), "// the caller's own handler\n");
@@ -165,7 +165,7 @@ test("the crate examples run on a copy: a run that fails after writing leaves th
 });
 
 test("a copy that would hold a symbolic link is refused before anything is written, so a link can't lead a write back to the caller", async () => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-outside-"));
+  const outside = temporary("pdd-kit-outside-");
   try {
     await writeFile(join(outside, "lib.rs"), "// a file outside the crates\n");
     await mkdir(join(outside, "src"));
@@ -174,7 +174,7 @@ test("a copy that would hold a symbolic link is refused before anything is writt
       ["file", (caller: string) => symlink(join(outside, "lib.rs"), join(caller, "axum_probe", "src", "lib.rs"))],
       ["folder", (caller: string) => symlink(join(outside, "src"), join(caller, "leptos_probe", "src"), "dir")],
     ] as const) {
-      const caller = await mkdtemp(join(tmpdir(), "pdd-kit-caller-crates-"));
+      const caller = temporary("pdd-kit-caller-crates-");
       try {
         await mkdir(join(caller, "axum_probe", "src"), { recursive: true });
         await mkdir(join(caller, "leptos_probe"), { recursive: true });

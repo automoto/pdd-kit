@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -31,10 +31,10 @@ const posix = { skip: process.platform === "win32" ? "the checks are POSIX shell
 
 /** A project whose increment has a test that pins only increment(2), so most mutants of it survive. */
 async function project() {
-    const root = await mkdtemp(join(tmpdir(), "mutate-project-"));
+    const root = temporary("mutate-project-");
     await writeFile(join(root, "inc.js"), "export function increment(x) {\n  if (x < 0) return 0; // clamp below zero\n  return x + 1;\n}\n");
     await writeFile(join(root, "check.mjs"), "import { increment } from './inc.js';\nif (increment(2) !== 3) process.exit(1);\n");
-    const scratch = await mkdtemp(join(tmpdir(), "mutate-scratch-"));
+    const scratch = temporary("mutate-scratch-");
     return { root, scratch };
 }
 
@@ -192,7 +192,7 @@ test("the gate reads what mutate wrote: a check that pins one input fails it wit
 });
 
 test("the gate holds claimed equivalents for review (exit 3), passes once a review confirms them (0), fails when one tells them apart (1), and refuses a call it can't judge (2)", { skip: needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
+    const root = temporary("gate-cli-");
     await writeQualityFiles(root);
     const report = join(root, "spec.json");
     await writeFile(report, JSON.stringify(await mutationReport(root, "spec", [qualityFiles.spec], { generated: 10, survived: 1 })));
@@ -239,7 +239,7 @@ test("the gate holds claimed equivalents for review (exit 3), passes once a revi
 });
 
 test("the gate holds a differential run that measured no coverage until it says why, and mutate refuses an --input it can't read", { skip: needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
+    const root = temporary("gate-cli-");
     await writeQualityFiles(root);
     const write = async (name: string, value: unknown) => {
         await writeFile(join(root, name), JSON.stringify(value));
@@ -262,14 +262,14 @@ test("the gate holds a differential run that measured no coverage until it says 
     assert.equal(unseen.code, 1, "a differential report that doesn't hash the unit's --source fails the gate");
     assert.match(unseen.printed, /doesn't hash app\.py, the unit's real code, so an edit to it would go unseen/);
 
-    const scratch = await mkdtemp(join(tmpdir(), "gate-cli-scratch-"));
+    const scratch = temporary("gate-cli-scratch-");
     await assert.rejects(mutate.run(["--kind", "spec", "--check", "true", "--work", scratch, "--out", join(scratch, "r.json"), "--root", root, "--input", "spots/Missing.lean", qualityFiles.spec], signal), (error: Error) => !(error instanceof UsageError) && /^--input .*Missing\.lean can't be read\./.test(error.message), "a mistyped input is refused before it can be hashed as missing");
 });
 
 test("mutate hashes each --input into its report, and the gate holds a run whose inputs leave out a --spot or a --proof it names", { skip: posix.skip || needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
+    const root = temporary("gate-cli-");
     await writeQualityFiles(root);
-    const scratch = await mkdtemp(join(tmpdir(), "gate-cli-scratch-"));
+    const scratch = temporary("gate-cli-scratch-");
     const out = join(scratch, "spec.json");
     await mutate.run(["--kind", "spec", "--check", "true", "--work", join(scratch, "work"), "--out", out, "--root", root, "--input", qualityFiles.spots, qualityFiles.spec], signal);
     const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
@@ -320,14 +320,14 @@ test("differential says so when the manifest names a file it can't read, coverag
 test("real TLC: mutating a TLA+ model's actions makes TLC find the invariant broken, and a mutant the invariant can't see survives", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const root = await mkdtemp(join(tmpdir(), "mutate-tla-"));
+    const root = temporary("mutate-tla-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = join(root, "verified", "tla", "Counter");
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "Counter.tla"), "---- MODULE Counter ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == /\\ x < 3\n        /\\ x' = x + 1\nInv == x <= 3\n====\n");
     await writeFile(join(folder, "Counter.cfg"), tlcConfig({ init: "Init", next: "Next", invariants: ["Inv"], checkDeadlock: false }));
     const unit = { name: "Counter", language: "javascript", source: "src/counter.ts", files: ["src/counter.ts"], subject: "protocol" as const };
-    const scratch = await mkdtemp(join(tmpdir(), "mutate-tla-scratch-"));
+    const scratch = temporary("mutate-tla-scratch-");
     const saved = process.env.PDD_KIT_TOOLS_HOME;
     process.env.PDD_KIT_TOOLS_HOME = tools;
     try {

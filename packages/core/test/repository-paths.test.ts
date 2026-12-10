@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { fromRelative } from "../src/path-rules.ts";
 import { pathFrom, repositoryPath, shownPath } from "../src/workflows/lib/repository-paths.ts";
+import { temporary } from "./support/hermetic.ts";
 
 test("a file's repository path is its real path from the repository's real top, with / between names, however either is spelled", async t => {
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-repository-path-"));
+  const scratch = temporary("pdd-kit-repository-path-");
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const root = join(scratch, "repo");
   await mkdir(join(root, "src", "spec"), { recursive: true });
@@ -32,7 +32,7 @@ test("a file's repository path is its real path from the repository's real top, 
 });
 
 test("a path from the project as written follows no link: a file reached through one is named by the link, never by where it leads", async t => {
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-path-from-"));
+  const scratch = temporary("pdd-kit-path-from-");
   t.after(() => rm(scratch, { recursive: true, force: true }));
   await mkdir(join(scratch, "real"));
   await writeFile(join(scratch, "real", "two.js"), "");
@@ -56,7 +56,7 @@ test("a path from a folder is shown with / between names, and the folder rule al
 });
 
 test("a file in a folder whose name starts with two dots is in the repository, by one path however it is reached", async t => {
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-repository-path-dots-"));
+  const scratch = temporary("pdd-kit-repository-path-dots-");
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const root = join(scratch, "repo");
   await mkdir(join(root, "..cache"), { recursive: true });

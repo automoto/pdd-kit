@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { chmod, cp, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -55,7 +55,7 @@ const rustUnit = (overrides: Partial<Unit> = {}): Unit => ({
 
 /** A copy of the fixture project in a temporary directory, its manifest pinned to `commit`. */
 async function project(commit: string = verusRelease.commit): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-backend-"));
+    const dir = temporary("pdd-kit-verus-backend-");
     await cp(join(fixtures, "project"), dir, { recursive: true });
     const manifest = join(dir, "verified/verus/Cargo.toml");
     await writeFile(manifest, (await readFile(manifest, "utf8")).replace("VSTD_REVISION", commit));
@@ -81,7 +81,7 @@ test("Verus is registered, the default for Rust, and verifies it in place; a lan
 });
 
 test("Verus's check exits 125 when cargo or rustc refuses the crate and no verification result counts an error, and as cargo does otherwise", { skip: process.platform === "win32" ? "the check is an sh script, run here by the system's sh" : false }, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-check-"));
+    const dir = temporary("pdd-kit-verus-check-");
     try {
         await mkdir(join(dir, "bin"));
         // A cargo that prints what the case's file says and exits with its status, as `cargo verus verify` would.
@@ -382,7 +382,7 @@ test("supports() asks the installed Verus about the unit's existing .rs files, w
 
 test("what Verus refuses is whatever the installed Verus says, never a list in pdd-kit: a file it reports nothing for is taken, and each error it reports is a reason", async t => {
     await fakeVerus(t);
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-ask-"));
+    const dir = temporary("pdd-kit-verus-ask-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const write = async (name: string, lines: readonly string[]) => { await writeFile(join(dir, name), `${lines.join("\n")}\n`); return name; };
     const ask = (file: string) => verusSupports(rustUnit({ source: `${file}::f`, files: [file] }), dir, signal());
@@ -395,7 +395,7 @@ test("what Verus refuses is whatever the installed Verus says, never a list in p
 });
 
 test("a Verus that is missing or another build than the pin is installed at the pin into pdd-kit's tools folder, then asked; a later run reuses it; an install that fails stops resolution with what failed and how to fix it", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-install-"));
+    const dir = temporary("pdd-kit-verus-install-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "serve.rs"), "pub fn serve() { let _ = async { 1 }; } // fake-verus: Verus does not currently support coroutine types\n");
     const ask = () => verusSupports(rustUnit({ source: "serve.rs::serve", files: ["serve.rs"] }), dir, signal());
@@ -448,7 +448,7 @@ test("a Verus that is missing or another build than the pin is installed at the 
 
 test("a file Rust can't build on its own is the one thing Verus can't be asked about: the unit takes Verus, says the error is about imports and not a construct, and how to probe properly", async t => {
     await fakeVerus(t);
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-alone-"));
+    const dir = temporary("pdd-kit-verus-alone-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "part.rs"), "use crate::other::Thing; // fake-rustc E0432: unresolved import `crate::other`\npub fn part() {}\n");
     const support = await verusSupports(rustUnit({ source: "part.rs::part", files: ["part.rs"] }), dir, signal());
@@ -461,7 +461,7 @@ const realVerusSupport = process.env.PDD_VERUS_BIN === undefined ? "set PDD_VERU
 
 test("real Verus: supports() takes an async fn and refuses an async block and a function pointer type with Verus's own words", { skip: realVerusSupport, timeout: 600_000 }, async t => {
     await ownTargetDir(t, "verus-supports-async");
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-real-ask-"));
+    const dir = temporary("pdd-kit-verus-real-ask-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const path = process.env.PATH;
     process.env.PATH = `${dirname(process.env.PDD_VERUS_BIN!)}${delimiter}${path ?? ""}`;
@@ -480,7 +480,7 @@ test("real Verus: supports() takes an async fn and refuses an async block and a 
 // "expected square brackets": the probe had put those inner doc comments inside `verus!`, where they can't go.
 test("real Verus: a file that opens with inner doc comments or inner attributes is asked about as it is, and a refusal keeps its own line", { skip: realVerusSupport, timeout: 600_000 }, async t => {
     await ownTargetDir(t, "verus-supports-inner");
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-real-inner-"));
+    const dir = temporary("pdd-kit-verus-real-inner-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const path = process.env.PATH;
     process.env.PATH = `${dirname(process.env.PDD_VERUS_BIN!)}${delimiter}${path ?? ""}`;
@@ -522,7 +522,7 @@ test("proofs live in place: a unit's contract is on its own function, the crate 
 // form the crate has when it runs: the scaffolded src/verus_specs.rs, the folder src/verus_specs/, or both. A line printed
 // before a build added the module still names it.
 test("prove names the crate's spec module in the forms the crate has when it runs, its file, its folder of Rust or both", posixLayouts, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-spec-module-"));
+    const dir = temporary("pdd-kit-verus-spec-module-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     // A pdd-kit that prints what it was asked to do.
     await mkdir(join(dir, "bin"));
@@ -572,7 +572,7 @@ test("prove names the crate's spec module in the forms the crate has when it run
 });
 
 test("the runner commands run in the unit's own crate: check allows a plan's stubs; prove checks the whole account and the TRUSTED comments of the files the unit owns, or a crate of the earlier layout against its trusted.txt", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-crates-"));
+    const dir = temporary("pdd-kit-verus-crates-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await mkdir(join(dir, "backend", "src", "handlers"), { recursive: true });
     await writeFile(join(dir, "Cargo.toml"), "[workspace]\nmembers = [\"backend\"]\n");
@@ -596,7 +596,7 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         assert.equal(verus.commands.check(unit, throughLink).cwd, "backend");
         assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /\nfiles=src\/handlers\/cart\.rs\n/);
         // The other way round: the project as it is, and the file named through a link outside it.
-        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-verus-link-"));
+        const elsewhere = temporary("pdd-kit-verus-link-");
         t.after(() => rm(elsewhere, { recursive: true, force: true }));
         await symlink(dir, join(elsewhere, "project-link"));
         const aliased = rustUnit({ source: `${join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")] });
@@ -631,7 +631,7 @@ test("CI runs the same check for every crate with [package.metadata.verus], from
 });
 
 test("the CI step fails closed: Verus code no crate with [package.metadata.verus] holds fails it, naming the file and scaffold, and so does a git that can't list the files; a repository without Verus code passes", async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-verus-ci-step-"));
+    const root = temporary("pdd-kit-verus-ci-step-");
     t.after(() => rm(root, { recursive: true, force: true }));
     // A committed trust gate that records each crate it was run for and passes, so only the step's own logic decides.
     const repo = async (name: string, files: Record<string, string>) => {
@@ -996,7 +996,7 @@ test("cargo's configuration prints as entries, each key with the indented lines 
 });
 
 test("a trusted folder with a program in it that leads into the project or the temporary folder is never on the account's PATH, so nothing of it runs; the refusal names the program, and without another verus the account stops before running anything", posixLayouts, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linked-program-"));
+    const dir = temporary("pdd-kit-linked-program-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "crate");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -1031,7 +1031,7 @@ test("a trusted folder with a program in it that leads into the project or the t
 });
 
 test("a folder of the project is one however a path names it, in another case where names compare without case or by its 8.3 short name on Windows: a CARGO_HOME there is refused, and no program in it is on the account's PATH", async t => {
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "pdd-kit-spelling-")));
+    const dir = realpathSync.native(temporary("pdd-kit-spelling-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const windows = process.platform === "win32";
     const project = join(dir, "project-folder");
@@ -1062,7 +1062,7 @@ test("a folder of the project is one however a path names it, in another case wh
 });
 
 test("the account's own PATH names each folder where it really is, never as a relative entry; the Z3 beside its Verus is held to the trusted folders too; and with no verus on PATH it finds the pinned release in pdd-kit's tools folder itself, only where that is trusted", posixLayouts, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-account-path-"));
+    const dir = temporary("pdd-kit-account-path-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "crate");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -1115,7 +1115,7 @@ test("the account's own PATH names each folder where it really is, never as a re
 
 test("the trust account refuses a build configuration that can make rustc compile, or the build ship, other code than cargo metadata shows, naming each key and its file or variable, and takes a fast linker, a native target CPU and lint flags", posixLayouts, async t => {
     // Where it really is, as the account names each program (on macOS the temporary folder is behind /var's link).
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-build-config-")));
+    const dir = await realpath(temporary("pdd-kit-build-config-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "crate");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -1246,7 +1246,7 @@ test("the trust account refuses a build configuration that can make rustc compil
 // programs with any such file a starter may take, wherever on PATH or in the crate's folder; and on a layout with none it
 // refuses nothing, its own PATH starts the same programs, and its Z3 is the one beside the real Verus.
 test("the account's invariant holds on every PATH layout, as every program that starts the build's programs finds them, on Linux, on macOS with or without case and on Windows: what any of them would run from a folder or a file that isn't trusted is refused, and an honest layout is never refused", posixLayouts, async t => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-trust-layouts-")));
+    const dir = await realpath(temporary("pdd-kit-trust-layouts-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const toolchain = "1.100.0-x86_64-unknown-linux-gnu";
     const repository = join(dir, "repo");
@@ -1517,7 +1517,7 @@ const fastLinkers = (() => {
     }
 })();
 test("a developer's own cargo configuration, clang linking with mold for a native CPU and an alternative registry, passes the trust account's build checks", { skip: fastLinkers }, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-user-config-"));
+    const dir = temporary("pdd-kit-user-config-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "crate");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -1592,7 +1592,7 @@ test("real Verus: once pdd-kit puts the Verus bundle on PATH, a second `cargo ve
     delete process.env.VERUS_Z3_PATH;
     useVerus(dirname(process.env.PDD_VERUS_BIN!));
     assert.equal(process.env.VERUS_Z3_PATH, join(dirname(process.env.PDD_VERUS_BIN!), process.platform === "win32" ? "z3.exe" : "z3"), "the bundle's own Z3");
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-fresh-"));
+    const dir = temporary("pdd-kit-verus-fresh-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await execFileAsync("cargo", ["verus", "new", "--lib", "fresh"], { cwd: dir });
     const verify = async () => {
@@ -1712,7 +1712,7 @@ test("real Verus: a plan's trusted external_body passes prove when Verus trusts 
 // so `git status` showed target/pdd-kit-account/ after every trust check.
 test("the account builds in the target folder of the crate's workspace, as cargo metadata reports it, or of the crate, only while that is inside the checkout; never in a target-dir the checkout configures, never at the project's root, and outside the checkout only in CARGO_TARGET_DIR", async t => {
     if (spawnSync("cargo", ["--version"]).status !== 0) return t.skip("no cargo on this host");
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "pdd-kit-account-target-")));
+    const dir = realpathSync.native(temporary("pdd-kit-account-target-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crateAt = async (folder: string, manifest: string) => {
         await mkdir(join(folder, "src"), { recursive: true });

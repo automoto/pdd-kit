@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { runAstGrep } from "../packages/core/src/index.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { skillsRoot } from "./support/skills.ts";
 
@@ -79,7 +79,7 @@ test("every backend skill lists its ast_grep patterns with metavariables", async
 });
 
 test("every ast_grep pattern listed in every backend skill matches real constructs through pdd-kit's ast_grep without parse errors", { skip: needsNativeAddon }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-backend-skill-ast-grep-"));
+  const root = temporary("pdd-backend-skill-ast-grep-");
   try {
     await writeFile(join(root, "ledger.rs"), `use vstd::prelude::*;
 

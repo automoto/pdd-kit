@@ -1,9 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -92,7 +93,7 @@ const signal = () => AbortSignal.timeout(120_000);
 // A build's sandbox PATH had no Verus on it: `cargo verus` and pdd-kit's own report and trust tools failed with
 // "no such command: `verus`", while the pinned bundle sat ignored in the project and in ~/.local/verus.
 test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools folder, the main checkout's .verus from a build's worktree, or ~/.local/verus, never one of another release", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-path-"));
+  const root = temporary("pdd-kit-verus-path-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -125,7 +126,7 @@ test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools fol
 });
 
 test("every session puts the pinned Verus first on PATH from pdd-kit's tools folder, else ~/.local/verus, and never from the project or another release", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-session-"));
+  const root = temporary("pdd-kit-verus-session-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -162,7 +163,7 @@ test("every session puts the pinned Verus first on PATH from pdd-kit's tools fol
 // The build's first task spent its attempts writing the crate by trial; and a fan-out's builds each wrote their own specs
 // of the same outside types into one crate, which the verifier then refused once two of them merged.
 test("scaffold sets the host's own crate up in place from what the installed cargo verus new writes, in a build's worktree: the manifest and the one spec module, nothing under verified/, no trust list, no toolchain file, and the host's workspace as it is", { skip: needsNativeAddon }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-scaffold-"));
+  const root = temporary("pdd-kit-verus-scaffold-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -246,7 +247,7 @@ const releaseZip = (version: string) => zip([
 ]);
 
 test("the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's install", () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-install-"));
+  const root = temporary("pdd-kit-verus-install-");
   try {
     const version = "0.2099.01.01.0000000";
     const archive = releaseZip(version);
@@ -352,7 +353,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
   const at = lines.indexOf(unpacking[0]!);
   assert.deepEqual(lines.slice(at, at + unpacking.length), unpacking, "the install unpacks with the shared lines");
   assert.ok(at > lines.findIndex(line => line.includes("not the $pinned pdd-kit pins")), "only after the SHA-256 check");
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-unzip-"));
+  const root = temporary("pdd-kit-verus-unzip-");
   try {
     const token = randomUUID();
     const good = join(root, "good.zip");
@@ -413,7 +414,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
 });
 
 test("the documented Verus install, run whole, lands no entry of a zip whose pin is its own outside the bundle's folder: neither one that climbs out with `..` nor one with an absolute path", () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-zip-slip-"));
+  const root = temporary("pdd-kit-verus-zip-slip-");
   try {
     const version = "0.2099.01.01.0000000";
     const token = randomUUID();
@@ -450,7 +451,7 @@ test("the CI step and prove run no Verus or cargo of the shell's own, and the se
   }
   const ready = verusBackend.setup.ready.argv[2]!;
   assert.doesNotMatch(ready, /cargo|verus --|"\$v\/verus"(?! *\])|\bPATH=/, "the ready check runs neither Verus nor cargo, and changes no PATH");
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-ready-"));
+  const root = temporary("pdd-kit-verus-ready-");
   try {
     const checkout = join(root, "checkout");
     mkdirSync(checkout);

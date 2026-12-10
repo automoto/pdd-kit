@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { archivePathspecs, forbiddenMarkers, mentionedMarkers, shipped } from "../scripts/release-archive.mjs";
 
 // The release workflow packs each archive with these pathspecs and fails on these markers; checking the repository's
 // files here catches a mention on every pull request, not only on one that changes what the archive is built from.
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts", "release-archive.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-release-archive-"));
+const scratch = temporary("pdd-kit-release-archive-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("no file a release archive ships mentions the release test's stand-in for gh", () => {

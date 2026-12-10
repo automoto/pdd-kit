@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.sh, in a temporary HOME, against fake releases, a fake gh, npm and git, and a fake PDD Kit whose command
 // records how it was called.
@@ -13,7 +13,7 @@ const skip = process.platform === "win32" ? "install.sh runs on macOS and Linux"
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const installer = join(repo, "scripts", "install.sh");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-install-"));
+const scratch = temporary("pdd-kit-install-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A command that records how it was called in calls.log, then runs `body`. */

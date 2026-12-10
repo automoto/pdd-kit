@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ownTargetDir } from "./support/cargo-target.ts";
@@ -17,7 +17,7 @@ async function exampleBlocks(): Promise<string[]> {
 
 /** Runs the Verus at PDD_VERUS_BIN on one library file and returns its exit code and output. */
 async function verify(source: string): Promise<{ status: number | null; output: string }> {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-verus-async-"));
+    const dir = temporary("pdd-verus-async-");
     try {
         const file = join(dir, "example.rs");
         await writeFile(file, source);

@@ -1,10 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -531,7 +531,7 @@ test("the Lean lsc generated is read too: a shared field it reads with no varian
 });
 
 test("the lsc whose pipeline is asked is the one lsc gen runs: the first runnable lsc in PATH's absolute folders, tied by npm's link to a lemmascript package at the pin, and no other", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows" : false }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-entry-"));
+    const root = temporary("pdd-kit-lsc-entry-");
     try {
         /** A lemmascript package at `version` under `dir`, with its `bin` lsc.js, and `bin/lsc` linked to it as npm links it; returns the bin folder. */
         const install = async (dir: string, version: string) => {
@@ -584,7 +584,7 @@ test("a unit whose types hold a discriminated union is refused when the pinned l
 test("a closure may capture only primitive const literals and primitive parameters, whatever lsc accepts, and the refusal names the closure and what it captures", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-closures-"));
+    const dir = temporary("pdd-kit-closures-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
     const problems = async (source: string) => {
@@ -609,7 +609,7 @@ test("a closure may capture only primitive const literals and primitive paramete
 test("the functions a test file hands to node:test are no closures lsc reads, and every other closure in it still is", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-test-callbacks-"));
+    const dir = temporary("pdd-kit-test-callbacks-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
     const problems = async (name: string, source: string) => {
@@ -626,7 +626,7 @@ test("the functions a test file hands to node:test are no closures lsc reads, an
 test("a function may use only the module's functions, types and primitive const literals, whatever lsc accepts, and the refusal names the function, the binding and its line", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-module-state-"));
+    const dir = temporary("pdd-kit-module-state-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
     const problems = async (source: string) => {
@@ -649,7 +649,7 @@ test("a function may use only the module's functions, types and primitive const 
 test("an import is allowed when a file of the repository exports it as a stateless function or a primitive constant, and refused otherwise, with the reason", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
+    const dir = temporary("pdd-kit-imports-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     for (const [path, content] of Object.entries(helperRepository)) {
         await mkdir(join(dir, path, ".."), { recursive: true });
@@ -675,7 +675,7 @@ test("an import is allowed when a file of the repository exports it as a statele
 
 test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", { skip: skipWithoutShell }, async t => {
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-scopes-"));
+    const dir = temporary("pdd-kit-scopes-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
     const scopes = async (source: string) => {
@@ -692,7 +692,7 @@ test("a name lsc may tie to another binding than TypeScript does is refused: a b
 });
 
 test("the closure check refuses the file, and throws nothing, when the pinned lsc's TypeScript compiler doesn't load or fails on the file", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async t => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-closures-compiler-")));
+    const root = await realpath(temporary("pdd-kit-closures-compiler-"));
     const path = process.env.PATH;
     t.after(async () => {
         process.env.PATH = path;
@@ -722,7 +722,7 @@ test("the closure check refuses the file, and throws nothing, when the pinned ls
 test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", { skip: skipWithoutShell }, async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-"));
+    const dir = temporary("pdd-kit-externs-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     let index = 0;
     const problems = async (source: string) => {
@@ -745,7 +745,7 @@ test("an import from a package is taken when the file states its contract beside
 });
 
 test("a production build of a file whose imports carry their contracts beside them holds no contract code: TypeScript erases the type-only declarations, and the call goes to the package itself", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-externs-build-"));
+    const dir = temporary("pdd-kit-externs-build-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await mkdir(join(dir, "src"));
     await mkdir(join(dir, "node_modules", "round-half-even"), { recursive: true });
@@ -763,7 +763,7 @@ test("a production build of a file whose imports carry their contracts beside th
 });
 
 test("a tsconfig paths alias resolves as TypeScript matches it: an exact key first, else the key with the longest prefix before its one star, whose capture fills each target's one star, the targets in order", async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-aliases-"));
+    const dir = temporary("pdd-kit-aliases-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const paths = {
         "config": ["config/settings.ts"],
@@ -795,7 +795,7 @@ test("a tsconfig paths alias resolves as TypeScript matches it: an exact key fir
 });
 
 test("an import into a folder whose name starts with `..` resolves inside the repository, and one that leaves it through `..` or a link resolves nowhere", async () => {
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
+    const scratch = temporary("pdd-kit-imports-");
     try {
         const repository = join(scratch, "repository");
         await mkdir(join(repository, "..cache"), { recursive: true });
@@ -1098,7 +1098,7 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
     const trimmed = `${core.join("\n")}\n`;
     /** A project whose .pdd-kit/vendor/LemmaScript is a git checkout of one commit holding `lakefile` and a README, and that commit. */
     const project = async (lakefile: string) => {
-        const root = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-core-"));
+        const root = temporary("pdd-kit-lemmascript-core-");
         const checkout = join(root, ".pdd-kit", "vendor", "LemmaScript");
         await mkdir(checkout, { recursive: true });
         await writeFile(join(checkout, "lakefile.lean"), lakefile);
@@ -1175,14 +1175,14 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
         await writeFile(join(template, "config"), filterConfiguration(cloneMarker));
         await mkdir(join(template, "info"), { recursive: true });
         await writeFile(join(template, "info", "attributes"), "* filter=mark\n");
-        const fresh = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-fresh-"));
+        const fresh = temporary("pdd-kit-lemmascript-fresh-");
         roots.push(fresh);
         const templated = run(fresh, upstream.commit, { ...process.env, GIT_TEMPLATE_DIR: template }, upstream.checkout);
         assert.equal(templated.status, 1, templated.stderr);
         assert.match(templated.stderr, /defines git filters, which PDD Kit never runs/);
         assert.deepEqual((await readdir(join(fresh, ".pdd-kit", "vendor", "LemmaScript"))).filter(name => name !== ".git"), [], "no file of the clone was checked out");
         assert.deepEqual([existsSync(`${cloneMarker}-clean`), existsSync(`${cloneMarker}-smudge`)], [false, false]);
-        const plain = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-fresh-"));
+        const plain = temporary("pdd-kit-lemmascript-fresh-");
         roots.push(plain);
         const cloned = run(plain, upstream.commit, process.env, upstream.checkout);
         assert.equal(cloned.status, 0, cloned.stderr);
@@ -1344,7 +1344,7 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
         // A link where the checkouts go stops the step before it writes anything.
         const linked = await project([...core, ...examples].join("\n"));
         roots.push(linked.root);
-        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-elsewhere-"));
+        const elsewhere = temporary("pdd-kit-lemmascript-elsewhere-");
         roots.push(elsewhere);
         await rename(join(linked.root, ".pdd-kit", "vendor"), join(elsewhere, "vendor"));
         await symlink(join(elsewhere, "vendor"), join(linked.root, ".pdd-kit", "vendor"));
@@ -1361,7 +1361,7 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
 });
 
 test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-lake-package-"));
+    const root = temporary("pdd-kit-lake-package-");
     try {
         execFileSync("git", ["init", "-q", root]);
         const layout: Record<string, string> = {
@@ -1412,7 +1412,7 @@ if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${proce
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
 async function fixture(modules: readonly string[], files: Record<string, string>, lemmascriptCheckout: string = checkout!): Promise<string> {
-    const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-real-lemmascript-"));
+    const cwd = temporary("pdd-kit-real-lemmascript-");
     const pkg = cwd;
     await mkdir(join(cwd, "src"));
     await writeTrustGate(join(cwd, ".github", "pdd-kit"), "lemmascript");
@@ -1432,7 +1432,7 @@ const clamp = ["//@ requires lo <= hi", "//@ ensures \\result >= lo", "//@ ensur
 const proof = (base: string, tactic: string) => `import «${base}.def»\n\nset_option velvet.semantics.termination "total"\n\nprove_correct clamp by\n  ${tactic}\n`;
 
 test("real LemmaScript: lsc reads a module-scope node:test callback only when it carries a //@ verify line, so the closure check leaves out only the others", { skip: real, timeout: 600_000 }, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-real-callbacks-"));
+    const dir = temporary("pdd-kit-real-callbacks-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
     const extracted = async (name: string, source: string) => {
@@ -1498,7 +1498,7 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
  * sharing its built packages, put at its commit by the checkout step's own lines.
  */
 async function coreOnlyCheckout(): Promise<string> {
-    const vendor = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-vendor-"));
+    const vendor = temporary("pdd-kit-lemmascript-vendor-");
     const copy = join(vendor, "LemmaScript");
     await mkdir(join(copy, ".lake"), { recursive: true });
     execFileSync("tar", ["-x", "-C", copy], { input: execFileSync("git", ["-C", checkout!, "archive", "HEAD"], { maxBuffer: 1 << 30 }) });
@@ -2239,7 +2239,7 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
 });
 
 test("real Lean: a refuted SPOT's attempt that runs out of Lean's limits has failed and the next one still runs, so the block ends at the marker, and an attempt that proves after one that threw ends it with no error", { skip: real, timeout: 600_000 }, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-attempts-"));
+    const dir = temporary("pdd-kit-attempts-");
     try {
         const lines = ["import Lean", "", ...attemptTactic, "",
             "open Lean Elab Tactic in", "elab \"pdd_test_blow\" : tactic => do throwMaxRecDepthAt (← getRef)", "",

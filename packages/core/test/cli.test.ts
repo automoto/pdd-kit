@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -15,7 +15,7 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const pddKit = join(packageRoot, "bin", "pdd-kit.mjs");
 const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version: string };
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-core-"));
+const scratch = temporary("pdd-kit-core-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** An environment whose home, tools folder and XDG folders are this test's scratch folders, never the real ones. */

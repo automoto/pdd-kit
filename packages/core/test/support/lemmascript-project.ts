@@ -1,11 +1,11 @@
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { lscPin } from "../../src/backends/lemmascript/lsc.ts";
 import { writeTrustGate } from "../../src/backends/trust-kit/file.ts";
+import { temporary } from "./hermetic.ts";
 import { writeStandIn } from "./stand-in.ts";
 
 const fixtures = fileURLToPath(new URL("../fixtures/lemmascript/", import.meta.url));
@@ -13,7 +13,7 @@ const pddKit = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.url));
 
 /** Puts a fake `lsc` and a fake `lake` on PATH, with this checkout's `pdd-kit`, and returns what restores PATH. */
 export async function fakeTools(): Promise<() => void> {
-  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-fake-lemmascript-"));
+  const bin = temporary("pdd-kit-fake-lemmascript-");
   await writeFile(join(bin, "lake"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`);
   await chmod(join(bin, "lake"), 0o755);
   // The fake lsc as npm installs the real one: the bin of a lemmascript package at the pin, linked from bin/lsc, with
@@ -47,7 +47,7 @@ export async function fakeTools(): Promise<() => void> {
  * for, run the script beside them.
  */
 export async function fakeElanHome(lake = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-fake-elan-"));
+  const home = temporary("pdd-kit-fake-elan-");
   const bin = join(home, "toolchains", "leanprover--lean4---v4.34.0", "bin");
   await mkdir(bin, { recursive: true });
   writeStandIn(join(bin, "lean"), "#!/bin/sh\n");
@@ -101,7 +101,7 @@ export const clampAudit = [
 
 /** A TypeScript package set up for the LemmaScript backend: its Lake package at its root beside package.json, `files`, and the fake lsc's answers. The default project holds clamp.ts with its generated and hand-written Lean files. */
 export async function lemmascriptProject(options: { files?: Record<string, string>; units?: Record<string, FakeUnit>; version?: string } = {}): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-lemmascript-project-"));
+  const cwd = temporary("pdd-kit-lemmascript-project-");
   const files: Record<string, string> = {
     "package.json": "{ \"name\": \"fixture\", \"type\": \"module\" }\n",
     "lakefile.lean": "import Lake\nopen Lake DSL\npackage fixture\nlean_lib Src where\n  srcDir := \"src\"\n",

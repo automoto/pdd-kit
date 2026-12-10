@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { acceptedFolder, acceptedName, added, environmentLines, runSteps } from "../.github/scripts/run-ci-steps.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const skip = process.platform === "win32" ? "the steps run in /bin/sh, as on the Linux runners mutate.yml uses" : false;
 
@@ -20,7 +20,7 @@ test("GITHUB_ENV's lines set variables, a NAME<<END block spanning lines, blank 
 });
 
 test("a step's added lines are read from the file's size in bytes before it, after text with characters of several bytes", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const file = join(dir, "env");
     writeFileSync(file, "NAME=café ☕\n");
@@ -33,7 +33,7 @@ test("a step's added lines are read from the file's size in bytes before it, aft
 });
 
 test("each step sees the PATH entries and variables the steps before it wrote, as separate steps of a job do", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const seen = join(dir, "seen");
     const status = runSteps([
@@ -48,7 +48,7 @@ test("each step sees the PATH entries and variables the steps before it wrote, a
 });
 
 test("a folder added to an empty or unset PATH becomes PATH alone, with no empty entry after it", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const seen = join(dir, "seen");
     for (const environment of [{ PATH: "" }, {}]) {
@@ -65,7 +65,7 @@ test("a folder added to an empty or unset PATH becomes PATH alone, with no empty
 });
 
 test("the first step that fails stops the run with its exit status, and no later step runs", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const later = join(dir, "later");
     writeFileSync(later, "");
@@ -93,7 +93,7 @@ test("a step that sets a variable GitHub Actions refuses, or adds a PATH line th
 });
 
 test("a step that writes a GITHUB_ENV line that is neither NAME=value nor a block stops the run, and nothing it wrote is applied or forwarded", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const later = join(dir, "later");
     const forward = { path: join(dir, "github-path"), env: join(dir, "github-env") };
@@ -110,7 +110,7 @@ test("a step that writes a GITHUB_ENV line that is neither NAME=value nor a bloc
 });
 
 test("what the steps wrote and GitHub Actions takes reaches the job's own files once, values as blocks, and nothing else does", { skip }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  const dir = temporary("run-ci-steps-");
   try {
     const forward = { path: join(dir, "github-path"), env: join(dir, "github-env") };
     writeFileSync(forward.path, "");

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { temporary } from "./hermetic.ts";
 
 /** The environment the test process started with, before a test swaps PATH or a Rust home for its own. */
 const startEnv = { ...process.env };
@@ -55,7 +55,7 @@ let launcher: string | undefined;
 /** The launcher, built once a process with the rustc of the starting PATH, into a folder removed when the process exits. */
 function builtLauncher(): string {
   if (launcher) return launcher;
-  const dir = mkdtempSync(join(tmpdir(), "pdd-kit-stand-in-"));
+  const dir = temporary("pdd-kit-stand-in-");
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "launcher.rs"), launcherSource(join(gitRoot(), "bin", "sh.exe")));
   execFileSync("rustc", ["--edition", "2021", "-C", "opt-level=1", "-o", "launcher.exe", "launcher.rs"], { env: startEnv, cwd: dir, stdio: ["ignore", "ignore", "pipe"] });

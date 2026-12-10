@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const shim = join(import.meta.dirname, "support", "gh-release-shim.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-gh-shim-"));
+const scratch = temporary("pdd-kit-gh-shim-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const assets = join(scratch, "assets");

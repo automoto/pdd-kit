@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { temporary } from "./hermetic.ts";
 
 /**
  * Why a test that makes symbolic links skips, or false when it runs: it skips only off CI, on a Windows account that
@@ -14,7 +14,7 @@ export function linkSkip(env: NodeJS.ProcessEnv, canLink: boolean): string | fal
 
 /** Whether this account can make a symbolic link to a file and one to a folder. */
 function linksWork(): boolean {
-  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-link-probe-"));
+  const folder = temporary("pdd-kit-link-probe-");
   try {
     writeFileSync(join(folder, "file"), "");
     symlinkSync(join(folder, "file"), join(folder, "file-link"), "file");

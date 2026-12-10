@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -34,10 +34,10 @@ test("real Verus: every example in the pinned Verus source's examples that build
     const source = process.env.PDD_VERUS_SOURCE ?? join(toolsHome({}), `${verusToolSource.name}-source`, sourceFolder(verusToolSource));
     assert.ok(await sourceCheckout(verusToolSource).installed(source, AbortSignal.timeout(60_000)), `Verus's source at the pin isn't checked out in ${source}: run \`pdd-kit tool verus source\` first, or set PDD_VERUS_SOURCE to a checkout of it`);
 
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-verus-examples-"));
+    const root = temporary("pdd-kit-verus-examples-");
     t.after(() => rm(root, { recursive: true, force: true }));
     // The versions of Verus's macro crates the pinned vstd depends on, which the examples import by name.
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-verus-examples-new-"));
+    const scratch = temporary("pdd-kit-verus-examples-new-");
     await execFileAsync("cargo", ["verus", "new", "--lib", "probe"], { cwd: scratch });
     const manifest = await readFile(join(scratch, "probe", "Cargo.toml"), "utf8");
     const metadata = JSON.parse((await execFileAsync("cargo", ["metadata", "--format-version", "1"], { cwd: join(scratch, "probe"), maxBuffer: 1 << 26 })).stdout) as { packages: { name: string; version: string }[] };

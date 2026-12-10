@@ -1,3 +1,4 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -6,8 +7,7 @@ import { shellLine } from "../src/backends/knowledge.ts";
 import { registry } from "../src/backends/registry.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join, parse, relative, sep } from "node:path";
 import { skillsRoot } from "./support/repo.ts";
 
@@ -50,7 +50,7 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
 });
 
 test("verus knowledge names the crate of a source file given by its absolute path, run in the project or at the root of its drive, and stops for a file outside the folder it runs in", async t => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-knowledge-")));
+    const dir = await realpath(temporary("pdd-kit-knowledge-"));
     const cwd = process.cwd();
     t.after(async () => {
         process.chdir(cwd);

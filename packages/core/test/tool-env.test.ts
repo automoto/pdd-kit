@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ const exe = process.platform === "win32" ? ".exe" : "";
 
 /** A scratch home, tools folder and project for one test; the tools folder's name has a space and a quote in it. */
 function scratch(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-tool-env-"));
+  const root = temporary("pdd-kit-tool-env-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const tools = join(root, "Ada's tools");

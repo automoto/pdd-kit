@@ -1,8 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -64,7 +63,7 @@ const families: { family: string; ci: Command; setup: Command; stop: string }[] 
  * would: the system's own curl (`command -p -v curl`) is taken from PATH here, so the stand-in is the only curl it can run.
  */
 function runAs(command: Command, system: string | undefined) {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-musl-"));
+  const root = temporary("pdd-kit-musl-");
   try {
     const bin = join(root, "bin");
     const log = join(root, "fetched");
@@ -90,7 +89,7 @@ test("a Linux whose C library is musl is told apart by asking it, never by uname
 });
 
 test("without an ldd that names its C library, a Linux is told apart by its dynamic loaders, and an install stops when they don't settle it", { skip: linux ? false : "a Linux test" }, () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-musl-ldd-"));
+  const root = temporary("pdd-kit-musl-ldd-");
   try {
     // ldd as a minimal image may lack it, or one that says nothing of its C library.
     for (const ldd of ["exit 127", "echo 'ldd: a C library of its own'"]) {
@@ -177,7 +176,7 @@ test("pdd-kit's own install of a tool that needs another stops before anything r
 
 test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop before anything is downloaded, naming the platforms they have", { skip: skipOffMusl }, async () => {
   const here = platformOf();
-  const home = mkdtempSync(join(tmpdir(), "pdd-kit-musl-tools-"));
+  const home = temporary("pdd-kit-musl-tools-");
   const saved = process.env.PDD_KIT_TOOLS_HOME;
   process.env.PDD_KIT_TOOLS_HOME = home;
   try {
@@ -205,7 +204,7 @@ test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop 
 });
 
 test("on a musl Linux with the network, lsc and the TLA+ tools install with pdd-kit's own installs as anywhere", { skip: onMusl && process.env.PDD_KIT_MUSL_NETWORK === "1" ? false : "runs on a musl Linux with the network, PDD_KIT_MUSL_NETWORK=1, as CI's Alpine job runs it" }, async () => {
-  const home = mkdtempSync(join(tmpdir(), "pdd-kit-musl-tools-"));
+  const home = temporary("pdd-kit-musl-tools-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = home;
   // The tests run offline; this one downloads.

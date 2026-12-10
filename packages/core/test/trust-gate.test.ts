@@ -2,9 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -37,7 +36,7 @@ for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 // Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, whose nm reads its
 // objects, as Linux's cc and nm do.
 if (process.platform === "win32") {
-  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-cc-"));
+  const bin = temporary("pdd-kit-trust-gate-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
   writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
@@ -48,7 +47,7 @@ process.env.ELAN_HOME = await fakeElanHome();
 
 /** A scratch project of `files`; a Lake package among them names the pinned toolchain in its lean-toolchain unless it says otherwise. */
 async function project(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-"));
+  const root = temporary("pdd-kit-trust-gate-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const toolchains = Object.keys(files).filter(path => path.endsWith("lakefile.lean")).map(path => join(dirname(path), "lean-toolchain"));
   for (const path of toolchains) files = { [path]: "leanprover/lean4:v4.34.0\n", ...files };
@@ -896,7 +895,7 @@ test("pulse-c: another object that holds the function as an indirect function, w
 
 test("pulse-c: the repository's root reached through a symbolic link still reads each file a compiler opened as the repository's, so a #line directive in one is refused", async t => {
   const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) {\n    (void)x;\n#line 5 \"a.c\"\n    return 0;\n}\n" });
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-link-"));
+  const links = temporary("pdd-kit-trust-gate-link-");
   t.after(() => rm(links, { recursive: true, force: true }));
   const linked = join(links, "repository");
   await symlink(root, linked, "dir");
@@ -1097,7 +1096,7 @@ test("pulse-csharp: a property's getter and setter are each a member to verify, 
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-alias-"));
+  const links = temporary("pdd-kit-palcs-alias-");
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
   const alias = join(links, "repository", "Inc.cs");
@@ -1324,7 +1323,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
 
 test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
   const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
+  const outside = temporary("pdd-kit-trust-gate-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
   await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
@@ -1396,7 +1395,7 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   for (const importer of ["app\\.tsx", "barrel\\.ts", "legacy\\.cjs", "lazy\\.mjs"]) assert.match(leaked.text, new RegExp(`^SKIP {7}src/${importer} imports src/clamp\\.test\\.ts, which holds a refuted SPOT`, "m"));
   // With the project named through a link and its files as created, the importer git lists is read through the link,
   // and the refuted file it imports is still the one the gate was given.
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-refuted-link-"));
+  const links = temporary("pdd-kit-trust-gate-refuted-link-");
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "project"), process.platform === "win32" ? "junction" : "dir");
   const linked = await lemmascriptTrust({ files: files.map(file => join(root, file)), root: join(links, "project"), auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, files: [...files, "src/app.tsx"] }), typescript: typescript! });
@@ -1980,7 +1979,7 @@ test("a gate that would serve no backend is never written", async () => {
 });
 
 test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-gate-outside-"));
+  const outside = temporary("pdd-kit-gate-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   const cases: [string, (dir: string) => Promise<string>, string][] = [
     ["the gate", async dir => {
@@ -2033,7 +2032,7 @@ test("the trust gate is written through a file of its own beside it, renamed int
 });
 
 test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
+  const outside = temporary("pdd-kit-scaffold-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "Cargo.toml"), "[package]\nname = \"victim\"\n");
   await mkdir(join(outside, "src"));
@@ -2059,7 +2058,7 @@ test("verus scaffold never writes a crate's files through a symbolic link a repo
 });
 
 test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-linked-checkout-"));
+  const outside = temporary("pdd-kit-linked-checkout-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   // Another checkout, with a .git of its own, a crate, and a gate folder.
   await mkdir(join(outside, "other", ".git"), { recursive: true });
@@ -2092,7 +2091,7 @@ test("a folder the user names that is a link the repository commits, even to ano
   assert.ok(nestedScaffold.join("").startsWith(`verus scaffold couldn't run: ${join(nested, "shelf")} is a symbolic link. scaffold never writes`), nestedScaffold.join(""));
   // The same, with the outer checkout reached through the user's own link to it: that link is allowed, the one inside
   // the checkout isn't.
-  const shortcuts = await mkdtemp(join(tmpdir(), "pdd-kit-shortcuts-"));
+  const shortcuts = temporary("pdd-kit-shortcuts-");
   t.after(() => rm(shortcuts, { recursive: true, force: true }));
   await symlink(nested, join(shortcuts, "work"));
   const viaShortcut: string[] = [];
@@ -2102,7 +2101,7 @@ test("a folder the user names that is a link the repository commits, even to ano
   assert.equal(await runTool("pulse-c", "trust-gate", ["--dir", join(shortcuts, "work", ".github", "pdd-kit")], { out: text => throughShortcut.push(text), err: text => throughShortcut.push(text) }, AbortSignal.timeout(60_000)), 0, "the user's own link to their checkout is allowed");
   assert.ok(existsSync(join(nested, ".github", "pdd-kit", "trust-gate.mjs")), throughShortcut.join(""));
   // Outside any repository, the folder named is itself held to the rule.
-  const loose = await mkdtemp(join(tmpdir(), "pdd-kit-no-repository-"));
+  const loose = temporary("pdd-kit-no-repository-");
   t.after(() => rm(loose, { recursive: true, force: true }));
   await symlink(join(outside, "other", ".github", "pdd-kit"), join(loose, "gate"));
   const looseGate: string[] = [];

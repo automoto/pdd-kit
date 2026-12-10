@@ -1,10 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { pinnedToolHome, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
@@ -80,7 +80,7 @@ test("text outside printable ASCII is never a mark, in node as in the proof", ()
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-  const tools = await mkdtemp(join(tmpdir(), "pdd-kit-mark-"));
+  const tools = temporary("pdd-kit-mark-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = tools;
   delete process.env.ATOMIC_OFFLINE;

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "release-version.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-release-version-"));
+const scratch = temporary("pdd-kit-release-version-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let repos = 0;

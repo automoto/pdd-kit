@@ -1,7 +1,7 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ async function selectBackends(cwd: string, units: readonly SelectionUnit[], sign
 
 /** A repository with no verified/ folder and nothing the plan names, as a project gets before its first plan. */
 async function freshRepository(t: TestContext): Promise<string> {
-    const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-planned-files-"));
+    const cwd = temporary("pdd-kit-planned-files-");
     t.after(() => rm(cwd, { recursive: true, force: true }));
     return cwd;
 }
@@ -56,7 +56,7 @@ function environment(t: TestContext, name: string, value: string) {
 
 /** A built PAL and palcs, as pdd-setup leaves them: the fakes the backend tests run, with PAL's argv logged to `palLog`. */
 async function builtTools(t: TestContext): Promise<{ palLog: string }> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-planned-tools-"));
+    const root = temporary("pdd-kit-planned-tools-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
     const pal = join(root, "pal", "target", "debug", "pal");

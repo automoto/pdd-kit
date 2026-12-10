@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -69,7 +69,7 @@ test("a command held at its start runs only once its gate opens, with its input 
 });
 
 test("on Windows, a command cmd.exe runs never takes a program from the folder it runs in: a .cmd or .bat of that name there, or in a relative PATH folder, never runs", { skip: process.platform === "win32" ? false : "cmd.exe, and its search of the folder it runs in, are Windows'" }, async () => {
-    const folder = mkdtempSync(join(tmpdir(), "pdd-kit-planted-"));
+    const folder = temporary("pdd-kit-planted-");
     try {
         const planted = join(folder, "planted.txt");
         mkdirSync(join(folder, "tools"));
@@ -86,7 +86,7 @@ test("on Windows, a command cmd.exe runs never takes a program from the folder i
 });
 
 test("on Windows, a program started by its bare name comes from PATH's folders, never from the folder it runs in, whatever pdd-kit's own environment says", { skip: process.platform === "win32" ? false : "Windows' search for a bare name looks in the folder a program runs in first" }, async () => {
-    const root = mkdtempSync(join(tmpdir(), "pdd-kit-bare-name-"));
+    const root = temporary("pdd-kit-bare-name-");
     const kept = process.env.NoDefaultCurrentDirectoryInExePath;
     delete process.env.NoDefaultCurrentDirectoryInExePath;
     try {
@@ -135,7 +135,7 @@ test("on Windows, a program started by its bare name comes from PATH's folders, 
 test("on Windows, a shell started by its path with no PATH folder that names its drive or share never runs a program from the folder it runs in", { skip: process.platform === "win32" ? false : "Git for Windows' sh and Windows' PATH rules" }, async () => {
     const sh = shProgram();
     assert.ok(sh !== undefined, "Git for Windows' sh.exe");
-    const folder = mkdtempSync(join(tmpdir(), "pdd-kit-empty-path-"));
+    const folder = temporary("pdd-kit-empty-path-");
     try {
         writeFileSync(join(folder, "probe"), "#!/bin/sh\necho planted\n");
         for (const path of [".", "tools;.", ""]) {

@@ -1,8 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -38,7 +37,7 @@ const unit = (name: string, file: string): Unit => ({ name, language: "C#", sour
 
 /** A fake pal-csharp for one test: palcs and pal-csharp's F* as the fakes, a checkout PDD_KIT_PALCS_HOME names, and the working directory a fresh project. Everything is restored after the test. */
 async function fakes(t: TestContext): Promise<{ root: string; project: string; home: string }> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-"));
+    const root = temporary("pdd-kit-pulse-csharp-");
     const home = join(root, "pal-csharp");
     const project = join(root, "project");
     const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
@@ -245,7 +244,7 @@ test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages
 const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : "set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib), to run tests against real palcs and F*";
 
 test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-"));
+    const project = temporary("pdd-kit-real-palcs-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const write = async (name: string, text: string) => { await mkdir(join(project, name, ".."), { recursive: true }); await writeFile(join(project, name), text); return name; };
@@ -398,7 +397,7 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */
 test("real palcs: the trust check's own program builds and reads palcs's compilation from a pal-csharp checkout inside a repository whose .NET settings would break it: an SDK pin, a LangVersion, a build target, a response file and analyzer severities", { skip: realPalcs, timeout: 600_000 }, async t => {
-    const repository = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-nested-"));
+    const repository = temporary("pdd-kit-real-palcs-nested-");
     t.after(() => rm(repository, { recursive: true, force: true }));
     const home = join(repository, ".pdd-kit", "vendor", "pal-csharp");
     await cp(palcsBin(process.env.PDD_KIT_PALCS_HOME!), palcsBin(home), { recursive: true });
@@ -463,7 +462,7 @@ const csProbes: { name: string; files: Record<string, string>; expect: RegExp[];
 ];
 
 test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp's trusted attributes as the compiler binds them in palcs's own compilation and InlinePulse in palcs's IR, and fails each of the review's probes for its own reason", { skip: realPalcs, timeout: 1_800_000 }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-gate-"));
+    const root = temporary("pdd-kit-real-palcs-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${await pddKitShim()}:${process.env.PATH ?? ""}` };
     for (const [index, probe] of csProbes.entries()) {
@@ -482,7 +481,7 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
 });
 
 test("the build check reads each .csproj between a unit and its project, in a folder whose name starts with `..` too, and none outside the project, through `..` or a link", async () => {
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-csproj-"));
+    const scratch = temporary("pdd-kit-csproj-");
     try {
         const project = join(scratch, "project");
         await mkdir(join(project, "..cache"), { recursive: true });

@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -197,7 +197,7 @@ test("a configuration reads as TLC reads it, token by token: comments hide what 
 });
 
 test("the prove command's awk reads every configuration the way readTlcConfig does", { skip: process.platform === "win32" ? "the prove command is a POSIX shell script" : false }, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tla-awk-"));
+    const dir = temporary("pdd-kit-tla-awk-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     for (const [name, text] of configReadings) {
         const file = join(dir, "config.cfg");
@@ -241,7 +241,7 @@ test("the jar and Apalache are pinned to released versions with their SHA-256, a
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-    const tools = await mkdtemp(join(tmpdir(), "pdd-kit-tla-install-"));
+    const tools = temporary("pdd-kit-tla-install-");
     const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
     process.env.PDD_KIT_TOOLS_HOME = tools;
     delete process.env.ATOMIC_OFFLINE;
@@ -280,7 +280,7 @@ const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\n
 test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a simulation or a depth bound is unchecked", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+    const dir = temporary("pdd-kit-tlc-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "Counter.tla"), counter);
     const configs = {
@@ -308,7 +308,7 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
 test("real TLC: the prove command fails on a run that stopped with states left on its queue, which check and TLC's exit code both pass", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-tla-project-"));
+    const project = temporary("pdd-kit-tla-project-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const folder = join(project, "models", "tla", "CredentialHandshake");
     await mkdir(folder, { recursive: true });
@@ -340,7 +340,7 @@ const prove = (project: string, tools: string, name: string) => {
 test("real TLC: the prove command reads the configuration as TLC does, so a commented-out invariant or a CHECK_DEADLOCK FALSE over two lines still checks nothing, and a symmetry it names passes", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-tla-project-"));
+    const project = temporary("pdd-kit-tla-project-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const empty = join(project, "verified", "tla", "TokenRing");
     const named = join(project, "verified", "tla", "TokenSymmetry");
@@ -369,7 +369,7 @@ test("real TLC: the prove command reads the configuration as TLC does, so a comm
 test("real TLC: the tlc tool reads liveness under symmetry and a check of nothing from the configuration and TLC's options, not from TLC's warnings", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+    const dir = temporary("pdd-kit-tlc-");
     const saved = process.env.PDD_KIT_TOOLS_HOME;
     process.env.PDD_KIT_TOOLS_HOME = tools;
     t.after(async () => {

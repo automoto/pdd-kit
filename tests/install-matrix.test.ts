@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { load } from "js-yaml";
 
 import { registry } from "../packages/core/src/backends/registry.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { cells, install, tapResult } from "../scripts/install-matrix.ts";
 
 /** A backend whose ready check and install commands are these sh lines. */
@@ -16,7 +16,7 @@ const backend = (ready: string, ...installs: string[]) => ({
 
 /** A project folder and a home with its own tools folder, which the test removes after it. */
 async function places(t: { after(fn: () => Promise<void>): void }) {
-  const dir = await mkdtemp(join(tmpdir(), "install-matrix-"));
+  const dir = temporary("install-matrix-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   const project = join(dir, "project");
   await mkdir(project);

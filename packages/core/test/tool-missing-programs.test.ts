@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,7 @@ const bin = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "bin", 
 const posix = { skip: process.platform === "win32" ? "the programs are found on a POSIX PATH here" : false };
 
 test("a tool whose program isn't installed exits 1 with the fix instead of a report of nothing", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-no-programs-"));
+  const home = temporary("pdd-kit-no-programs-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -43,7 +43,7 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
 });
 
 test("a program a checkout should hold that is a folder, can't be run, or can't start exits 1 naming that, never a report of nothing", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-unrunnable-"));
+  const home = temporary("pdd-kit-unrunnable-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -81,7 +81,7 @@ test("a program a checkout should hold that is a folder, can't be run, or can't 
 });
 
 test("a folder option that names no folder exits 2 naming the folder, even with the program installed", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-no-folder-"));
+  const home = temporary("pdd-kit-no-folder-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const programs = join(home, "bin");
   await mkdir(programs);
@@ -102,7 +102,7 @@ test("a folder option that names no folder exits 2 naming the folder, even with 
 });
 
 test("a program a tool runs is probed with --version alone, nothing that builds", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-probed-programs-"));
+  const home = temporary("pdd-kit-probed-programs-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -127,7 +127,7 @@ test("a program a tool runs is probed with --version alone, nothing that builds"
 });
 
 test("lemmascript report with an lsc that starts but whose version fails reports what lsc said, never that lsc isn't installed", { skip: posix.skip || needsNativeAddon }, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-fails-"));
+  const home = temporary("pdd-kit-lsc-fails-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);

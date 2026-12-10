@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { temporary } from "../support/hermetic.ts";
 import { callsTo, checkAllowlist, guardRule, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
 
 const at = (symbol: string, line: number, file = "src/a.ts"): Hit => ({ file, symbol, line, text: "spawn(\"git\")" });
 
 async function allowlist(t: { after: (done: () => Promise<void>) => void }, entries: unknown): Promise<URL> {
-  const folder = await mkdtemp(join(tmpdir(), "pdd-kit-class-guard-"));
+  const folder = temporary("pdd-kit-class-guard-");
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, "rule.allow.json");
   await writeFile(file, JSON.stringify(entries));
@@ -40,7 +40,7 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
 
 // A rule over both the shipped code and the tests, with one allowlist holding a hit in each: the test guardRule
 // registers passes only if it checks the hits of both projects against the whole list at once.
-const bothFolder = mkdtempSync(join(tmpdir(), "pdd-kit-class-guard-"));
+const bothFolder = temporary("pdd-kit-class-guard-");
 after(() => rmSync(bothFolder, { recursive: true, force: true }));
 writeFileSync(join(bothFolder, "both.allow.json"), JSON.stringify([
   { rule: "R-BOTH", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" },

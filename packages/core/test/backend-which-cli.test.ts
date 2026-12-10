@@ -1,7 +1,7 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -18,7 +18,7 @@ const backends = [verus, pulseCsharp, pulseC, tla];
 
 /** `pdd-kit tool backend …` in a project of its own, as bin/pdd-kit.mjs splits the line. */
 async function which(args: readonly string[], list: readonly ProofBackend[] = backends, root?: string) {
-    const project = root ?? await mkdtemp(join(tmpdir(), "pdd-kit-which-"));
+    const project = root ?? temporary("pdd-kit-which-");
     const out: string[] = [];
     const err: string[] = [];
     const [first, ...rest] = [...args, "--root", project];
@@ -57,7 +57,7 @@ test("pdd-kit tool backend checks a backend the plan or a person chose and never
 });
 
 test("pdd-kit tool backend follows the project's .pdd-kit/backends.json, and refuses one it can't read", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-which-settings-"));
+    const root = temporary("pdd-kit-which-settings-");
     await mkdir(join(root, ".pdd-kit"));
     await writeFile(join(root, ".pdd-kit", "backends.json"), JSON.stringify({ units: { "src/parse.rs": "pulse-c" } }));
     const set = await which(["src/parse.rs"], backends, root);

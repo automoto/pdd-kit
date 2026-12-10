@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -12,9 +11,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { astGrepTool, runAstGrep } from "../src/index.ts";
 import { protocolVersions } from "../src/mcp/server.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
+import { temporary } from "./support/hermetic.ts";
 
 const pddKit = resolve(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-mcp-"));
+const scratch = temporary("pdd-kit-mcp-");
 const project = join(scratch, "project");
 const elsewhere = join(scratch, "elsewhere");
 for (const folder of [project, elsewhere]) mkdirSync(folder);

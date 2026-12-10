@@ -1,9 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -20,7 +21,7 @@ const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a s
  * global.json it found in its folder to `<folder>/seen`; and a folder of its own to run from.
  */
 async function standIn(t: { after(fn: () => Promise<void>): void }) {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-"));
+  const root = temporary("pdd-kit-dotnet-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   await mkdir(bin);
@@ -182,7 +183,7 @@ test("pdd-setup installs the pinned SDK into its own folder in pdd-kit's tools f
 });
 
 test("with a system dotnet that lacks the pinned SDK, setup installs it into the tools folder, palcs's build and dotnetSdk take it from there, and the next setup installs nothing", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-folder-")));
+  const root = await realpath(temporary("pdd-kit-dotnet-folder-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const tools = join(root, "tools");
   const pinned = join(tools, "dotnet-sdk", "10.0.405", "dotnet");
@@ -242,7 +243,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
 });
 
 test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's, which global.json then checks", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-folder-")));
+  const root = await realpath(temporary("pdd-kit-dotnet-folder-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const tools = join(root, "tools");
   const log = join(root, "log");
@@ -274,7 +275,7 @@ function shellSdkFolder(script: string, env: NodeJS.ProcessEnv, cwd: string): st
 }
 
 test("setup's shell and pdd-kit's own projects name one folder for the pinned SDK, whatever whitespace PDD_KIT_TOOLS_HOME has", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-home-")));
+  const root = await realpath(temporary("pdd-kit-dotnet-home-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // HOME as Node's homedir() reads it (the test's own), so the default is one folder for both.
   // A link whose `..` leads elsewhere than its name's: link -> deep/inner, so link/.. is deep to the system and root to
@@ -309,7 +310,7 @@ test("setup's shell and pdd-kit's own projects name one folder for the pinned SD
 });
 
 test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK only outside its own DOTNET_ROOT, is neither taken nor counted as installed", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-folder-")));
+  const root = await realpath(temporary("pdd-kit-dotnet-folder-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const tools = join(root, "tools");
   const home = join(tools, "dotnet-sdk", "10.0.405");
@@ -372,7 +373,7 @@ async function palcsStandIns(root: string) {
 }
 
 test("palcs runs as palcs.dll under the tools folder's dotnet when that folder has the pinned SDK, in setup's smoke, check, prove, CI and the report tool; else as its own launcher", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-palcs-runtime-")));
+  const root = await realpath(temporary("pdd-kit-palcs-runtime-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { checkout, log, home } = await palcsStandIns(root);
   const dll = join(checkout, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll");
@@ -417,7 +418,7 @@ test("dotnet --list-sdks is read whole: each SDK's version, and each line that i
 });
 
 test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs as its own launcher, in the shell and in runPalcs alike", { skip: skipOnWindows }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-palcs-mixed-")));
+  const root = await realpath(temporary("pdd-kit-palcs-mixed-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { checkout, log, home } = await palcsStandIns(root);
   // The listing holds the pinned SDK and one line the reader can't read.

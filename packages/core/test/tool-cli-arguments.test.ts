@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -17,7 +17,7 @@ import { writeStandIn } from "./support/stand-in.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
 
 async function folder(t: TestContext): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), "pdd-kit-tool-args-"));
+  const path = temporary("pdd-kit-tool-args-");
   t.after(() => rm(path, { recursive: true, force: true }));
   return path;
 }

@@ -1,7 +1,7 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 
@@ -318,7 +318,7 @@ const atEntry = "`POST /loans/{id}/renew` → `renew_loan`";
 
 /** The loan plan's repository: the code and spec its folds link, the model, and its two tests in a file of their own. */
 async function loanRepository(files: Record<string, string> = {}): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "plan-tests-"));
+  const dir = temporary("plan-tests-");
   const written: Record<string, string> = {
     "src/loans.rs": entrypoint.replace(/^```rust\n|\n```$/g, "").concat("\n{\n    unimplemented!()\n}\n"),
     "spec/loans.rs": "pub open spec fn renew_post(before: Loan, after: Loan, today: Day, r: Result<(), RenewError>) -> bool {\n    true\n}\n",

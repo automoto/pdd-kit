@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/client";
@@ -8,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { runAstGrep } from "../src/index.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
+import { temporary } from "./support/hermetic.ts";
 
 const pddKit = resolve(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
 
@@ -49,7 +49,7 @@ async function pageThrough(search: (skip: number) => Promise<string>): Promise<{
 
 describe("paging ast_grep end to end", () => {
   test("while the files don't change, following each skip the limit line names shows every match exactly once, in order, through the tool the extensions call and through pdd-kit mcp", { skip: needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-ast-paging-"));
+    const root = temporary("pdd-kit-ast-paging-");
     try {
       await mkdir(join(root, "b"));
       for (const [file, lines] of files) await writeFile(join(root, file), "1\n".repeat(lines), "utf8");

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -10,6 +9,7 @@ import {
     accepted, checkoutReducer, contracted, externMember, externNamed, externStray, helperRepository, importsAllowed, importsRefused, leadingVerify, lines, moduleStateAccepted,
     moduleStateRefused, refused, routesProbe, spotFile, spotFlagged, verifiedCallback,
 } from "./support/closures-corpus.ts";
+import { temporary } from "./support/hermetic.ts";
 import { fakeTools } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -313,7 +313,7 @@ test("closures.ts, on the TypeScript compiler lsc carries, says what the ast_gre
     assert.deepEqual(Object.keys(explained).filter(name => !(name in cases)), [], "each explanation is of a case");
     const unexplained: Record<string, { before: string[]; after: string[] }> = {};
     for (const [name, { files, check, unit }] of Object.entries(cases)) {
-        const dir = await mkdtemp(join(tmpdir(), "pdd-kit-closures-differential-"));
+        const dir = temporary("pdd-kit-closures-differential-");
         try {
             for (const [path, content] of Object.entries(files)) {
                 await mkdir(dirname(join(dir, path)), { recursive: true });

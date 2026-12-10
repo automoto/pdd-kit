@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -187,7 +187,7 @@ test("CLI boundary: --help takes precedence over flag values and unknown flags o
 });
 
 test("spec-quality --help example shapes actually PASS for both in-place and model relations", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tool-help-gate-"));
+  const dir = temporary("pdd-kit-tool-help-gate-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeQualityFiles(dir);
 

@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { access, chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,7 +22,7 @@ const execFileAsync = promisify(execFile);
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-    const tools = await mkdtemp(join(tmpdir(), "pdd-kit-install-"));
+    const tools = temporary("pdd-kit-install-");
     const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
     process.env.PDD_KIT_TOOLS_HOME = tools;
     delete process.env.ATOMIC_OFFLINE;
@@ -149,7 +148,7 @@ test("a tool with no archive for this platform stops before any install command 
 
 test("a tool's archive for this platform is checked against its SHA-256 and unpacked into the tool's folder before its install commands run; another SHA-256 unpacks nothing", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const archive = zip([{ name: "widget-1.2.3/bin/widget", content: "#!/bin/sh\necho 1.2.3\n", mode: 0o100755, deflate: true }, { name: "widget-1.2.3/VERSION", content: "1.2.3\n", mode: 0o100644 }]);
     await writeFile(join(served, "widget-1.2.3-here.zip"), archive);
@@ -182,8 +181,8 @@ test("a tool's archive for this platform is checked against its SHA-256 and unpa
 // leads.
 test("a tool's archive never lands through a link: it is unpacked in a folder of its own beside the tool's place, and the installer refuses a link where it unpacks", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
-    const outside = await mkdtemp(join(tmpdir(), "pdd-kit-outside-"));
+    const served = temporary("pdd-kit-artifacts-");
+    const outside = temporary("pdd-kit-outside-");
     t.after(() => Promise.all([rm(served, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })]));
     const archive = zip([{ name: "widget-1.2.3/VERSION", content: "1.2.3\n" }]);
     await writeFile(join(served, "widget.zip"), archive);
@@ -205,7 +204,7 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
     assert.ok((await lstat(join(dir, "opt"))).isDirectory(), "the tool's folder holds what the archive does");
 
     const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
-    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-linked-"));
+    const folder = temporary("pdd-kit-linked-");
     t.after(() => rm(folder, { recursive: true, force: true }));
     await linkTo(outside, join(folder, "opt"));
     for (const into of ["opt", "opt/deeper"]) {
@@ -230,7 +229,7 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
 // GitHub's API, as gh uses it, gives its files.
 test("a tool whose archives a GitHub release holds for the signed-in person is downloaded with the signed-in gh, its SHA-256 checked as any other's; a gh that isn't signed in says how to sign in", { skip: process.platform === "win32" ? "the stand-in gh is a shell script" : false }, async t => {
     const tools = await online(t);
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-gh-release-"));
+    const root = temporary("pdd-kit-gh-release-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const assets = join(root, "assets");
     await mkdir(assets);
@@ -284,7 +283,7 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
 // start, after a download of up to gigabytes.
 test("on Linux, a tool's archive that needs a newer glibc than this machine's stops before anything is downloaded, naming the tool, its pin, the glibc it needs and this machine's", { skip: process.platform === "linux" ? false : "glibc is Linux's" }, async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
     await writeFile(join(served, "widget.zip"), archive);
@@ -315,7 +314,7 @@ test("on Linux, a tool's archive that needs a newer glibc than this machine's st
 // a folder two parts both hold made of both, before the tool moves into place.
 test("a tool in several parts installs every part into the one folder, merging the folders they share; a file two parts both hold stops it", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const parts = {
         "lake.part1.zip": zip([{ name: "LemmaScript/", mode: 0o40755 }, { name: "LemmaScript/A.olean", content: "a" }]),

@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { structuralMatches } from "../../src/tools/ast-grep.ts";
+import { temporary } from "./hermetic.ts";
 
 /**
  * Why a test that needs the `ast_grep` native addon skips, or false when it runs: it skips only off CI, when `loads`
@@ -15,7 +15,7 @@ export function nativeAddonSkip(env: NodeJS.ProcessEnv, loads: boolean): string 
 
 /** Whether the addon loads and searches: one structural search of a one-line Rust file. */
 async function addonLoads(): Promise<boolean> {
-  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-addon-probe-"));
+  const folder = temporary("pdd-kit-addon-probe-");
   try {
     writeFileSync(join(folder, "probe.rs"), "fn probe() {}\n");
     return (await structuralMatches(["fn $NAME() {}"], [join(folder, "probe.rs")])).matches.length === 1;

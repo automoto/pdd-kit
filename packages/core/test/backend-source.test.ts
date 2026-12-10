@@ -1,8 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -36,7 +35,7 @@ const git = (cwd: string, ...args: string[]) => {
 
 /** A fresh tools folder for the test, and the working directory the CLI runs in, both restored after it. */
 async function toolsFolder(t: TestContext): Promise<string> {
-  const tools = await mkdtemp(join(tmpdir(), "pdd-kit-source-"));
+  const tools = temporary("pdd-kit-source-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = tools;
   delete process.env.ATOMIC_OFFLINE;
@@ -54,7 +53,7 @@ const listing = async (dir: string) => (await readdir(dir).catch(() => [])).sort
 
 /** A local git repository holding a tool's "source": a tests folder and a file that refuses something. */
 async function toolRepository(t: TestContext, options: { filters?: boolean } = {}): Promise<{ url: string; commit: string; first: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-source-repo-"));
+  const dir = temporary("pdd-kit-source-repo-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   git(dir, "init", "-q", "-b", "main");
   // As GitHub does, serve partial clones, so a filtered fetch leaves the clone a promisor of this repository.
@@ -266,7 +265,7 @@ test("a source's name and folder must be one safe folder name, and an scp-like r
 });
 
 test("describeSource marks each place the checkout lacks", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-source-describe-"));
+  const dir = temporary("pdd-kit-source-describe-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, "tests"));
   const lines = await describeSource(sourceOf("https://example.org/x.git", "a".repeat(40)), dir);

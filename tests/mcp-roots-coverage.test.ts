@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 
 import { makeRunFolder, readReports, removeRunFolder } from "../models/tla/McpRoots/crosscheck/coverage.mjs";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsLinks } from "../packages/core/test/support/links.ts";
 
-const outside = mkdtempSync(join(tmpdir(), "mcp-roots-coverage-outside-"));
+const outside = temporary("mcp-roots-coverage-outside-");
 after(() => rmSync(outside, { recursive: true, force: true }));
 const outsideFile = join(outside, "coverage-secret.json");
 const outsideFolder = join(outside, "folder");

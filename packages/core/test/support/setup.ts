@@ -5,12 +5,13 @@
  * the global fetch to anything but loopback is refused, failing the test file even when the code under test swallowed
  * the refusal. A test that needs one of these passes its own environment.
  */
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { temporary } from "./hermetic.ts";
 
 process.env.RUSTUP_HOME ||= join(homedir(), ".rustup");
-const home = mkdtempSync(join(tmpdir(), "pdd-kit-test-home-"));
+const home = temporary("pdd-kit-test-home-");
 const folders = {
   HOME: home, USERPROFILE: home,
   XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
@@ -21,7 +22,7 @@ for (const [name, folder] of Object.entries(folders)) {
   process.env[name] = folder;
 }
 process.env.ATOMIC_OFFLINE = "1";
-process.env.PDD_KIT_TOOLS_HOME = mkdtempSync(join(tmpdir(), "pdd-kit-test-tools-"));
+process.env.PDD_KIT_TOOLS_HOME = temporary("pdd-kit-test-tools-");
 process.env.VERUS_RELEASES_URL = "file:///nonexistent/pdd-kit-tests-serve-no-verus-release";
 
 const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);

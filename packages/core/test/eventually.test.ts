@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { access, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { eventually, untilEvent, untilExit, untilFile } from "./support/eventually.ts";
+import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 
 test("eventually returns the first result that holds, however many checks that takes", async t => {
@@ -63,7 +63,7 @@ test("untilExit tells how a child ended, at once when it already has", async t =
 });
 
 test("untilFile resolves once the file is there", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-eventually-"));
+  const dir = temporary("pdd-kit-eventually-");
   t.after(() => removeTestFolder(dir));
   const file = join(dir, "written");
   setImmediate(() => void writeFile(file, ""));

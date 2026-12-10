@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -21,7 +21,7 @@ const ubuntuList = "# Ubuntu sources have moved to /etc/apt/sources.list.d/ubunt
  * apt.llvm.org source for resolute and its key, as the real one does, and then works or fails at apt-get update.
  */
 async function fakeApt(t: TestContext, distro: "now" | "after-update" | "never", llvmSh: "works" | "fails", llvm: "missing" | "works" | "broken" = "missing") {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-llvm-install-"));
+    const root = temporary("pdd-kit-llvm-install-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const bin = join(root, "bin");
     const etc = join(root, "etc");
