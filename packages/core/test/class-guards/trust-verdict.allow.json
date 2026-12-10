@@ -3,7 +3,6 @@
   { "rule": "TV-2", "file": "packages/core/src/backends/trust-kit/sites.ts", "symbol": "verdict", "count": 1, "reason": "the count-based verdict, removed once the LemmaScript, pulse-c and pulse-csharp accounts decide through the ledger" },
   { "rule": "TV-2", "file": "packages/core/src/backends/lemmascript/trust.ts", "symbol": "lemmascriptTrust", "count": 1, "reason": "the LemmaScript account counts its problems until it moves to the ledger" },
   { "rule": "TV-2", "file": "packages/core/src/backends/pulse-c/trust.ts", "symbol": "palTrust", "count": 1, "reason": "the pulse-c account counts its problems until it moves to the ledger" },
-  { "rule": "TV-2", "file": "packages/core/src/backends/pulse-csharp/trust.ts", "symbol": "palcsTrust", "count": 1, "reason": "the pulse-csharp account counts its problems until it moves to the ledger" },
   { "rule": "TV-1", "file": "packages/core/src/backends/verus/account.ts", "symbol": "<module>", "count": 1, "reason": "Verus's account makes its own last line until it moves to the ledger" },
   { "rule": "TV-1", "file": "packages/core/src/backends/verus/account.ts", "symbol": "trustAccount", "count": 10, "reason": "Verus's account makes its own last line until it moves to the ledger" },
   { "rule": "TV-1", "file": "packages/core/src/backends/verus/trust.ts", "symbol": "trustMatches", "count": 1, "reason": "Verus's comparison with an expected trust list makes its own last line until the account moves to the ledger" },

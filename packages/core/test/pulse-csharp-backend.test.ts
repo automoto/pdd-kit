@@ -1,9 +1,9 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,13 +12,15 @@ import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPaths, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { temporary } from "./support/hermetic.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -283,6 +285,115 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     const report = await print("report", assumed);
     assert.match(report, /WARNING PALCS0902/);
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
+});
+
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async () => {
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const differences: string[] = [];
+    for (const name of (await readdir(join(home, "test"))).sort()) {
+        const dir = join(home, "test", name);
+        const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
+        if (!files.length) continue;
+        const out = temporary("pdd-kit-palcs-corpus-");
+        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
+        if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
+        const markers = await boundMarkers(home, files, dir);
+        assert.ok(typeof markers !== "string", `${name}: ${markers}`);
+        assert.deepEqual(markers.filter(marker => marker.kind === "unclassified"), [], name);
+        const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}${marker.role === "set" ? ":set" : ""}`));
+        const read = readSourceRanges(await readFile(join(out, "source_range_info.json"), "utf8"));
+        assert.deepEqual(read.unread, [], name);
+        const setters = new Set(markers.filter(marker => marker.kind === "member" && marker.role === "set").map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}:${marker.function}`));
+        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`)
+            .map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}${setters.has(`${basename(entry.file)}:${entry.line}:${entry.character}:${entry.construct.slice(5)}`) ? ":set" : ""}`));
+        for (const member of asked) if (!emitted.has(member)) differences.push(`${name} ${member}: asked, and palcs emits no function for it`);
+        for (const member of emitted) if (!asked.has(member)) differences.push(`${name} ${member}: palcs emits a function the account doesn't ask for`);
+    }
+    // At the pinned pal-csharp, ordereddict's Bag<T>.Cell.Count(), a struct method with [Ensures] under
+    // [assembly: TranslateAnnotatedOnly], is neither translated nor refused. The account asks for it and refuses.
+    assert.deepEqual(differences, ["ordereddict Ordered.cs:613:28: asked, and palcs emits no function for it"]);
+
+    // Executable code in a shape the account doesn't classify is printed as such, never passed over or exempt.
+    const odd = temporary("pdd-kit-palcs-unclassified-");
+    const file = join(odd, "Odd.cs");
+    await writeFile(file, [
+        "using System;",
+        "using PalLang;",
+        "",
+        "public class Odd",
+        "{",
+        "    ~Odd() { }",
+        "    public event Action? Changed { add { } remove { } }",
+        "    public int F() { int G() => 1; return G(); }",
+        "    private int _x = 1 / Zero();",
+        "    private static readonly Func<int, int> Bad = x => 1 / x;",
+        "    private int[] _none = Array.Empty<int>();",
+        "    public event Action? Fired = Noop;",
+        "    public static int Zero() => 0;",
+        "    public static void Noop() { }",
+        "}",
+        "public class MyEx : Exception",
+        "{",
+        "    private readonly int _code;",
+        "    private static int s_last;",
+        "    public MyEx(int code) { _code = code; }",
+        "    public MyEx(string m) : base(m) { }",
+        "    public MyEx(int code, bool chained) : this(code) { }",
+        "    public MyEx(string m, int x) : base(m) { int z = 1 / x; }",
+        "    public MyEx(short code) { s_last = code; }",
+        "    public int Bad(int x) => 1 / x;",
+        "}",
+        "public readonly struct Cents { public static implicit operator Cents(int n) => default; }",
+        "public class Wallet : Exception { private Cents _c; public Wallet(int n) { _c = n; } }",
+        "public class Hooked : Exception { private int _v; public int V { get => _v; set => _v = value * 2; } public Hooked(int v) { V = v; } }",
+        "[Region]",
+        "public class Node",
+        "{",
+        "    private int _v;",
+        "    public Node(int v) { _v = v; }",
+        "    public Node(int a, int b) { _v = a / b; }",
+        "}",
+        "public class Noisy : Exception { public static int Count; public Noisy() { Count++; } }",
+        "public class Quiet : Noisy { private int _q; public Quiet(int q) { _q = q; } }",
+        "public class Bare : Exception { }",
+        "public class Child : Bare { private int _c; public Child(int c) { _c = c; } }",
+        "public class Calm : MyEx { private int _d; public Calm(int d) : base(d) { _d = d; } }",
+        "public class Late : Exception { private int _n; public Late(dynamic n) { _n = n; } }",
+        "public class Pair : Exception { private (Cents, int) _p; public Pair((int, int) p) { _p = p; } }",
+        "",
+    ].join("\n"));
+    const read = await boundMarkers(home, [file], odd);
+    assert.ok(typeof read !== "string", String(read));
+    assert.deepEqual(read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]), [
+        [6, "a destructor, a member shape the trust account doesn't classify"],
+        [7, "an event with accessors, a member shape the trust account doesn't classify"],
+        [8, "a local function, a member shape the trust account doesn't classify"],
+        [9, "a field initializer that runs code, which the trust account doesn't classify"],
+        [10, "a field initializer that runs code, which the trust account doesn't classify"],
+        [12, "an event's initializer that runs code, which the trust account doesn't classify"],
+    ]);
+    // An exception class's or a [Region] class's constructor is exempt only when it just stores parameters and constants
+    // in the new object's own instance fields and auto-properties, through no setter and no user-defined conversion,
+    // chaining, with an initializer or without one, only to one that does the same or to System.Object's or
+    // System.Exception's own; any other code there, a base constructor the compiler declares, or a conversion that may
+    // call code (one bound at run time, or a tuple's) is asked for.
+    const exempt = (name: string) => read.find(marker => marker.kind === "member" && marker.name === name)?.message ?? null;
+    assert.match(String(exempt("MyEx.MyEx(int)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(string)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(int, bool)")), /^an exception class's constructor that only stores its parameters/);
+    for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)", "Noisy.Noisy()", "Quiet.Quiet(int)", "Child.Child(int)", "Late.Late(dynamic)", "Pair.Pair((int, int))"]) assert.equal(exempt(asked), null, asked);
+    assert.match(String(exempt("Calm.Calm(int)")), /^an exception class's constructor that only stores its parameters/);
+    // A System.Exception the code declares isn't the framework's: a class deriving from it isn't an exception class.
+    const shadow = temporary("pdd-kit-palcs-shadow-");
+    await writeFile(join(shadow, "Fake.cs"), [
+        "namespace System { public class Exception { public static int Count; public Exception(int c) { Count = c; } } }",
+        "public class Fake : System.Exception { private int _f; public Fake(int f) : base(f) { _f = f; } }",
+        "",
+    ].join("\n"));
+    const shadowed = await boundMarkers(home, [join(shadow, "Fake.cs")], shadow);
+    assert.ok(typeof shadowed !== "string", String(shadowed));
+    assert.deepEqual(shadowed.filter(marker => marker.kind === "member" && marker.name === "Fake.Fake(int)").map(marker => marker.message), [null]);
+    assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */

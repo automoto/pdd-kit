@@ -1005,6 +1005,95 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
   assert.equal(unknown.ok, false);
 });
 
+test("pulse-csharp: the account is justified only when every member palcs must verify has a function in a module F* verified cleanly, at its C# start; one silently dropped or one with an escape is unproved", async t => {
+  const text = [
+    "using PalLang;",
+    "",
+    "public static class Inc",
+    "{",
+    "    [Ensures(\"Result == x + 1\")]",
+    "    public static int Up(int x) => x + 1;",
+    "    public static int Down(int x) => x - 1;",
+    "    [Spec]",
+    "    public static int Twice(int x) => 2 * x;",
+    "}",
+  ].join("\n");
+  const root = await project(t, { "Inc.cs": text, "Spec.cs": "using PalLang;\n\npublic static class Specs\n{\n    [Spec]\n    public static int One() => 1;\n}\n" });
+  const file = join(root, "Inc.cs");
+  const specs = join(root, "Spec.cs");
+  const verifiedModule = (name: string) => `Verified module: ${name}\nAll verification conditions discharged successfully\n`;
+  const construct = (name: string, line: number) => ({ module: `Func_Inc_${name}`, file: `Func_Inc_${name}.fst`, construct: `func_Inc_${name}`, source: { file, range: { start: { line, character: 22 }, end: { line, character: 22 + name.length } } } });
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 22, name: "Inc.Up(int)", message: null },
+    { kind: "member" as const, file, line: 7, character: 22, name: "Inc.Down(int)", message: null },
+    { kind: "member" as const, file, line: 9, character: 22, name: "Inc.Twice(int)", message: "ghost: a [Spec], [Lemma] or [Model]" },
+    { kind: "member" as const, file: specs, line: 6, character: 22, name: "Specs.One()", message: "ghost: a [Spec], [Lemma] or [Model]" },
+  ];
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
+  const account = async (modules: Record<string, string>, constructs: object[]) => {
+    await rm(join(root, "out"), { recursive: true, force: true });
+    await palcsOut(root, [], Object.fromEntries(Object.keys(modules).map(name => [name, `module ${name.replace(/\.fst$/, "")}\n`])));
+    for (const [name, messages] of Object.entries(modules)) await writeFile(join(root, "out", `${name}.messages`), messages);
+    await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify(constructs));
+    return palcsTrust({ files: [file, specs], out: join(root, "out"), root, palcs: "unused", markers, build });
+  };
+
+  // palcs emitted nothing for Down, and said nothing: the account can't be justified on Up alone.
+  const dropped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up") }, [construct("Up", 5)]);
+  assert.match(dropped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) {2}verified Inc\.cs:6:22: the tools' output holds no evidence for it$/m, dropped.text);
+  assert.match(dropped.text, /^EXEMPT {5}Inc\.cs:9 {2}Inc\.Twice\(int\): ghost: a \[Spec\], \[Lemma\] or \[Model\]$/m);
+  assert.match(dropped.text, /^trust account: 1 problem\(s\): read the lines above$/m);
+  assert.equal(dropped.ok, false);
+
+  // Both verified, at their C# starts: justified, Spec.cs holding nothing to check.
+  const both = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": verifiedModule("Func_Inc_Down") }, [construct("Up", 5), construct("Down", 6)]);
+  assert.equal(both.text.split("\n").at(-1), "trust account: justified", both.text);
+  assert.equal(both.ok, true);
+
+  // F* verified Down's module but reported an escape in it: no evidence for Down, and the escape refused.
+  const escape = JSON.stringify({ msg: ["Assumed: x"], level: "Warning", range: null, number: 335, ctx: [] });
+  const escaped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": `${escape}\n${verifiedModule("Func_Inc_Down")}` }, [construct("Up", 5), construct("Down", 6)]);
+  assert.match(escaped.text, /^ESCAPE {5}F\* reports 335/m);
+  assert.match(escaped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) /m);
+  assert.equal(escaped.ok, false);
+});
+
+test("pulse-csharp: a property's getter and setter are each a member to verify, so a verified getter never covers a setter palcs dropped; executable code the account can't classify is unread", async t => {
+  const root = await project(t, { "Box.cs": "using PalLang;\n\npublic sealed class Box\n{\n    private int n;\n    public int N { get => n; set => n = value; }\n    ~Box() { }\n}\n" });
+  const file = join(root, "Box.cs");
+  await palcsOut(root, [], { "Func_Box_N.fst": "module Func_Box_N\n" });
+  await writeFile(join(root, "out", "Func_Box_N.fst.messages"), "Verified module: Func_Box_N\nAll verification conditions discharged successfully\n");
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.get", role: "get", message: null },
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
+  ];
+  const setterDropped = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.match(setterDropped.text, /^UNPROVED {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
+  assert.doesNotMatch(setterDropped.text, /UNPROVED {3}Box\.cs:6 Box\.N\.get/);
+  assert.equal(setterDropped.ok, false);
+
+  // A getter whose function's name only looks like a setter's (A_set_B.my_set_x) is the getter's evidence: a setter's
+  // function is the one palcs names for that setter.
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_A_set_B_my_set_x", file: "Func_A_set_B_my_set_x.fst", construct: "func_A_set_B_my_set_x", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst"), "module Func_A_set_B_my_set_x\n");
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"), "Verified module: Func_A_set_B_my_set_x\nAll verification conditions discharged successfully\n");
+  const lookalike = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [{ kind: "member" as const, file, line: 6, character: 15, name: "A_set_B.my_set_x.get", role: "get", message: null }] });
+  assert.equal(lookalike.ok, true, lookalike.text);
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst"));
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"));
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }, { module: "Func_Box_set_N", file: "Func_Box_set_N.fst", construct: "func_Box_set_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_Box_set_N.fst"), "module Func_Box_set_N\n");
+  await writeFile(join(root, "out", "Func_Box_set_N.fst.messages"), "Verified module: Func_Box_set_N\nAll verification conditions discharged successfully\n");
+  const both = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.equal(both.ok, true, both.text);
+
+  const destructor = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [markers[0]!, { kind: "unclassified" as const, file, line: 7, character: 4, name: "Box.~Box()", role: "", message: "a destructor, a member shape the trust account doesn't classify" }] });
+  assert.match(destructor.text, /^UNREAD {5}Box\.cs:7 {2}Box\.~Box\(\): a destructor, a member shape the trust account doesn't classify$/m, destructor.text);
+  assert.equal(destructor.ok, false);
+});
+
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });

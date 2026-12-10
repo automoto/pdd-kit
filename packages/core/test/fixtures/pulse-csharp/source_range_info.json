@@ -1,0 +1,92 @@
+[
+  {
+    "module": "Class_Counter",
+    "file": "Class_Counter.fst",
+    "construct": "class_Counter",
+    "source": {
+      "file": "/project/Counter.cs",
+      "range": {
+        "start": {
+          "line": 16,
+          "character": 20
+        },
+        "end": {
+          "line": 16,
+          "character": 27
+        }
+      }
+    }
+  },
+  {
+    "module": "Class_Counter",
+    "file": "Class_Counter.fst",
+    "construct": "spec_Counter_Value",
+    "source": {
+      "file": "/project/Counter.cs",
+      "range": {
+        "start": {
+          "line": 43,
+          "character": 19
+        },
+        "end": {
+          "line": 43,
+          "character": 24
+        }
+      }
+    }
+  },
+  {
+    "module": "Func_Counter__ctor",
+    "file": "Func_Counter__ctor.fst",
+    "construct": "func_Counter__ctor",
+    "source": {
+      "file": "/project/Counter.cs",
+      "range": {
+        "start": {
+          "line": 51,
+          "character": 11
+        },
+        "end": {
+          "line": 51,
+          "character": 18
+        }
+      }
+    }
+  },
+  {
+    "module": "Func_Counter_Increment",
+    "file": "Func_Counter_Increment.fst",
+    "construct": "func_Counter_Increment",
+    "source": {
+      "file": "/project/Counter.cs",
+      "range": {
+        "start": {
+          "line": 64,
+          "character": 16
+        },
+        "end": {
+          "line": 64,
+          "character": 25
+        }
+      }
+    }
+  },
+  {
+    "module": "Func_Tally_Read",
+    "file": "Func_Tally_Read.fst",
+    "construct": "func_Tally_Read",
+    "source": {
+      "file": "/project/TallyVariant.cs",
+      "range": {
+        "start": {
+          "line": 20,
+          "character": 15
+        },
+        "end": {
+          "line": 20,
+          "character": 19
+        }
+      }
+    }
+  }
+]

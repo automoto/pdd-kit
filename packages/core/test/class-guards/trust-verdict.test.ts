@@ -150,7 +150,9 @@ const verdictText: GuardRule = {
  * a backend's move to the ledger adds its account here, as `{ file, symbol }`, the file from the repository's root, with
  * a test of its own that the account's reader records and its verdict go through the same ledger.
  */
-const accounts: readonly { file: string; symbol: string }[] = [];
+const accounts: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
+];
 
 /** TV-2: no account decides a verdict of its own, every ledger is a named account's own, and only the door uses the proved decision. */
 function verdictDoor(named_: readonly { file: string; symbol: string }[]): GuardRule {
@@ -220,7 +222,9 @@ const readerUnread: GuardRule = {
  * found nothing to check. Each is a helper of its backend, with tests for each clause. A backend's move to the ledger
  * adds its own, as `{ file, symbol }`, the file from the repository's root.
  */
-const obligationSources: readonly { file: string; symbol: string }[] = [];
+const obligationSources: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
+];
 
 /** TV-4: obligations are enumerated only by the named obligation sources. */
 function obligationSource(sources: readonly { file: string; symbol: string }[]): GuardRule {
