@@ -19,7 +19,7 @@ import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/li
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
-import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
+import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -632,7 +632,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // --input SPOTs go to every backend's command, which verifies them the SPOT way. Any other gets the command for each mutated file alone,
         // since one for several files is their unit's, which can read only some of them (Verus's runs in the first file's
         // crate, LemmaScript's leaves out a test file). Files with the same command share it.
-        type OwnCheck = { line: string; cwd?: string; argv: string[] };
+        type OwnCheck = { line: string; cwd?: string; argv: string[]; step?: CheckStep };
         const own = new Map<string, OwnCheck>();
         /** How the backend read the files its translator compiles with the mutated ones, when it told them. */
         let toldHow: string | undefined;
@@ -663,8 +663,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         }
         /** The files' distinct checks, in the files' order. */
         const checks = [...new Set(own.values())];
-        /** The check as the report and its cache key read it: the command given, or the backend's own lines, one for each distinct check. */
-        const check = given ?? checks.map(command => command.line).join("\n");
+        /** The check as the report and its cache key read it: the command given, or the backend's own lines, one for each distinct check, each with the step pdd-kit runs after it. */
+        const check = given ?? checks.map(command => command.step === undefined ? command.line : `${command.line}\n# then, in pdd-kit: ${command.step.describe}`).join("\n");
         /** git by its absolute path, which mutate runs to give the backend's own check the project's git in each copy. */
         const git = given === undefined ? programOnPath("git") : undefined;
         // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
@@ -718,7 +718,18 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             // With no git folder of its own, a tree's git stops at --work rather than finding a repository around it.
             // pdd-kit, which a prove command calls by name, is the one running mutate: its folder comes first on PATH.
             const argv = process.platform === "win32" ? [command.argv[0]!, await ownScript(command.line)] : command.argv;
-            return await runProcess(argv, { ...options, cwd: tree, env: { ...withFirstOnPath(ownEnv(options.env), bin!), GIT_CEILING_DIRECTORIES: realScratch } });
+            const env = { ...withFirstOnPath(ownEnv(options.env), bin!), GIT_CEILING_DIRECTORIES: realScratch };
+            const started = Date.now();
+            const result = await runProcess(argv, { ...options, cwd: tree, env });
+            if (command.step === undefined || result.exit_code !== 0 || result.timed_out) return result;
+            // The backend's step after its line runs in this tree too, within what is left of the mutant's time.
+            const left = options.timeoutMs === undefined ? undefined : options.timeoutMs - (Date.now() - started);
+            if (left !== undefined && left <= 0) return { ...result, exit_code: null, timed_out: true };
+            const limit = left === undefined ? undefined : AbortSignal.timeout(left);
+            const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
+            const stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+            const timedOut = limit?.aborted === true;
+            return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];

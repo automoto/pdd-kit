@@ -87,6 +87,23 @@ export interface BackendCommands {
    * print; it throws when it can't tell them. Absent: the unit's own files.
    */
   sources?(unit: Unit, project: string, signal: AbortSignal): Promise<{ files: string[]; how: string }>;
+  /**
+   * A step of the check that runs in pdd-kit itself, after `check`'s line passes, when the backend's check needs one
+   * (Verus: its refuted tests, each enabled alone and judged from cargo's and Verus's own output). Absent: the line is
+   * the whole check. mutate runs it in each mutant's tree.
+   */
+  checkStep?(unit: Unit, project?: string): CheckStep | undefined;
+}
+
+/**
+ * A step of a backend's check that runs in pdd-kit: what it does, as the mutation report names it, and the step itself,
+ * run in `root`, a copy of the project, with `env` for the programs it starts. It gives back what it printed and the
+ * exit status a check gives: 0 for a pass, 1 for a failure the backend's tool judged, 125 when it can't check what it
+ * was given, anything from 126 up (or null for a signal) when it couldn't run.
+ */
+export interface CheckStep {
+  describe: string;
+  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal): Promise<{ exitCode: number | null; output: string }>;
 }
 
 export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
@@ -120,7 +137,7 @@ export interface ToolContext {
    * The backend's own check or prove command for a unit of `files` in the project at `project`: the sh line, run from
    * the project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
    */
-  command(name: "check" | "prove", files: readonly string[], project: string, spots?: readonly string[]): { line: string; cwd?: string };
+  command(name: "check" | "prove", files: readonly string[], project: string, spots?: readonly string[]): { line: string; cwd?: string; step?: CheckStep };
   /** Whether the command covers every file of a unit at once (`BackendCommands.checksTogether`). */
   together?: boolean;
   /** The files the backend compiles as one unit with `files` (`BackendCommands.sources`), when it tells them. */

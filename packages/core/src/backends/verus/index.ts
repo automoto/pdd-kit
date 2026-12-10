@@ -1,17 +1,19 @@
-import { relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
 import { buildGuardLine, systemLine } from "../system.ts";
-import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
+import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
 import { verusTools } from "./tools.ts";
-import { specModulePaths } from "./account.ts";
+import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type RefutedPlace, type RunCommand } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
@@ -59,6 +61,93 @@ export const verusCheck: Command = {
     'exit "$s"',
   ].join("\n")],
 };
+
+/**
+ * The refuted tests the Rust of the crate at `crate` names, each item with its file's absolute path, read by the trust
+ * account's own reader (refutedItems), and what kept them from being read: a spelling the reader doesn't read, a
+ * folder it can't list, a `.rs` entry that is no regular file, a file it can't read, and a link named `.rs` or to a
+ * folder, which it doesn't follow. Build output and version control (target, .git, node_modules, .lake) aren't read.
+ * None when the folder holds no Cargo.toml: it is no crate, so cargo checks nothing there and its files are never read.
+ */
+function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[] } {
+  const items: RefutedPlace[] = [];
+  const problems: string[] = [];
+  if (!existsSync(join(crate, "Cargo.toml"))) return { items, problems };
+  const shown = (path: string) => pathFrom(crate, path) || ".";
+  const unread = (path: string, why: string) => problems.push(`UNREAD     ${shown(path)}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
+  const walk = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      unread(dir, `the folder can't be listed (${error instanceof Error ? error.message : String(error)})`);
+      return;
+    }
+    for (const entry of entries) {
+      if ([".git", "target", "node_modules", ".lake"].includes(entry.name)) continue;
+      const path = join(dir, entry.name);
+      const rust = entry.name.endsWith(".rs");
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        if (!rust) continue;
+        let text: string;
+        try {
+          text = readFileSync(path, "utf8");
+        } catch (error) {
+          unread(path, `the file can't be read (${error instanceof Error ? error.message : String(error)})`);
+          continue;
+        }
+        const read = refutedItems(text);
+        for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
+        for (const item of read.items) items.push({ ...item, file: path });
+      } else if (entry.isSymbolicLink()) {
+        let folder = false;
+        try { folder = statSync(path).isDirectory(); } catch { folder = false; }
+        if (rust || folder) unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
+      } else if (rust) unread(path, "it is no regular file");
+    }
+  };
+  walk(crate);
+  return { items, problems };
+}
+
+/**
+ * The step of Verus's check that pdd-kit runs after its line, in the unit's crate: each refuted test the crate's Rust
+ * names, enabled alone in each test target until Verus rejects it there (refuteRuns, as the trust account runs them,
+ * judged from cargo's and Verus's own JSON). The plain line verified every other test first. Each refuted test Verus
+ * rejects passes; one it verifies exits 1, as the contract allows the answer the test rules out, which is how a spec
+ * mutant that weakens a contract until a refuted answer follows is killed; one whose failure can't be told to be the
+ * test's own exits 125, as a check does that can't test what it was given; a run a signal ended, or one that couldn't
+ * run, ends the step as it ended. A spelling the checks don't read, or a source they can't read, fails it before
+ * anything runs. With no refuted test, it passes at once.
+ */
+function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep {
+  const crate = commandCrate(unit, project);
+  return {
+    describe: "each refuted test (#[cfg(pdd_refute = \"<name>\")]) enabled alone, which Verus must reject inside the test",
+    run: async (root, env, signal) => {
+      const folder = resolve(root, crate);
+      const { items, problems } = crateRefutes(folder);
+      const unusable = [...problems, ...[...new Set(items.map(item => item.name))].sort().map(refuteNameProblem).filter(problem => problem !== undefined)];
+      if (unusable.length) return { exitCode: 1, output: `${unusable.join("\n")}\n` };
+      if (!items.length) return { exitCode: 0, output: "" };
+      const run: RunCommand = async (argv, options) => {
+        const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env } });
+        return {
+          exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error },
+          ...result.stdout_truncated ? { stdout_truncated: true as const } : {}, ...result.stderr_truncated ? { stderr_truncated: true as const } : {},
+        };
+      };
+      const packages = await cargoPackages(folder, run, false);
+      if (packages.error !== undefined) return { exitCode: 125, output: `${packages.error}\n` };
+      const entry = packages.packages.find(candidate => candidate.manifest_path !== undefined && resolve(candidate.manifest_path) === resolve(folder, "Cargo.toml"));
+      if (entry === undefined) return { exitCode: 125, output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
+      const refuted = await refuteRuns(folder, entry, items, run, packages.workspaceRoot ?? folder);
+      const output = [...refuted.lines, ...refuted.problems].map(line => `${line}\n`).join("");
+      return { exitCode: { refuted: 0, verified: 1, unattributed: 125, interrupted: null }[refuted.outcome], output };
+    },
+  };
+}
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
@@ -253,7 +342,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
+  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), checkStep: (unit, project?) => verusCheckStep(unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },

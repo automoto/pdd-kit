@@ -29,6 +29,9 @@ export const checkCommand = (backend: ProofBackend, files: readonly string[], pr
 /** The backend's own prove command for a unit of `files` in the project at `project` (the working directory when omitted). */
 export const proveCommand = (backend: ProofBackend, files: readonly string[], project?: string, spots?: readonly string[]) => backend.commands.prove(unitOf(backend, files, spots), project);
 
+/** The step of the backend's check that runs in pdd-kit after its line, for a unit of `files`, when its check has one. */
+export const checkStep = (backend: ProofBackend, files: readonly string[], project?: string, spots?: readonly string[]) => backend.commands.checkStep?.(unitOf(backend, files, spots), project);
+
 /** The files the backend compiles as one unit with `files` in the project at `project`, when it tells them (`BackendCommands.sources`). */
 export const sourcesOf = (backend: ProofBackend, files: readonly string[], project: string, signal: AbortSignal) => backend.commands.sources?.(unitOf(backend, files), project, signal);
 

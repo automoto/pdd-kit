@@ -1,4 +1,4 @@
-import { backendSetupKnowledge, checkCommand, proveCommand, shellLine, sourcesOf } from "./knowledge.ts";
+import { backendSetupKnowledge, checkCommand, checkStep, proveCommand, shellLine, sourcesOf } from "./knowledge.ts";
 import { registry } from "./registry.ts";
 import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
@@ -227,7 +227,8 @@ export async function runTool(backendId: string | undefined, name: string | unde
     const result = await tool.run(read.args, signal, {
       command: (name, files, project, spots) => {
         const command = (name === "prove" ? proveCommand : checkCommand)(backend, files, project, spots);
-        return { line: shellLine(command), ...command.cwd === undefined ? {} : { cwd: command.cwd } };
+        const step = name === "check" ? checkStep(backend, files, project, spots) : undefined;
+        return { line: shellLine(command), ...command.cwd === undefined ? {} : { cwd: command.cwd }, ...step === undefined ? {} : { step } };
       },
       together: backend.commands.checksTogether === true,
       ...backend.commands.sources === undefined ? {} : { sources: async (files, project, signal) => (await sourcesOf(backend, files, project, signal))! },

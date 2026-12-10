@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
+import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
@@ -743,7 +743,7 @@ test("a refuted test is named in code, never in a comment or a string elsewhere"
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, '//! Note: refuted tests use #[cfg(pdd_refute = "demo")].\nconst DOC: &str = "pdd_refute = \\"also_not\\"";\n#[cfg(pdd_refute = "inc_is_five")]\n#[test]\nfn refute() {}\n');
-    assert.deepEqual(refutedTests(await readSource(file)), ["inc_is_five"]);
+    assert.deepEqual(refutedItems((await readSource(file)).text).items.map(item => item.name), ["inc_is_five"]);
 });
 
 test("an assume, an admit or an assume_termination fails whatever TRUSTED comment sits on it, and a place Verus reports outside the sources read fails too", async t => {
@@ -1574,11 +1574,36 @@ test("real Verus: a new crate scaffold makes, with its spec module as scaffold w
     assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
 });
 
+/**
+ * The real Verus at PDD_VERUS_BIN, set up the way the trust account trusts a release: the test session's tools folder
+ * is a fresh one (support/setup.ts), so for this test pdd-kit's tools folder is the one the release was installed in
+ * (`<tools>/verus/<version>/.verus/<bundle>/verus`), and the release is first on PATH. Cargo's home is the CARGO_HOME
+ * the caller gave, a cache holding vstd's dependencies for an offline build, never the person's own: cargo writes its
+ * locks and caches there. Each variable is restored after the test. False, with the test skipped and why, when the
+ * release isn't one pdd-kit installed, since the account trusts no other, or when no CARGO_HOME is given.
+ */
+function realVerusTrusted(t: TestContext): boolean {
+    const bin = process.env.PDD_VERUS_BIN!;
+    const tools = dirname(dirname(dirname(dirname(dirname(bin)))));
+    const layout = relative(tools, bin).split(sep);
+    if (layout.length !== 5 || layout[0] !== "verus" || layout[1] !== verusRelease.version || layout[2] !== ".verus") {
+        t.skip(`PDD_VERUS_BIN must be a Verus ${verusRelease.version} pdd-kit installed, at <tools>/verus/${verusRelease.version}/.verus/<bundle>/verus, which the trust account trusts`);
+        return false;
+    }
+    if (!process.env.CARGO_HOME) {
+        t.skip("set CARGO_HOME to a cargo home of its own, outside the temporary folder (the account refuses one there), holding vstd's dependencies, which the test's offline build reads and cargo writes its locks in");
+        return false;
+    }
+    const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
+    t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+    process.env.PATH = `${dirname(bin)}${delimiter}${saved.PATH ?? ""}`;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    return true;
+}
+
 test("real Verus: a proof-oriented test is a #[test] in the crate's own tests that Verus proves from the contract and cargo test runs, and a refuted one must be rejected when the check turns it on", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-spots");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    if (!realVerusTrusted(t)) return;
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), [
         "use vstd::prelude::*;", "", "verus! {", "", "/// Adds one when there is room.", "pub fn inc(x: u64) -> (r: u64)", "    requires x < 1000,", "    ensures r == x + 1,", "{", "    x + 1", "}", "", "} // verus!", "",
@@ -1594,7 +1619,29 @@ test("real Verus: a proof-oriented test is a #[test] in the crate's own tests th
 
     await writeFile(join(dir, "src", "lib.rs"), (await readFile(join(dir, "src", "lib.rs"), "utf8")).replace("runtime_assert(r == 5)", "runtime_assert(r == 4)"));
     const accepted = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it in no test target \(--lib --profile test: 0 error\(s\)\)/m);
+    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it inside the test in no test target \(--lib --profile test: Verus verifies it\)/m);
+});
+
+// The pinned Verus's VIR printer stops on a name it can't print, a non-ASCII identifier among them, with no results. A
+// refuted test whose function is named so runs once more without the log: Verus's error inside it still rejects it, and a
+// clean run can't be told to be the test's, so it is NOT REFUTED rather than counted verified.
+test("real Verus: a refuted test whose function has a non-ASCII name is refuted when Verus rejects it, and NOT REFUTED, unjudged, when the contract allows its answer", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-unicode-refute");
+    if (!realVerusTrusted(t)) return;
+    const dir = await realProbe(t, "base_probe");
+    await writeFile(join(dir, "src", "lib.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "/// Adds one when there is room.", "pub fn inc(x: u64) -> (r: u64)", "    requires x < 1000,", "    ensures r == x + 1,", "{", "    x + 1", "}", "", "} // verus!", "",
+        "#[cfg(test)]", "mod spots {", "    use super::*;", "    use vstd::prelude::*;", "    use vstd::pervasive::runtime_assert;", "", "    verus! {", "",
+        "    /// pdd_spot: three goes to four.", "    #[test]", "    fn spot_inc_three() {", "        let r = inc(3);", "        runtime_assert(r == 4);", "    }", "",
+        "    /// pdd_refute: the contract doesn't allow five.", "    #[cfg(pdd_refute = \"inc_three_is_five\")]", "    #[test]", "    fn réfute_inc_three_is_five() {", "        let r = inc(3);", "        runtime_assert(r == 5);", "    }", "", "    } // verus!", "}", "",
+    ].join("\n"));
+    const account = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.match(account.lines.join("\n"), /^refuted {4}inc_three_is_five {2}\(Verus rejects it, as it must\)/m);
+
+    await writeFile(join(dir, "src", "lib.rs"), (await readFile(join(dir, "src", "lib.rs"), "utf8")).replace("runtime_assert(r == 5)", "runtime_assert(r == 4)"));
+    const accepted = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it inside the test in no test target \(--lib --profile test: the pinned Verus stops with no results when asked for a VIR log of this run/m);
 });
 
 /** A crate of everyday `verus!` code: spec and proof functions, public and private, an impl of specs and one that mixes them with code that runs, a trait with spec methods and its impl, a spec const, a nested module, and derives. */
