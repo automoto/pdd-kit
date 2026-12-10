@@ -18,7 +18,7 @@ import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmAptKey, palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -577,7 +577,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: `the distribution's own apt packages, else https://apt.llvm.org's archive, signed by the key with sha256 ${palLlvmAptKey.sha256}` },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
