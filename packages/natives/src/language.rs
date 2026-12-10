@@ -17,6 +17,7 @@ use ast_grep_core::{
     tree_sitter::{LanguageExt, StrDoc, TSLanguage},
     Language, Pattern,
 };
+use pdd_kit_natives_kernel::language_rules::{classify, pulse_pragma_lines, Choice, Special};
 use tree_sitter_language::LanguageFn;
 
 use crate::verus::Verus;
@@ -377,14 +378,7 @@ impl PddLang {
         if self != Self::FStar {
             return (self, source);
         }
-        let mut pragmas = Vec::new();
-        let mut offset = 0;
-        for line in source.split_inclusive('\n') {
-            if line.trim_end() == PULSE_PRAGMA {
-                pragmas.push(offset);
-            }
-            offset += line.len();
-        }
+        let pragmas = pulse_pragma_lines(&source);
         if pragmas.is_empty() {
             return (self, source);
         }
@@ -396,49 +390,20 @@ impl PddLang {
 
     pub fn from_path(path: &Path) -> Option<Self> {
         let name = path.file_name()?.to_str()?;
-        if matches!(name, "Makefile" | "makefile" | "GNUmakefile") {
-            return Some(Self::Make);
-        }
-        if matches!(name, "Justfile" | "justfile") {
-            return Some(Self::Just);
-        }
-        if name == "CMakeLists.txt" {
-            return Some(Self::Cmake);
-        }
-        if name == "Dockerfile"
-            || name == "dockerfile"
-            || name.starts_with("Dockerfile.")
-            || name.starts_with("dockerfile.")
-            || name == "Containerfile"
-            || name == "containerfile"
-        {
-            return Some(Self::Dockerfile);
-        }
-        if name == ".emacs" {
-            return Some(Self::EmacsLisp);
-        }
-        let stem = name.strip_prefix('.').unwrap_or(name);
-        if matches!(
-            stem,
-            "zshrc"
-                | "zshenv"
-                | "zprofile"
-                | "zlogin"
-                | "zlogout"
-                | "zsh_aliases"
-                | "bashrc"
-                | "bash_profile"
-                | "bash_login"
-                | "bash_logout"
-                | "bash_aliases"
-                | "profile"
-                | "kshrc"
-                | "mkshrc"
-                | "shrc"
-        ) {
-            return Some(Self::Bash);
-        }
-        let ext = path.extension()?.to_str()?;
+        let ext = match classify(name) {
+            Choice::Special(special) => {
+                return Some(match special {
+                    Special::Make => Self::Make,
+                    Special::Just => Self::Just,
+                    Special::Cmake => Self::Cmake,
+                    Special::Dockerfile => Self::Dockerfile,
+                    Special::EmacsLisp => Self::EmacsLisp,
+                    Special::Bash => Self::Bash,
+                })
+            }
+            Choice::Extension(at) => &name[at..],
+            Choice::Neither => return None,
+        };
         let lang = match ext {
             "astro" => Self::Astro,
             "bash" | "bats" | "cgi" | "command" | "env" | "fcgi" | "ksh" | "sh" | "tmux"
@@ -612,6 +577,7 @@ impl LanguageExt for PddLang {
 mod tests {
     use super::*;
     use ast_grep_core::MatchStrictness;
+    use pdd_kit_natives_kernel::language_rules::extension_start;
     #[test]
     fn every_registered_language_matches_a_metavariable_case() {
         let cases = [
@@ -1056,6 +1022,101 @@ mod tests {
         let mention = "module Demo\n(* write #lang-pulse to switch *)\nlet x = 1\n";
         assert_eq!(PddLang::FStar.for_source(mention.to_string()).0, PddLang::FStar);
         assert_eq!(PddLang::Python.for_source("#lang-pulse\n".to_string()).0, PddLang::Python);
+    }
+
+    /// The language rule as it was before the kernel decided it: the special names, then `Path::extension`.
+    fn special_before(name: &str) -> Option<PddLang> {
+        if matches!(name, "Makefile" | "makefile" | "GNUmakefile") {
+            return Some(PddLang::Make);
+        }
+        if matches!(name, "Justfile" | "justfile") {
+            return Some(PddLang::Just);
+        }
+        if name == "CMakeLists.txt" {
+            return Some(PddLang::Cmake);
+        }
+        if name == "Dockerfile"
+            || name == "dockerfile"
+            || name.starts_with("Dockerfile.")
+            || name.starts_with("dockerfile.")
+            || name == "Containerfile"
+            || name == "containerfile"
+        {
+            return Some(PddLang::Dockerfile);
+        }
+        if name == ".emacs" {
+            return Some(PddLang::EmacsLisp);
+        }
+        let stem = name.strip_prefix('.').unwrap_or(name);
+        let rc = [
+            "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh_aliases", "bashrc", "bash_profile",
+            "bash_login", "bash_logout", "bash_aliases", "profile", "kshrc", "mkshrc", "shrc",
+        ];
+        rc.contains(&stem).then_some(PddLang::Bash)
+    }
+
+    /// Each name joined from up to `count` of `pieces`.
+    fn names(pieces: &[&str], count: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..count {
+            last = last.iter().flat_map(|name| pieces.iter().map(move |piece| format!("{name}{piece}"))).collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    // The kernel reads a file's name as bytes; Rust's Path reads it as an OsStr. On every name joined from these pieces,
+    // dots, multi-byte text and the special names among them, both give the same special name and extension.
+    #[test]
+    fn the_kernel_language_rule_agrees_with_the_special_names_and_path_extension() {
+        let pieces = [
+            "a", ".", "..", "é", "-", " ", "\u{3000}", "Makefile", "bashrc", "zshrc", "Dockerfile", "CMakeLists", "rs",
+            "txt", "emacs",
+        ];
+        for name in names(&pieces, 3) {
+            let special = match classify(&name) {
+                Choice::Special(special) => Some(match special {
+                    Special::Make => PddLang::Make,
+                    Special::Just => PddLang::Just,
+                    Special::Cmake => PddLang::Cmake,
+                    Special::Dockerfile => PddLang::Dockerfile,
+                    Special::EmacsLisp => PddLang::EmacsLisp,
+                    Special::Bash => PddLang::Bash,
+                }),
+                _ => None,
+            };
+            assert_eq!(special, special_before(&name), "special name of {name:?}");
+            let extension = extension_start(&name).map(|at| &name[at..]);
+            assert_eq!(extension, Path::new(&name).extension().and_then(|ext| ext.to_str()), "extension of {name:?}");
+        }
+    }
+
+    /// The Pulse pragma lines as they were found before the kernel found them.
+    fn pragma_lines_before(source: &str) -> Vec<usize> {
+        let mut pragmas = Vec::new();
+        let mut offset = 0;
+        for line in source.split_inclusive('\n') {
+            if line.trim_end() == PULSE_PRAGMA {
+                pragmas.push(offset);
+            }
+            offset += line.len();
+        }
+        pragmas
+    }
+
+    // The kernel's 25 White_Space code points are the ones str::trim_end takes off: with every character after the
+    // pragma, and on every source joined from these pieces, both find the same lines.
+    #[test]
+    fn the_kernel_finds_the_pulse_pragma_lines_that_trim_end_finds() {
+        for c in (0..=0x10ffff_u32).filter_map(char::from_u32) {
+            let source = format!("#lang-pulse{c}\nx\n  #lang-pulse{c}{c}");
+            assert_eq!(pulse_pragma_lines(&source), pragma_lines_before(&source), "after {c:?}");
+        }
+        let pieces = ["#lang-pulse", "\n", "\r\n", " ", "\t", "\u{85}", "\u{a0}", "\u{3000}", "\u{2028}", "x", "é"];
+        for source in names(&pieces, 4) {
+            assert_eq!(pulse_pragma_lines(&source), pragma_lines_before(&source), "in {source:?}");
+        }
     }
 
     #[test]

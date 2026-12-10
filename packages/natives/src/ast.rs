@@ -16,6 +16,7 @@ use napi_derive::napi;
 
 use crate::language::PddLang;
 use pdd_kit_natives_kernel::paging::{page, page_size};
+use pdd_kit_natives_kernel::scope::{glob_free_prefix, scope_of, Scope};
 
 #[napi(object)]
 pub struct AstGrepOptions {
@@ -401,46 +402,47 @@ fn collect_candidates(
     for target in targets {
         control.check()?;
         let trimmed = target.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
         let target_path = PathBuf::from(trimmed);
-        if has_glob(trimmed) {
-            let base = glob_base(trimmed);
-            let mut builder = GlobSetBuilder::new();
-            builder.add(build_glob(trimmed)?);
-            if target_path.is_relative() {
-                builder.add(build_glob(&absolutize_glob(trimmed)?)?);
-            }
-            let globset = builder
-                .build()
-                .map_err(|err| Error::from_reason(format!("invalid glob {trimmed}: {err}")))?;
-            walk_root(
-                &base,
-                roots,
-                Some(&globset),
-                target_mentions_node_modules(trimmed),
-                &mut seen,
-                &mut files,
-                &mut walk_errors,
-                control,
-            )?;
-        } else {
-            let meta = fs::metadata(&target_path)
-                .map_err(|err| Error::from_reason(format!("path not found {trimmed}: {err}")))?;
-            if meta.is_file() {
-                push_file(target_path, roots, &mut seen, &mut files, &mut walk_errors);
-            } else if meta.is_dir() {
+        match scope_of(trimmed) {
+            Scope::Skip => continue,
+            Scope::Glob { node_modules } => {
+                let base = glob_base(trimmed);
+                let mut builder = GlobSetBuilder::new();
+                builder.add(build_glob(trimmed)?);
+                if target_path.is_relative() {
+                    builder.add(build_glob(&absolutize_glob(trimmed)?)?);
+                }
+                let globset = builder
+                    .build()
+                    .map_err(|err| Error::from_reason(format!("invalid glob {trimmed}: {err}")))?;
                 walk_root(
-                    &target_path,
+                    &base,
                     roots,
-                    None,
-                    target_mentions_node_modules(trimmed),
+                    Some(&globset),
+                    node_modules,
                     &mut seen,
                     &mut files,
                     &mut walk_errors,
                     control,
                 )?;
+            }
+            Scope::Named { node_modules } => {
+                let meta = fs::metadata(&target_path)
+                    .map_err(|err| Error::from_reason(format!("path not found {trimmed}: {err}")))?;
+                if meta.is_file() {
+                    push_file(target_path, roots, &mut seen, &mut files, &mut walk_errors);
+                } else if meta.is_dir() {
+                    walk_root(
+                        &target_path,
+                        roots,
+                        None,
+                        node_modules,
+                        &mut seen,
+                        &mut files,
+                        &mut walk_errors,
+                        control,
+                    )?;
+                }
             }
         }
     }
@@ -526,14 +528,6 @@ fn is_node_modules(entry: &DirEntry) -> bool {
     entry.file_name().to_str() == Some("node_modules") && entry.path().is_dir()
 }
 
-fn target_mentions_node_modules(target: &str) -> bool {
-    target.split(['/', '\\']).any(|part| part == "node_modules")
-}
-
-fn has_glob(value: &str) -> bool {
-    value.chars().any(|ch| matches!(ch, '*' | '?' | '[' | '{'))
-}
-
 fn build_glob(value: &str) -> Result<globset::Glob> {
     GlobBuilder::new(value)
         .literal_separator(true)
@@ -541,15 +535,17 @@ fn build_glob(value: &str) -> Result<globset::Glob> {
         .map_err(|err| Error::from_reason(format!("invalid glob {value}: {err}")))
 }
 
+/// The folder a glob's walk starts in: its path's components before the first one that holds a glob byte, or `.`.
 fn glob_base(value: &str) -> PathBuf {
-    let mut base = PathBuf::new();
-    for component in Path::new(value).components() {
-        let piece = component.as_os_str().to_string_lossy();
-        if has_glob(&piece) {
-            break;
-        }
-        base.push(component.as_os_str());
-    }
+    let components: Vec<_> = Path::new(value).components().collect();
+    let names: Vec<String> = components
+        .iter()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let base: PathBuf = components[..glob_free_prefix(&names)]
+        .iter()
+        .map(|component| component.as_os_str())
+        .collect();
     if base.as_os_str().is_empty() {
         PathBuf::from(".")
     } else {
@@ -565,7 +561,65 @@ fn absolutize_glob(value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pdd_kit_natives_kernel::scope::{has_glob, mentions_node_modules};
     use std::fs::write;
+
+    /// The rules the kernel's scope replaced, kept as the reference it must agree with.
+    fn has_glob_before(value: &str) -> bool {
+        value.chars().any(|ch| matches!(ch, '*' | '?' | '[' | '{'))
+    }
+
+    fn mentions_node_modules_before(target: &str) -> bool {
+        target.split(['/', '\\']).any(|part| part == "node_modules")
+    }
+
+    fn glob_base_before(value: &str) -> PathBuf {
+        let mut base = PathBuf::new();
+        for component in Path::new(value).components() {
+            if has_glob_before(&component.as_os_str().to_string_lossy()) {
+                break;
+            }
+            base.push(component.as_os_str());
+        }
+        if base.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            base
+        }
+    }
+
+    // The kernel decides by a trimmed target's bytes; the caller trims it with str::trim and cuts it into Path's
+    // components. On every target joined from these pieces, the kernel's skip, glob, node_modules and glob base agree
+    // with the rules it replaced.
+    #[test]
+    fn the_kernel_scope_agrees_with_the_rules_it_replaced() {
+        let pieces = [
+            "src", "node_modules", "node_modules2", "*", "?", "[a]", "{a,b}", "/", "\\", ".", "..", "é", " ", "\t",
+        ];
+        let mut targets = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..4 {
+            last = last.iter().flat_map(|target| pieces.iter().map(move |piece| format!("{target}{piece}"))).collect();
+            targets.extend(last.iter().cloned());
+        }
+        for target in targets {
+            let trimmed = target.trim();
+            assert_eq!(has_glob(trimmed), has_glob_before(trimmed), "glob in {target:?}");
+            assert_eq!(mentions_node_modules(trimmed), mentions_node_modules_before(trimmed), "node_modules in {target:?}");
+            match scope_of(trimmed) {
+                Scope::Skip => assert!(trimmed.is_empty(), "{target:?}"),
+                Scope::Glob { node_modules } => {
+                    assert!(!trimmed.is_empty() && has_glob_before(trimmed), "{target:?}");
+                    assert_eq!(node_modules, mentions_node_modules_before(trimmed), "{target:?}");
+                    assert_eq!(glob_base(trimmed), glob_base_before(trimmed), "glob base of {target:?}");
+                }
+                Scope::Named { node_modules } => {
+                    assert!(!trimmed.is_empty() && !has_glob_before(trimmed), "{target:?}");
+                    assert_eq!(node_modules, mentions_node_modules_before(trimmed), "{target:?}");
+                }
+            }
+        }
+    }
     use tempfile::tempdir;
 
     fn options(pattern: &str, paths: Vec<String>) -> AstGrepOptions {
