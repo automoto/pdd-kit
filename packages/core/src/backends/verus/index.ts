@@ -12,6 +12,7 @@ import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
+import { channelOf, entryStep, linkStep, rustFiles, stepVerdict, trustLine, type EntryKind, type StepVerdict } from "./backend-rules.ts";
 import { verusTools } from "./tools.ts";
 import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type RefutedPlace, type RunCommand } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -38,7 +39,7 @@ export const verusLayout = {
 } as const satisfies ProjectLayout;
 
 /** The Rust channel the pinned Verus runs on, as rustup names it: `1.100.0` from `1.100.0-x86_64-unknown-linux-gnu`. */
-const verusChannel = verusRustPin.toolchain.split("-")[0]!;
+const verusChannel = channelOf(verusRustPin.toolchain);
 
 /** A command run in the crate a unit's Rust is in. */
 const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: commandCrate(unit, project) });
@@ -84,12 +85,11 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
       return;
     }
     for (const entry of entries) {
-      if ([".git", "target", "node_modules", ".lake"].includes(entry.name)) continue;
       const path = join(dir, entry.name);
-      const rust = entry.name.endsWith(".rs");
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) {
-        if (!rust) continue;
+      const kind: EntryKind = entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
+      const step = entryStep(entry.name, kind);
+      if (step === "walk") walk(path);
+      else if (step === "read") {
         let text: string;
         try {
           text = readFileSync(path, "utf8");
@@ -100,16 +100,19 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
         const read = refutedItems(text);
         for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
         for (const item of read.items) items.push({ ...item, file: path });
-      } else if (entry.isSymbolicLink()) {
+      } else if (step === "statLink") {
         let folder = false;
         try { folder = statSync(path).isDirectory(); } catch { folder = false; }
-        if (rust || folder) unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
-      } else if (rust) unread(path, "it is no regular file");
+        if (linkStep(entry.name, folder) === "refuseLink") unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
+      } else if (step === "refuseOther") unread(path, "it is no regular file");
     }
   };
   walk(crate);
   return { items, problems };
 }
+
+/** The exit status of the refuted-test step's verdict: as a check's, 125 for one that can't judge what it was given, and none when it was stopped. */
+const exitOf = (verdict: StepVerdict): number | null => ({ pass: 0, fail: 1, unjudged: 125, interrupted: null } as const)[verdict];
 
 /**
  * The step of Verus's check that pdd-kit runs after its line, in the unit's crate: each refuted test the crate's Rust
@@ -129,8 +132,8 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
       const folder = resolve(root, crate);
       const { items, problems } = crateRefutes(folder);
       const unusable = [...problems, ...[...new Set(items.map(item => item.name))].sort().map(refuteNameProblem).filter(problem => problem !== undefined)];
-      if (unusable.length) return { exitCode: 1, output: `${unusable.join("\n")}\n` };
-      if (!items.length) return { exitCode: 0, output: "" };
+      if (unusable.length) return { exitCode: exitOf(stepVerdict(unusable.length, items.length, false, false, "interrupted")), output: `${unusable.join("\n")}\n` };
+      if (!items.length) return { exitCode: exitOf(stepVerdict(0, 0, false, false, "interrupted")), output: "" };
       const run: RunCommand = async (argv, options) => {
         const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env }, onLeftRunning });
         return {
@@ -139,12 +142,12 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
         };
       };
       const packages = await cargoPackages(folder, run, false);
-      if (packages.error !== undefined) return { exitCode: 125, output: `${packages.error}\n` };
+      if (packages.error !== undefined) return { exitCode: exitOf(stepVerdict(0, items.length, false, false, "interrupted")), output: `${packages.error}\n` };
       const entry = packages.packages.find(candidate => candidate.manifest_path !== undefined && resolve(candidate.manifest_path) === resolve(folder, "Cargo.toml"));
-      if (entry === undefined) return { exitCode: 125, output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
+      if (entry === undefined) return { exitCode: exitOf(stepVerdict(0, items.length, true, false, "interrupted")), output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
       const refuted = await refuteRuns(folder, entry, items, run, packages.workspaceRoot ?? folder);
       const output = [...refuted.lines, ...refuted.problems].map(line => `${line}\n`).join("");
-      return { exitCode: { refuted: 0, verified: 1, unattributed: 125, interrupted: null }[refuted.outcome], output };
+      return { exitCode: exitOf(stepVerdict(0, items.length, true, true, refuted.outcome)), output };
     },
   };
 }
@@ -185,7 +188,7 @@ export function verusProveFor(files: readonly string[] = []): Command {
     "set -eu",
     "top=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"",
     ...scope,
-    `if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .${files.length ? ' --files "$files"' : ""}; fi`,
+    trustLine(files.length > 0),
     `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool verus trust-gate --check --dir "$top/${trustGateFolder}" ;; esac`,
   ].join("\n")] };
 }
@@ -329,7 +332,7 @@ const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
   const folder = commandCrate(unit, project);
   // Each file from the crate, with the project's folder spelled as the file is placed in it: as named, or with links
   // resolved when only that puts it inside (see inProject).
-  return [...new Set(unit.files.filter(file => file.endsWith(".rs")).map(file => {
+  return [...new Set(rustFiles([...unit.files]).map(file => {
     const placed = inProject(project, file) ?? { top: resolve(project), path: resolve(project, file) };
     return relative(resolve(placed.top, folder), placed.path).split(sep).join("/");
   }))];

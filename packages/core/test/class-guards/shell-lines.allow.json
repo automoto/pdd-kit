@@ -353,7 +353,7 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/verus/index.ts",
     "symbol": "verusProveFor",
-    "count": 4,
+    "count": 3,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
