@@ -7,9 +7,8 @@ import { basename, delimiter, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { platformOf } from "../src/backends/install.ts";
-import { fstarBuilds } from "../src/backends/pulse-c/toolchain.ts";
-import { hostPlatform } from "../src/backends/system.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
+import { palTool } from "../src/backends/pulse-c/index.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { verus, verusRelease } from "../src/backends/verus/index.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
@@ -92,6 +91,17 @@ async function programsEverywhere(t: TestContext, names: readonly string[]) {
   return { planted, standIns, ran, started, env: { NODE_OPTIONS: `--import=${pathToFileURL(marker).href}` } };
 }
 
+/** Whether PAL installs on this machine: its install stops, before anything runs, on a platform pulse-c doesn't install on. */
+function palInstalls(): boolean {
+  try {
+    palTool.install("pal");
+    return true;
+  } catch (error) {
+    if (error instanceof ToolInstallStop) return false;
+    throw error;
+  }
+}
+
 test("no pdd-kit command, run in a project that holds a program of every name pdd-kit starts with the project on PATH every way, runs one of them, though each looks a program up", { timeout: 900_000 }, async t => {
   const { planted, standIns, ran, started, env: marking } = await programsEverywhere(t, startedNames);
   const home = await realpath(temporary("pdd-kit-planted-home-"));
@@ -130,8 +140,8 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   const runs: [string[], string[] | RegExp, NodeJS.ProcessEnv?][] = [
     [[pddKit, "tool", "backend", "a.ts::f"], ["lsc"]],
     ...process.platform === "win32" ? [] : [[[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc] as [string[], string[], NodeJS.ProcessEnv]],
-    // Where PAL's F* has no build, pdd-kit refuses the C unit before it looks anything up.
-    ...hostPlatform() in fstarBuilds ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
+    // Where pulse-c doesn't install, such as Windows, pdd-kit refuses the C unit before it looks anything up.
+    ...palInstalls() ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
     [[pddKit, "tool", "backend", "src/lib.rs::f"], ["node"]],
     [[pddKit, "tool", "lemmascript", "trust", "a.ts"], ["git", "lsc"]],
     [[pddKit, "tool", "lemmascript", "report", "a.ts"], ["lsc"]],
