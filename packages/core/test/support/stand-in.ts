@@ -28,18 +28,22 @@ function gitRoot(): string {
 
 /**
  * The launcher every stand-in program is on Windows: `<name>.exe` runs the POSIX shell script `<name>` beside it with
- * Git for Windows' `bin\sh.exe`, which puts Git's own tools on the script's PATH, passing its arguments, standard
- * streams and environment through, and exits with the script's code. MSYS leaves the arguments as they are.
+ * Git for Windows' `bin\sh.exe`, which puts Git's own tools on the script's PATH, passing its standard streams and
+ * environment through, and exits with the script's code. Its arguments go to the script through the environment
+ * (`argumentsFromEnvironment`), never sh's command line: MSYS reads a Windows command line by rules of its own, which
+ * take a `"` or a `'` in an argument, such as `pdd_refute="name"`, for a quote.
  */
 const launcherSource = (sh: string) => `use std::process::{exit, Command};
 fn main() {
     let script = std::env::current_exe().expect("own path").with_extension("");
-    let status = Command::new(${JSON.stringify(sh)})
-        .arg(&script)
-        .args(std::env::args_os().skip(1))
-        .env("MSYS_NO_PATHCONV", "1")
-        .env("MSYS2_ARG_CONV_EXCL", "*")
-        .status();
+    let mut command = Command::new(${JSON.stringify(sh)});
+    command.arg(&script).env("MSYS_NO_PATHCONV", "1").env("MSYS2_ARG_CONV_EXCL", "*");
+    let mut count = 0;
+    for argument in std::env::args_os().skip(1) {
+        command.env(format!("PDD_KIT_STAND_IN_ARG_{count}"), argument);
+        count += 1;
+    }
+    let status = command.env("PDD_KIT_STAND_IN_ARGC", count.to_string()).status();
     match status {
         Ok(status) => exit(status.code().unwrap_or(1)),
         Err(error) => {
@@ -70,11 +74,33 @@ function builtLauncher(): string {
  * Returns the files it wrote.
  */
 export function writeStandIn(path: string, script: string): string[] {
-  writeFileSync(path, script);
+  writeFileSync(path, windows ? withArgumentsFromEnvironment(script) : script);
   chmodSync(path, 0o755);
   if (!windows) return [path];
   copyFileSync(builtLauncher(), `${path}.exe`);
   return [path, `${path}.exe`];
+}
+
+/**
+ * The lines a stand-in's script starts with on Windows, after its `#!` line: they set `"$@"` to the arguments its
+ * launcher put in the environment, each as it was, and take them out of it, so a program the script starts sees none.
+ * A script run by sh itself, with no launcher, keeps its own arguments.
+ */
+const argumentsFromEnvironment = [
+  'if [ -n "${PDD_KIT_STAND_IN_ARGC+set}" ]; then',
+  '  pdd_kit_count=$PDD_KIT_STAND_IN_ARGC; pdd_kit_at=0; unset PDD_KIT_STAND_IN_ARGC; set --',
+  '  while [ "$pdd_kit_at" -lt "$pdd_kit_count" ]; do',
+  '    eval "set -- \\"\\$@\\" \\"\\$PDD_KIT_STAND_IN_ARG_$pdd_kit_at\\""; unset "PDD_KIT_STAND_IN_ARG_$pdd_kit_at"',
+  '    pdd_kit_at=$((pdd_kit_at + 1))',
+  '  done',
+  '  unset pdd_kit_count pdd_kit_at',
+  'fi',
+].join("\n");
+
+/** `script` with `argumentsFromEnvironment` after its `#!` line, or first when it has none. */
+function withArgumentsFromEnvironment(script: string): string {
+  const shebang = /^#![^\n]*\n/.exec(script)?.[0] ?? "";
+  return `${shebang}${argumentsFromEnvironment}\n${script.slice(shebang.length)}`;
 }
 
 /** The file a program named `name` is on this platform, as a stand-in writes it and pdd-kit finds it on PATH: `<name>.exe` on Windows. */
