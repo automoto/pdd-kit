@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
@@ -835,6 +835,22 @@ test("citing one run twice, or two runs over the same sites, doesn't add mutants
     const reversed = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: other, survivors: [] }, { kind: "spec", report: half, survivors: [] }, given[0]!.mutation[1]!] }]);
     assert.deepEqual(reversed.survivors.map(survivor => survivor.mutant.id), [firstOfEight], "whichever run comes last");
     assert.equal(reversed.status, "fail");
+});
+
+// One file under two names, as a folder that compares names without case, a short alias or a hard link gives: the read
+// says it is one file, so a report naming it otherwise than an earlier one is refused and its sites aren't counted again.
+test("a report naming a file another report named otherwise, the same file by its read, is refused, and the file's sites count once", { skip: needsNativeAddon }, async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const first = given[0]!.mutation[0]!.report;
+    const alias = join(dirname(qualityFiles.spec), "Again.lean");
+    await link(join(cwd, qualityFiles.spec), join(cwd, alias));
+    const again = join(scratch, "spec-again.json");
+    await writeFile(again, JSON.stringify(await mutationReport(cwd, "spec", [alias])));
+    const runs = [{ ...given[0]!, mutation: [given[0]!.mutation[0]!, { kind: "spec" as const, report: again, survivors: [] }, given[0]!.mutation[1]!] }];
+    const result = await judge(cwd, scratch, runs, { specFiles: [qualityFiles.spec, alias] });
+    assert.ok(result.problems.includes(`Increment: the spec mutation report ${again} names ${alias}, the file ${first} names ${qualityFiles.spec}; the verdict rests on one revision of each file under one name, so none of its outcomes count: run it again on the current files.`), result.problems.join("\n"));
+    assert.equal(result.mutation.find(run => run.kind === "spec")!.available, 17, "the file's sites count once");
 });
 
 /** The gate's folder handles, with `file` rewritten to `text` right after the gate first reads it, as an edit made while the gate reads. */

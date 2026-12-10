@@ -295,7 +295,7 @@ export interface SpecQualityJudgement {
  * a link on the way down, anything but a regular file, or text that isn't UTF-8. The backends hand the gate
  * `containedFolder`; it is the only way the gate reads a report's files.
  */
-export type ContainedFiles = (folder: string) => Promise<{ read(path: string): Promise<string | undefined>; close(): void }>;
+export type ContainedFiles = (folder: string) => Promise<{ read(path: string): Promise<{ text: string; file: string } | undefined>; close(): void }>;
 
 export interface JudgeInput {
     /** plan: a verifier judges the plan's spec; prove: an adversary judges the finished proof. */
@@ -371,11 +371,13 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
  * once through a folder handle: the project's, the scratch folder's, or for a plan's file outside the project its own
  * folder's. A link anywhere on the way down, anything but a regular file, or text that isn't UTF-8 makes the report
  * stale. A file the report names twice, mutated and as an input, is read once and both records are compared with that
- * one text. The texts read come back with the problems, so the gate reads those files no more.
+ * one text. The texts read come back with the problems, so the gate reads those files no more, and with each its file's
+ * identity, which the read gives from the very handle it read the text through.
  */
-async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
+async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string>; identities: Map<string, string> }> {
     const changed: string[] = [];
     const read = new Map<string, string>();
+    const identities = new Map<string, string>();
     const folders: Awaited<ReturnType<ContainedFiles>>[] = [];
     const bind = async (folder: string) => {
         const bound = await contained(folder);
@@ -384,7 +386,7 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
     };
     let project: ReturnType<ContainedFiles> | undefined;
     let scratch: ReturnType<ContainedFiles> | undefined;
-    const once = new Map<string, Promise<string | Error | undefined>>();
+    const once = new Map<string, Promise<{ text: string; file: string } | Error | undefined>>();
     try {
         for (const file of files) {
             const path = resolve(cwd, file.path);
@@ -401,16 +403,19 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
                 const folder = inside ? project ??= bind(cwd) : held ? scratch ??= bind(allowed.scratch!) : bind(dirname(path));
                 once.set(path, folder.then(async bound => await bound.read(path)).catch((error: Error) => error));
             }
-            const text = await once.get(path)!;
-            if (text instanceof Error) changed.push(`${file.path} can't be read: ${text.message}`);
-            else if (text === undefined) changed.push(`${file.path} is gone`);
-            else if (sha256(text) !== file.sha256) changed.push(`${file.path} changed since the run`);
-            else read.set(file.path, text);
+            const found = await once.get(path)!;
+            if (found instanceof Error) changed.push(`${file.path} can't be read: ${found.message}`);
+            else if (found === undefined) changed.push(`${file.path} is gone`);
+            else if (sha256(found.text) !== file.sha256) changed.push(`${file.path} changed since the run`);
+            else {
+                read.set(file.path, found.text);
+                identities.set(file.path, found.file);
+            }
         }
     } finally {
         for (const folder of folders) folder.close();
     }
-    return { changed, read };
+    return { changed, read, identities };
 }
 
 const where = (mutant: ReportedMutant) => `${mutant.file}:${mutant.line} ${mutant.before.trim()} → ${mutant.after.trim() || "(line removed)"}`;
@@ -491,16 +496,18 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
     const refuse = (line: string) => problems.push(ledger.refusal(line));
     /** Each file name the judged reports give: its one hash, and the first report that gave it. */
     const revisions = new Map<string, { sha256: string; report: string }>();
+    /** Each file the judged reports' files were read from, by the identity stale() gave it: its one name, and the first report that gave it. */
+    const identities = new Map<string, { name: string; report: string }>();
     /**
      * Whether a current report's files, mutated, read or hashed, can join the judgment. Each is named as pdd-kit's tools
      * write a file's name (pathFrom: inside the project relative to it, else absolute, with no `.`, `..` or other
-     * spelling), and a name given again, in the same report or an earlier one, has the same hash. The name is the file's
-     * identity: stale() read the very bytes it hashed by walking that name from a bound folder's handle, refusing a link
-     * anywhere on the way, so two names can't reach one file but through a hard link, and no lookup apart from that read
-     * names the file. So no file counts as two, and every report, mutation or differential, describes one revision of
-     * each file. A report that can't join is refused and adds nothing.
+     * spelling); a name given again, in the same report or an earlier one, has the same hash; and a file read again, by
+     * the identity stale() gave it from the very handle it read and hashed the text through, has the same name. A folder
+     * that compares names without case, a short alias or a hard link can give one file two names, and it is still one
+     * file. So each file joins under one name, the files and mutants the gate counts by name are each one file's, and
+     * every report describes one revision of each file. A report that can't join is refused and adds nothing.
      */
-    const oneRevision = (unit: string, what: string, report: string, files: readonly { path: string; sha256: string }[]) => {
+    const oneRevision = (unit: string, what: string, report: string, files: readonly { path: string; sha256: string }[], read: ReadonlyMap<string, string>) => {
         const named = (path: string) => pathFrom(input.cwd, resolve(input.cwd, path));
         const misnamed = files.filter(file => named(file.path) !== file.path);
         if (misnamed.length) {
@@ -508,17 +515,27 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             return false;
         }
         const own = new Map<string, { sha256: string; report: string }>();
+        const ownIdentities = new Map<string, { name: string; report: string }>();
         const conflicts: string[] = [];
         for (const file of files) {
             const earlier = own.get(file.path) ?? revisions.get(file.path);
             if (earlier === undefined) own.set(file.path, { sha256: file.sha256, report });
             else if (earlier.sha256 !== file.sha256) conflicts.push(earlier.report === report ? `hashes ${file.path} twice, each time otherwise` : `hashes ${file.path} otherwise than ${earlier.report} does`);
+            const identity = read.get(file.path);
+            if (identity === undefined) {
+                conflicts.push(`names ${file.path}, which the gate's read couldn't say which file it is`);
+                continue;
+            }
+            const first = ownIdentities.get(identity) ?? identities.get(identity);
+            if (first === undefined) ownIdentities.set(identity, { name: file.path, report });
+            else if (first.name !== file.path) conflicts.push(first.report === report ? `names one file as both ${first.name} and ${file.path}` : `names ${file.path}, the file ${first.report} names ${first.name}`);
         }
         if (conflicts.length) {
             refuse(`${unit}: the ${what} ${conflicts.join(", and ")}; the verdict rests on one revision of each file under one name, so none of its outcomes count: run it again on the current files.`);
             return false;
         }
         for (const [name, entry] of own) revisions.set(name, entry);
+        for (const [identity, entry] of ownIdentities) identities.set(identity, entry);
         return true;
     };
     const survivors: Survivor[] = [];
@@ -588,14 +605,14 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             let counted = 0;
             for (const { report, path, claims } of ofKind) {
                 reports.push(path);
-                const { changed, read } = await stale(input.contained, input.cwd, [...report.files.map(({ path, sha256 }) => ({ path, sha256, held: false })), ...report.inputs.map(({ path, sha256 }) => ({ path, sha256, held: true }))], allowed);
+                const { changed, read, identities: found } = await stale(input.contained, input.cwd, [...report.files.map(({ path, sha256 }) => ({ path, sha256, held: false })), ...report.inputs.map(({ path, sha256 }) => ({ path, sha256, held: true }))], allowed);
                 // A report counts only whole: none of a stale report's files is read again, by any name.
                 if (changed.length) {
                     refuse(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
                     continue;
                 }
                 // Its files, as the gate read them, must be the revision every earlier report saw, under the one name the gate gives each.
-                if (!oneRevision(unit.name, `${kind} mutation report ${path}`, path, [...report.files, ...report.inputs])) continue;
+                if (!oneRevision(unit.name, `${kind} mutation report ${path}`, path, [...report.files, ...report.inputs], found)) continue;
                 for (const [file, text] of read) texts.set(file, text);
                 counted++;
                 // The run's choice, rebuilt from the very text just read and hashed.
@@ -697,9 +714,9 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     const unhashed = (unit.files ?? []).filter(file => !hashedPaths.has(inProject(input.cwd, file)));
                     if (unhashed.length) refuse(`${unit.name}: the differential report ${run.report} doesn't hash ${unhashed.join(", ")}, the unit's real code, so an edit to it would go unseen; name it in the manifest's files.`);
                 }
-                const { changed } = await stale(input.contained, input.cwd, [report.manifest, ...report.files].map(({ path, sha256 }) => ({ path, sha256, held: false })), allowed);
+                const { changed, identities: found } = await stale(input.contained, input.cwd, [report.manifest, ...report.files].map(({ path, sha256 }) => ({ path, sha256, held: false })), allowed);
                 if (changed.length) refuse(`${unit.name}: the differential report ${run.report} is stale: ${changed.join("; ")}.`);
-                else if (!oneRevision(unit.name, `differential report ${run.report}`, run.report, [report.manifest, ...report.files])) continue;
+                else if (!oneRevision(unit.name, `differential report ${run.report}`, run.report, [report.manifest, ...report.files], found)) continue;
                 const minimum = report.mode === "replay" ? thresholds.replayCases : thresholds.differentialCases;
                 if (report.errors.length) refuse(`${unit.name}: the differential run didn't finish cleanly: ${report.errors.slice(0, 3).join("; ")}.`);
                 if (report.cases < minimum) refuse(`${unit.name}: the differential run compared ${report.cases} generated ${report.mode === "replay" ? "traces" : "inputs"}, fewer than ${minimum}.`);

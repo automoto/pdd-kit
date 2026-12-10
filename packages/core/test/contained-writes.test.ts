@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -115,7 +115,13 @@ test("a lookup reads and names what is there through the same handles: a missing
   await writeFile(join(root, "crate", "Cargo.toml"), "[package]\n");
   await writeFile(join(root, "crate", "plain"), "a file\n");
   const files = await bind(t, join(root, "crate"));
-  assert.equal(await files.read(join(root, "crate", "Cargo.toml")), "[package]\n");
+  const manifest = await files.read(join(root, "crate", "Cargo.toml"));
+  assert.equal(manifest?.text, "[package]\n");
+  // A read says which file it read, from the handle it read through: a second name of the file, as a hard link gives,
+  // reads as that same file, and another file as another.
+  await link(join(root, "crate", "Cargo.toml"), join(root, "crate", "Again.toml"));
+  assert.deepEqual(await files.read(join(root, "crate", "Again.toml")), manifest);
+  assert.notEqual((await files.read(join(root, "crate", "plain")))?.file, manifest?.file);
   assert.equal(await files.read(join(root, "crate", "missing.toml")), undefined);
   assert.equal(await files.read(join(root, "crate", "gone", "Cargo.toml")), undefined);
   assert.equal(await files.kind(join(root, "crate", "Cargo.toml")), "file");

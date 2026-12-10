@@ -679,11 +679,21 @@ pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
     Ok(kind.to_owned())
 }
 
+/// A file's text, and which file it was read from.
+#[napi(object)]
+pub struct ContainedText {
+    pub text: String,
+    /// The file the text was read from, as its device and file number (on Windows, its volume's serial number and file
+    /// index), from the very handle the text was read through: two names of one file, as a folder that compares names
+    /// without case, a short alias or a hard link gives, read as one file.
+    pub file: String,
+}
+
 /// The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
-/// walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused, and so
-/// is anything but a regular file.
+/// walks, and which file it is, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the
+/// file, is refused, and so is anything but a regular file.
 #[napi(js_name = "containedRead")]
-pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>> {
+pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<ContainedText>> {
     let (root, path) = bound(folder)?;
     let Some((walk, file, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok(None) };
     match names::kind_at(walk.last(), file) {
@@ -698,12 +708,14 @@ pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>>
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(walk.refusal_saying(file, &target, error, NOT_READ)),
     };
-    if !opened.metadata().map_err(|error| failure(&target, error))?.is_file() {
+    let opened_as = opened.metadata().map_err(|error| failure(&target, error))?;
+    if !opened_as.is_file() {
         return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display())));
     }
     let mut bytes = Vec::new();
     opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
-    String::from_utf8(bytes).map(Some).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))
+    let text = String::from_utf8(bytes).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))?;
+    Ok(Some(ContainedText { text, file: format!("{}:{}", opened_as.dev(), opened_as.ino()) }))
 }
 
 /// The identity of bound folder `folder`, its device and file number as `device:number`, read from its handle: the

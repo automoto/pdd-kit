@@ -24,10 +24,11 @@ export type ContainedWrites = {
    */
   replace(path: string, bytes: Buffer): Promise<void>;
   /**
-   * The text of the regular file `path`, read through the same handles a write walks, or undefined when it, or a folder
-   * on the way, isn't there. A link on the way, or at `path`, is refused.
+   * The text of the regular file `path`, read through the same handles a write walks, and which file it is (`file`, its
+   * device and file number from the handle it was read through), or undefined when it, or a folder on the way, isn't
+   * there. A link on the way, or at `path`, is refused.
    */
-  read(path: string): Promise<string | undefined>;
+  read(path: string): Promise<{ text: string; file: string } | undefined>;
   /**
    * What is at `path`, looked up through the same handles a write walks: `missing` when it, or a folder on the way, isn't
    * there. A link on the way, or at `path`, is refused.
