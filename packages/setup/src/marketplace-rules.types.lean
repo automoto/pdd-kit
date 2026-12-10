@@ -18,10 +18,10 @@ inductive AddStep where
 deriving Repr, Inhabited, DecidableEq
 
 inductive RemoveStep where
-  | «refuse-unread» : RemoveStep
   | remove : RemoveStep
   | keep : RemoveStep
   | nothing : RemoveStep
+  | «refuse-unread» : RemoveStep
 deriving Repr, Inhabited, DecidableEq
 
 namespace Pure

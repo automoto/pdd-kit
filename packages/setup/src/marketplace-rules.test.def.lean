@@ -9,88 +9,88 @@ set_option velvet.semantics.termination "total"
 method spotHolderOurs  returns (res : Holder)
   ensures ensures_1: (res = Holder.ours : Prop)
   do
-    return Pure.spotHolderOurs 
+    return Pure.spotHolderOurs
 
 method spotHolderOther  returns (res : Holder)
   ensures ensures_1: (res = Holder.other : Prop)
   do
-    return Pure.spotHolderOther 
+    return Pure.spotHolderOther
 
 method spotHolderNone  returns (res : Holder)
   ensures ensures_1: (res = Holder.none : Prop)
   do
-    return Pure.spotHolderNone 
+    return Pure.spotHolderNone
 
 method spotHolderUnread  returns (res : Holder)
   ensures ensures_1: (res = Holder.unknown : Prop)
   do
-    return Pure.spotHolderUnread 
+    return Pure.spotHolderUnread
 
 method spotAddWhenNone  returns (res : AddStep)
   ensures ensures_1: (res = AddStep.add : Prop)
   do
-    return Pure.spotAddWhenNone 
+    return Pure.spotAddWhenNone
 
 method spotAddAgainUses  returns (res : AddStep)
   ensures ensures_1: (res = AddStep.use : Prop)
   do
-    return Pure.spotAddAgainUses 
+    return Pure.spotAddAgainUses
 
 method spotAddRefusesOther  returns (res : AddStep)
   ensures ensures_1: (res = AddStep.«refuse-other» : Prop)
   do
-    return Pure.spotAddRefusesOther 
+    return Pure.spotAddRefusesOther
 
 method spotAddRefusesUnread  returns (res : AddStep)
   ensures ensures_1: (res = AddStep.«refuse-unread» : Prop)
   do
-    return Pure.spotAddRefusesUnread 
+    return Pure.spotAddRefusesUnread
 
 method spotRemoveOurs  returns (res : RemoveStep)
   ensures ensures_1: (res = RemoveStep.remove : Prop)
   do
-    return Pure.spotRemoveOurs 
+    return Pure.spotRemoveOurs
 
 method spotRemoveKeepsOther  returns (res : RemoveStep)
   ensures ensures_1: (res = RemoveStep.keep : Prop)
   do
-    return Pure.spotRemoveKeepsOther 
+    return Pure.spotRemoveKeepsOther
 
 method spotRemoveNone  returns (res : RemoveStep)
   ensures ensures_1: (res = RemoveStep.nothing : Prop)
   do
-    return Pure.spotRemoveNone 
+    return Pure.spotRemoveNone
 
 method spotRemoveRefusesUnread  returns (res : RemoveStep)
   ensures ensures_1: (res = RemoveStep.«refuse-unread» : Prop)
   do
-    return Pure.spotRemoveRefusesUnread 
+    return Pure.spotRemoveRefusesUnread
 
 method spotListsOurPlugin  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotListsOurPlugin 
+    return Pure.spotListsOurPlugin
 
 method spotEmptyListHoldsNone  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotEmptyListHoldsNone 
+    return Pure.spotEmptyListHoldsNone
 
 method spotKeepsOthersInOrder  returns (res : Array Int)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = 0 : Prop)
   ensures ensures_3: (res[1]! = 2 : Prop)
   do
-    return Pure.spotKeepsOthersInOrder 
+    return Pure.spotKeepsOthersInOrder
 
 method spotKeepsNothingOfOurs  returns (res : Array Int)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotKeepsNothingOfOurs 
+    return Pure.spotKeepsNothingOfOurs
 
 method spotKeepsEveryOther  returns (res : Array Int)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = 0 : Prop)
   ensures ensures_3: (res[1]! = 1 : Prop)
   do
-    return Pure.spotKeepsEveryOther 
+    return Pure.spotKeepsEveryOther
