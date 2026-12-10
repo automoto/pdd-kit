@@ -134,6 +134,11 @@ lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
 
+-- src/backends/lemmascript/ts-marker-rules.ts and its tests
+lean_lib TsMarkerRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«ts-marker-rules.types», `«ts-marker-rules.def», `«ts-marker-rules.spec», `«ts-marker-rules.proof», `«ts-marker-rules.test.def»]
+
 -- src/backends/unit-rules.ts and its tests
 lean_lib UnitRules where
   srcDir := "src/backends"
