@@ -108,6 +108,11 @@ lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
+-- src/tree-digest-rules.ts and its tests
+lean_lib TreeDigestRules where
+  srcDir := "src"
+  roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
+
 -- src/backends/unit-rules.ts and its tests
 lean_lib UnitRules where
   srcDir := "src/backends"
