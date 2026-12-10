@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { access, chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -61,6 +61,36 @@ test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<too
         assert.equal(await pinnedToolHome(tool(counter, { relocatable }), signal()), first);
         assert.equal((await readFile(counter, "utf8")).trim().split("\n").length, 1, `installed once (relocatable: ${relocatable})`);
     }
+});
+
+// On Windows each command starts behind a gate that waits for the install's job. Git for Windows' sh as that gate globbed
+// an argument such as git's sparse pattern /*, and rewrote one that looks like a POSIX path.
+test("an install's command gets its arguments as written, also on Windows, where it starts behind a gate; a shell and npm by their bare names, and a program named like a shell by its path, start there as themselves", async t => {
+    const tools = await online(t);
+    const args = ["/*", "--pattern=/a/b", "-I/usr/include", "!/skip/"];
+    // Node under a shell's name: replaced by Git for Windows' sh, it would read -e's script as a file and fail the install.
+    const bash = join(tools, process.platform === "win32" ? "bash.exe" : "bash");
+    await copyFile(process.execPath, bash);
+    await chmod(bash, 0o755);
+    const named = process.platform === "win32" ? bash.replaceAll("\\", "/") : bash;
+    const record = "require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))";
+    const home = await pinnedToolHome({
+        tool: "widget",
+        version: "1.2.3",
+        installed: async dir => (await readFile(join(dir, "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [
+            { argv: [process.execPath, "-e", record, ...args] },
+            // A shell and npm by their bare names, which on Windows only Git for Windows' sh and its search find, and a
+            // program named like a shell by its full path, with / on Windows too, which starts as that file.
+            { argv: ["npm", "--version"] },
+            { argv: ["sh", "-c", "echo 1.2.3 > tool"] },
+            { argv: [named, "-e", "require('node:fs').writeFileSync('named.json', JSON.stringify(process.argv.slice(1)))", "x"] },
+        ],
+        hosts: ["widgets.example.org"],
+        relocatable: true,
+    }, signal());
+    assert.deepEqual(JSON.parse(await readFile(join(home, "args.json"), "utf8")), args);
+    assert.deepEqual(JSON.parse(await readFile(join(home, "named.json"), "utf8")), ["x"]);
 });
 
 test("an install into a tool's folder that was there already leaves it unmarked, and keeps what was in it", async t => {
