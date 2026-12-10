@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -296,6 +296,62 @@ test("the TLA+ check of a mutated spec module runs its own folder's configuratio
   const windows = await tool("tla", "knowledge", "models\\tla\\a;id b\\Spec.tla");
   assert.equal(windows.code, 0, windows.out);
   assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
+});
+
+// TLC copies each standard module it reads into java.io.tmpdir and deletes it when it exits, so runs that share one can
+// read a module another is rewriting or deleting and fail to parse it (exit 150, which mutate counts unviable).
+test("the TLA+ check gives each TLC run a java.io.tmpdir of its own, even with checks running side by side", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  const unitFolder = join(project, "models", "tla", "Lock");
+  await mkdir(unitFolder, { recursive: true });
+  for (const [name, text] of [["Lock.tla", "---- MODULE Lock ----\n====\n"], ["MCA.tla", "---- MODULE MCA ----\n====\n"], ["MCA.cfg", "\n"], ["MCB.tla", "---- MODULE MCB ----\n====\n"], ["MCB.cfg", "\n"]]) await writeFile(join(unitFolder, name!), text!);
+  const tools = join(dir, "tools");
+  await mkdir(join(tools, "tla2tools", "1.7.4"), { recursive: true });
+  await writeFile(join(tools, "tla2tools", "1.7.4", "tla2tools.jar"), "");
+  // A java that logs the java.io.tmpdir it was given, and passes only when that folder is there and empty, as TLC finds it
+  // when no other run is writing its modules there.
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  const log = join(dir, "tmpdirs.log");
+  await writeFile(join(bin, "java"), [
+    "#!/bin/sh",
+    'd=""; for a; do case "$a" in -Djava.io.tmpdir=*) d="${a#-Djava.io.tmpdir=}";; esac; done',
+    `echo "$d" >> ${JSON.stringify(log)}`,
+    '[ -n "$d" ] && [ -d "$d" ] && [ -z "$(ls -A "$d")" ] || exit 150',
+    'echo x > "$d/Naturals.tla"',
+    "echo 'Model checking completed. No error has been found.'",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  // macOS's mktemp, given -d and no template, makes its folder in the user's own temporary folder and ignores TMPDIR.
+  const userTemp = join(dir, "user-temp");
+  await mkdir(userTemp);
+  await writeFile(join(bin, "mktemp"), ["#!/bin/sh", `if [ "$*" = -d ]; then exec /usr/bin/mktemp -d ${JSON.stringify(`${userTemp}/tmp.XXXXXXXXXX`)}; fi`, 'exec /usr/bin/mktemp "$@"', ""].join("\n"), { mode: 0o755 });
+  const { code, out } = await tool("tla", "knowledge", "models/tla/Lock/Lock.tla");
+  assert.equal(code, 0, out);
+  const start = out.indexOf("check `") + "check `".length;
+  const line = out.slice(start, out.indexOf("`; prove `", start));
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_TOOLS_HOME: tools };
+  const statuses = await Promise.all([1, 2].map(() => new Promise<number | null>(done => spawn("sh", ["-c", line], { cwd: project, env, stdio: "ignore" }).on("close", done))));
+  assert.deepEqual(statuses, [0, 0]);
+  const folders = (await readFile(log, "utf8")).trim().split("\n");
+  assert.equal(folders.length, 4, "two checks, each running TLC on two configurations");
+  assert.equal(new Set(folders).size, 4, `each run's folder is its own: ${folders.join(", ")}`);
+  // A relative TMPDIR still gives TLC, which runs in the configuration's folder, a folder it finds there, whatever
+  // CDPATH says (a cd that searched it would print the folder it entered, and the check would take that for the path).
+  await mkdir(join(project, "scratch"));
+  await rm(log);
+  const run = (tmp: string) => spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...env, TMPDIR: tmp, CDPATH: "." } });
+  assert.equal(run("scratch").status, 0);
+  assert.deepEqual(await readdir(join(project, "scratch")), [], "and the scratch folder is gone after");
+  const scratch = await realpath(join(project, "scratch"));
+  assert.ok((await readFile(log, "utf8")).trim().split("\n").every(folder => folder.startsWith(`${scratch}/`)));
+  // With no scratch folder to be had, TLC never runs.
+  await rm(log);
+  const stopped = run(join(dir, "absent"));
+  assert.equal(stopped.status, 1, stopped.stderr);
+  assert.match(stopped.stderr, /No scratch folder could be made for TLC, so it didn't run\./);
+  assert.equal(existsSync(log), false, "java never started");
 });
 
 // TLC exits 150 or 151 when it can't read the spec or the configuration (a parse or semantic error): it checked no

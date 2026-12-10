@@ -879,8 +879,9 @@ jobs:
           sh -c 'set -u
           jar="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/1.7.4/tla2tools.jar"
           [ -f "$jar" ] || { echo "No tla2tools.jar 1.7.4 at $jar: run the TLA+ backend'\''s install command first." >&2; exit 1; }
-          meta=$(mktemp -d)
-          trap '\''rm -rf "$meta"'\'' EXIT
+          made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
+          trap '\''rm -rf "$made"'\'' EXIT
+          meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
           status=0
           unread=0
           runs=0
@@ -891,7 +892,8 @@ jobs:
             runs=$((runs + 1))
             out="$meta/out-$runs"
             echo "== TLC on $spec with $cfg"
-            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
+            mkdir "$meta/tmp-$runs" || { echo "TLC'\''s temporary folder $meta/tmp-$runs couldn'\''t be made, so TLC didn'\''t run." >&2; exit 1; }
+            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
             code=$?
             cat "$out"
             if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi
