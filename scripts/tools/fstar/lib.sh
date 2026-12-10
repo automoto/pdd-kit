@@ -155,8 +155,7 @@ bundle_darwin_libraries() { # <stage> <program, relative to stage>...
 }
 
 # pdd-kit-build.json in the stage, and <asset>.inputs.json and <asset>.checks.json beside it, from $row's inputs.
-# FSTAR_BUILD_EXTRA, a JSON object, adds its fields to pdd-kit-build.json (the source row's admit, verified_on and
-# source_tree).
+# FSTAR_BUILD_EXTRA, a JSON object, adds its fields to pdd-kit-build.json (the source row's admit and source_tree).
 write_outputs() { # <stage> <base> <version> <checked file, relative to stage>...
 	local stage="$1" base="$2" row_version="$3" extra="${FSTAR_BUILD_EXTRA:-}"; shift 3
 	[ -n "$extra" ] || extra='{}'

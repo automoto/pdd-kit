@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# pal-csharp's F*, the fstar/<commit> row, built from source the way pal-csharp's tools/install-fstar.sh builds it at the
-# commit pdd-kit pins (palcsFStar): F* PR #4798's head with master's commit merged in under a fixed identity and date,
-# checked to be the pinned merge, built with `make 3` and copied out of `out` with every link followed. build.sh runs
-# `fetch`, then `stage` with no network.
+# pal-csharp's F*, the fstar/<commit> row, built from source at the commit pdd-kit pins (palcsFStar): F* PR #4798's head
+# with master's commit merged in under a fixed identity and date, checked to be the pinned merge. It builds as F*'s own
+# binary packages build (F*'s build-linux.yml and build-macos.yml): `make -skj<cores> package ADMIT=1`, and the
+# package's fstar/ folder is the archive's tree. build.sh runs `fetch`, then `stage` with no network.
 #
 # What it compiles against is pinned: opam's release binary (by SHA-256), the opam-repository commit every package
 # resolves from, OCaml <ocaml>, and the Z3s the build hands F*, which come from F*'s own release archive for this
-# platform (by SHA-256). On linux-x64 the build verifies the whole library (no ADMIT), as pal-csharp's own build does:
-# that build is the verification gate for this source tree. Every other platform builds the same tree, checked by its
-# hash (source_tree), with ADMIT=1, and its pdd-kit-build.json says so ("admit": true, "verified_on": "linux-x64"); the verifying build says "admit": false.
+# platform (by SHA-256). F*'s package step would download its Z3s (FSTAR_PACKAGE_Z3), so it's off, and the archive
+# carries the pinned Z3 instead. ADMIT=1, as F*'s own packages, so pdd-kit-build.json says "admit": true and names the
+# source tree it built (source_tree).
 #
 # The runner provides a C toolchain, git, GMP's headers (zarith) and, on macOS, GNU make, sed, coreutils and getopt.
 # There is no win32 build: OCaml there needs Cygwin, whose packages can't be pinned.
@@ -25,7 +25,6 @@ case "$PLATFORM" in
 	darwin-*) jobs="$(sysctl -n hw.ncpu)" ;;
 	*) jobs="$(nproc)" ;;
 esac
-verified_on=linux-x64
 src="$work/FStar"
 export PATH="$work/bin:$PATH" OPAMROOT="$work/opam-root" OPAMYES=1 OPAMCONFIRMLEVEL=unsafe-yes OPAMCOLOR=never OPAMJOBS="$jobs"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -116,14 +115,15 @@ start="$(date +%s)"
 opam install --switch fstar --deps-only "$deps" "$src/fstar.opam"
 eval "$(opam env --switch fstar --set-switch)"
 echo "opam took $(( $(date +%s) - start ))s"
-admit=""
-[ "$PLATFORM" = "$verified_on" ] || admit="ADMIT=1"
 start="$(date +%s)"
-PATH="$work/z3:$PATH" make -C "$src" -j"$jobs" 3 $admit
-echo "make 3 $admit took $(( $(date +%s) - start ))s"
+rm -f "$src"/fstar.tar.gz "$src"/fstar.zip
+PATH="$work/z3:$PATH" FSTAR_PACKAGE_Z3=false FSTAR_PACKAGE_FORMAT=tar.gz make -C "$src" -skj"$jobs" package ADMIT=1 FSTAR_TAG=
+echo "make package ADMIT=1 took $(( $(date +%s) - start ))s"
 
-mkdir -p "$stage"
-cp -RL "$src/out/." "$stage/"
+mkdir -p "$stage" "$work/package"
+rm -rf "$work/package/fstar"
+tar -xzf "$src/fstar.tar.gz" -C "$work/package"
+cp -RL "$work/package/fstar/." "$stage/"
 library="$stage/lib/fstar/pulse/pulse/lib"
 if [ -d "$library/effects" ] && ! grep -qx effects "$library/fstar.include"; then echo effects >>"$library/fstar.include"; fi
 keep_only_pinned_z3 "$stage/lib/fstar"
@@ -145,12 +145,7 @@ case "$PLATFORM" in darwin-*)
 	bundle_darwin_libraries "$stage" "${programs[@]}"
 ;; esac
 
-if [ -n "$admit" ]; then
-	FSTAR_BUILD_EXTRA="{\"admit\":true,\"verified_on\":\"$verified_on\",\"source_tree\":\"$source_tree\"}"
-else
-	FSTAR_BUILD_EXTRA="{\"admit\":false,\"source_tree\":\"$source_tree\"}"
-fi
-FSTAR_BUILD_EXTRA="$FSTAR_BUILD_EXTRA" write_outputs "$stage" "$base" "$version" bin/fstar.exe "lib/fstar/z3-$z3/bin/z3" version.txt
+FSTAR_BUILD_EXTRA="{\"admit\":true,\"source_tree\":\"$source_tree\"}" write_outputs "$stage" "$base" "$version" bin/fstar.exe "lib/fstar/z3-$z3/bin/z3" version.txt
 echo "staged $base"
 if [ -n "$cache" ]; then
 	rm -rf "$cache"

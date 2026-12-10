@@ -118,7 +118,8 @@ The archives also hold these components:
 
 | Component | Archive | Project | License |
 | --- | --- | --- | --- |
-| LLVM and Clang 20.1.8 libraries, linked into `pal`, and Clang's builtin headers | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) | Apache-2.0 WITH LLVM-exception |
+| LLVM and Clang 23 libraries that `pal` loads, Clang's builtin headers, and the libraries they load from the build machine's distribution (Linux), Homebrew (macOS) or MSYS2 (Windows), each listed in `licenses/` | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) and each library's own project | Apache-2.0 WITH LLVM-exception; each other library's own license, kept in `licenses/` |
+| F\* and z3, inside `pal` as PAL's package bundles them | `pal` | [FStarLang/FStar](https://github.com/FStarLang/FStar), [Z3Prover/z3](https://github.com/Z3Prover/z3) | Apache-2.0; MIT |
 | The Rust crates compiled into `pal`, listed in its `licenses/crates.txt` | `pal` | [crates.io](https://crates.io) | MIT, Apache-2.0, or both |
 | Rust 1.100.0 and rustup | `rust` | [rust-lang/rust](https://github.com/rust-lang/rust), [rust-lang/rustup](https://github.com/rust-lang/rustup) | MIT OR Apache-2.0 |
 | Eclipse Temurin JRE 21 | `temurin-jre` | [adoptium/jdk21u](https://github.com/adoptium/jdk21u) | GPL-2.0 WITH Classpath-exception-2.0. The release also carries the JRE's source archive, unchanged |
@@ -130,10 +131,4 @@ The archives also hold these components:
 | LemmaScript's npm dependencies | `lemmascript` | [npmjs.com](https://www.npmjs.com) | Each package's own license, kept in its folder |
 | Mathlib, Velvet and the other Lake packages that LemmaScript uses | `lemmascript-lake` | [leanprover-community/mathlib4](https://github.com/leanprover-community/mathlib4) and the packages LemmaScript's `lake-manifest.json` names | Each package's own license, kept in its folder (mathlib: Apache-2.0) |
 
-On Windows, the `pal` archive is PAL at its pinned commit plus two patches in `scripts/tools/pal/`:
-
-- `0001-windows-relocatable-resource-dir.patch` makes PAL find Clang's builtin headers beside `pal.exe`.
-- `0002-windows-msvc-unit-braces.patch` initializes `rust::Unit` with braces so clang++ 20 compiles PAL against MSVC's
-  C++ library.
-
-The archive carries both patches in `patches/`.
+The `pal` archive is PAL's own package, as PAL's `make package` (`opt/package.sh`) builds it at the pinned commit, unchanged.

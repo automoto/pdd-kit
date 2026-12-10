@@ -1,53 +1,49 @@
 #!/usr/bin/env bash
-# PAL's smoke test on the platform it runs on. It installs PAL's archive and the pinned F* release's archive from ZIPS into
-# an empty tools folder under a temporary HOME, then runs the backend's own smoke check (palSmoke in
-# packages/core/src/backends/pulse-c/index.ts) against them: PAL translates a smoke C file with no error, and F* verifies
-# every module PAL wrote, with PAL's Pulse library from the archive. It also translates a file that includes Clang's
-# builtin headers, which only the archive's lib/clang/20/include provides on a machine with no Clang of that version.
+# PAL's smoke test, on the platform it runs on. It installs PAL's archive (PAL's own package, with its F* and z3 inside)
+# with pdd-kit's installer into an empty tools folder under a temporary HOME. Then it runs PAL's own package test
+# (opt/package-test.sh at palPin, with VERIFY=1, as PAL's package workflow runs it on fresh machines) twice:
+# - on its default tests: no LLVM library comes from outside the package, and each test translates and verifies with the
+#   package's F* and Pulse library;
+# - on PAL's negative test return_refine_bad, whose `should-fail` file says verification must fail and how: so a false
+#   statement is refused, and the run above can't pass by verifying nothing.
+# On Windows the tests run in MSYS2's UCRT64 shell with its C library headers (PAL_SYSROOT), as PAL's own Windows test.
 #
 #   PLATFORM=<platform> ZIPS=<folder> smoke.sh
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${PLATFORM:?}" "${ZIPS:?}"
 ! command -v cygpath >/dev/null || ZIPS="$(cygpath -u "$ZIPS")"
-eval "$(node "$here/pins.mjs" "$(cd "$here/../../.." && pwd)" "$PLATFORM")"
+eval "$(node "$here/pins.mjs" "$(cd "$here/../../.." && pwd)")"
+fail() { echo "smoke.sh ($PLATFORM): $*" >&2; exit 1; }
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+msys() { MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc "$1"; }
 export HOME="$(mktemp -d)"
 export PDD_KIT_TOOLS_HOME="$HOME/tools"
 d="$PDD_KIT_TOOLS_HOME/pal/$PAL_COMMIT"
-f="$PDD_KIT_TOOLS_HOME/fstar/$FSTAR_VERSION"
 bash "$here/../unzip.sh" "$ZIPS/pal-$PAL_COMMIT-$PLATFORM.zip" "$d"
-bash "$here/../unzip.sh" "$ZIPS/fstar-$FSTAR_VERSION-$PLATFORM.zip" "$f"
-exe=""; case "$PLATFORM" in win32-*) exe=.exe ;; esac
-pal="$d/bin/pal$exe"
-[ -x "$pal" ] || { echo "no executable bin/pal$exe in PAL's archive" >&2; exit 1; }
-native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 [ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$(native "$d/pdd-kit-build.json")")" = "$PAL_COMMIT" ] \
-  || { echo "PAL's pdd-kit-build.json names another version" >&2; exit 1; }
-export PATH="$f/bin:$PATH"
-libs=Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore
+  || fail "PAL's pdd-kit-build.json names another version"
+grep -q "^pal_commit: $PAL_COMMIT" "$d/BUILDINFO" || fail "PAL's BUILDINFO names another commit: $(grep '^pal_commit:' "$d/BUILDINFO")"
+
+# The installed folder, packed again as PAL packs it (a pal-* folder in a .tar.gz), for PAL's package test.
 w="$(mktemp -d)"
-cd "$w"
-printf '%s\n' '#include "pal.h"' '#include <stdint.h>' 'int32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 1) { return x + 1; }' > smoke.c
-"$pal" -I "$d/test" --outdir "$w/out" "$w/smoke.c"
-[ "$(cat "$w/out/diagnostics.json")" = "{}" ] || { cat "$w/out/diagnostics.json" >&2; exit 1; }
-n=0
-for m in "$w"/out/*.fsti "$w"/out/*.fst; do
-  [ -e "$m" ] || continue
-  fstar.exe --cache_checked_modules --cache_dir "$w/cache" --already_cached "$libs" --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$m"
-  n=$((n + 1))
-done
-[ "$n" -gt 0 ] || { echo "PAL wrote no module" >&2; exit 1; }
-# A false postcondition must not verify: F* refuses it, so the check above can't pass by verifying nothing.
-printf '%s\n' '#include "pal.h"' '#include <stdint.h>' 'int32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 2) { return x + 1; }' > wrong.c
-"$pal" -I "$d/test" --outdir "$w/wrong" "$w/wrong.c"
-refused=no
-for m in "$w"/wrong/*.fst; do
-  [ -e "$m" ] || continue
-  fstar.exe --cache_checked_modules --cache_dir "$w/cache2" --already_cached "$libs" --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/wrong" "$m" >/dev/null 2>&1 || refused=yes
-done
-[ "$refused" = yes ] || { echo "F* verified a false postcondition" >&2; exit 1; }
-printf '%s\n' '#include "pal.h"' '#include <stddef.h>' '#include <stdbool.h>' '#include <stdint.h>' '#include <limits.h>' \
-  'size_t clamp(size_t x, size_t hi) _ensures(return <= hi) { return x < hi ? x : hi; }' > headers.c
-"$pal" -I "$d/test" --outdir "$w/out2" "$w/headers.c"
-[ "$(cat "$w/out2/diagnostics.json")" = "{}" ] || { cat "$w/out2/diagnostics.json" >&2; exit 1; }
-echo "smoke ok: PAL $PAL_COMMIT on $PLATFORM translated, F* verified $n modules and refused a false postcondition"
+mkdir -p "$w/package"
+cp -R "$d" "$w/package/pal-$PAL_COMMIT-$PLATFORM"
+tar -czf "$w/pal-$PAL_COMMIT-$PLATFORM.tar.gz" -C "$w/package" "pal-$PAL_COMMIT-$PLATFORM"
+git init -q "$w/pal"
+git -C "$w/pal" config core.autocrlf false
+git -C "$w/pal" fetch -q --depth 1 "$PAL_SOURCE" "$PAL_COMMIT"
+git -C "$w/pal" -c advice.detachedHead=false checkout -q FETCH_HEAD
+[ "$(git -C "$w/pal" rev-parse HEAD)" = "$PAL_COMMIT" ] || fail "PAL checked out another commit"
+
+package_test() { # [test...]
+  if [ "$PLATFORM" = win32-x64 ]; then
+    msys "cd '$(cygpath -m "$w/pal")' && PAL_SYSROOT=\"\$(cygpath -m \"\$MINGW_PREFIX\")\" VERIFY=1 ./opt/package-test.sh '$(cygpath -m "$w")/pal-$PAL_COMMIT-$PLATFORM.tar.gz' $*"
+  else
+    (cd "$w/pal" && VERIFY=1 ./opt/package-test.sh "$w/pal-$PAL_COMMIT-$PLATFORM.tar.gz" "$@")
+  fi
+}
+[ "$PLATFORM" != win32-x64 ] || msys "pacman -S --noconfirm --needed make unzip mingw-w64-ucrt-x86_64-headers"
+package_test || fail "PAL's package test failed"
+package_test return_refine_bad || fail "PAL's package verified return_refine_bad, whose should-fail says it must not, or failed it for another reason"
+echo "smoke ok: PAL $PAL_COMMIT on $PLATFORM passed its package test and refused return_refine_bad"

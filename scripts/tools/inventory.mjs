@@ -35,7 +35,9 @@ const tools = [
   { tool: "lean", version: leanToolchainPin.version, platforms: unixAndWindows, aliases: onArmWindows },
   { tool: "lemmascript", version: lscPin.version, platforms: unixAndWindows, aliases: onArmWindows },
   { tool: "lemmascript-lake", version: lscPin.commit, platforms: null },
-  { tool: "pal", version: palPin.version, platforms: unixAndWindows },
+  // No darwin-x64 PAL: Homebrew builds no LLVM for Intel macOS, so a build there compiles LLVM for hours. An Intel Mac
+  // builds PAL itself until PAL publishes its own Intel package.
+  { tool: "pal", version: palPin.version, platforms: ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"] },
   { tool: "pal-csharp", version: palcsPin.version, platforms: unix },
   { tool: "dotnet-runtime", version: dotnetRuntimePin.version, platforms: all },
 ];

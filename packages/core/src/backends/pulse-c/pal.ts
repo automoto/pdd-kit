@@ -11,38 +11,6 @@ import type { ToolPin, Unit } from "../types.ts";
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
 export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8830725f", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
 
-/**
- * What the tools build (scripts/tools/pal) makes PAL's archive from, beside {@link palPin}:
- * - `llvm`: LLVM's release source, with the SHA-256 its GitHub release lists. PAL links its Clang libraries statically.
- * - `llvmWindows`: LLVM's own Windows release, with the SHA-256 its GitHub release lists. On Windows, PAL's build.rs
- *   compiles PAL's C++ with a clang++ of the same major version as the LLVM it links: this release's clang++ 20, against
- *   the build machine's newer MSVC library, with that library's documented `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`
- *   override, for the build only. PAL's own test suite then runs against the archive (scripts/tools/pal/suite.sh).
- * - `patches`: the patches the build applies to PAL's source, in order, by platform, each with its SHA-256. On Windows:
- *   - PAL compiles in the path of Clang's resource directory at build time, so the first patch has PAL look beside
- *     pal.exe first.
- *   - MSVC's C++ library gives `std::array<T, 0>` a default constructor that isn't trivial, so zngur's `rust::Unit`
- *     has none. The second patch has PAL's C++ make a `rust::Unit` with braces, as zngur's own generated code does.
- *   Both go upstream; once PAL carries them, the patches go away with the next palPin.
- */
-export const palBuild = {
-    llvm: {
-        version: "20.1.8",
-        url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-project-20.1.8.src.tar.xz",
-        sha256: "6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d",
-    },
-    llvmWindows: {
-        url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/LLVM-20.1.8-win64.exe",
-        sha256: "3197846a2b19063687dd56e93e34cd941e3548d907f23a6131571321bdf9fe7b",
-    },
-    patches: {
-        "win32-x64": [
-            { file: "0001-windows-relocatable-resource-dir.patch", sha256: "2c089fbb7c74b93cc74393da9aaa51e8ca06d0b16fd7b7ca612e4f4c1cd5ff9b" },
-            { file: "0002-windows-msvc-unit-braces.patch", sha256: "f288f85a19629f45f7718a32f6a422c7cd7770f6aa8c276438015a2373291d63" },
-        ],
-    },
-} as const;
-
 /** Where pdd-setup checks PAL out and builds it, under the project: git-ignored, like every pinned checkout pdd-kit vendors. */
 export const palCheckout = ".pdd-kit/vendor/pal";
 

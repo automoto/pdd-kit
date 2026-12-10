@@ -44,7 +44,7 @@ Each folder here builds one family of tools:
 | `fstar/` | F\* (with Z3 and KaRaMeL), and the F\* that pal-csharp builds from source |
 | `tla/` | The TLA+ tools, Apalache, and the Java runtime |
 | `palcs/` | pal-csharp, and the .NET runtime it runs on |
-| `pal/` | PAL |
+| `pal/` | PAL, as PAL's own package build (`make package`) makes it, with its F\* and z3 inside |
 
 `.github/workflows/tools-family.yml` runs each family's scripts the same way.
 
@@ -88,7 +88,7 @@ it runs each tool's small proof, and checks that the tool refuses a false statem
 ### `suite.sh`
 
 A family that builds a tool from source can also have a `suite.sh`, with the same variables as `smoke.sh`. The workflow
-runs it after the smoke test, to run the tool's own test suite against the archive. PAL has one.
+runs it after the smoke test, to run the tool's own test suite against the archive.
 
 ## Other files
 
