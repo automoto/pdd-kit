@@ -9,7 +9,7 @@ import { palSource } from "../src/backends/pulse-c/sources.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { checkPlan, planCheckMessage, planFails } from "../src/plans/plan-check.ts";
 import { planTestProblems } from "../src/plans/plan-tests.ts";
-import { pinsCommit, planShapeMessage, planShapeProblems, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
+import { planShapeMessage, planShapeProblems, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { repoRoot } from "./support/repo.ts";
@@ -566,12 +566,6 @@ test("a formal group with a description, another opening, or a trusted entrypoin
 // A code host opens a repository-relative link at the repository's default branch for every document in the room
 // (`apps/web/src/room-workspace.tsx`: `ref: repository.defaultBranch`), so a plan's lines drift as soon as it moves on.
 test("a link to code names the commit its lines come from, in a heading, a formal group and a trusted piece", { skip: needsNativeAddon }, async () => {
-  assert.equal(pinsCommit(`${at("src/loans.rs")}#L1-L2`), true);
-  assert.equal(pinsCommit("https://github.com/example/loans/blob/6b4e8c6/src/loans.rs#L1"), true, "a short commit names one too");
-  assert.equal(pinsCommit("https://github.com/example/loans/blob/main/src/loans.rs#L1"), false);
-  assert.equal(pinsCommit("src/loans.rs#L1-L2"), false);
-  assert.equal(pinsCommit("https://plans.example.com/documents/team/repo/another-plan"), true, "another document is no link to code");
-  assert.equal(pinsCommit("#glossary"), true);
   const relative = plan().replace(`→ [\`renew_loan\`](${at("src/loans.rs")}#L12-L40)`, "→ [`renew_loan`](src/loans.rs#L12-L40)");
   assert.deepEqual(await problems(relative), [{ at: atEntry, problem: "link-ref", found: "src/loans.rs#L12-L40" }]);
   const branch = plan({ spec: spec(formalSpec().replace(`${at("spec/loans.rs")}`, "https://github.com/example/loans/blob/main/spec/loans.rs")) });

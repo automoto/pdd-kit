@@ -71,7 +71,9 @@ import {
   glossaryTitle, groupLabel, groupOf, invariantTitleLimit, olderShape, refutedTest, sectionReference,
   descriptionLabel, olderSummaryLabels, statusTags, summaryLabels, summaryLists, summaryTitle, testMarkers, testName, testTag,
 } from "./fold-shape.ts";
+import { azureGitLink, commitPart, linkPinsCommit } from "./commit-link-rules.ts";
 import { closest, commentsOf, holds, isNote, keepingOnly, sentence, sentencesOf } from "./promise-comments.ts";
+import { foldKind, homeOf, numberIs, numberedTitle, outOfOrder, subsectionOrder } from "./subsection-rules.ts";
 
 export { glossaryFoldTitle };
 
@@ -241,21 +243,14 @@ const titleMarkdown = /`|\*\*|__|\]\(|<\/?[A-Za-z]/;
  * Whether a link to code names the commit its lines come from. A repository-relative path names none: a code host opens
  * it at the repository's default branch, or at whatever ref the reader is on. A link into a code host's files
  * names one when its ref, after `blob/`, `src/`, `tree/` or `raw/`, is a commit's hex name, as a permalink's is. A link
- * to a page elsewhere (another document, a paper) or to a heading of the plan is no link to code.
+ * to a page elsewhere (another document, a paper) or to a heading of the plan is no link to code. A link that starts
+ * with two slashes is to another host with no scheme, not a root path, so it names none. The URL standard reads the
+ * link's host, path and `version`; commit-link-rules.ts decides.
  */
-export function pinsCommit(target: string): boolean {
-  if (target.startsWith("#") || target.startsWith("/") || /^mailto:/i.test(target)) return true;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(target)) return false;
-  if (URL.canParse(target)) {
-    const parsed = new URL(target);
-    const azureDevOps = /(?:^|\.)dev\.azure\.com$/i.test(parsed.hostname) || /\.visualstudio\.com$/i.test(parsed.hostname);
-    if (azureDevOps && parsed.pathname.includes("/_git/")) {
-      const version = parsed.searchParams.get("version");
-      return version !== null && /^GC[0-9a-f]{7,40}$/i.test(version);
-    }
-  }
-  const ref = /^https?:\/\/[^/\s]+\/(?:[^\s]*?\/)?(?:-\/)?(?:blob|src|tree|raw)\/([^/\s]+)\//i.exec(target)?.[1];
-  return ref === undefined || /^[0-9a-f]{7,40}$/i.test(ref);
+function pinsCommit(target: string): boolean {
+  const parsed = URL.canParse(target) ? new URL(target) : undefined;
+  const version = parsed?.searchParams.get("version") ?? null;
+  return linkPinsCommit(target, parsed !== undefined, parsed?.hostname ?? "", parsed?.pathname ?? "", version !== null, version ?? "");
 }
 
 /** The targets of a stretch of Markdown's links. */
@@ -278,15 +273,10 @@ function codePlace(target: string): string {
   const url = new URL(target);
   const host = url.hostname.toLowerCase();
   const parts = url.pathname.split("/");
-  const gitlab = parts.indexOf("-");
-  if (host === "github.com") {
-    if (/^(?:blob|tree|raw)$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
-  } else if (host === "bitbucket.org") {
-    if (/^src$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
-  } else if (gitlab > 2 && /^(?:blob|tree|raw)$/i.test(parts[gitlab + 1] ?? "") && parts.length > gitlab + 3) parts[gitlab + 2] = "@";
+  const ref = commitPart(host, parts);
+  if (ref >= 0) parts[ref] = "@";
   url.pathname = parts.join("/");
-  const azure = (host === "dev.azure.com" || host.endsWith(".visualstudio.com")) && url.pathname.includes("/_git/");
-  if (azure) url.searchParams.delete("version");
+  if (azureGitLink(host, url.pathname)) url.searchParams.delete("version");
   url.searchParams.sort();
   return url.href;
 }
@@ -378,8 +368,8 @@ function captioned(blocks: readonly Block[]): { blocks: Block[]; uncaptioned: { 
  */
 function placeOf(heading: Extract<Block, { kind: "heading" }>, at: string): string {
   const title = plainTitle(heading.title);
-  if (heading.level === 3 && (entrypointSubsections as readonly string[]).includes(title)) return at;
-  return heading.level === 2 ? title.replace(numberedEntrypoint, "$2") : title;
+  if (heading.level === 3 && subsectionOrder(title) >= 0) return at;
+  return heading.level === 2 ? numberedTitle(title).name : title;
 }
 
 /** A paragraph shortened to show in a message. */
@@ -490,20 +480,11 @@ interface Entrypoint {
   descriptions: { text: string; placed: boolean }[];
 }
 
-/** The `###` subsections under an entrypoint's heading, in order, as they apply. */
+/** The `###` subsections under an entrypoint's heading, in order, as they apply: `subsectionOrder` reads each title's place. */
 export const entrypointSubsections = ["Formal Spec", "Formal Model", "Invariants"] as const;
-
-/** An entrypoint's heading in the plan's layout: its number, then the entrypoint, `## 1. \`POST /x\` → …`. */
-const numberedEntrypoint = /^(\d+)\.\s+(.*)$/;
 
 /** Whether a fold is a scenario's disclosure: a `<details>` whose summary names a scenario. */
 const scenarioDisclosure = (fold: FoldBlock) => /^Scenario:/.test(fold.title ?? "");
-
-/**
- * The title of an entrypoint's own fold: "Formal spec" or "Formal model", the words its invariants' folds label their
- * groups with. A title that goes on, "Formal spec of …", is how plans titled it before, and is read the same way.
- */
-const entrypointFold = /^Formal (spec|model)s?(?:\s+of\s+\S.*)?$/;
 
 interface Outline {
   /** The `##` sections, in order. */
@@ -609,9 +590,9 @@ function outlineOf(blocks: readonly Block[]): Outline {
   let at = "";
   let titled = false;
   let entrypoint: Entrypoint | undefined;
-  /** The `###` subsection under the entrypoint, and the ones it has had, in order. */
-  let subsection: string | undefined;
-  let subsections: string[] = [];
+  /** Where the `###` subsection under the entrypoint comes in their order (-1 before the first), and the ones it has had. */
+  let subsection = -1;
+  let subsections: number[] = [];
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index]!;
     if (block.kind === "heading") {
@@ -629,26 +610,25 @@ function outlineOf(blocks: readonly Block[]): Outline {
         if (!sectionTitles.includes(title)) outline.misplaced.push({ at: title, found: `${"#".repeat(base)} ${title}` });
       } else if (section === entrypointsTitle && block.level === base + 1) {
         // In the plan's layout, an entrypoint's heading opens with its number, counting from 1.
-        const numbered = numberedEntrypoint.exec(title);
-        const name = base === 1 && numbered ? numbered[2]! : title;
+        const numbered = numberedTitle(title);
+        const name = base === 1 ? numbered.name : title;
         const count = outline.entrypointInfo.length + 1;
-        if (base === 1 && Number(numbered?.[1]) !== count) {
-          outline.layout.push({ at: title, problem: "entrypoint-number", found: numbered ? `${numbered[1]}.` : "", expected: `${count}.` });
+        if (base === 1 && !numberIs(numbered.digits, count)) {
+          outline.layout.push({ at: title, problem: "entrypoint-number", found: numbered.digits ? `${numbered.digits}.` : "", expected: `${count}.` });
         }
         entrypoint = { title: name, names: new Set(headingNames(block.title)), folds: [], descriptions: [] };
-        subsection = undefined;
+        subsection = -1;
         subsections = [];
         outline.entrypointInfo.push(entrypoint);
         outline.entrypoints.push(name);
         for (const target of linkTargets(block.title)) if (!pinsCommit(target)) outline.unpinned.push({ at: name, target });
-      } else if (section === entrypointsTitle && entrypoint && base === 1 && block.level === 3 && (entrypointSubsections as readonly string[]).includes(title)) {
+      } else if (section === entrypointsTitle && entrypoint && base === 1 && block.level === 3 && subsectionOrder(title) >= 0) {
         // Formal Spec, Formal Model and Invariants, in that order, each once.
-        const order = (name: string) => (entrypointSubsections as readonly string[]).indexOf(name);
-        if (subsections.some(seen => order(seen) >= order(title))) {
+        if (outOfOrder(subsections, subsectionOrder(title))) {
           outline.layout.push({ at: entrypoint.title, problem: "subsection", found: `### ${title}`, expected: "order" });
         }
-        subsection = title;
-        subsections.push(title);
+        subsection = subsectionOrder(title);
+        subsections.push(subsection);
       } else if (section === entrypointsTitle && block.level >= base + 2 && title.startsWith(olderShape.invariantLabel)) {
         outline.older.push(`#### ${title}`);
       } else {
@@ -671,17 +651,18 @@ function outlineOf(blocks: readonly Block[]): Outline {
       else if (section === entrypointsTitle && scenarioDisclosure(block)) {
         outline.misplaced.push({ at, found: contents.some(inner => inner.kind === "code" && inner.language === "gherkin") ? "tests outside an invariant's fold" : `the fold "${block.title ?? ""}"` });
       }
-      else if (section === entrypointsTitle && entrypoint && entrypointFold.test(block.title ?? "")) {
-        const kind = entrypointFold.exec(block.title!)![1] as "spec" | "model";
+      // The title of an entrypoint's own fold: "Formal spec" or "Formal model", the words its invariants' folds label
+      // their groups with. A title that goes on, "Formal spec of …", is how plans titled it before, and is read the same way.
+      else if (section === entrypointsTitle && entrypoint && foldKind(block.title ?? "") !== "") {
+        const kind = foldKind(block.title!) as "spec" | "model";
         const late = outline.invariants.some(invariant => invariant.entrypoint === entrypoint);
         entrypoint.folds.push({ kind, fold: block, contents, late: base === 2 && late });
         if (base === 1 && block.title !== `Formal ${kind}`) outline.layout.push({ at: block.title!, problem: "subsection", found: `the title "${block.title}"`, expected: `Formal ${kind}` });
-        const home = kind === "spec" ? "Formal Spec" : "Formal Model";
-        if (base === 1 && subsection !== home) outline.layout.push({ at: block.title!, problem: "subsection", found: `the fold "${block.title}"`, expected: home });
+        if (base === 1 && subsection !== homeOf(kind)) outline.layout.push({ at: block.title!, problem: "subsection", found: `the fold "${block.title}"`, expected: entrypointSubsections[homeOf(kind)]! });
       } else if (section === entrypointsTitle && entrypoint) {
         outline.invariants.push(invariantOf(block, contents, entrypoint));
         // An entrypoint's invariants stand under its `### Invariants`, reported once when they don't.
-        if (base === 1 && subsection !== "Invariants" && !entrypoint.misplaced) {
+        if (base === 1 && subsection !== homeOf("") && !entrypoint.misplaced) {
           entrypoint.misplaced = true;
           outline.layout.push({ at: entrypoint.title, problem: "subsection", found: `the fold "${block.title ?? ""}"`, expected: "Invariants" });
         }
@@ -719,7 +700,7 @@ function outlineOf(blocks: readonly Block[]): Outline {
         for (const paragraph of described ? items : paragraphs(stretch)) {
           const description = described ? descriptionBullet.exec(paragraph) : null;
           if (description) {
-            entrypoint!.descriptions.push({ text: description[1]!.trim(), placed: subsection === undefined && !entrypoint!.folds.length });
+            entrypoint!.descriptions.push({ text: description[1]!.trim(), placed: subsection === -1 && !entrypoint!.folds.length });
             continue;
           }
           const allowed = imagesOnly.test(paragraph) || paragraph === "---" || /^Still open: /.test(paragraph) || memberNote.test(paragraph);

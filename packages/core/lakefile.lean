@@ -51,6 +51,12 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/plans/commit-link-rules.ts and its tests
+lean_lib CommitLinkRules where
+  srcDir := "src/plans"
+  roots := #[`«commit-link-rules.types», `«commit-link-rules.def», `«commit-link-rules.spec», `«commit-link-rules.proof»,
+    `«commit-link-rules.test.def»]
+
 -- src/plans/contract-name-rules.ts and its tests
 lean_lib ContractNameRules where
   srcDir := "src/plans"
@@ -204,6 +210,11 @@ lean_lib SourceRules where
   srcDir := "src/backends"
   roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
     `«source-rules.test.proof»]
+
+-- src/plans/subsection-rules.ts and its tests
+lean_lib SubsectionRules where
+  srcDir := "src/plans"
+  roots := #[`«subsection-rules.types», `«subsection-rules.def», `«subsection-rules.spec», `«subsection-rules.proof», `«subsection-rules.test.def»]
 
 -- src/backends/tla/tlc-config-rules.ts and its tests
 lean_lib TlcConfigRules where
