@@ -236,7 +236,7 @@ jobs:
     name: ${{ matrix.backend }} (${{ matrix.leg.platform }})
     needs: backends
     runs-on: ${{ matrix.leg.host }}
-    # pal-csharp builds F* from source, and LemmaScript fetches Mathlib's prebuilt files.
+    # pal-csharp builds F* from source when the cache doesn't hold it, and LemmaScript fetches Mathlib's prebuilt files.
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -341,8 +341,48 @@ jobs:
           call scripts\install.cmd -Minimal || exit /b 1
           if exist packages\natives\target rmdir /s /q packages\natives\target
 
+      # pal-csharp builds its F* from source, about 35 minutes on these runners. Like pal-csharp's own CI, the job keeps
+      # the build in the Actions cache by the commit it pins and the platform, so only the first run at a pin builds it.
+      # The install then finds it built, needs no OCaml, and builds palcs and the Pulse library as before. Restore and
+      # save are separate steps, so a build that a later step fails after is still kept.
+      - name: Name pal-csharp's F* in the cache
+        id: fstar
+        if: matrix.backend == 'pulse-csharp'
+        run: |
+          commit="$(node --input-type=module -e "const { palcsFStar } = await import('./packages/core/src/backends/pulse-csharp/setup.ts'); console.log(palcsFStar.commit)")"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "key=pal-csharp-fstar-$commit-$INSTALL_MATRIX_PLATFORM" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pal-csharp's F*
+        id: fstar-cache
+        if: matrix.backend == 'pulse-csharp'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROJECT }}/.pdd-kit/vendor/pal-csharp/tools/fstar
+          key: ${{ steps.fstar.outputs.key }}
+
       - name: install (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
+
+      # Only a whole build at the pin is kept: an executable fstar.exe, and the pinned commit in version.txt, which
+      # install-fstar.sh writes last.
+      - name: Check pal-csharp's F* is the pinned build
+        id: fstar-built
+        if: always() && matrix.backend == 'pulse-csharp' && steps.fstar-cache.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ steps.fstar.outputs.commit }}
+        run: |
+          fstar="$PROJECT/.pdd-kit/vendor/pal-csharp/tools/fstar"
+          if [ -n "$COMMIT" ] && [ -f "$fstar/bin/fstar.exe" ] && [ -x "$fstar/bin/fstar.exe" ] && [ "$(cat "$fstar/version.txt" 2>/dev/null)" = "$COMMIT" ]; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save pal-csharp's F*
+        if: always() && steps.fstar-built.outputs.built == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROJECT }}/.pdd-kit/vendor/pal-csharp/tools/fstar
+          key: ${{ steps.fstar.outputs.key }}
 
       - name: prove (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts prove "$BACKEND" --project "$PROJECT"

@@ -45,7 +45,8 @@ export function backendSetupKnowledge(backend: ProofBackend, file = "<source fil
     const unit = unitOf(backend, [file]);
     const extract = backend.commands.extract?.(unit);
     const layout = backend.setup.layout;
-    const steps = (entries: Ci["install"]) => entries.map(step => `- ${step.name}: \`${shellLine(step.run)}\``);
+    const cache = (step: Ci["install"][number]) => step.cachePath === undefined ? "" : ` (cache ${step.cachePath} between runs under the key ${[...step.cacheKey ?? [], "<the runner's OS and architecture>"].join("-")}: restore it before the install steps, and save it after this step when the restore missed, even if a later step fails)`;
+    const steps = (entries: Ci["install"]) => entries.map(step => `- ${step.name}: \`${shellLine(step.run)}\`${cache(step)}`);
     return [
         `<backend id="${backend.id}" title="${backend.title}">`,
         `Languages: ${backend.languages.join(", ") || "the default for none; a unit reaches it by its subject, a project setting or the plan's choice"}.`,

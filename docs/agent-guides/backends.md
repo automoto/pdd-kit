@@ -139,6 +139,8 @@ The install ends in one of three states:
 - **Refused:** an install stopped with pdd-kit's unsupported-machine message (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`). Refusals happen before any install and leave no tool folder. The job passes, and its summary names the refusal.
 - **Failed:** anything else, including installs that exit 0 while the ready check still fails. The job fails.
 
+pal-csharp's F\*, which pal-csharp's `make tools` builds from source in about 35 minutes, is kept in the Actions cache by the commit `palcsFStar` pins and the platform, as pal-csharp's own CI keeps it. The first run at a new pin builds it; later runs restore it, and their install needs no OCaml. `pdd-kit tool pulse-csharp knowledge` names the same cache for a project's CI.
+
 A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proved unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
 
 ### Verus trust account

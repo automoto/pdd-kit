@@ -216,8 +216,8 @@ export const pulseCsharp = {
     ci: {
         install: [
             { name: `Install the .NET SDK pdd-kit pins (${palcsSdkPin.version}) that pal-csharp builds with`, run: dotnetInstall, cacheKey: [`dotnet-sdk-${palcsSdkPin.version}`] },
-            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
-            { name: "Check out pal-csharp at its pinned commit and build its F* (about an hour cold), palcs and its Pulse library", run: palcsInstall, cacheKey: ["tools/fstar-source.txt", palcsPin.version] },
+            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs, unless that F* is already built", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
+            { name: "Check out pal-csharp at its pinned commit and build its F* (about 35 minutes on a 4-core runner, and nothing when the cache holds it), palcs and its Pulse library", run: palcsInstall, cacheKey: ["pal-csharp-fstar", palcsFStar.commit], cachePath: `${palcsCheckout}/tools/fstar` },
         ],
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,

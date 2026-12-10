@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { sh } from "../../shell-lines.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
@@ -149,10 +150,27 @@ export const dotnetInstall: Command = {
     ].join("\n")],
 };
 
-/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+/**
+ * The lines, after `d` names pal-csharp's checkout, that define `fstar_built`, which succeeds when pal-csharp's F* at the
+ * pin is built there: its fstar.exe, an executable file, and the commit install-fstar.sh recorded in
+ * tools/fstar/version.txt is palcsFStar's.
+ * Then `make tools` builds nothing (install-fstar.sh checks the same), so neither OCaml nor opam is needed: in another
+ * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
+ */
+const fstarBuiltLines = [
+    sh`fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ "$(cat "$d/tools/fstar/version.txt" 2>/dev/null)" = ${palcsFStar.commit} ]; }`.text,
+];
+
+/**
+ * opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
+ * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
+ */
 export const ocamlInstall: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
+        sh`d=${palcsCheckout}`.text,
+        ...fstarBuiltLines,
+        "if fstar_built; then exit 0; fi",
         "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
         `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
@@ -161,7 +179,7 @@ export const ocamlInstall: Command = {
     ].join("\n")],
 };
 
-/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
@@ -170,10 +188,35 @@ export const palcsInstall: Command = {
         ...absolutePathLines,
         "unset CDPATH",
         `d=${palcsCheckout}`,
-        `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
+        // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
+        // none of them reaches git here.
+        "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+        // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
+        // write there, is a link that could take a write elsewhere.
+        `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
+        "stop_at_links",
+        // A .git that isn't a folder, such as a file naming another repository's, would have git write there.
+        `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
+        // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
+        // stays: git ignores it, and a clone refuses a folder that isn't empty.
+        `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
+        // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
+        // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
+        `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
+        `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+        ...fstarBuiltLines,
+        // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src, after git
+        // wrote the checkout: none of the folders on the way is a link that could take a write elsewhere (checked again
+        // now that the checkout's files are there).
+        "stop_at_links",
+        // OCaml is needed only to build F*.
+        "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        "fi",
+        // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+        "unset FSTAR_SRC",
         // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
         ...absolutePathLines,
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
@@ -183,7 +226,12 @@ export const palcsInstall: Command = {
         // ADMIT=1 has F*'s build skip the proofs of its own libraries (ulib and Pulse's, `--admit_smt_queries true`), as the
         // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
         // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
-        'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" tools',
+        // make would decide by timestamps alone, and leave an F* that isn't the pinned build but is newer than the pin file.
+        // `-W tools/install-fstar.sh` (which make never passes to the makes it starts) has it run install-fstar.sh each
+        // time, which decides by the pinned commit: it builds nothing when F* at the pin is there, and the pinned F* when it
+        // isn't.
+        'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
+        `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
         // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
         // dotnet when it has that SDK.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
