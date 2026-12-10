@@ -26,7 +26,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
@@ -39,6 +39,7 @@ import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
+import { writeNewFile } from "../new-file.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
 
@@ -533,17 +534,13 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
     if (source.lines.some(line => directive("verify").test(line))) {
       // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
-      // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
-      // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
-      // the system's limit still has room for its copy.
+      // before. writeNewFile makes it a new file, never written through what has its name, so once it is written it is
+      // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
+      // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const owned = await open(copy, "wx");
-      try {
-        try {
-          await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
-        } finally {
-          await owned.close();
-        }
+      const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error: Error) => error.message);
+      if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
+      else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
         const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
         if (typeof every === "string") fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
@@ -1088,10 +1085,14 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
   /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
   const ownFile = (part: "spec" | "proof") => join(dirname(file), `${own}.${part}.lean`);
-  const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+  // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
+  // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
+  const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
   const scratch = join(dir, stem);
   const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
   const created: string[] = [];
+  /** Writes `text` as the new scratch file `path`, or says why it can't. */
+  const placed = (path: string, text: string) => writeNewFile(path, text).then(() => undefined, (error: Error) => `${show(path)} can't be written: ${error.message}`);
   const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
   const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
   /** An import line with the test file's own modules named as the scratch copy's. */
@@ -1102,12 +1103,14 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     if ("problem" in copy) return whole(copy.problem);
     const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
     if (spec !== undefined) {
-      await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+      const unwritten = await placed(paths.spec, spec.split("\n").map(mapped).join("\n"));
+      if (unwritten !== undefined) return whole(unwritten);
       created.push(paths.spec);
     }
     // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
     const gen = await inTurn(async () => {
-      await writeFile(paths.ts, copy.text, { flag: "wx" });
+      const unwritten = await placed(paths.ts, copy.text);
+      if (unwritten !== undefined) return { unwritten };
       try {
         return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
       } finally {
@@ -1116,6 +1119,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
         for (const path of [paths.types, paths.def]) if (existsSync(path)) created.push(path);
       }
     });
+    if ("unwritten" in gen) return whole(gen.unwritten);
     if (gen.code !== 0) return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
     const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
     const foreign = wrote.filter(path => path !== paths.types && path !== paths.def);
@@ -1201,7 +1205,8 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
     check.push(`#print axioms ${theorem}`, "");
     const printed = check.length - 1;
-    await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+    const unwritten = await placed(paths.check, check.join("\n"));
+    if (unwritten !== undefined) return whole(unwritten);
     created.push(paths.check);
 
     const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);

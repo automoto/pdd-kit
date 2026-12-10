@@ -1739,7 +1739,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
   assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
   const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
-  assert.match(scratch, /src[\\/]clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/);
+  assert.match(scratch, /src[\\/]pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/, "the scratch copy is named apart from the test file, beside it");
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
   assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed, a string that names no module included");
@@ -1855,15 +1855,38 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);
   const commented = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
-  assert.match(commented, /^import «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
+  assert.match(commented, /^import «pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
   // When the header doesn't import the test's def, the copy's def is imported after the header's own imports, as Lean read it.
   await writeFile(proofFile, "-- the SPOTs' proofs\nimport «clampspots.types»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);
   const added = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
-  assert.match(added, /^-- the SPOTs' proofs\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
+  assert.match(added, /^-- the SPOTs' proofs\nimport «pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
   await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: a test file whose name is near the system's 255-byte limit still has room for its refuted SPOTs' scratch copies", { skip: needsTypeScript }, async t => {
+  const stem = `${"n".repeat(225)}.test`;
+  const spots = [
+    "import { clamp } from \"./clamp\";", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    [`src/${stem}.ts`]: spots,
+    [`src/${stem}.spec.lean`]: `import «${stem}.types»\n`,
+    [`src/${stem}.def.lean`]: "",
+    [`src/${stem}.proof.lean`]: `import «${stem}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`,
+  });
+  const files = ["src/clamp.ts", `src/${stem}.ts`];
+  const answers = { extract: { [`${stem}.ts`]: { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { [stem]: provedAudit(stem, "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: fakeRun(answers) });
+  assert.match(result.text, new RegExp(`^refuted {4}refuted {2}src/${stem}\\.ts:12 {2}Lean doesn't prove it with its //@ skip off, as it must$`, "m"), result.text);
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit")), [], "the scratch files are gone");
 });
 
 test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
