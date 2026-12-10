@@ -204,13 +204,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/workflows/lib/spec-quality.ts",
-    "symbol": "stale.real",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/setup/src/programs.ts",
     "symbol": "realPathAsStored",
     "count": 2,
@@ -408,7 +401,7 @@
   {
     "rule": "PI-4",
     "file": "packages/core/src/backends/contained-writes.ts",
-    "symbol": "containedWrites.parts",
+    "symbol": "bound.parts",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },

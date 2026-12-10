@@ -58,13 +58,27 @@ async function nearestExisting(folder: string): Promise<string> {
  * NativeModuleMissing}, before anything is written, when the native module doesn't load.
  */
 export async function containedWrites(start: string): Promise<ContainedWrites> {
+  return await bound(async () => await repositoryTop(start) ?? await nearestExisting(dirname(resolve(start))));
+}
+
+/**
+ * The same handles for the files below `folder`, a folder the caller names as its own, such as a project's root: bound
+ * at its repository's top, or with no repository at `folder` itself, following the person's own link to it, if any,
+ * this once. Rejects with {@link NativeModuleMissing} when the native module doesn't load.
+ */
+export async function containedFolder(folder: string): Promise<ContainedWrites> {
+  return await bound(async () => await repositoryTop(folder) ?? resolve(folder));
+}
+
+/** The handles below the folder `top` gives, bound once. */
+async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
   let native: Awaited<ReturnType<typeof loadNativeBinding>>;
   try {
     native = await loadNativeBinding();
   } catch (error) {
     throw new NativeModuleMissing((error as Error).message);
   }
-  const from = await repositoryTop(start) ?? await nearestExisting(dirname(resolve(start)));
+  const from = await top();
   const folder = native.containedOpen(from);
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {

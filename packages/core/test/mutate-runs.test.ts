@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
@@ -52,7 +52,7 @@ async function run(root: string, scratch: string, name: string, extra: readonly 
 /** Runs `pdd-kit tool verus spec-quality` after the proof on inc.js: its exit code and what it printed. */
 async function gate(root: string, report: string) {
     let printed = "";
-    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--scratch", dirname(report), "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
     return { code, printed };
 }
 

@@ -16,6 +16,7 @@ import {
 } from "../workflows/lib/spec-quality.ts";
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
+import { containedFolder } from "./contained-writes.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -1208,7 +1209,7 @@ const gateHelp = (relation: ArtifactRelation["kind"]) => (backend: string): Tool
             { term: "--claims <claims.json>", description: "JSON list of [{\"id\", \"reason\"}] survivors claimed to be equivalent mutants." },
             { term: "--review <review.json>", description: "Repeatable. Independent reviewer decisions on equivalence claims." },
             { term: "--coverage-note <text>", description: "Explanation when the unit's language has no automated line-coverage tool." },
-            { term: "--scratch <dir>", description: "Directory that every --report path must reside inside." },
+            { term: "--scratch <dir>", description: "Directory that every --report path must reside inside, and the one folder outside the project whose files, such as held-out checks, a report may name with --input." },
             { term: "--root <dir>", description: "The project root used to resolve relative paths. Default: the current directory." },
             { term: "--out <gate.json>", description: "Optional. Output path where the full JSON gate verdict is written." },
         ],
@@ -1270,7 +1271,7 @@ const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
         }
         const scratch = optionValue(args, "--scratch");
         const judgement = await judgeSpecQuality({
-            phase, cwd: root, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => pathFrom(root, resolve(root, file))) }], reports: [runs],
+            phase, cwd: root, contained: containedFolder, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => pathFrom(root, resolve(root, file))) }], reports: [runs],
             specFiles: optionValues(args, "--spec").map(file => pathFrom(root, resolve(root, file))),
             spotFiles: optionValues(args, "--spot").map(file => pathFrom(root, resolve(root, file))),
             proofFiles: optionValues(args, "--proof").map(file => pathFrom(root, resolve(root, file))), ...scratch === undefined ? {} : { scratch: resolve(root, scratch) }, reviews,

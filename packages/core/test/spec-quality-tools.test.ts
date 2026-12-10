@@ -15,6 +15,7 @@ import { UsageError } from "../src/backends/tool-help.ts";
 import type { DifferentialReport, MutationReport } from "../src/workflows/lib/spec-quality.ts";
 import { differentialReport, mutationReport, qualityFiles, qualityTexts, writeQualityFiles } from "./support/spec-quality.ts";
 import { realTlaTools } from "./support/tla-tools.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 
 const signal = new AbortController().signal;
 const { mutate, differential } = specQualityTools("model", []);
@@ -166,7 +167,7 @@ test("differential reads a replay harness's own count, and refuses a manifest th
     await assert.rejects(differential.run(["crosscheck/Lock", "--out", out, "--root", root], signal), /follows neither differential protocol: name `generate`, `run_original` and `run_model`/);
 });
 
-test("the gate reads what mutate wrote: a check that pins one input fails it with every survivor listed, and one that pins the boundary passes", posix, async () => {
+test("the gate reads what mutate wrote: a check that pins one input fails it with every survivor listed, and one that pins the boundary passes", { skip: posix.skip || needsNativeAddon }, async () => {
     const { root, scratch } = await project();
     const work = (name: string) => ["--work", join(scratch, name), "--out", join(scratch, `${name}.json`), "--root", root];
     await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, ...work("weak"), "inc.js"], signal);
@@ -190,7 +191,7 @@ test("the gate reads what mutate wrote: a check that pins one input fails it wit
     assert.match(stale.printed, /is stale: inc\.js changed since the run\./);
 });
 
-test("the gate holds claimed equivalents for review (exit 3), passes once a review confirms them (0), fails when one tells them apart (1), and refuses a call it can't judge (2)", async () => {
+test("the gate holds claimed equivalents for review (exit 3), passes once a review confirms them (0), fails when one tells them apart (1), and refuses a call it can't judge (2)", { skip: needsNativeAddon }, async () => {
     const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
     await writeQualityFiles(root);
     const report = join(root, "spec.json");
@@ -237,7 +238,7 @@ test("the gate holds claimed equivalents for review (exit 3), passes once a revi
     assert.equal((await gate("tla", [...base, "--review", "review.json"])).code, 2, "a review that isn't one is refused, never read as no review");
 });
 
-test("the gate holds a differential run that measured no coverage until it says why, and mutate refuses an --input it can't read", async () => {
+test("the gate holds a differential run that measured no coverage until it says why, and mutate refuses an --input it can't read", { skip: needsNativeAddon }, async () => {
     const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
     await writeQualityFiles(root);
     const write = async (name: string, value: unknown) => {
@@ -265,7 +266,7 @@ test("the gate holds a differential run that measured no coverage until it says 
     await assert.rejects(mutate.run(["--kind", "spec", "--check", "true", "--work", scratch, "--out", join(scratch, "r.json"), "--root", root, "--input", "spots/Missing.lean", qualityFiles.spec], signal), (error: Error) => !(error instanceof UsageError) && /^--input .*Missing\.lean can't be read\./.test(error.message), "a mistyped input is refused before it can be hashed as missing");
 });
 
-test("mutate hashes each --input into its report, and the gate holds a run whose inputs leave out a --spot or a --proof it names", posix, async () => {
+test("mutate hashes each --input into its report, and the gate holds a run whose inputs leave out a --spot or a --proof it names", { skip: posix.skip || needsNativeAddon }, async () => {
     const root = await mkdtemp(join(tmpdir(), "gate-cli-"));
     await writeQualityFiles(root);
     const scratch = await mkdtemp(join(tmpdir(), "gate-cli-scratch-"));

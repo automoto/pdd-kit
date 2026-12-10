@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
 
 import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
+import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
-import { shownPath } from "./repository-paths.ts";
+import { pathFrom, shownPath } from "./repository-paths.ts";
 import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns as requiredRunsOf, scoredMutants, settledStatus, standing, stopReason } from "./score-rules.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
 
@@ -287,11 +288,21 @@ export interface SpecQualityJudgement {
     summary: string[];
 }
 
+/**
+ * Binds `folder`, at its repository's top or, in none, at `folder` itself, following the person's own link to it once,
+ * and reads the regular files below it through folder handles: undefined for a file that isn't there, and an error for
+ * a link on the way down, anything but a regular file, or text that isn't UTF-8. The backends hand the gate
+ * `containedFolder`; it is the only way the gate reads a report's files.
+ */
+export type ContainedFiles = (folder: string) => Promise<{ read(path: string): Promise<string | undefined>; close(): void }>;
+
 export interface JudgeInput {
     /** plan: a verifier judges the plan's spec; prove: an adversary judges the finished proof. */
     phase: "plan" | "prove";
     /** The worktree the files are in: every report must be about this project's current files. */
     cwd: string;
+    /** How the gate reads the files a report names. */
+    contained: ContainedFiles;
     units: readonly GatedUnit[];
     reports: readonly UnitRuns[];
     /** The plan's spec files: a spec run must mutate only these, a model run none of them, and a code run's check reads them. Empty skips those checks. */
@@ -300,7 +311,10 @@ export interface JudgeInput {
     spotFiles?: readonly string[];
     /** The formal files a code run's prove command checks besides the spec (proofs, model-check configurations): each must be among its inputs. */
     proofFiles?: readonly string[];
-    /** The checker's own scratch directory: when given, every report must be inside it, so the checker wrote it. */
+    /**
+     * The checker's own scratch directory: when given, every report must be inside it, so the checker wrote it, and a
+     * report may name an input in it, such as a held-out check, though it is outside the project.
+     */
     scratch?: string;
     /** Reviews of the claimed equivalents. A claim counts only when every review decision on it confirms it with evidence. */
     reviews?: readonly EquivalenceReview[];
@@ -348,19 +362,54 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
 }
 
 /**
- * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale. Its
- * project is the gate's when both are one folder, every link followed: mutate records the project's real folder, which
- * a --root through a link (macOS's /var for /private/var) names otherwise.
+ * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale.
+ * Only the files' content decides, never the folder the report says it was made in, which it states about itself; which
+ * files the gate may read comes only from the caller. So a report, wherever it was made, counts only when it names each
+ * file inside the project as the repository writes it, with no `.`, `..` or other spelling, or outside the project as a
+ * file the plan names or, for a check's input (`held`), a file inside the checker's scratch folder. Each file is read
+ * once through a folder handle: the project's, the scratch folder's, or for a plan's file outside the project its own
+ * folder's. A link anywhere on the way down, anything but a regular file, or text that isn't UTF-8 makes the report
+ * stale. A file the report names twice, mutated and as an input, is read once and both records are compared with that
+ * one text. The texts read come back with the problems, so the gate reads those files no more.
  */
-async function stale(root: string, cwd: string, files: readonly { path: string; sha256: string }[]): Promise<string[]> {
-    const real = (path: string) => realpath(path).catch(() => resolve(path));
-    if (await real(root) !== await real(cwd)) return [`its project is ${root}, not ${cwd}`];
+async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
     const changed: string[] = [];
-    for (const file of files) {
-        const now = await readFile(resolve(cwd, file.path)).then(sha256, () => undefined);
-        if (now !== file.sha256) changed.push(now === undefined ? `${file.path} is gone` : `${file.path} changed since the run`);
+    const read = new Map<string, string>();
+    const folders: Awaited<ReturnType<ContainedFiles>>[] = [];
+    const bind = async (folder: string) => {
+        const bound = await contained(folder);
+        folders.push(bound);
+        return bound;
+    };
+    let project: ReturnType<ContainedFiles> | undefined;
+    let scratch: ReturnType<ContainedFiles> | undefined;
+    const once = new Map<string, Promise<string | Error | undefined>>();
+    try {
+        for (const file of files) {
+            const path = resolve(cwd, file.path);
+            const inside = !isAbsolute(file.path) && !win32.isAbsolute(file.path) && pathFrom(cwd, path) === file.path;
+            const outside = !inside && leavesFolder(relative(cwd, path));
+            const planned = outside && allowed.planned.has(path);
+            const held = outside && !planned && file.held && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
+            if (!inside && !planned && !held) {
+                changed.push(`it names ${file.path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`);
+                continue;
+            }
+            if (!once.has(path)) {
+                // A file is reached from its folder's own handle, so no link below that folder is followed.
+                const folder = inside ? project ??= bind(cwd) : held ? scratch ??= bind(allowed.scratch!) : bind(dirname(path));
+                once.set(path, folder.then(async bound => await bound.read(path)).catch((error: Error) => error));
+            }
+            const text = await once.get(path)!;
+            if (text instanceof Error) changed.push(`${file.path} can't be read: ${text.message}`);
+            else if (text === undefined) changed.push(`${file.path} is gone`);
+            else if (sha256(text) !== file.sha256) changed.push(`${file.path} changed since the run`);
+            else read.set(file.path, text);
+        }
+    } finally {
+        for (const folder of folders) folder.close();
     }
-    return changed;
+    return { changed, read };
 }
 
 const where = (mutant: ReportedMutant) => `${mutant.file}:${mutant.line} ${mutant.before.trim()} → ${mutant.after.trim() || "(line removed)"}`;
@@ -372,11 +421,10 @@ const unpinned: Record<MutationKind, string> = {
     code: "the spec doesn't pin that behavior",
 };
 
-/** A file's mutation sites for a run of `kind` as the file is now, by the same generator mutate uses; undefined when it can't be read or has no operators. */
-async function sitesOf(cwd: string, path: string, kind: MutationKind): Promise<Set<string> | undefined> {
+/** A file's mutation sites for a run of `kind` in `text`, the file as the gate read it, by the same generator mutate uses; undefined when pdd-kit has no operators for its language. */
+function sitesOf(path: string, kind: MutationKind, text: string): Set<string> | undefined {
     const language = mutantLanguage(path);
-    const text = language === undefined ? undefined : await readFile(resolve(cwd, path), "utf8").catch(() => undefined);
-    return text === undefined || language === undefined ? undefined : new Set(mutantsOf(text, language, kind).map(mutant => `${path}:${mutant.id}`));
+    return language === undefined ? undefined : new Set(mutantsOf(text, language, kind).map(mutant => `${path}:${mutant.id}`));
 }
 
 /**
@@ -392,6 +440,11 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
     const differential: MeasuredDifferential[] = [];
     const judged: string[] = [];
     const thresholds = specQualityThresholds;
+    /** The files outside the project a report may name: the plan's own, and those in the checker's scratch folder. */
+    const allowed = {
+        planned: new Set([...input.specFiles, ...input.spotFiles ?? [], ...input.proofFiles ?? []].map(file => resolve(input.cwd, file))),
+        ...input.scratch === undefined ? {} : { scratch: resolve(input.cwd, input.scratch) },
+    };
     if (!input.units.length) problems.push("No unit to judge: the gate passes only units whose runs it read.");
     const located = (unit: string, report: string, what: string) => {
         if (input.scratch === undefined || inside(input.scratch, report)) return true;
@@ -443,11 +496,20 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
              */
             const mutants = new Map<string, { mutant: ReportedMutant; survived: boolean; timedOut: boolean; unviable: boolean; check: string; claim: string | undefined }>();
             const files = new Map<string, string>();
+            /** The text of each file the counted reports name, as the gate read it inside the project. */
+            const texts = new Map<string, string>();
             const reports: string[] = [];
+            let counted = 0;
             for (const { report, path, claims } of ofKind) {
                 reports.push(path);
-                const changed = await stale(report.root, input.cwd, [...report.files, ...report.inputs]);
-                if (changed.length) problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
+                const { changed, read } = await stale(input.contained, input.cwd, [...report.files.map(({ path, sha256 }) => ({ path, sha256, held: false })), ...report.inputs.map(({ path, sha256 }) => ({ path, sha256, held: true }))], allowed);
+                // A report counts only whole: none of a stale report's files is read again, by any name.
+                if (changed.length) {
+                    problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
+                    continue;
+                }
+                for (const [file, text] of read) texts.set(file, text);
+                counted++;
                 const named = new Set([...report.files, ...report.inputs].map(file => inProject(input.cwd, file.path)));
                 // After a proof, a code or model run's check is the prove command, which reads the spec and the proofs.
                 const proving = kind === "code" || (kind === "model" && input.phase === "prove");
@@ -486,17 +548,18 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     });
                 }
             }
+            if (!counted) continue;
             // The sites come from the files as they are now, never from what a report says; a mutant no site gives is a problem.
             let available = 0;
             for (const [path, hash] of files) {
-                const sites = await sitesOf(input.cwd, path, kind);
+                const text = texts.get(path)!;
+                const sites = sitesOf(path, kind, text);
                 if (sites === undefined) {
-                    problems.push(`${unit.name}: ${path} can't be read for its mutation sites, or pdd-kit has no mutation operators for its language.`);
+                    problems.push(`${unit.name}: ${path} has no mutation operators in pdd-kit for its language.`);
                     continue;
                 }
                 available += sites.size;
-                const current = await readFile(resolve(input.cwd, path)).then(sha256, () => undefined);
-                if (current !== hash) continue;
+                if (sha256(text) !== hash) continue;
                 const unknown = [...mutants.values()].filter(entry => entry.mutant.file === path && !sites.has(entry.mutant.id)).map(entry => entry.mutant.id);
                 if (unknown.length) problems.push(`${unit.name}: the ${kind} mutation reports list ${unknown.slice(0, 3).join(", ")}${unknown.length > 3 ? ` and ${unknown.length - 3} more` : ""}, which pdd-kit's mutate doesn't make of ${path}.`);
             }
@@ -542,7 +605,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     const unhashed = (unit.files ?? []).filter(file => !hashedPaths.has(inProject(input.cwd, file)));
                     if (unhashed.length) problems.push(`${unit.name}: the differential report ${run.report} doesn't hash ${unhashed.join(", ")}, the unit's real code, so an edit to it would go unseen; name it in the manifest's files.`);
                 }
-                const changed = await stale(report.root, input.cwd, [report.manifest, ...report.files]);
+                const { changed } = await stale(input.contained, input.cwd, [report.manifest, ...report.files].map(({ path, sha256 }) => ({ path, sha256, held: false })), allowed);
                 if (changed.length) problems.push(`${unit.name}: the differential report ${run.report} is stale: ${changed.join("; ")}.`);
                 const minimum = report.mode === "replay" ? thresholds.replayCases : thresholds.differentialCases;
                 if (report.errors.length) problems.push(`${unit.name}: the differential run didn't finish cleanly: ${report.errors.slice(0, 3).join("; ")}.`);
