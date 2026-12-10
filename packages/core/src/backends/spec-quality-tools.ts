@@ -725,11 +725,27 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (command.step === undefined || result.exit_code !== 0 || result.timed_out) return result;
             // The backend's step after its line runs in this tree too, within what is left of the mutant's time.
             const left = options.timeoutMs === undefined ? undefined : options.timeoutMs - (Date.now() - started);
+            // A caller's abort comes first: a cancelled run records nothing, not even a timeout.
+            options.signal?.throwIfAborted();
             if (left !== undefined && left <= 0) return { ...result, exit_code: null, timed_out: true };
             const limit = left === undefined ? undefined : AbortSignal.timeout(left);
             const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
-            const stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
-            const timedOut = limit?.aborted === true;
+            let stepped;
+            try {
+                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+            } catch (error) {
+                // A caller's abort, whenever it came, cancels the run, as runMutant handles a rejection. A step whose time ran
+                // out rejects with the timeout's own reason, as runProcess rejects with its signal's: the mutant timed out,
+                // only when the deadline won the signal the step ran under and that abort is what it rejected with. Any other
+                // error stops mutate.
+                options.signal?.throwIfAborted();
+                if (limit?.aborted === true && stop?.reason === limit.reason && error === limit.reason) return { ...result, exit_code: null, timed_out: true };
+                throw error;
+            }
+            // A step that resolves after a caller's abort, as one can while it reads or removes what it left, is cancelled
+            // too, never an outcome. It timed out only when the deadline won the signal it ran under.
+            options.signal?.throwIfAborted();
+            const timedOut = limit?.aborted === true && stop?.reason === limit.reason;
             return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
         const texts = new Map<string, string>();

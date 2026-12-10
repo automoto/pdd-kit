@@ -456,6 +456,13 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   assert.ok(ensures.length > 0, JSON.stringify(mutants));
   assert.deepEqual(ensures.filter(({ outcome }) => outcome !== "killed"), [], "each mutant of the ensures lets the refuted test verify, so it is killed");
   assert.ok(mutants.some(mutant => mutant.line === 5 && mutant.outcome === "survived"), "the requires, which this cargo never reads, survives");
+  // The step runs within what is left of the mutant's time: a refuted run that outlasts it is a mutant that timed out,
+  // never a mutate that couldn't run.
+  await writeFile(join(bin, "cargo"), (await readFile(join(bin, "cargo"), "utf8")).replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"), { mode: 0o755 });
+  const slow = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work-slow"), "--out", out, "--timeout", "2", "src/lib.rs"));
+  assert.equal(slow.code, 0, slow.err);
+  const timed = (JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; outcome: string }[] }).mutants.filter(mutant => mutant.line === 7);
+  assert.ok(timed.length > 0 && timed.every(({ outcome }) => outcome === "timeout"), JSON.stringify(timed));
 });
 
 /** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own command, check or prove, that `check` gives. */
