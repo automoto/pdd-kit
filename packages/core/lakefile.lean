@@ -252,6 +252,11 @@ lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
 
+-- src/unpack-rules.ts and its tests
+lean_lib UnpackRules where
+  srcDir := "src"
+  roots := #[`«unpack-rules.types», `«unpack-rules.def», `«unpack-rules.spec», `«unpack-rules.proof», `«unpack-rules.test.def»]
+
 -- src/backends/unzip-rules.ts and its tests
 lean_lib UnzipRules where
   srcDir := "src/backends"
