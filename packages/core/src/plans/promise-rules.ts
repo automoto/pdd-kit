@@ -41,6 +41,7 @@ export function cutsOf(from: number[], n: number): number[] {
   //@ requires forall(k: nat, 0 < k && k <= n && from[k] !== -1 ==> 0 <= from[k] && from[k] < k && from[from[k]] !== -1)
   // The reading rule's runs end at the last line, start at the first, and each starts where its reading reached the boundary it ends at
   //@ ensures \result.length >= 1 && \result[0] === n && \result[\result.length - 1] === 0 && forall(i: nat, i + 1 < \result.length ==> \result[i + 1] === from[\result[i]] && \result[i + 1] < \result[i])
+  //@ ensures forall(i: nat, i < \result.length ==> 0 <= \result[i] && \result[i] <= n)
   //@ type j nat
   const cuts: number[] = [n];
   let k = n;
@@ -49,6 +50,7 @@ export function cutsOf(from: number[], n: number): number[] {
     //@ invariant 0 <= j && j <= n && 0 <= k && k <= j && from[k] !== -1
     //@ invariant cuts.length >= 1 && cuts[0] === n && cuts[cuts.length - 1] === k
     //@ invariant forall(i: nat, i + 1 < cuts.length ==> cuts[i + 1] === from[cuts[i]] && cuts[i + 1] < cuts[i])
+    //@ invariant forall(i: nat, i < cuts.length ==> 0 <= cuts[i] && cuts[i] <= n)
     //@ decreases j
     if (j === k) {
       k = from[j]!;

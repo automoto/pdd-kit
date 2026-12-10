@@ -44,6 +44,9 @@ prove_correct cutsOf by
   velvet_vcgen [cutsOf] with (expose_names)
   all_goals (try simp only [natCast_eq_cast] at *)
   all_goals (try first | assumption | omega | (simp; done))
+  -- The first cut is n, which is at least 0.
+  all_goals (try (intro i hi; obtain rfl : i = 0 := by simpa using hi
+                  exact ⟨by simpa using require_1, by simp⟩))
   all_goals
     have hj : «from»[j]! ≠ -1 := by
       have h := invariant_5
@@ -74,6 +77,17 @@ prove_correct cutsOf by
         exact invariant_8
       rw [hlast, ← if_cond]
       exact ⟨by simp, hr.2.1⟩
+  -- The cut it adds, from[j], is at least 0 and below j, which is at most n.
+  case invariant_10 =>
+    intro i hi
+    simp only [Array.size_push] at hi
+    by_cases hic : i < cuts.size
+    · rw [push_get_lt _ _ i hic]
+      exact invariant_10 i hic
+    · rw [push_get_eq _ _ i (by omega)]
+      have h1 := hr.1
+      have h2 := hr.2.1
+      constructor <;> omega
 
 prove_correct bestIndex by
   velvet_vcgen [bestIndex] with (expose_names)

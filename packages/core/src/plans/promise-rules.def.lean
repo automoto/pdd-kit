@@ -41,6 +41,7 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
   ensures ensures_2: (res[0]! = n : Prop)
   ensures ensures_3: (res[res.size - 1]! = 0 : Prop)
   ensures ensures_4: (∀ i : Nat, i + 1 < res.size → res[i + 1]! = «from»[(res[i]!).toNat]! ∧ res[i + 1]! < res[i]! : Prop)
+  ensures ensures_5: (∀ i : Nat, i < res.size → 0 ≤ res[i]! ∧ res[i]! ≤ n : Prop)
   do
     let mut cuts : Array Int := #[n]
     let mut k : Int := n
@@ -55,6 +56,7 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
       invariant invariant_7: (cuts[0]! = n : Prop)
       invariant invariant_8: (cuts[cuts.size - 1]! = k : Prop)
       invariant invariant_9: (∀ i : Nat, i + 1 < cuts.size → cuts[i + 1]! = «from»[(cuts[i]!).toNat]! ∧ cuts[i + 1]! < cuts[i]! : Prop)
+      invariant invariant_10: (∀ i : Nat, i < cuts.size → 0 ≤ cuts[i]! ∧ cuts[i]! ≤ n : Prop)
       decreasing j
     do
       if j = k then

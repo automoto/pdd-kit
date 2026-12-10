@@ -326,26 +326,29 @@ method spotScenarioTags  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 2 : Prop)
   ensures ensures_2: (res.titles[0]! = "keeps" : Prop)
   ensures ensures_3: (res.titles[1]! = "two" : Prop)
-  ensures ensures_4: ((res.tags[0]!).size = 3 : Prop)
-  ensures ensures_5: (res.tags[0]![0]! = "f" : Prop)
-  ensures ensures_6: (res.tags[0]![1]! = "a" : Prop)
-  ensures ensures_7: (res.tags[0]![2]! = "test" : Prop)
-  ensures ensures_8: ((res.own[0]!).size = 2 : Prop)
-  ensures ensures_9: (res.own[0]![0]! = "a" : Prop)
-  ensures ensures_10: (res.own[0]![1]! = "test" : Prop)
-  ensures ensures_11: ((res.tags[1]!).size = 2 : Prop)
-  ensures ensures_12: (res.tags[1]![0]! = "f" : Prop)
-  ensures ensures_13: (res.tags[1]![1]! = "b" : Prop)
-  ensures ensures_14: ((res.own[1]!).size = 1 : Prop)
-  ensures ensures_15: (res.own[1]![0]! = "b" : Prop)
+  ensures ensures_4: ((res.tags).size = 2 : Prop)
+  ensures ensures_5: ((res.tags[0]!).size = 3 : Prop)
+  ensures ensures_6: (res.tags[0]![0]! = "f" : Prop)
+  ensures ensures_7: (res.tags[0]![1]! = "a" : Prop)
+  ensures ensures_8: (res.tags[0]![2]! = "test" : Prop)
+  ensures ensures_9: ((res.own).size = 2 : Prop)
+  ensures ensures_10: ((res.own[0]!).size = 2 : Prop)
+  ensures ensures_11: (res.own[0]![0]! = "a" : Prop)
+  ensures ensures_12: (res.own[0]![1]! = "test" : Prop)
+  ensures ensures_13: ((res.tags[1]!).size = 2 : Prop)
+  ensures ensures_14: (res.tags[1]![0]! = "f" : Prop)
+  ensures ensures_15: (res.tags[1]![1]! = "b" : Prop)
+  ensures ensures_16: ((res.own[1]!).size = 1 : Prop)
+  ensures ensures_17: (res.own[1]![0]! = "b" : Prop)
   do
     let _t20 ← readScenarios "@f\nFeature: x\n@a @test\n# note\n\n  Scenario:  keeps  \n@b\nExample: two"
     return _t20
 
 method spotStepDropsTags  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
-  ensures ensures_3: (res.tags[0]![0]! = "f" : Prop)
+  ensures ensures_2: ((res.tags).size = 1 : Prop)
+  ensures ensures_3: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_4: (res.tags[0]![0]! = "f" : Prop)
   do
     let _t21 ← readScenarios "@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s"
     return _t21
@@ -394,17 +397,19 @@ method spotTestNames  returns (res : Array String)
 
 method spotSecondFeature  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
-  ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
+  ensures ensures_2: ((res.tags).size = 1 : Prop)
+  ensures ensures_3: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_4: (res.tags[0]![0]! = "a" : Prop)
   do
     let _t27 ← readScenarios "@f\nFeature: x\nFeature: y\n@a\nScenario: s"
     return _t27
 
 method spotFeatureColon  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.tags[0]!).size = 2 : Prop)
-  ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
-  ensures ensures_4: (res.tags[0]![1]! = "c" : Prop)
+  ensures ensures_2: ((res.tags).size = 1 : Prop)
+  ensures ensures_3: ((res.tags[0]!).size = 2 : Prop)
+  ensures ensures_4: (res.tags[0]![0]! = "a" : Prop)
+  ensures ensures_5: (res.tags[0]![1]! = "c" : Prop)
   do
     let _t28 ← readScenarios "@a\nFeature:x\n@b\nFeature\n@c\nScenario: s"
     return _t28

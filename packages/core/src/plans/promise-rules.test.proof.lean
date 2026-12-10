@@ -90,7 +90,7 @@ prove_correct spotStackedCuts by
   velvet_vcgen [spotStackedCuts]
   all_goals unfold Pure.spotStackedCuts
   all_goals
-    obtain ⟨hsz, h0, hlast, hstep⟩ := cutsOf_spec #[0, 0, 1] 2 (by decide)
+    obtain ⟨⟨hsz, h0, hlast, hstep⟩, -⟩ := cutsOf_spec #[0, 0, 1] 2 (by decide)
       (by intro k hk hkn _; rcases (show k = 1 ∨ k = 2 by omega) with rfl | rfl <;> decide)
     generalize cutsOf #[0, 0, 1] 2 = c at *
     have h1 : 2 ≤ c.size := by
@@ -129,7 +129,7 @@ prove_correct spotNoLinesCuts by
   velvet_vcgen [spotNoLinesCuts]
   all_goals unfold Pure.spotNoLinesCuts
   all_goals
-    obtain ⟨hsz, h0, _, hstep⟩ := cutsOf_spec #[0] 0 (by decide) (by intro k hk hkn _; omega)
+    obtain ⟨⟨hsz, h0, _, hstep⟩, -⟩ := cutsOf_spec #[0] 0 (by decide) (by intro k hk hkn _; omega)
     generalize cutsOf #[0] 0 = c at *
     have h1 : c.size = 1 := by
       by_contra hne

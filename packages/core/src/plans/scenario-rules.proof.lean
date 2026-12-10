@@ -310,6 +310,8 @@ prove_correct spotScenarioTags by
   case ensures_13 => subst ensures_1; decide +kernel
   case ensures_14 => subst ensures_1; decide +kernel
   case ensures_15 => subst ensures_1; decide +kernel
+  case ensures_16 => subst ensures_1; decide +kernel
+  case ensures_17 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotStepDropsTags by
@@ -319,6 +321,7 @@ prove_correct spotStepDropsTags by
   case ensures_1 => subst ensures_1; decide +kernel
   case ensures_2 => subst ensures_1; decide +kernel
   case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotKeywordLines by
@@ -377,6 +380,7 @@ prove_correct spotSecondFeature by
   case ensures_1 => subst ensures_1; decide +kernel
   case ensures_2 => subst ensures_1; decide +kernel
   case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotFeatureColon by
@@ -387,6 +391,7 @@ prove_correct spotFeatureColon by
   case ensures_2 => subst ensures_1; decide +kernel
   case ensures_3 => subst ensures_1; decide +kernel
   case ensures_4 => subst ensures_1; decide +kernel
+  case ensures_5 => subst ensures_1; decide +kernel
 
 prove_correct spotEmptyLine by
   velvet_vcgen [spotEmptyLine]

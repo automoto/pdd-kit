@@ -475,15 +475,15 @@ export function linkTargetsOf(text: string): string[] {
 
 // pdd_spot: a scenario carries its Feature's tags and its own, and a blank line or a comment between them breaks nothing.
 //@ ensures \result.titles.length === 2 && \result.titles[0] === "keeps" && \result.titles[1] === "two"
-//@ ensures \result.tags[0].length === 3 && \result.tags[0][0] === "f" && \result.tags[0][1] === "a" && \result.tags[0][2] === "test"
-//@ ensures \result.own[0].length === 2 && \result.own[0][0] === "a" && \result.own[0][1] === "test"
+//@ ensures \result.tags.length === 2 && \result.tags[0].length === 3 && \result.tags[0][0] === "f" && \result.tags[0][1] === "a" && \result.tags[0][2] === "test"
+//@ ensures \result.own.length === 2 && \result.own[0].length === 2 && \result.own[0][0] === "a" && \result.own[0][1] === "test"
 //@ ensures \result.tags[1].length === 2 && \result.tags[1][0] === "f" && \result.tags[1][1] === "b" && \result.own[1].length === 1 && \result.own[1][0] === "b"
 export function spotScenarioTags(): GherkinScenarios {
   return readScenarios("@f\nFeature: x\n@a @test\n# note\n\n  Scenario:  keeps  \n@b\nExample: two");
 }
 
 // pdd_spot: a line that isn't blank, a comment or a tag line drops the tags written above it: a step, or Scenario with no colon.
-//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "f"
+//@ ensures \result.titles.length === 1 && \result.tags.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "f"
 export function spotStepDropsTags(): GherkinScenarios {
   return readScenarios("@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s");
 }
@@ -519,13 +519,13 @@ export function spotTestNames(): string[] {
 }
 
 // pdd_spot: a later Feature line with no tags above it clears the earlier Feature's tags.
-//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "a"
+//@ ensures \result.titles.length === 1 && \result.tags.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "a"
 export function spotSecondFeature(): GherkinScenarios {
   return readScenarios("@f\nFeature: x\nFeature: y\n@a\nScenario: s");
 }
 
 // pdd_spot: Feature: needs no space after its colon, and Feature with no colon is another line, which drops the tags above it.
-//@ ensures \result.titles.length === 1 && \result.tags[0].length === 2 && \result.tags[0][0] === "a" && \result.tags[0][1] === "c"
+//@ ensures \result.titles.length === 1 && \result.tags.length === 1 && \result.tags[0].length === 2 && \result.tags[0][0] === "a" && \result.tags[0][1] === "c"
 export function spotFeatureColon(): GherkinScenarios {
   return readScenarios("@a\nFeature:x\n@b\nFeature\n@c\nScenario: s");
 }
