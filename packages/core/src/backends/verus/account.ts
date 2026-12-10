@@ -1796,7 +1796,7 @@ export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly Re
  * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
  * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
  */
-export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[] }; crate: string; flags: string[]; shared: boolean }[] {
+export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[]; src_path?: string }; crate: string; flags: string[]; shared: boolean }[] {
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
   const all = entry.targets ?? [];
   const sharedWith = (target: { kind: string[]; name: string }, kinds: (other: { kind: string[] }) => boolean) =>
@@ -1819,8 +1819,11 @@ const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "absent", "interru
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
  * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
- * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
- * before each run; else cargo builds where its environment says.
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. A test runs
+ * first in the target whose root file holds it, where it is compiled, then in each other target in refuteTargets'
+ * order; the order changes only how many runs it takes, since the first rejection ends the test's runs and the other
+ * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
+ * package before each run; else cargo builds where its environment says.
  */
 export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected" | "absent"> }> {
   const lines: string[] = [];
@@ -1845,7 +1848,8 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
     /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
     const partialRuns: string[] = [];
     let found: RefuteVerdict["verdict"] | undefined;
-    for (const { target, crate: crateName, flags, shared } of targets) {
+    const holdsTest = (entry: { target: { src_path?: string } }) => entry.target.src_path !== undefined && named.some(item => resolve(entry.target.src_path!) === item.file);
+    for (const { target, crate: crateName, flags, shared } of [...targets.filter(holdsTest), ...targets.filter(entry => !holdsTest(entry))]) {
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
       // In the C locale, as the reader reads what the tools print.
       const verify = async (verusArgs: readonly string[], functions?: () => Promise<RefuteFunction[] | undefined>): Promise<RefuteRun> => {

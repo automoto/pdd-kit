@@ -143,6 +143,37 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
 });
 
+// A refuted test is compiled only in the targets whose crate holds its file, so a run elsewhere only finds it absent: each
+// test runs first where its own root file is, and only goes on to the other targets when that run doesn't reject it.
+test("a refuted test runs first in the target whose root file holds it, and in each other target in turn when that run doesn't reject it", async () => {
+    const workspace = resolve("/x");
+    const file = (path: string) => resolve(workspace, path);
+    const entry = { id: packageId("counter"), name: "counter", targets: [
+        { kind: ["lib"], name: "counter", src_path: file("src/lib.rs") },
+        { kind: ["test"], name: "alpha", src_path: file("tests/alpha.rs") },
+        { kind: ["test"], name: "beta", src_path: file("tests/beta.rs") },
+    ] };
+    const place = (name: string, path: string) => ({ name, fn: name, start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: file(path) });
+    // in_beta is rejected where it is, in beta. only_in_alpha sits in beta.rs but only alpha, which includes it, rejects it.
+    const items = [place("in_beta", "tests/beta.rs"), place("only_in_alpha", "tests/beta.rs")];
+    const rejects: Record<string, string> = { in_beta: "beta", only_in_alpha: "alpha" };
+    const calls: string[] = [];
+    const run: RunCommand = async argv => {
+        if (argv[1] === "clean") return { exit_code: 0, stdout: "", stderr: "", timed_out: false };
+        const name = /pdd_refute="(\w+)"/.exec(argv.join(" "))![1]!;
+        const target = argv.includes("--lib") ? "counter" : argv[argv.indexOf("--test") + 1]!;
+        calls.push(`${name} ${target}`);
+        const kind = target === "counter" ? ["lib"] : ["test"];
+        return rejects[name] === target
+            ? { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "tests/beta.rs", line: 3 }] }), stderr: "", timed_out: false }
+            : { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "src/lib.rs", line: 9 }] }), stderr: "", timed_out: false };
+    };
+    const ran = await refuteRuns(workspace, entry, items, run, workspace);
+    assert.deepEqual(calls, ["in_beta beta", "only_in_alpha beta", "only_in_alpha counter", "only_in_alpha alpha"]);
+    assert.equal(ran.outcome, "refuted", ran.problems.join("\n"));
+    assert.deepEqual(ran.lines, ["refuted    in_beta  (Verus rejects it, as it must)", "refuted    only_in_alpha  (Verus rejects it, as it must)"]);
+});
+
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: resolve("/x") };

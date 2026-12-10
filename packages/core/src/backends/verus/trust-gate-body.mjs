@@ -9509,8 +9509,11 @@ const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "veri
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
  * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
- * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
- * before each run; else cargo builds where its environment says.
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. A test runs
+ * first in the target whose root file holds it, where it is compiled, then in each other target in refuteTargets'
+ * order; the order changes only how many runs it takes, since the first rejection ends the test's runs and the other
+ * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
+ * package before each run; else cargo builds where its environment says.
  */
 async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
     const lines = [];
@@ -9537,7 +9540,8 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
         const partialRuns = [];
         let found;
-        for (const { target, crate: crateName, flags, shared } of targets) {
+        const holdsTest = (entry) => entry.target.src_path !== undefined && named.some(item => resolve(entry.target.src_path) === item.file);
+        for (const { target, crate: crateName, flags, shared } of [...targets.filter(holdsTest), ...targets.filter(entry => !holdsTest(entry))]) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
             // In the C locale, as the reader reads what the tools print.
             const verify = async (verusArgs, functions) => {
