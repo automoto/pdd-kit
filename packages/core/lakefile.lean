@@ -41,6 +41,11 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/plans/contract-name-rules.ts and its tests
+lean_lib ContractNameRules where
+  srcDir := "src/plans"
+  roots := #[`«contract-name-rules.types», `«contract-name-rules.def», `«contract-name-rules.proof», `«contract-name-rules.test.def»]
+
 -- src/readers/depfile-names.ts and its tests
 lean_lib DepfileNames where
   srcDir := "src/readers"

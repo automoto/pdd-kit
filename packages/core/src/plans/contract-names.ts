@@ -34,6 +34,10 @@ import { palcsAnnotations, type PalcsAnnotations } from "../backends/pulse-cshar
 import { decodeEntities, openingTag } from "./plan-outline.ts";
 import { blankBytes, fileStart, nodesOfKinds, structuralMatches, textOfBytes } from "../tools/ast-grep.ts";
 import type { ByteOffset, StructuralMatch } from "../tools/ast-grep.ts";
+import {
+  attributeName, boldTexts, callReaches, csharpStrings, lemmaScriptClause, palClauses, takesClauses, unexplained,
+  verbatimText,
+} from "./contract-name-rules.ts";
 import { glossaryFoldTitle, groupOf, sectionReference } from "./fold-shape.ts";
 
 export interface UnexplainedName {
@@ -184,16 +188,6 @@ export const annotationsFor = {
   lemmaScript: { read: lemmaScriptAnnotations, contracts: "LemmaScript's TypeScript" },
 } as const;
 
-/** The text inside the parentheses that open at `open`, or the rest of the text when they never close. */
-function parenthesized(text: string, open: number): string {
-  let depth = 0;
-  for (let index = open; index < text.length; index++) {
-    if (text[index] === "(") depth++;
-    else if (text[index] === ")" && --depth === 0) return text.slice(open + 1, index);
-  }
-  return text.slice(open + 1);
-}
-
 /** A call anywhere in an expression, with or without type arguments: the patterns most grammars read as calls. */
 const anyCall = ["$CALLEE($$$ARGS)", "$CALLEE<$$$TYPES>($$$ARGS)"];
 
@@ -229,20 +223,13 @@ export const verusClauseKinds = [
   "invariant_except_break_clause", "invariant_ensures_clause", "opens_invariants_clause", "no_unwind_clause",
 ];
 
-/** The strings a C# argument list holds, plain or verbatim, as the text they stand for. */
-function csharpStrings(list: string): string[] {
-  return [...list.matchAll(/@"((?:[^"]|"")*)"|"((?:[^"\\]|\\.)*)"/g)]
-    .map(([, verbatim, plain]) => verbatim !== undefined
-      ? verbatim.replaceAll('""', '"')
-      : JSON.parse(`"${plain}"`) as string);
-}
+/** The strings a C# argument list holds, plain or verbatim, as the text they stand for; a plain one's escapes are JSON's. */
+const csharpTexts = (list: string) =>
+  csharpStrings(list).map(({ verbatim, raw }) => verbatim ? verbatimText(raw) : JSON.parse(`"${raw}"`) as string);
 
-/** The name an attribute is written with, without its namespace or its `Attribute` suffix: `Requires`. */
-const attributeName = (written: string, namespace: string) =>
-  written.trim().replace(new RegExp(`^${namespace}\\.`), "").replace(/Attribute$/, "");
-
-/** Whether a C# receiver is a type's name, as in `Specs.IsSorted(…)`, which calls a static method. */
-const typeReceiver = (receiver: string) => /^[A-Z]\w*$/.test(receiver.trim());
+/** Whether a call reaches a definition in the grammar whose files end in `extension`, by their shapes. */
+const reachesIn = (extension: string) => (call: Call, definition: Definition) =>
+  callReaches(extension, call.receiver !== undefined, call.receiver ?? "", definition.method);
 
 /** The words a C declaration starts with before its declarator at byte `at`, back to the statement before it. */
 const leading = (text: string, at: ByteOffset) => textOfBytes(text, fileStart, at).split(/[;{}]/).at(-1) ?? "";
@@ -253,32 +240,29 @@ const verusContractKinds = ["requires_clause", "ensures_clause", "returns_clause
 /** The expressions of the comments lsc reads as annotations: its prefix, one of its keywords, then the expression. */
 async function lemmaScriptClauses(code: Code): Promise<string[]> {
   const { prefix, keywords } = code.annotations.lemmaScript!;
+  const listed = [...keywords];
   const comments = await nodesOfKinds(["comment"], [], [code.file], code.signal);
   return comments.matches.flatMap(({ text }) => {
-    const content = text.trim().startsWith(prefix) ? text.trim().slice(prefix.length) : undefined;
-    const keyword = content?.split(/\s/, 1)[0];
-    const read = content !== undefined && keyword !== undefined && keywords.has(keyword);
-    return read ? [content.slice(keyword.length)] : [];
+    const { read, clause } = lemmaScriptClause(text, prefix, listed);
+    return read ? [clause] : [];
   });
 }
 
 /** Each string an attribute pal-csharp defines with a string parameter takes: a C# expression. */
 async function csharpClauses(code: Code): Promise<string[]> {
   const { attributes, namespace } = code.annotations.csharp!;
+  const taking = [...attributes];
   const applied = await nodesOfKinds(["attribute"], ["name"], [code.file], code.signal);
   return applied.matches
-    .filter(attribute => attributes.has(attributeName(attribute.metaVariables?.name ?? "", namespace)))
-    .flatMap(attribute => csharpStrings(attribute.text.slice((attribute.metaVariables?.name ?? "").length)));
+    .filter(attribute => takesClauses(attribute.metaVariables?.name ?? "", namespace, taking))
+    .flatMap(attribute => csharpTexts(attribute.text.slice((attribute.metaVariables?.name ?? "").length)));
 }
 
 /**
  * Each clause macro's argument, which may span lines: to C's grammar a macro is text, so it is found by name.
  */
-function palClauses(code: Code): string[] {
-  const { clauses: macros } = code.annotations.pal!;
-  return [...code.text.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)]
-    .filter(call => macros.has(call[1]!) && code.text[call.index! - 1] !== ".")
-    .map(call => parenthesized(code.text, call.index! + call[0].length - 1));
+function palCodeClauses(code: Code): string[] {
+  return palClauses(code.text, [...code.annotations.pal!.clauses]);
 }
 
 /**
@@ -323,7 +307,7 @@ const verus: Grammar = {
   // A function's contract is what its requires, ensures, returns and recommends clauses state; a measure or a loop's
   // invariant states none.
   contract: async code => (await nodesOfKinds(verusContractKinds, [], [code.file], code.signal)).matches.length > 0,
-  reaches: (call, definition) => (call.receiver !== undefined) === definition.method,
+  reaches: reachesIn("rs"),
 };
 const lemmaScript: Grammar = {
   extension: "ts",
@@ -339,7 +323,7 @@ const lemmaScript: Grammar = {
   // A contract is an annotation that states an expression; a bare marker, such as one that only names the function's
   // kind, states none.
   contract: async code => (await lemmaScriptClauses(code)).some(clause => clause.trim()),
-  reaches: (call, definition) => call.receiver === undefined && !definition.method,
+  reaches: reachesIn("ts"),
 };
 const csharp: Grammar = {
   extension: "cs",
@@ -359,7 +343,7 @@ const csharp: Grammar = {
     await clauseCalls(await csharpClauses(code), code, "cs", clause => `_ = (${clause});\n`, { patterns: anyCall }),
   contract: async code => (await csharpClauses(code)).some(clause => clause.trim()),
   // C# calls a method of the same object without a receiver, and a static one through its type's name.
-  reaches: (call, definition) => call.receiver === undefined || typeReceiver(call.receiver) !== definition.method,
+  reaches: reachesIn("cs"),
 };
 const palC: Grammar = {
   extension: "c",
@@ -377,10 +361,10 @@ const palC: Grammar = {
   // ast_grep reads a bare call pattern in C as a declaration, so a call is the call node of a statement.
   calls: async code => {
     const query = { patterns: ["void f(void) { $CALLEE($$$ARGS); }"], selector: "call_expression" };
-    return await clauseCalls(palClauses(code), code, "c", clause => `void clause(void) {\n(${clause});\n}\n`, query);
+    return await clauseCalls(palCodeClauses(code), code, "c", clause => `void clause(void) {\n(${clause});\n}\n`, query);
   },
-  contract: async code => palClauses(code).some(clause => clause.trim()),
-  reaches: (call, definition) => call.receiver === undefined && !definition.method,
+  contract: async code => palCodeClauses(code).some(clause => clause.trim()),
+  reaches: reachesIn("c"),
   // Comments are blanked, byte for byte, so a clause macro or a pure marker a comment names is never read as code.
   prepare: async (file, text, signal) => {
     const comments = await nodesOfKinds(["comment"], [], [file], signal);
@@ -585,12 +569,6 @@ function elided(text: string): string[] {
   return items.map(item => item.join("\n")).filter(item => item.trim());
 }
 
-/** Whether `text` names `name` in backticks, alone or in code such as `renew_post(old, new)`. */
-const mentions = (text: string, name: string) => {
-  const named = new RegExp(`(?:^|[^A-Za-z0-9_])${name}(?:[^A-Za-z0-9_]|$)`);
-  return [...text.matchAll(/`([^`]+)`/g)].some(match => named.test(match[1]!));
-};
-
 /** A heading as the reader sees it, without its links' targets. */
 const plainTitle = (title: string) => title.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
 
@@ -623,8 +601,7 @@ export async function unexplainedContractNames(
   const glossaryEnd = glossaryStart < 0 ? -1 : blocks.findIndex((block, at) => at > glossaryStart && chapter(block));
   const glossary = glossaryStart < 0 ? "" : blocks.slice(glossaryStart, glossaryEnd < 0 ? undefined : glossaryEnd)
     .flatMap(block => block.kind === "text" ? [block.text] : []).join("\n");
-  const glossaryTerms = [...glossary.matchAll(/\*\*([^*]+)\*\*/g)].map(match => match[1]!);
-  const inGlossary = (name: string) => glossaryTerms.some(term => mentions(term, name) || term.trim() === name);
+  const glossaryTerms = boldTexts(glossary);
 
   // Every code block is read for the functions it declares. A contract before the Glossary is where the reader meets
   // a name: one outside the folds, or an entrypoint's, which each invariant's formal spec opens with: every block under
@@ -677,8 +654,9 @@ export async function unexplainedContractNames(
   const checked = await calledNames(code, signal, reads);
   const called = new Map(checked.called.map((names, at) => [code[at]!.index, names]));
 
-  const misses: UnexplainedName[] = [];
-  const met = new Set<string>();
+  // Each name a shown contract calls, in the order the plan shows the calls, with the section that shows each call.
+  const names: string[] = [];
+  const sections: string[] = [];
   let section = "";
   blocks.forEach((block, index) => {
     // An entrypoint's heading is named without its number, and its subsections are the entrypoint's still.
@@ -693,11 +671,11 @@ export async function unexplainedContractNames(
     else if (block.kind === "fold" && block.title && block.title !== glossaryFoldTitle && !/^Scenario:/.test(block.title)
       && !/^Formal (?:spec|model)s?(?:\s+of\s|$)/.test(block.title)) section = block.title;
     for (const name of called.get(index) ?? []) {
-      if (met.has(name)) continue;
-      met.add(name);
-      if (!inGlossary(name)) misses.push({ section: plainTitle(section), name });
+      names.push(name);
+      sections.push(section);
     }
   });
+  const misses = unexplained(names, glossaryTerms).map(at => ({ section: plainTitle(sections[at]!), name: names[at]! }));
   return { misses, unread: checked.unread };
 }
 
