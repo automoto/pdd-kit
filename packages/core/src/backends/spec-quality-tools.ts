@@ -180,9 +180,23 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
-/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+/**
+ * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
+ * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
+ * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
+ * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await rm(tree, { recursive: true, force: true });
+            break;
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 100));
+        }
+    }
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
