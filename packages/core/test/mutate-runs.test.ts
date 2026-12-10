@@ -144,13 +144,30 @@ test("an iteration run stops at its first survivor or its budget and says it is 
         [["--budget", "--sample", "3"], "--budget needs a value."],
         [["--max", "0.5"], "--max is a whole number of at least 1, not 0.5."],
         [["--jobs", "0"], "--jobs is a whole number of at least 1, not 0."],
-        [["--timeout", "soon"], "--timeout is a number of seconds above 0, not soon."],
+        [["--timeout", "soon"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not soon."],
+        // A limit or budget longer than Node's timers keep would fire after 1 ms: refused before anything runs.
+        [["--timeout", "2147484"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not 2147484."],
+        [["--budget", "1e9"], "--budget is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not 1e9."],
     ] as const) {
         await assert.rejects(
             mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "refused"), "--out", join(scratch, "refused.json"), "--root", root, "inc.js", ...args], signal),
             (error: Error) => error instanceof UsageError && error.message.startsWith(problem),
         );
     }
+});
+
+// The unmutated check may reuse a build cache a mutated rebuild can't, so it can be far quicker than any mutant: an explicit
+// --timeout is each mutant's limit as given, never cut to ten times that check.
+test("each mutant may run as long as --timeout gives, however quick the unmutated check was; without it, ten times that check and at least a minute", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const longest = await run(root, scratch, "longest", ["--timeout", "2147483"]);
+    assert.match(longest.printed, /^Time limit: 2147483 s per mutant \(--timeout\)\.$/m, "the longest a timer keeps is a limit as given, never 1 ms");
+    assert.deepEqual(longest.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], longest.printed);
+    const given = await run(root, scratch, "given", ["--timeout", "900"]);
+    assert.match(given.printed, /^Time limit: 900 s per mutant \(--timeout\)\.$/m, given.printed);
+    assert.deepEqual(given.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], "a quick check under a long limit kills every mutant");
+    const defaulted = await run(root, scratch, "defaulted");
+    assert.match(defaulted.printed, /^Time limit: 60 s per mutant, ten times the unmutated check's \d+\.\d s and at least 60 s; /m, defaulted.printed);
 });
 
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {

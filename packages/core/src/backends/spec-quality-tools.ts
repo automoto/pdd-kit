@@ -51,10 +51,21 @@ const shell = (command: string) => {
     if (cmd === undefined) throw new Error("--check runs in cmd.exe, and no folder that PATH names by its drive or share holds one.");
     return [cmd, "/d", "/s", "/c", command];
 };
-/** `--timeout <seconds>` in milliseconds; undefined when absent or not a positive number, for a run with no wall-clock limit. */
+/** The longest delay Node's timers keep: a longer one fires after 1 ms, so a limit or budget can't be longer. */
+const longestTimer = 2_147_483_647;
+/** The most seconds a `--timeout` or `--budget` can give, whole: about 24.8 days. */
+const mostSeconds = Math.floor(longestTimer / 1000);
+/**
+ * `--timeout <seconds>` in milliseconds; undefined when absent, not a positive number, or longer than Node's timers keep
+ * (`mostSeconds`), for a run with no wall-clock limit.
+ */
 const seconds = (value: string | undefined) => {
     const parsed = value === undefined ? Number.NaN : Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : undefined;
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= mostSeconds ? parsed * 1000 : undefined;
+};
+/** Refuses a `--timeout` or `--budget` that isn't a number of seconds in the range a timer can keep. */
+const secondsArgument = (name: string, value: string | undefined, usage: string) => {
+    if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0 and at most ${mostSeconds} (the longest Node's timers keep), not ${value}.\n${usage}`);
 };
 
 /** Directories never copied into a mutation tree: version control, and Rust's build output, which a check in the tree rebuilds. */
@@ -486,10 +497,10 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
-            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0). Default: max(60, 10x the baseline duration)." },
+            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0, at most 2147483), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
             { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
-            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0): reuse --work cache and stop at the first survivor." },
+            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0, at most 2147483): reuse --work cache and stop at the first survivor." },
         ],
         exitCodes: [
             { term: "0", description: "Ran and printed the mutation summary." },
@@ -540,9 +551,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         for (const [name, value] of [["--max", maxArgument], ["--jobs", jobsArgument], ["--sample", sampleArgument]] as const) {
             if (value !== undefined && wholeNumber(value) === undefined) throw new UsageError(`${name} is a whole number of at least 1, not ${value}.\n${usage}`);
         }
-        for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) {
-            if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0, not ${value}.\n${usage}`);
-        }
+        for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) secondsArgument(name, value, usage);
         // The project and --work as the file system has them, every link on the way followed, before mutate writes or
         // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
         const named = resolve(optionValue(args, "--root") ?? process.cwd());
@@ -827,7 +836,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             cores: Math.max(...loads.map(each => each.cores)), memory: Math.max(...loads.map(each => each.memory)),
             idleCores: Math.min(...loads.map(each => each.idleCores)), freeMemory: Math.min(...loads.map(each => each.freeMemory)),
         };
-        const perMutant = Math.min(limit ?? Number.POSITIVE_INFINITY, Math.max(60_000, baselineMs * 10));
+        // An explicit --timeout is each mutant's time as given. Without one, ten times the unmutated check's, and at least a
+        // minute: the unmutated check may reuse a build cache (Lean's .olean files, cargo's target) that a mutated rebuild
+        // can't, so the report says how the limit was set, and a slow rebuild needs --timeout.
+        const perMutant = limit ?? Math.max(60_000, baselineMs * 10);
         const jobs = wholeNumber(jobsArgument) ?? mutantJobs(load, tried.length);
         // Only an iteration run reads the cache, under a key of everything the check reads and runs with, and how many ran beside it.
         const cacheDirectory = await keptFolder(join(scratch, "cache"));
@@ -981,6 +993,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
             `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             ...toldHow === undefined ? [] : [`Sources: ${toldHow}.`],
+            limit === undefined
+                ? `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant, ten times the unmutated check's ${(baselineMs / 1000).toFixed(1)} s and at least 60 s; a mutant that rebuilds what the unmutated check found already built may need --timeout.`
+                : `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant (--timeout).`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
             `Report: ${resolve(out)}`,
         ].join("\n");
@@ -1043,7 +1058,7 @@ const differentialHelp = (backend: string): ToolHelp => {
             { term: "--out <report.json>", description: "Required. Output path for the JSON differential report read by spec-quality." },
             { term: "--seed <seed>", description: "Seed passed to the harness in PDD_SEED. Default: random 12-character hex string." },
             { term: "--cases <count>", description: `Number of generated inputs or traces passed in PDD_CASES. Default: ${specQualityThresholds.differentialCases} for pairwise, ${specQualityThresholds.replayCases} for replay.` },
-            { term: "--timeout <seconds>", description: "Per-command timeout in seconds (> 0). Default: no limit." },
+            { term: "--timeout <seconds>", description: "Per-command timeout in seconds (> 0, at most 2147483). Default: no limit." },
             { term: "--root <dir>", description: "The project root used to resolve relative paths. Default: the current directory." },
         ],
         exitCodes: [
@@ -1071,6 +1086,7 @@ const differential: BackendTool = {
         const target = positionals(args, options)[0];
         const out = optionValue(args, "--out");
         if (target === undefined || !out) throw new UsageError(`${target === undefined ? "Name the harness" : "--out is required"}.\n${differentialUsage}`);
+        secondsArgument("--timeout", optionValue(args, "--timeout"), differentialUsage);
         const root = resolve(optionValue(args, "--root") ?? process.cwd());
         const manifestPath = resolve(root, target.endsWith(".json") ? target : join(target, "manifest.json"));
         const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined);
