@@ -37,11 +37,18 @@
  *   exempt;
  * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
  *   PAL keeps nothing;
+ * - a function a run's C file defines with no module PAL wrote for that definition with a body, which F* verified with
+ *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
+ *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
+ *   file of its run and no header its preprocessor opened;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
  *   own TRUSTED comment at, or above, that declaration;
  * - and a TRUSTED comment that sits on none of them.
+ *
+ * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
+ * obligation, each proved module evidence, and each finding above a refusal, so only the ledger's verdict says it holds.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
@@ -51,20 +58,24 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
+import { pathFrom, realPathAsStored, repositoryPath, shownPath, type RealPath, type RepoPath } from "../../workflows/lib/repository-paths.ts";
+import { leavesFolder } from "../../leaves-folder.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
-import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { blankFStar } from "../fstar-kit/fstar-scan-rules.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
+import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { readClangAst, type AstFunction } from "../../readers/clang-ast.ts";
 import { readDepfile } from "../../readers/depfile.ts";
 import { readNulList } from "../../readers/git-list.ts";
 import { symbolClass } from "../../readers/nm.ts";
 import {
-  buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
+  buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
   type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbols, type PalCommand,
 } from "./build.ts";
 import {
   assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert,
-  withLiteralKeys, withPalAssert, withoutPalAnnotations, type CDeclaration, type CToken,
+  outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, type CDeclaration, type CToken,
 } from "./preprocessed.ts";
 
 /**
@@ -141,6 +152,30 @@ function contractOf(name: string, fst: string, fsti: string | undefined): Contra
   return pure ? { text: pure[1]!.trim(), divergent: false } : undefined;
 }
 
+/**
+ * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
+ * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
+ * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
+ */
+function definesBody(text: string, name: string): boolean {
+  const lines = blankFStar(text).split("\n");
+  const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
+  for (const [at, line] of lines.entries()) {
+    const found = head.exec(line);
+    if (found === null) continue;
+    if (found[1] === "let") {
+      // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
+      const end = lines.indexOf("", at);
+      if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" ="))) return true;
+      continue;
+    }
+    let next = at + 1;
+    while (next < lines.length && /^\s+\S/.test(lines[next]!)) next++;
+    if (lines[next] === "{") return true;
+  }
+  return false;
+}
+
 /** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
 export function irDeclarations(ir: string): { name: string | undefined; inline: number; text: string }[] {
   const found: { name: string | undefined; inline: number; text: string }[] = [];
@@ -164,6 +199,10 @@ export type PalTrustOptions = { runs: readonly PalRun[]; root: string; owned?: (
  */
 type Reading = {
   file: string; tokens: CToken[]; raw: CDeclaration[]; read: CToken[]; build: CToken[]; command: FileCommand; standards: { pal: string; build: string };
+  /** The C PAL's preprocessor printed, as it printed it, and the folder it ran in, which its line markers' files are read from. */
+  output: string; outputCwd: string;
+  /** Each name the build's preprocessor printed, pal.h's annotations and their anchors not taken out. */
+  built: ReadonlySet<string>;
   /** The files each compiler opened, from its own dependency output, which no directive in a file can change. */
   opened: { pal: string[]; build: string[] };
 };
@@ -307,6 +346,9 @@ async function readBoth(file: string, command: PalCommand, cwd: string, expansio
     build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
     command: build,
     opened: { pal: opened.pal.records, build: opened.build.records },
+    output: palOutput.stdout,
+    outputCwd: pal.cwd,
+    built: new Set(preprocessedTokens(buildOutput.stdout).map(token => token.text)),
   };
 }
 
@@ -340,6 +382,197 @@ function palInput(path: string): string {
   return `${lead}${parts.join("/")}`;
 }
 
+/**
+ * The prefix PAL gives the TU-local names of each file of a run of more than one, which tells them apart from another
+ * file's (src/pass/linkage.rs, `identities` and `prefix`, at the pinned commit): `__pal_tu_`, the 64-bit FNV-1a of the
+ * file's real path from the deepest folder all of the run's files are under, its parts joined by `/`, and `_`. A run of
+ * one file has none. Undefined when a real path can't be read, as PAL then translates nothing.
+ */
+function unitPrefixes(files: readonly string[]): Map<string, string> | undefined {
+  if (files.length < 2) return new Map(files.map(file => [file, ""]));
+  let reals: RealPath[];
+  try {
+    reals = files.map(file => realPathAsStored(file, true));
+  } catch {
+    return undefined;
+  }
+  let top = dirname(reals[0]!);
+  for (const real of reals) {
+    while (leavesFolder(relative(top, dirname(real)))) {
+      if (dirname(top) === top) return undefined;
+      top = dirname(top);
+    }
+  }
+  const prefixes = new Map<string, string>();
+  for (const [index, real] of reals.entries()) {
+    let hash = 0xcbf29ce484222325n;
+    for (const byte of Buffer.from(pathFrom(top, real), "utf8")) hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+    prefixes.set(files[index]!, `__pal_tu_${hash.toString(16).padStart(16, "0")}_`);
+  }
+  return prefixes;
+}
+
+/** The name the account gives a run's C file, a source it must account for: the file and the run, since one file can be in two. */
+const runSource = (root: string, run: number, file: string) => `${shownPath(root, file)} in run ${run + 1}`;
+
+/** The key of a function a run's C file defines and of the module PAL proved for it: PAL's name for it, the file, the line its definition starts on, and the run. */
+const functionKey = (run: number, file: RepoPath, name: string, line: number) => `${name} at ${file}:${line} in run ${run + 1}`;
+
+/** PAL's anchors for pal.h's Pulse blocks, by the start of the name and the annotation pal.h gives each (cpp/impl.cpp's HandleDecl at the pinned commit). */
+const palAnchors: readonly (readonly [prefix: string, annotation: string])[] = [
+  ["__pal_include_anchor", "pal-includes"], ["__pal_let_anchor", "pal-let"], ["__pal_let_rec_anchor", "pal-let-rec"],
+  ["__pal_letimpure_anchor", "pal-letimpure"], ["__pal_type_anchor", "pal-type"],
+];
+
+/**
+ * The annotation an annotate attribute names, read from the text clang parsed where it starts: `annotate`,
+ * `__annotate__` or a `clang::` one, `(`, a string literal, then `)` when it has no other argument or `,` when it has,
+ * with only spaces and tabs between them, so that no other line, which a macro's end or a directive could make other
+ * tokens, lies between. Undefined for any other text, a macro or a split string among them: an annotation it can't read
+ * exempts no function.
+ */
+function annotationAt(text: Buffer, offset: number): { name: string; more: boolean } | undefined {
+  const match = /^(?:(?:clang|_Clang|__clang__)[ \t]*::[ \t]*)?(?:annotate|__annotate__)[ \t]*\([ \t]*"([^"\\\r\n]*)"[ \t]*([),])/.exec(text.subarray(offset, offset + 4096).toString("latin1"));
+  return match === null ? undefined : { name: match[1]!, more: match[2] === "," };
+}
+
+/**
+ * One PAL run the obligations are read for: each C file the account read whole, with the database command it checked,
+ * the C PAL's preprocessor printed for it (`output`, from its folder `outputCwd`), which the account compared with the
+ * build's, and the names the build's preprocessor printed for it; and the prefix PAL gives each file's TU-local names.
+ */
+type ObligationRun = {
+  index: number; root: string; cwd: string; command: PalCommand;
+  read: readonly { file: string; database: DatabaseCommand | undefined; output: string; outputCwd: string; built: ReadonlySet<string> }[];
+  prefixes: Map<string, string> | undefined;
+};
+
+/**
+ * pulse-c's obligation source: each function a run's C file itself defines, which PAL must have proved, read from
+ * clang's AST of the C PAL's preprocessor printed for the file, the very text the account compared with the build's
+ * (`palAst` reads it from the standard input), and placed by that text's line markers. Each is keyed by the name PAL
+ * gives it (the file's prefix before a TU-local one's in a run of several files, `unitPrefixes`), its file, the line
+ * its definition starts on and the run. PAL keeps a declaration only where clang places its start in the file PAL is
+ * given (src/pass/prune.rs), and leaves out, by its documentation, only these, each of which prints a SKIP line:
+ *
+ * - a function `_pal_ignore` marks on every declaration of it, as `isIgnored` in cpp/impl.cpp reads it: an annotate
+ *   attribute `pal-ignore` with no argument;
+ * - PAL's own anchor for pal.h's `_include_pulse`, `_let`, `_let_rec`, `_letimpure` and `_type` blocks, which it reads
+ *   as Pulse: a function of that name with the block's annotation and its two arguments, no parameter, no result, an
+ *   empty body, and a name the build's preprocessor never prints for the file, so the build compiles no such function;
+ * - a definition a header holds (doc/internals.md, "Prune"): PAL translates it only where the run's code calls it.
+ *
+ * Every annotation is read from that same text, where clang says it starts, so what exempts a function is what clang
+ * parsed and the account compared. A file whose AST clang can't make is incomplete; a declaration it can't read or
+ * place, or one whose earlier declaration the AST doesn't hold, is unread.
+ */
+async function palObligations(ledger: TrustLedger, lines: string[], run: ObligationRun): Promise<void> {
+  const show = (path: string) => shownPath(run.root, path);
+  /** The SKIP lines printed for the definitions of headers, which each file of the run that includes them holds. */
+  const shown = new Set<string>();
+  for (const { file, database, output, outputCwd, built } of run.read) {
+    const source = runSource(run.root, run.index, file);
+    const main = repositoryPath(run.root, file);
+    let real: RealPath;
+    try {
+      real = realPathAsStored(file, true);
+    } catch {
+      lines.push(ledger.incomplete(`AST        ${show(file)}  its real path can't be read, so which declarations clang places in it can't be told`));
+      continue;
+    }
+    if (main === undefined) {
+      lines.push(ledger.incomplete(`AST        ${show(file)}  isn't in the repository, so the functions it defines can't be keyed`));
+      continue;
+    }
+    const text = Buffer.from(output, "utf8");
+    const ast = palAst(run.command, database, run.cwd);
+    const ran = await runCommand(ast.argv, ast.cwd, { ...process.env, LC_ALL: "C" }, text);
+    if (ran.code !== 0) {
+      lines.push(ledger.incomplete(`AST        ${show(file)}  clang's AST of it, which tells the functions it defines, can't be made: ${showCommand(ast.argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}`));
+      continue;
+    }
+    const unread = (line: string) => lines.push(ledger.unread(`UNREAD     clang's AST of ${show(file)}: ${line}`));
+    const before = lines.length;
+    const declarations = ledger.records(readClangAst(ran.stdout), `clang's AST of ${show(file)}`, lines);
+    let complete = lines.length === before;
+    const byId = new Map(declarations.map(declaration => [declaration.id, declaration]));
+    const places = outputPlaces(output);
+    /** The annotations of `declaration`, each read from the text clang parsed where it says the annotation starts; undefined for each it can't read. */
+    const annotations = (declaration: AstFunction) => declaration.annotations.map(annotation => {
+      const read = annotation.spelled?.file === "<stdin>" ? annotationAt(text, annotation.spelled.offset) : undefined;
+      return read === undefined ? undefined : { ...read, args: annotation.args };
+    });
+    const reals = new Map<string, RealPath | undefined>();
+    const realOf = (path: string) => {
+      if (!reals.has(path)) {
+        try {
+          reals.set(path, realPathAsStored(path, true));
+        } catch {
+          reals.set(path, undefined);
+        }
+      }
+      return reals.get(path);
+    };
+    let asked = 0;
+    for (const definition of declarations) {
+      if (definition.body === undefined) continue;
+      const { name } = definition;
+      // Where the definition starts, by the line markers of the text clang parsed.
+      const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
+      const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
+      const at = path === undefined ? undefined : realOf(path);
+      if (place === undefined || path === undefined || at === undefined) {
+        unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+        complete = false;
+        continue;
+      }
+      const where = `${show(path)}:${place.line}`;
+      if (at !== real) {
+        const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+        if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line)) lines.push(line);
+        shown.add(line);
+        continue;
+      }
+      // Every declaration of it, from the definition back to the first, each by the id its later one names.
+      const chain = [definition];
+      for (let previous = definition.previous; previous !== undefined && chain.length <= declarations.length; previous = chain.at(-1)!.previous) {
+        const earlier = byId.get(previous);
+        if (earlier === undefined) break;
+        chain.push(earlier);
+      }
+      if (chain.at(-1)!.previous !== undefined) {
+        unread(`${name} at ${where}: its earlier declaration ${chain.at(-1)!.previous} isn't a function declaration of the AST`);
+        complete = false;
+        continue;
+      }
+      const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
+      if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
+        && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
+        lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+        continue;
+      }
+      if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
+        lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+        continue;
+      }
+      // A function is TU-local when any declaration of it says static, which the later ones inherit.
+      const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
+      if (prefix === undefined) {
+        lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+        complete = false;
+        continue;
+      }
+      const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+      if (unknown !== undefined) lines.push(unknown);
+      asked++;
+    }
+    if (!asked && complete) {
+      const unknown = ledger.nothingToCheck(source);
+      if (unknown !== undefined) lines.push(unknown);
+    }
+  }
+}
+
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens: readonly CToken[]): Map<string, CToken[]> {
   const files = new Map<string, CToken[]>();
@@ -361,15 +594,19 @@ function declarationNames(tokens: readonly CToken[]): Map<CToken, string> {
 const declarationsAt = (readings: readonly Reading[], origin: ModuleOrigin, name: string) => readings.flatMap(reading => reading.raw).filter(declaration =>
   declaration.functions.includes(name) && declaration.tokens.some(token => token.file === origin.file && token.line >= origin.start.line && token.line <= origin.end.line));
 
-type FuncModule = { run: number; module: string; origin: ModuleOrigin; kind: "external" | "pure" | "defined"; contract: Contract | undefined; clean: boolean };
+/**
+ * A function module PAL wrote: `clean` when no error or escape was found in it; `proved` when, beyond that, it defines
+ * its function with a body and F* says it verified it, discharging every condition, which only positive evidence shows.
+ */
+type FuncModule = { run: number; module: string; origin: ModuleOrigin; kind: "external" | "pure" | "defined"; contract: Contract | undefined; clean: boolean; proved: boolean };
 
 /** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
 export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean }> {
   const root = resolve(options.root);
   const show = (path: string) => shownPath(root, path);
   const lines: string[] = [];
-  let problems = 0;
-  const fail = (line: string) => { problems++; lines.push(line); };
+  const ledger = new TrustLedger();
+  const fail = (line: string) => { lines.push(ledger.refusal(line)); };
   const sources = new Map<string, SourceText>();
   const read = async (path: string) => {
     if (!sources.has(path)) {
@@ -454,6 +691,9 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   };
 
   for (const [index, run] of options.runs.entries()) {
+    // Each C file of the run is a source the account must account for: by the functions it defines, or by its AST's word
+    // that it defines none.
+    for (const entry of run.files) ledger.source(runSource(root, index, resolve(root, entry)));
 
     const out = resolve(root, run.out);
     const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
@@ -477,11 +717,14 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     }
 
     const errored = new Set<string>();
+    /** Each implementation F* says it verified, discharging every verification condition: its own positive word. */
+    const verified = new Set<string>();
     for (const name of names) {
       const module = name.replace(/\.fsti?$/, "");
       const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
       if (messages === undefined) { fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`); errored.add(module); continue; }
-      const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
+      const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
+      if (name.endsWith(".fst") && discharged && modules.includes(module)) verified.add(module);
       for (const line of unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
       if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
@@ -529,7 +772,10 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
         continue;
       }
       if (origin === undefined || module !== `Func_${origin.declName}`) continue;
-      functions.push({ run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module) });
+      functions.push({
+        run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
+        proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+      });
     }
 
     // Each _inline_pulse PAL's IR shows, at the declaration PAL's output places.
@@ -614,6 +860,44 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       lines.push(`compared   ${show(file)}  as PAL reads it and as the build compiles it: ${showCommand(reading.command.argv.filter((word, at, argv) => word !== "-MD" && word !== "-MF" && argv[at - 1] !== "-MF"))}`);
     }
 
+    // What the run had to prove: each function its C files define, read from clang's AST of each file read whole, the
+    // database command the gate checked for it and nothing read again.
+    const whole: ObligationRun["read"][number][] = [];
+    for (const reading of here) {
+      const database = await databases.get(reading.file);
+      whole.push({ file: reading.file, database: typeof database === "object" ? database : undefined, output: reading.output, outputCwd: reading.outputCwd, built: reading.built });
+    }
+    await palObligations(ledger, lines, { index, root, cwd, command, read: whole, prefixes: unitPrefixes(run.files.map(entry => resolve(root, entry))) });
+    // What PAL proved of them: each function module it wrote with a body that F* verified with no error and no escape, by
+    // the file and line PAL places it at. One PAL places in a header its preprocessor opened is the header's function,
+    // which the run's code calls and no obligation names; one it places anywhere else proves what can't be told.
+    const runFiles = new Set(run.files.map(entry => repositoryPath(root, resolve(root, entry))).filter((path): path is RepoPath => path !== undefined));
+    const headers = new Set<RealPath>();
+    for (const reading of here) {
+      for (const opened of reading.opened.pal) {
+        try {
+          headers.add(realPathAsStored(opened, true));
+        } catch {
+          // A header whose real path can't be read places no module.
+        }
+      }
+    }
+    for (const proved of functions.filter(entry => entry.run === index && entry.clean && entry.proved)) {
+      const { origin } = proved;
+      const path = origin.file === undefined ? undefined : repositoryPath(root, origin.file);
+      if (path !== undefined && runFiles.has(path)) {
+        ledger.evidence("pal-function", functionKey(index, path, origin.declName, origin.start.line), proved.module);
+        continue;
+      }
+      let header = false;
+      try {
+        header = origin.file !== undefined && headers.has(realPathAsStored(origin.file, true));
+      } catch {
+        header = false;
+      }
+      if (!header) lines.push(ledger.unread(`UNREAD     ${proved.module}: PAL places it in ${origin.file === undefined ? "no file" : show(origin.file)}, neither a C file of its run nor a header its preprocessor opened, so what it proves can't be told`));
+    }
+
     // _pal_admit, however a macro spelled it: the annotation PAL reads it by.
     const admits = new Map<string, CToken>();
     for (const reading of here) for (const annotation of palAnnotations(reading.tokens)) if (annotation.value === "pal-admit") admits.set(at(annotation.token), annotation.token);
@@ -696,7 +980,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       fail(`ASSUMPTION ${at(declarations.find(declaration => declaration.body)!.tokens[0])}  ${name} has a body that PAL took as an outside function's (_pal_admit, however it is spelled), whatever comment it has: prove it instead`);
       continue;
     }
-    const proved = functions.find(other => other.kind === "defined" && other.clean && other.origin.declName === name && other.contract !== undefined && contract !== undefined
+    const proved = functions.find(other => other.clean && other.proved && other.origin.declName === name && other.contract !== undefined && contract !== undefined
       && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
     const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
     if (proved !== undefined && proved.origin.file !== undefined) {
@@ -783,8 +1067,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   }
 
   const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
-  lines.push(...trust.lines);
-  problems += trust.problems;
-  lines.push(verdict(problems));
-  return { text: lines.join("\n"), ok: problems === 0 };
+  for (const line of trust.lines) lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { text: lines.join("\n"), ok: verdict.justified };
 }

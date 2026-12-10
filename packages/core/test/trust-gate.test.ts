@@ -485,6 +485,142 @@ async function emptyPalOut(root: string, out = "out") {
   return dir;
 }
 
+/** The line the account prints for a function a run's C file defines with no module PAL proved for it. */
+const unproved = (file: string, line: number, name: string, emitted = name) => `UNPROVED   ${file}:${line} ${name}  pal-function ${emitted} at ${file}:${line} in run 1: the tools' output holds no evidence for it`;
+
+test("pulse-c: each function a run's C file defines needs a module PAL proved for that very definition, by its name, file and line, so an empty translation, a lost module, one at another line and one F* rejected leave it unproved", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\nint32_t caller(int32_t x) _ensures(return == 0) { return pay(x); }\n",
+  });
+  const gate = () => palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  const pay = { file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] as [number, number] };
+  const caller = { file: "Func_caller.fst", text: proved("caller"), fsti: iface("caller", "True"), messages: targetMessages("Func_caller"), decl: "caller", from: "a.c", line: 4, end: [4, 70] as [number, number] };
+  const translated = async (...modules: (typeof pay)[]) => {
+    await rm(join(root, "out"), { recursive: true, force: true });
+    await palOut(root, modules);
+    return gate();
+  };
+
+  // What PAL writes when it keeps nothing of the file, as for a compilation database that names it relatively.
+  await emptyPalOut(root);
+  const empty = await gate();
+  assert.equal(empty.ok, false, empty.text);
+  for (const expected of [unproved("a.c", 3, "pay"), unproved("a.c", 4, "caller")]) assert.ok(empty.text.split("\n").includes(expected), `${expected}\n${empty.text}`);
+  assert.equal(lastLine(empty.text), "trust account: 2 problem(s): read the lines above", empty.text);
+
+  const both = await translated(pay, caller);
+  assert.equal(both.ok, true, both.text);
+
+  const lost = await translated(pay);
+  assert.equal(lost.ok, false);
+  assert.ok(lost.text.split("\n").includes(unproved("a.c", 4, "caller")), lost.text);
+  assert.equal(lastLine(lost.text), "trust account: 1 problem(s): read the lines above", lost.text);
+
+  const elsewhere = await translated({ ...pay, line: 4 }, caller);
+  assert.equal(elsewhere.ok, false);
+  assert.ok(elsewhere.text.split("\n").includes(unproved("a.c", 3, "pay")), elsewhere.text);
+  assert.ok(elsewhere.text.split("\n").includes("STRAY      Func_pay  pal-function pay at a.c:4 in run 1: evidence for nothing the account had to check"), elsewhere.text);
+  assert.equal(lastLine(elsewhere.text), "trust account: 2 problem(s): read the lines above", elsewhere.text);
+
+  const rejected = await translated({ ...pay, messages: message(19, "Error", "Assertion failed", "out/Func_pay.fst", 20) }, caller);
+  assert.equal(rejected.ok, false);
+  assert.ok(rejected.text.split("\n").includes(unproved("a.c", 3, "pay")), rejected.text);
+
+  // Only positive evidence counts: a module F* verified that defines no func_pay, or spells its definition only in a
+  // comment or a string, or one that defines it but that F* never said it verified.
+  const definition = proved("pay").slice(`${palHeader("Func_pay")}${targetFacts}`.length);
+  for (const lacking of [
+    { ...pay, text: `${palHeader("Func_pay")}${targetFacts}` },
+    { ...pay, text: `${palHeader("Func_pay")}${targetFacts}(*\n${definition}*)\n` },
+    { ...pay, text: `${palHeader("Func_pay")}${targetFacts}let text = "\n${definition.replaceAll("\"", "")}"\n` },
+    { ...pay, messages: targetMessages("Func_pay").split("\n").slice(0, 3).join("\n") },
+  ]) {
+    const result = await translated(lacking, caller);
+    assert.equal(lastLine(result.text), "trust account: 1 problem(s): read the lines above", result.text);
+    assert.ok(result.text.split("\n").includes(unproved("a.c", 3, "pay")), result.text);
+  }
+});
+
+test("pulse-c: in a run of several files a static function is known by the prefix PAL gives its file, so one file's module never proves another file's function of the same name", async t => {
+  const code = (name: string) => `#include "pal.h"\n#include <stdint.h>\nstatic int32_t step(int32_t x);\nstatic int32_t step(int32_t x) _ensures(return == x) { return x; }\nint32_t ${name}(int32_t x) _ensures(return == x) { return step(x); }\n`;
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": code("a"), "b.c": code("b") });
+  const module = (decl: string, from: string, line: number) => ({ file: `Func_${decl}.fst`, text: proved(decl), fsti: iface(decl, "True"), messages: targetMessages(`Func_${decl}`), decl, from, line, end: [line, 70] as [number, number] });
+  // PAL's prefix for each file of a run of two: the 64-bit FNV-1a of its path from their common folder.
+  const [aStep, bStep] = ["__pal_tu_e61d9a19046653df_step", "__pal_tu_ff772d1912942856_step"];
+  const gate = () => palTrust({ runs: [{ files: [join(root, "a.c"), join(root, "b.c")], specs: [], out: join(root, "out") }], root });
+
+  await palOut(root, [module(aStep, "a.c", 4), module("a", "a.c", 5), module("b", "b.c", 5)]);
+  const lost = await gate();
+  assert.equal(lost.ok, false);
+  assert.ok(lost.text.split("\n").includes(unproved("b.c", 4, "step", bStep)), lost.text);
+  assert.equal(lastLine(lost.text), "trust account: 1 problem(s): read the lines above", lost.text);
+
+  await rm(join(root, "out"), { recursive: true });
+  await palOut(root, [module(aStep, "a.c", 4), module("a", "a.c", 5), module(bStep, "b.c", 4), module("b", "b.c", 5)]);
+  const both = await gate();
+  assert.equal(both.ok, true, both.text);
+});
+
+test("pulse-c: PAL leaves out only what it documents, each with a SKIP line: a function _pal_ignore marks on every declaration, its anchor for a pal.h block, and a header's definition; _pal_ignore with an argument or on a parameter, and a function named as an anchor without its shape or that the build compiles, still need a proved module", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "helper.h": "#include <stdint.h>\nstatic inline int32_t helper(int32_t x) { return x; }\n",
+    "other.c": "int ghost;\n",
+    "a.c": [
+      "#include \"pal.h\"",                                                                        // 1
+      "#include \"helper.h\"",                                                                     // 2
+      "int32_t skipped(int32_t x) _pal_ignore;",                                                 // 3
+      "int32_t skipped(int32_t x) { return x; }",                                                // 4
+      "_let(foo, 1)",                                                                            // 5
+      "__attribute__((annotate(\"pal-ignore\", 1))) int32_t numbered(int32_t x) { return x; }",   // 6
+      "int32_t param(int32_t x _pal_ignore) { return x; }",                                      // 7
+      "void __pal_let_anchor_evil(void) { }",                                                    // 8
+      "int32_t user(int32_t x) _ensures(return == x) { return helper(x); }",                     // 9
+      "[[clang::annotate(\"pal-let\", 1, 2)]] void __pal_let_anchor_77(void) {}",                 // 10
+      "",
+    ].join("\n"),
+  });
+  await palOut(root, [
+    { file: "Func_user.fst", text: proved("user"), fsti: iface("user", "True"), messages: targetMessages("Func_user"), decl: "user", from: "a.c", line: 9, end: [9, 70] },
+    { file: "Func_helper.fst", text: proved("helper"), fsti: iface("helper", "True"), messages: targetMessages("Func_helper"), decl: "helper", from: "helper.h", line: 2, end: [2, 50] },
+    { file: "Func_ghost.fst", text: proved("ghost"), fsti: iface("ghost", "True"), messages: targetMessages("Func_ghost"), decl: "ghost", from: "other.c", line: 1, end: [1, 10] },
+    // The Pulse PAL wrote for the _let at line 5, which is how PAL says it read the anchor there as a block.
+    { file: "Let_foo.fst", text: `${palHeader("Let_foo")}let foo = 1\n`, decl: "foo", from: "a.c", line: 5 },
+  ]);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(result.ok, false);
+  const lines = result.text.split("\n");
+  for (const expected of [
+    "SKIP       a.c:4  skipped: _pal_ignore on every declaration of it, so PAL leaves it out",
+    "SKIP       helper.h:2  helper: a header's definition, which PAL proves only where the code it translates calls it",
+    unproved("a.c", 6, "numbered"),
+    unproved("a.c", 7, "param"),
+    unproved("a.c", 8, "__pal_let_anchor_evil"),
+    // The anchor's whole shape, but in C the build compiles too, not from pal.h's proof-only macro.
+    unproved("a.c", 10, "__pal_let_anchor_77"),
+    "UNREAD     Func_ghost: PAL places it in other.c, neither a C file of its run nor a header its preprocessor opened, so what it proves can't be told",
+  ]) assert.ok(lines.includes(expected), `${expected}\n${result.text}`);
+  assert.match(result.text, /^SKIP {7}a\.c:5 {2}__pal_let_anchor_\d+: PAL's anchor for a pal\.h Pulse block, which it reads as Pulse and the build's C never holds$/m);
+  assert.equal(lastLine(result.text), "trust account: 5 problem(s): read the lines above", result.text);
+  assert.doesNotMatch(result.text, /^(?:UNPROVED|STRAY) .*(?:user|helper|skipped)\b/m, "a proved function, a header's function PAL proved where it is called, and an ignored one are accounted for");
+});
+
+/** Whether the build's cc is GCC, which compiles a nested function that clang refuses. */
+const ccIsGcc = /Free Software Foundation/.test(spawnSync(process.env.CC || "cc", ["--version"], { encoding: "utf8" }).stdout ?? "");
+
+test("pulse-c: a C file whose AST PAL's clang can't make is read only in part, so the account isn't justified however its modules read", { skip: ccIsGcc ? false : "the build's cc isn't GCC, which compiles a nested function" }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t outer(int32_t x) _ensures(return == x) { int32_t inner(int32_t y) { return y; } return inner(x); }\n",
+  });
+  await palOut(root, [{ file: "Func_outer.fst", text: proved("outer"), fsti: iface("outer", "True"), messages: targetMessages("Func_outer"), decl: "outer", from: "a.c", line: 3, end: [3, 90] }]);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^AST {8}a\.c {2}clang's AST of it, which tells the functions it defines, can't be made: /m, result.text);
+  assert.match(result.text, /^SKIPPED +a\.c in run 1: no obligation was enumerated from it, and nothing says it holds none$/m, result.text);
+});
+
 test("pulse-c: a compilation database whose command names a C file other than by the absolute path PAL is given, as a path relative to its directory does, is refused, since PAL then keeps none of the file", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
   const root = await project(t, {
     "src/pal.h": testPalHeader,

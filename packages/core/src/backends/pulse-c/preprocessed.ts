@@ -81,6 +81,28 @@ export function preprocessedTokens(output: string): CToken[] {
 }
 
 /**
+ * The place of each line of a preprocessor's `-E` output, `output`'s line n at index n - 1: the file and line its line
+ * markers give, as `preprocessedTokens` reads them; undefined for a line marker itself.
+ */
+export function outputPlaces(output: string): ({ file: string; line: number } | undefined)[] {
+  const places: ({ file: string; line: number } | undefined)[] = [];
+  let file = "";
+  let line = 1;
+  for (const text of output.replace(/\r\n/g, "\n").split("\n")) {
+    const mark = marker.exec(text);
+    if (mark) {
+      line = Number(mark[1]);
+      file = markerFile(mark[2]!);
+      places.push(undefined);
+      continue;
+    }
+    places.push({ file, line });
+    line++;
+  }
+  return places;
+}
+
+/**
  * The lines of a C source that hold a `#line` directive or a GNU line marker (`# 12 "file"`), as the preprocessor reads
  * them: lines spliced at a backslash, comments gone, and `%:` and `??=` read as `#`. Either renames the lines that
  * follow in the preprocessor's output, so the gate refuses them in the repository's files; directives are lexical, so

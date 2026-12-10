@@ -16,7 +16,11 @@ export const external = (name: string, ensures = "True") => `${iface(name, ensur
 export const proved = (name: string, body = "  var_x", ensures = "True") => `${iface(name, ensures)}{\n${body}\n}\n`.replace(palHeader(`Func_${name}`), `${palHeader(`Func_${name}`)}${targetFacts}`);
 /** F*'s JSON message, as `--message_format json` prints one. */
 export const message = (number: number, level: string, text: string, file: string, line: number) => JSON.stringify({ msg: [text], level, range: { def: { file_name: file, start_pos: { line, col: 0 }, end_pos: { line, col: 0 } }, use: { file_name: file, start_pos: { line, col: 0 }, end_pos: { line, col: 0 } } }, number, ctx: [] });
-export const targetMessages = (module: string) => ["little_endian", "ptr_64", "max_align"].map((fact, index) => message(335, "Warning", `Admitting a top-level assumption ${module}.Palow_${fact}`, `out/${module}.fst`, 9 + index)).join("\n");
+/** What F* prints checking a module PAL wrote that it verifies: a 335 for each of PAL's target facts, then that it verified the module and discharged every condition. */
+export const targetMessages = (module: string) => [
+  ...["little_endian", "ptr_64", "max_align"].map((fact, index) => message(335, "Warning", `Admitting a top-level assumption ${module}.Palow_${fact}`, `out/${module}.fst`, 9 + index)),
+  `Verified module: ${module}`, "All verification conditions discharged successfully",
+].join("\n");
 
 export type PalModule = { file: string; text: string; fsti?: string; messages?: string; decl: string; from: string; line: number; end?: [line: number, character: number] };
 
@@ -29,6 +33,10 @@ export const testPalHeader = [
   "#define _requires(p) __attribute__((annotate(\"pal-requires\", __capture_args(p))))",
   "#define _ensures(p) __attribute__((annotate(\"pal-ensures\", __capture_args(p))))",
   "#define _pal_admit __attribute__((annotate(\"pal-admit\")))",
+  "#define _pal_ignore __attribute__((annotate(\"pal-ignore\")))",
+  "#define __pal_concat_ind(x, y) x ## y",
+  "#define __pal_concat(x, y) __pal_concat_ind(x, y)",
+  "#define _let(sig, body) [[clang::annotate(\"pal-let\", __capture_args(sig), __capture_args(body))]] void __pal_concat(__pal_let_anchor_, __COUNTER__) (void) {}",
   "#define _inline_pulse(args) _inline_pulse(__capture_args(args))",
   "#undef assert",
   "#define assert(x) __pal_c_assert(x)",
@@ -36,6 +44,8 @@ export const testPalHeader = [
   "#define _requires(p)",
   "#define _ensures(p)",
   "#define _pal_admit",
+  "#define _pal_ignore",
+  "#define _let(sig, body)",
   "#endif",
   "",
 ].join("\n");
@@ -43,14 +53,15 @@ export const testPalHeader = [
 /**
  * A stand-in for PAL's checkout under `root`: its test/pal.h, and the clang PAL was built with, which here is the
  * system's own cc, so the gate's two readings of the C differ only by what C2PULSE makes of it; but for the driver's
- * `-###`, which tells a file it compiles from an option's operand, and is clang's own.
+ * `-###`, which tells a file it compiles from an option's operand, and the AST the obligations are read from, which are
+ * clang's own.
  */
 export async function fakePal(root: string): Promise<string> {
   const home = join(root, ".pal");
   await mkdir(join(home, "test"), { recursive: true });
   await mkdir(join(home, "target", "llvm-23-bin"), { recursive: true });
   await writeFile(join(home, "test", "pal.h"), testPalHeader);
-  writeStandIn(join(home, "target", "llvm-23-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
+  writeStandIn(join(home, "target", "llvm-23-bin", "clang"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*|*\" -ast-dump=json \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n");
   return home;
 }
 

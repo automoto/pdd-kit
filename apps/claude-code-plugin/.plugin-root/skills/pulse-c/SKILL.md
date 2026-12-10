@@ -121,7 +121,12 @@ of `nm`'s listing or of a compiler's dependency file that the gate can't read fa
 letter doesn't say what the link binds (`i`, an indirect function; `u`, a unique global). PAL keeps nothing of a file
 whose compilation database command names it any other way than as the absolute path PAL is given, such as a path
 relative to the command's folder, so `check` and the gate refuse that database: write the command with the file's
-absolute path, as CMake and Bear do. A unit's own prove sees only its files, so a call
+absolute path, as CMake and Bear do. Each function a C file of the run defines needs a module PAL wrote for that
+definition, with a body, which F* verified with no error and no escape, at the line the definition starts on: the gate
+reads the definitions from clang's AST of the file, as PAL's clang reads it, so a translation that lost one, or kept
+nothing, fails with an `UNPROVED` line. PAL leaves out only a function `_pal_ignore` marks on every declaration, its own
+anchors for pal.h's Pulse blocks, and a header's definition, which it proves only where the code it translates calls it;
+each prints a `SKIP` line. A unit's own prove sees only its files, so a call
 into a file outside the unit needs a TRUSTED comment there.
 
 | Tool | What it prints |

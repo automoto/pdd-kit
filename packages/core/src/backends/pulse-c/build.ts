@@ -24,15 +24,18 @@ export const palArgvFile = "pal.argv";
 export type Ran = { code: number | null; stdout: string; stderr: string };
 
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
-export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
+export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env, input?: Buffer): Promise<Ran> {
   return new Promise(done => {
     const file = commandProgram(argv[0]!, cwd, env);
     if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    // A program that exits before it reads all of `input` closes the pipe: its exit code says how it ended.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    child.stdout.on("data", chunk => stdout.push(chunk));
-    child.stderr.on("data", chunk => stderr.push(chunk));
+    child.stdout!.on("data", chunk => stdout.push(chunk));
+    child.stderr!.on("data", chunk => stderr.push(chunk));
     child.on("error", error => done({ code: null, stdout: "", stderr: error.message }));
     child.on("close", code => done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") }));
   });
@@ -336,6 +339,22 @@ export function palPreprocessor(command: PalCommand, database: DatabaseCommand |
     argv: [
       palClang(command), ...database?.mode === undefined ? [] : [database.mode], ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [],
       "-E", ...mode, ...command.includes.flatMap(header => ["-include", header]), ...database?.after === undefined ? [] : ["--", ...database.after], file,
+    ],
+    cwd: database?.directory ?? cwd,
+  };
+}
+
+/**
+ * clang's AST, as JSON, of C that `palPreprocessor` printed, read from the standard input: the clang PAL is built with, in
+ * the database's driver mode, with the command's flags and `-fno-builtin` as PAL has them, reading the input as C already
+ * preprocessed, so the AST is of exactly the text given. The preprocessor's own flags (`-I`, `-D`, `-include`) have
+ * nothing left to do.
+ */
+export function palAst(command: PalCommand, database: DatabaseCommand | undefined, cwd: string): FileCommand {
+  return {
+    argv: [
+      palClang(command), ...database?.mode === undefined ? [] : [database.mode], "-fno-builtin", ...database?.flags ?? [],
+      "-x", "cpp-output", "-fsyntax-only", "-Wno-unused-command-line-argument", "-Xclang", "-ast-dump=json", "-",
     ],
     cwd: database?.directory ?? cwd,
   };

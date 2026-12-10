@@ -265,6 +265,10 @@ To run each gate on your machine, use these commands:
 - A file must read the same to PAL and to your compiler, so `#ifdef C2PULSE` or `__clang__` tricks fail.
 - A proved function with external linkage must be the only definition of its symbol.
 - A compilation database fails when its command names a C file differently from the absolute path that PAL receives. PAL keeps nothing of such a file.
+- Each function that a C file defines needs a module that PAL proved for that definition. A function that PAL loses fails with an `UNPROVED` line. PAL leaves out three kinds of function by its own rules, and the account prints a `SKIP` line for each one:
+  - a function with `_pal_ignore` on every declaration;
+  - an anchor function that pal.h writes for a block of Pulse code;
+  - a function that a header defines. PAL proves it only where the translated code calls it.
 - Each unproved outside function, each `_include_pulse` module, and each `_inline_pulse` needs a `// TRUSTED:` comment.
 
 **Pulse for C#:**

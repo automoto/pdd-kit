@@ -12,14 +12,17 @@ export interface FStarMessage { level: string; number: number; text: string; fil
 
 /**
  * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
- * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
- * reported, which a reader can't use.
+ * reported, 0 when it says none; each module F* says it verified as an implementation (`Verified module: <name>`);
+ * whether F* says it discharged every verification condition; and each line that isn't an issue or one of F*'s own
+ * lines of what it verified or reported, which a reader can't use.
  */
-export function readFStarMessages(output: string): { messages: FStarMessage[]; errorsReported: number; unreadable: string[] } {
+export function readFStarMessages(output: string): { messages: FStarMessage[]; errorsReported: number; verified: string[]; discharged: boolean; unreadable: string[] } {
   const read = readFStarOutput(output);
   const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
   const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
-  return { messages, errorsReported, unreadable: read.unread };
+  const verified = read.records.flatMap(record => record.kind === "verified" && !record.iface ? [record.module] : []);
+  const discharged = read.records.some(record => record.kind === "errors" && record.count === 0);
+  return { messages, errorsReported, verified, discharged, unreadable: read.unread };
 }
 
 /**

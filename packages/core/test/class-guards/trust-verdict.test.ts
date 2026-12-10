@@ -151,6 +151,7 @@ const verdictText: GuardRule = {
  * a test of its own that the account's reader records and its verdict go through the same ledger.
  */
 const accounts: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palTrust" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
   // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
@@ -225,6 +226,7 @@ const readerUnread: GuardRule = {
  * adds its own, as `{ file, symbol }`, the file from the repository's root.
  */
 const obligationSources: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palObligations" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
   // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
