@@ -56,7 +56,9 @@ test("tells a stable release's readers to install it by its version", () => {
 });
 
 test("refuses a tag that isn't v and a release version, and a prerelease flag that isn't true or false", () => {
-  for (const args of [["0.1.0", "false"], ["v0.1", "false"], ["", "true"], ["v0.1.0", "yes"], ["v0.1.0"]]) {
+  // Which tags are release tags is proved: isReleaseTag's contract in packages/core/src/release-rules.ts, and its
+  // spots. This checks that the script refuses one, and the flag it reads itself.
+  for (const args of [["0.1.0", "false"], ["v0.1.0", "yes"], ["v0.1.0"]]) {
     const { code, stdout, stderr } = notes(...args);
     assert.equal(code, 2, `${JSON.stringify(args)}: ${stdout}${stderr}`);
     assert.equal(stdout, "", JSON.stringify(args));

@@ -11,6 +11,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isPrerelease, isReleaseVersion, releaseTagOf } from "../packages/core/src/release-rules.ts";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = file => readFileSync(join(root, file), "utf8");
 
@@ -22,9 +24,6 @@ function jsonManifests() {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "package.json", "packages/**/package.json", "apps/**/package.json", "apps/**/plugin.json", "apps/**/gemini-extension.json"], { cwd: root, encoding: "utf8" });
   return tracked.split("\0").filter(file => file !== "" && !/(^|\/)(test|tests|fixtures)\//.test(file));
 }
-
-/** A version the installer takes as a release: MAJOR.MINOR.PATCH, and a prerelease such as -rc.1 or -alpha.1. */
-const releaseVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 
 /** A manifest's own version line, as the repository formats JSON: changing it leaves the rest of the file as it is. */
 const topLevelVersion = /^(  "version": ")([^"]+)(")/m;
@@ -63,7 +62,7 @@ function loaderCheckVersions() {
 }
 
 function setVersion(version) {
-  if (!releaseVersion.test(version)) {
+  if (!isReleaseVersion(version)) {
     console.error(`${version} isn't a release version such as 0.2.0 or 0.2.0-rc.1.`);
     process.exit(2);
   }
@@ -88,7 +87,7 @@ if (first === "--set") {
 }
 
 const version = JSON.parse(read("package.json")).version;
-if (!releaseVersion.test(version)) {
+if (!isReleaseVersion(version)) {
   console.error(`The root package.json's version ${version} isn't a release version such as 0.2.0 or 0.2.0-rc.1.`);
   process.exit(1);
 }
@@ -98,9 +97,9 @@ if (behind.length > 0) {
   console.error(`These files aren't at the root package.json's version ${version}: ${list}. Run: node scripts/release-version.mjs --set ${version}`);
   process.exit(1);
 }
-if (first !== undefined && first !== `v${version}`) {
-  console.error(`The tag ${first} doesn't match the root package.json's version ${version}: tag v${version} instead.`);
+if (first !== undefined && first !== releaseTagOf(version)) {
+  console.error(`The tag ${first} doesn't match the root package.json's version ${version}: tag ${releaseTagOf(version)} instead.`);
   process.exit(1);
 }
 console.log(`version=${version}`);
-console.log(`prerelease=${version.includes("-")}`);
+console.log(`prerelease=${isPrerelease(version)}`);

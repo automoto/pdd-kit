@@ -6,11 +6,10 @@
 //   node scripts/release-notes.mjs <tag> <prerelease>   prints the Install section for <tag>, such as v0.2.0, where
 //                                                       <prerelease> is true or false as release-version.mjs prints it
 
-/** A release tag the installer takes: v, MAJOR.MINOR.PATCH, and a prerelease such as -rc.1. */
-const releaseTag = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
+import { isReleaseTag } from "../packages/core/src/release-rules.ts";
 
 const [tag, prerelease] = process.argv.slice(2);
-if (!releaseTag.test(tag ?? "") || (prerelease !== "true" && prerelease !== "false")) {
+if (!isReleaseTag(tag ?? "") || (prerelease !== "true" && prerelease !== "false")) {
   console.error("Usage: node scripts/release-notes.mjs <tag> <prerelease>, such as v0.2.0 false or v0.2.0-rc.1 true.");
   process.exit(2);
 }

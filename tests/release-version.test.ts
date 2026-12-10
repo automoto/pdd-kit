@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "release-version.mjs");
+const rules = join(import.meta.dirname, "..", "packages", "core", "src", "release-rules.ts");
 const scratch = temporary("pdd-kit-release-version-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -19,6 +20,8 @@ function repository(files: Record<string, string>): string {
   }
   mkdirSync(join(root, "scripts"), { recursive: true });
   copyFileSync(script, join(root, "scripts", "release-version.mjs"));
+  mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
+  copyFileSync(rules, join(root, "packages", "core", "src", "release-rules.ts"));
   for (const args of [["init", "--quiet"], ["add", "--all"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
   return root;
 }
@@ -36,7 +39,7 @@ const loader = (version: string) =>
 
 const release = (version: string, plugin: string, loaderVersion = version) => ({
   "package.json": manifest(version, `\n  "dependencies": { "@githubnext/pdd-kit-core": "${version}" },`),
-  "packages/core/package.json": manifest(version),
+  "packages/core/package.json": manifest(version, `\n  "type": "module",`),
   "apps/claude-code-plugin/.plugin-root/.claude-plugin/plugin.json": manifest(plugin),
   "apps/core-fixture/test/fixtures/package.json": manifest("9.9.9"),
   "packages/natives/Cargo.toml": `[package]\nname = "pdd-kit-natives"\nversion = "${version}"\n`,
@@ -76,9 +79,9 @@ test("a tag that isn't v and the version fails", () => {
 });
 
 test("--set refuses a version the installer wouldn't take as a release", () => {
+  // Which versions are releases is proved: isReleaseVersion in packages/core/src/release-rules.ts, through
+  // isReleaseTag's contract and its spots. This checks that the script refuses one and writes nothing.
   const root = repository(release("0.2.0", "0.2.0"));
-  for (const version of ["0.2", "02.0.0", "0.2.0-rc-1", "0.2.0+build.1", ""]) {
-    assert.equal(run(root, "--set", version).code, 2, version);
-  }
+  assert.equal(run(root, "--set", "0.2").code, 2);
   assert.equal(readFileSync(join(root, "package.json"), "utf8"), release("0.2.0", "0.2.0")["package.json"]);
 });

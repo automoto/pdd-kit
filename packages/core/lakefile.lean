@@ -185,6 +185,11 @@ lean_lib RegistryCheckRules where
   srcDir := "src/backends"
   roots := #[`«registry-check-rules.types», `«registry-check-rules.def», `«registry-check-rules.proof», `«registry-check-rules.test.types», `«registry-check-rules.test.def», `«registry-check-rules.test.proof»]
 
+-- src/release-rules.ts and its tests
+lean_lib ReleaseRules where
+  srcDir := "src"
+  roots := #[`«release-rules.types», `«release-rules.def», `«release-rules.spec», `«release-rules.proof», `«release-rules.test.def»]
+
 -- src/backends/tla/replay-rules.ts and its tests
 lean_lib ReplayRules where
   srcDir := "src/backends/tla"
