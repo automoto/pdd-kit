@@ -59,7 +59,9 @@ Everything lives in the user's projects, with no folder of its own.
   `src/Pal.Annotations/bin/Debug/net10.0/Pal.Annotations.dll`. pal-csharp is built under `.pdd-kit/vendor/pal-csharp`
   (or where `PDD_KIT_PALCS_HOME` points): `palcs` at `src/Pal.Tool/bin/Debug/net10.0/palcs`, its F* at `tools/fstar/bin/fstar.exe`
   (built from source by pal-csharp's `make tools`, recorded in `tools/fstar/version.txt`) and the checked Pulse library
-  under `pulse/_cache`. Check these facts against the installed pal-csharp.
+  under `pulse/_cache`. F\*'s own libraries (ulib and Pulse's) are built with their proofs admitted (`ADMIT=1`), as the
+  F\* team builds its releases, so they are trusted as F\* ships them. pal-csharp's Pulse library and every module of
+  the unit are checked. Check these facts against the installed pal-csharp.
 
 ## Commands
 
