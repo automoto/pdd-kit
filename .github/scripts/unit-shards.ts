@@ -108,13 +108,74 @@ export function unitGroups(repository: Repository, units: readonly string[], tar
   return [...groups.values()];
 }
 
-/** Groups spread over `total` runners, the largest first, each to the runner with the fewest units so far. */
-export function runnerParts(groups: readonly (readonly string[])[], total: number): string[][] {
+/** Seconds each unit's proof steps took on one runner, by the unit as `unitGroups` names it. */
+export type UnitTimes = ReadonlyMap<string, number>;
+
+/** The committed timings file each runner reads its part by, beside this script. */
+export const unitTimesFile = join(import.meta.dirname, "lemmascript-unit-times.json");
+
+/**
+ * The timings file's seconds by unit: a JSON object whose every value is a positive finite number. Anything else is
+ * refused, so a broken file stops the runners rather than spreading the units by guesses.
+ */
+export function readUnitTimes(text: string): Map<string, number> {
+  const read: unknown = JSON.parse(text);
+  if (read === null || typeof read !== "object" || Array.isArray(read)) throw new Error("the timings file isn't a JSON object of seconds by unit");
+  const times = new Map<string, number>();
+  for (const [unit, seconds] of Object.entries(read)) {
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) throw new Error(`the timings file gives ${unit} ${JSON.stringify(seconds)}, not a positive number of seconds`);
+    times.set(unit, seconds);
+  }
+  return times;
+}
+
+/**
+ * Each unit's seconds: its measured time, or for a unit with none, such as a new one, the mean of the measured ones;
+ * with nothing measured, every unit counts 1, so the runners share the units by count.
+ */
+export function unitSeconds(times: UnitTimes): (unit: string) => number {
+  const measured = [...times.values()];
+  const fallback = measured.length === 0 ? 1 : measured.reduce((sum, seconds) => sum + seconds, 0) / measured.length;
+  return unit => times.get(unit) ?? fallback;
+}
+
+/**
+ * Groups spread over `total` runners by their units' seconds: the longest group first, each to the runner with the
+ * least time so far, the first such runner on a tie. A group is never split, since its units prove together.
+ */
+export function runnerParts(groups: readonly (readonly string[])[], total: number, seconds: (unit: string) => number = () => 1): string[][] {
   const parts: string[][] = Array.from({ length: total }, () => []);
-  for (const group of [...groups].sort((left, right) => right.length - left.length || left[0]!.localeCompare(right[0]!))) {
-    parts.reduce((fewest, part) => (part.length < fewest.length ? part : fewest)).push(...group);
+  const loads: number[] = parts.map(() => 0);
+  const cost = (group: readonly string[]) => group.reduce((sum, unit) => sum + seconds(unit), 0);
+  const order = groups.map(group => ({ group, cost: cost(group), first: [...group].sort()[0]! }));
+  for (const { group, cost } of order.sort((left, right) => right.cost - left.cost || right.group.length - left.group.length || left.first.localeCompare(right.first))) {
+    const least = loads.indexOf(Math.min(...loads));
+    parts[least]!.push(...group);
+    loads[least]! += cost;
   }
   return parts;
+}
+
+/**
+ * Why the runners' `parts` don't hold each of `units` exactly once, or undefined when they do: a unit no runner proves
+ * would pass unproved, and one on two runners would prove twice what one runner's time was measured for.
+ */
+export function coverageProblem(parts: readonly (readonly string[])[], units: readonly string[]): string | undefined {
+  const chosen = new Set(units);
+  const runners = new Map<string, number[]>();
+  const problems: string[] = [];
+  parts.forEach((part, index) => {
+    for (const unit of part) {
+      if (!chosen.has(unit)) problems.push(`runner ${index + 1} holds ${unit}, which isn't a unit to prove`);
+      runners.set(unit, [...(runners.get(unit) ?? []), index + 1]);
+    }
+  });
+  for (const unit of units) {
+    const on = runners.get(unit) ?? [];
+    if (on.length === 0) problems.push(`no runner proves ${unit}`);
+    else if (on.length > 1) problems.push(`${unit} is on runners ${on.slice(0, -1).join(", ")} and ${on.at(-1)}`);
+  }
+  return problems.length === 0 ? undefined : problems.join("; ");
 }
 
 /** Each tracked `.def.lean`'s unit: the TypeScript file beside it, or with none, the `.def.lean` itself. */
@@ -123,14 +184,14 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
   return tracked.has(source) ? source : file;
 }
 
+/** One runner's part: its units, the generated files that name them, and the seconds they were measured at. */
+export type RunnerPart = { units: string[]; generated: string[]; seconds: number };
+
 /**
- * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
- * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
- * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
- * it needs every unit proved; without, they share every group. Either way the runners' parts together hold each chosen
- * `.def.lean` just once.
+ * Every runner's part, as `runnerUnits` describes it, and why the runners prove what they do. It throws when the parts
+ * don't hold each chosen unit exactly once (see `coverageProblem`).
  */
-export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
+export function runnerPlan(repository: Repository, total: number, targets: Targets, changed?: readonly Change[], seconds: (unit: string) => number = () => 1): { generated: string[]; parts: RunnerPart[]; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
@@ -149,8 +210,29 @@ export function runnerUnits(repository: Repository, shard: number, total: number
       }
     }
   }
-  const part = new Set(runnerParts(groups, total)[shard - 1]);
-  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
+  const parts = runnerParts(groups, total, seconds);
+  const problem = coverageProblem(parts, groups.flat());
+  if (problem !== undefined) throw new Error(`The runners' parts don't hold each unit to prove exactly once: ${problem}`);
+  return {
+    generated,
+    parts: parts.map(part => {
+      const held = new Set(part);
+      return { units: part, generated: generated.filter(file => held.has(unitOf(tracked, file))), seconds: part.reduce((sum, unit) => sum + seconds(unit), 0) };
+    }),
+    why,
+  };
+}
+
+/**
+ * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
+ * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
+ * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
+ * it needs every unit proved; without, they share every group, by their units' `seconds` (see `runnerParts`). Either
+ * way the runners' parts together hold each chosen `.def.lean` just once.
+ */
+export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], seconds?: (unit: string) => number): { generated: string[]; mine: Set<string>; why: string } {
+  const { generated, parts, why } = runnerPlan(repository, total, targets, changed, seconds);
+  return { generated, mine: new Set(parts[shard - 1]!.generated), why };
 }
 
 /**
@@ -400,9 +482,13 @@ function main(argv: readonly string[]): number {
   // With --touched, a pull request proves the units its change touches; anything else, or a change that can't be read,
   // proves them all.
   const changed = touched && process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange(ts) : undefined;
-  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed);
+  const seconds = unitSeconds(readUnitTimes(readFileSync(unitTimesFile, "utf8")));
+  const { generated, parts, why } = runnerPlan(repository, place.total, gateTargets(ts, repository), changed, seconds);
+  const part = parts[place.shard - 1]!;
+  const mine = new Set(part.generated);
+  const longest = Math.max(...parts.map(other => other.seconds));
   console.log(`The runners prove ${why}.`);
-  console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
+  console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files, measured at ${Math.round(part.seconds)} s; the longest runner's part was measured at ${Math.round(longest)} s:`);
   for (const file of mine) console.log(`  ${file}`);
   const others = generated.filter(file => !mine.has(file));
   if (others.length > 0) execFileSync("git", ["--literal-pathspecs", "rm", "--cached", "--quiet", "--", ...others]);

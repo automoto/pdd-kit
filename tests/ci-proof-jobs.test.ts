@@ -26,20 +26,20 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
     backend: "lemmascript",
     changes: [{
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
-      add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5" },
-      why: "five runners share the units, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
+      add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/24" },
+      why: "24 runners share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "npm ci --ignore-scripts --no-audit --no-fund\nnode .github/scripts/unit-backends.ts" },
       why: "the backend's own refusals on each committed unit, as `pdd-kit tool backend` makes them locally, so CI blocks what the local tool refuses; a project's CI runs no pdd-kit, so the backend's own steps can't",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
-      add: { run: "git reset -q\nnode .github/scripts/unit-shards.ts ${{ matrix.shard }}/5 --touched\necho \"units=$(git ls-files '*.def.lean' | wc -l)\" >> \"$GITHUB_OUTPUT\"" },
+      add: { run: "git reset -q\nnode .github/scripts/unit-shards.ts ${{ matrix.shard }}/24 --touched\necho \"units=$(git ls-files '*.def.lean' | wc -l)\" >> \"$GITHUB_OUTPUT\"" },
       why: "on a pull request, the Lean steps prove only the runner's part of the units the change touches, after the check above took every unit: a speed-up, not a check",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
-      add: { run: "lake exe cache get", cwd: ".pdd-kit/vendor/LemmaScript" },
-      why: "Mathlib's prebuilt files for the pinned commit, on a runner with a unit to prove: a speed-up, not a check",
+      add: { run: "node ../../../.github/scripts/mathlib-modules.ts > \"$RUNNER_TEMP/mathlib-modules\" || : > \"$RUNNER_TEMP/mathlib-modules\"\nmapfile -t modules < \"$RUNNER_TEMP/mathlib-modules\"\nfor attempt in 1 2 3; do\n  case \"$attempt\" in 1) set -- get \"${modules[@]}\" ;; 2) set -- get! \"${modules[@]}\" ;; *) set -- get! ;; esac\n  timeout --kill-after=30s 12m lake exe cache \"$@\" && exit 0\n  echo \"::warning::lake exe cache $1 failed or ran past 12 minutes (attempt $attempt of 3)\"\n  sleep $((attempt * 20))\ndone\nexit 1", cwd: ".pdd-kit/vendor/LemmaScript" },
+      why: "Mathlib's prebuilt files for the pinned commit, only the modules the units need and what those import, on a runner with a unit to prove, after main's cached Lean builds are restored; a fetch that stalls stops and goes again, the last time for every file: a speed-up, not a check",
     }],
   },
   "proofs-verus": {

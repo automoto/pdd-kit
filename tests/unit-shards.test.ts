@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { changesOf, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { toolsHome } from "../packages/core/src/backends/install.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
@@ -45,6 +46,29 @@ test("runners share the groups, every unit on exactly one runner, the largest gr
   assert.deepEqual(runnerParts(groups, 6).filter(part => part.length === 0).length, 2);
 });
 
+test("runners share the groups by their units' measured seconds: the longest group first, each to the runner with the least time so far", () => {
+  const measured: Record<string, number> = { a: 300, b: 40, c: 40, d: 40, e: 40, f: 100 };
+  const seconds = (unit: string) => measured[unit]!;
+  const parts = runnerParts([["a"], ["b", "c"], ["d"], ["e"], ["f"]], 2, seconds);
+  assert.deepEqual(parts, [["a"], ["f", "b", "c", "d", "e"]], "one slow unit has a runner to itself, however few units it holds");
+  assert.deepEqual(parts.map(part => part.reduce((sum, unit) => sum + seconds(unit), 0)), [300, 260]);
+});
+
+test("a unit with no measured time counts as the mean of the measured ones; the timings file is an object of positive seconds by unit", () => {
+  const seconds = unitSeconds(readUnitTimes(JSON.stringify({ "packages/core/src/a.ts": 100, "packages/core/src/b.ts": 300 })));
+  assert.equal(seconds("packages/core/src/a.ts"), 100);
+  assert.equal(seconds("packages/core/src/new.ts"), 200, "a new unit");
+  assert.equal(unitSeconds(new Map())("packages/core/src/a.ts"), 1, "with nothing measured, every unit counts alike");
+  for (const text of ["[]", "null", "1", "{", '{"a": 0}', '{"a": -1}', '{"a": "1"}', '{"a": null}', '{"a": 1e999}']) assert.throws(() => readUnitTimes(text), Error, text);
+});
+
+test("the runners' parts must hold each chosen unit exactly once: a missing, doubled or unchosen unit is named", () => {
+  assert.equal(coverageProblem([["a", "b"], ["c"], []], ["a", "b", "c"]), undefined);
+  assert.match(coverageProblem([["a"], ["c"]], ["a", "b", "c"])!, /no runner proves b\b/);
+  assert.match(coverageProblem([["a", "b"], ["b", "c"]], ["a", "b", "c"])!, /b is on runners 1 and 2/);
+  assert.match(coverageProblem([["a", "b", "x"], ["c"]], ["a", "b", "c"])!, /runner 1 holds x, which isn't a unit to prove/);
+});
+
 test("the runners' parts hold every tracked .def.lean exactly once, one with no TypeScript file beside it included", () => {
   const generated = {
     ...files,
@@ -78,6 +102,20 @@ test("test.yml starts one LemmaScript runner for each place unit-shards.ts is gi
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
 const ts = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+
+test("with the committed timings, test.yml's LemmaScript runners hold each of this tree's generated files exactly once", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+  const top = join(import.meta.dirname, "..");
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  const repository = { files, read: (path: string) => readFileSync(join(top, path), "utf8") };
+  const workflow = readFileSync(join(top, ".github", "workflows", "test.yml"), "utf8");
+  const total = Number(/node \.github\/scripts\/unit-shards\.ts \$\{\{ matrix\.shard \}\}\/(\d+)\n/.exec(workflow)?.[1]);
+  const seconds = unitSeconds(readUnitTimes(readFileSync(join(top, ".github", "scripts", "lemmascript-unit-times.json"), "utf8")));
+  const plan = runnerPlan(repository, total, gateTargets(ts!, repository, top), undefined, seconds);
+  assert.equal(plan.parts.length, total);
+  const generated = plan.parts.flatMap(part => part.generated);
+  assert.deepEqual([...generated].sort(), files.filter(file => file.endsWith(".def.lean")).sort());
+  assert.equal(new Set(generated).size, generated.length, "no generated file is on two runners");
+});
 
 test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
   const tree: Record<string, string> = {

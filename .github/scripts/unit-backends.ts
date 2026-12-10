@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename } from "node:path";
 
 import { imports, type Repository } from "./test-plan.ts";
@@ -34,28 +35,54 @@ export function committedUnits(repository: Repository): { name: string; files: s
   });
 }
 
+/** The output of one unit's check, both streams as they came, and whether the tool took the unit. */
+type Checked = { output: Buffer; ok: boolean };
+
+/** Runs `pdd-kit tool backend` on one unit, keeping what it prints for the caller to show. */
+function checkUnit(unit: { name: string; files: string[] }): Promise<Checked> {
+  // The tool reads a word that starts with - as an option, and takes no --, so such a path goes by ./ instead.
+  const paths = unit.files.map(file => (file.startsWith("-") ? `./${file}` : file));
+  return new Promise(resolve => {
+    const chunks: Buffer[] = [Buffer.from(`${unit.name}: ${unit.files.join(" ")}\n`)];
+    const child = spawn(process.execPath, ["bin/pdd-kit.mjs", "tool", "backend", "--backend", "lemmascript", "--name", unit.name, ...paths], { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", error => resolve({ output: Buffer.concat([...chunks, Buffer.from(`${error.message}\n`)]), ok: false }));
+    child.on("close", code => resolve({ output: Buffer.concat(chunks), ok: code === 0 }));
+  });
+}
+
 /**
  * Runs `pdd-kit tool backend --backend lemmascript` on each committed unit in git's index, from this checkout's
  * pdd-kit, and fails when one is refused, as a person who runs it locally sees it. A listing git can't give fails too;
- * an index with no units passes.
+ * an index with no units passes. One run keeps about one and a half cores busy for half a minute, so the runs go side
+ * by side, one fewer than the machine's cores, and each unit's output prints whole, in the units' order.
  *
  *   node .github/scripts/unit-backends.ts
  */
-function main(): number {
+async function main(): Promise<number> {
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   const units = committedUnits({ files, read: path => readFileSync(path, "utf8") });
   if (units.length === 0) {
     console.log("No committed LemmaScript unit is in git's index.");
     return 0;
   }
+  const checked = units.map(() => Promise.withResolvers<Checked>());
+  let next = 0;
+  const worker = async () => {
+    while (next < units.length) {
+      const index = next++;
+      checked[index]!.resolve(await checkUnit(units[index]!));
+    }
+  };
+  const workers = Array.from({ length: Math.min(units.length, Math.max(1, availableParallelism() - 1)) }, worker);
   const refused: string[] = [];
-  for (const unit of units) {
-    console.log(`${unit.name}: ${unit.files.join(" ")}`);
-    // The tool reads a word that starts with - as an option, and takes no --, so such a path goes by ./ instead.
-    const paths = unit.files.map(file => (file.startsWith("-") ? `./${file}` : file));
-    const run = spawnSync(process.execPath, ["bin/pdd-kit.mjs", "tool", "backend", "--backend", "lemmascript", "--name", unit.name, ...paths], { stdio: "inherit" });
-    if (run.status !== 0) refused.push(unit.name);
+  for (const [index, unit] of units.entries()) {
+    const { output, ok } = await checked[index]!.promise;
+    process.stdout.write(output);
+    if (!ok) refused.push(unit.name);
   }
+  await Promise.all(workers);
   if (refused.length > 0) {
     console.error(`pdd-kit tool backend refused ${refused.length} of ${units.length} committed units: ${refused.join(", ")}`);
     return 1;
@@ -63,4 +90,4 @@ function main(): number {
   return 0;
 }
 
-if (import.meta.main) process.exitCode = main();
+if (import.meta.main) process.exitCode = await main();
