@@ -9,115 +9,115 @@ set_option velvet.semantics.termination "total"
 method spotSiblingFolderOutside  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotSiblingFolderOutside 
+    return Pure.spotSiblingFolderOutside
 
 method spotInPlaceOutsideReported  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "verus puts verification/verus outside the unit's own <crate>" : Prop)
   do
-    return Pure.spotInPlaceOutsideReported 
+    return Pure.spotInPlaceOutsideReported
 
 method spotModelOutsideReported  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "tla puts src/a.trace.ts outside models/tla" : Prop)
   do
-    return Pure.spotModelOutsideReported 
+    return Pure.spotModelOutsideReported
 
 method spotCleanRegistryPasses  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotCleanRegistryPasses 
+    return Pure.spotCleanRegistryPasses
 
 method spotSharedIdFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotSharedIdFails 
+    return Pure.spotSharedIdFails
 
 method spotSharedClaimFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotSharedClaimFails 
+    return Pure.spotSharedClaimFails
 
 method spotNonKeyClaimFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotNonKeyClaimFails 
+    return Pure.spotNonKeyClaimFails
 
 method spotInPlaceSpecElsewhereFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotInPlaceSpecElsewhereFails 
+    return Pure.spotInPlaceSpecElsewhereFails
 
 method spotModelRootElsewhereFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotModelRootElsewhereFails 
+    return Pure.spotModelRootElsewhereFails
 
 method spotFoldersMatchPass  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotFoldersMatchPass 
+    return Pure.spotFoldersMatchPass
 
 method spotUnlistedFolderFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotUnlistedFolderFails 
+    return Pure.spotUnlistedFolderFails
 
 method spotFolderWithoutBackendFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotFolderWithoutBackendFails 
+    return Pure.spotFolderWithoutBackendFails
 
 method spotFolderWithoutIndexFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotFolderWithoutIndexFails 
+    return Pure.spotFolderWithoutIndexFails
 
 method spotWrongIdFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotWrongIdFails 
+    return Pure.spotWrongIdFails
 
 method spotRegisteredWithoutFolderFails  returns (res : Array String)
   ensures ensures_1: (res.size > 0 : Prop)
   do
-    return Pure.spotRegisteredWithoutFolderFails 
+    return Pure.spotRegisteredWithoutFolderFails
 
 method spotMissingSkillReported  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "tla names the skill tla-spec, and tla-spec/SKILL.md doesn't exist" : Prop)
   ensures ensures_2: (∀ k : Nat, k < res.size → res[k]! = "tla names the skill tla-spec, and tla-spec/SKILL.md doesn't exist" : Prop)
   do
-    return Pure.spotMissingSkillReported 
+    return Pure.spotMissingSkillReported
 
 method spotPresentSkillsPass  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotPresentSkillsPass 
+    return Pure.spotPresentSkillsPass
 
 method spotSubjectNamed  returns (res : String)
   ensures ensures_1: (res = "state-machine" : Prop)
   do
-    return Pure.spotSubjectNamed 
+    return Pure.spotSubjectNamed
 
 method spotUnknownWordNoSubject  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotUnknownWordNoSubject 
+    return Pure.spotUnknownWordNoSubject
 
 method spotKitFolderSkipped  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotKitFolderSkipped 
+    return Pure.spotKitFolderSkipped
 
 method spotBackendFolder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotBackendFolder 
+    return Pure.spotBackendFolder
 
 method spotShortNameIsBackend  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotShortNameIsBackend 
+    return Pure.spotShortNameIsBackend
 
 method spotFileNotBackend  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFileNotBackend 
+    return Pure.spotFileNotBackend

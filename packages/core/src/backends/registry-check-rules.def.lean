@@ -93,8 +93,11 @@ method firstClaimant (backends : Array BackendFacts) (before : Nat) (language : 
       decreasing before - j
     do
       let backend := backends[j]!
-      let _t3 ← claimsLanguage backend.claims language
-      if !(found) && _t3 then
+      let mut _branch0 : Bool := !(found)
+      if _branch0 then
+        let _t3 ← claimsLanguage backend.claims language
+        _branch0 := _t3
+      if _branch0 then
         found := true
         id := backend.id
       j := j + 1
