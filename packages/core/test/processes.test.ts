@@ -123,7 +123,7 @@ test("on Windows, a program started by its bare name comes from PATH's folders, 
             process.env.PATH = before;
         }
         const missing = await runProcess(["no-such-program-anywhere"], { cwd: project, env, signal: AbortSignal.timeout(60_000) });
-        assert.match(missing.error ?? "", /isn't in any folder PATH names by its drive or share/);
+        assert.match(missing.error ?? "", /^no-such-program-anywhere isn't in any absolute folder of PATH, so it wasn't started$/);
     } finally {
         if (kept !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = kept;
         rmSync(root, { recursive: true, force: true });
