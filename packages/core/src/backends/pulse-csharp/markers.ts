@@ -29,10 +29,33 @@ export const trustMarkers: readonly string[] = [
  * conditional one inside a comment or a literal that runs on over lines fails, since the check can't tell that from
  * text in an inactive region. A line ending at a carriage return before its newline is read without it, as C# reads
  * CRLF. The attributes are the run of lines from one that starts with `[` until the member, an attribute's own lines
- * included however many it spans.
+ * included however many it spans. It reads bytes, so it runs under LC_ALL=C. C# takes any Unicode space, a form feed
+ * and a vertical tab as white space, which the program's patterns don't all read as such, so an attribute that holds a
+ * byte outside ASCII, or an attribute or the gap before its member that holds a form feed or a vertical tab, once
+ * cleaned, fails too, as one that may hide a `[Lemma]`; the member's own text, from its first character that isn't
+ * ASCII white space, may hold any. C# also ends a line at U+0085, U+2028, U+2029 and a lone carriage return, where awk
+ * doesn't, so a line that holds one fails. An attribute line ends the run when anything follows its attributes, so no
+ * white space after the member's first word keeps the run open, and a run of several lines ends on the line that closes
+ * it when anything follows its attributes there.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
+  "function attributes(text, depth,   i, n, c) {",
+  "  n = length(text); i = 1",
+  "  if (depth <= 0 && match(text, /^[[:space:]\\200-\\377]*\\[/)) i = RLENGTH",
+  "  for (; i <= n; i++) {",
+  "    c = substr(text, i, 1)",
+  "    if (c == \"[\") depth++",
+  "    else if (c == \"]\") depth--",
+  "    else if (depth <= 0 && c !~ /[[:space:]]/) break",
+  "  }",
+  "  return substr(text, 1, i - 1)",
+  "}",
+  "function hidden(text) {",
+  "  if (text ~ /[\\f\\v\\200-\\377]/) {",
+  "    print FILENAME \":\" FNR \": an attribute, or the gap before its member, holds a character outside ASCII, a form feed or a vertical tab, which C# may read as white space and this check does not; write it with spaces\"; bad = 1",
+  "  }",
+  "}",
   "function literal(text) { return text == \"PAL\" ? \"__PAL__\" : \"\\\"\\\"\" }",
   "function stringEnd(line, i, n,   j, prefix, d, k, quotes, verbatim, c, r, h) {",
   "  j = i; prefix = \"\"",
@@ -165,17 +188,31 @@ export const lemmaConditionalAwk = [
   "  if (mode == \"verbatim\" || mode == \"raw\") text = text \"\\n\"",
   "  return out",
   "}",
-  "FNR == 1 { block = \"\"; start = 0; open = 0; mode = \"\" }",
-  "{ line = clean($0) }",
-  "open > 0 { block = block \" \" line; open += count(line, \"\\\\[\") - count(line, \"\\\\]\"); next }",
-  "line ~ /^[[:space:]]*$/ { next }",
-  "line ~ /^[[:space:]]*\\[/ {",
+  "FNR == 1 { block = \"\"; start = 0; open = 0; mode = \"\"; checked = 0 }",
+  "{",
+  "  if ($0 ~ /\\r./ || $0 ~ /\\302\\205|\\342\\200\\250|\\342\\200\\251/) {",
+  "    print FILENAME \":\" FNR \": a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline\"; bad = 1",
+  "  }",
+  "  line = clean($0)",
+  "  closed = 0",
+  "}",
+  "open > 0 {",
+  "  depth = open; hidden(attributes(line, open)); checked = FNR",
+  "  block = block \" \" line",
+  "  open += count(line, \"\\\\[\") - count(line, \"\\\\]\")",
+  "  if (open > 0 || length(attributes(line, depth)) == length(line)) next",
+  "  closed = 1",
+  "}",
+  "!closed && line ~ /^[[:space:]]*$/ { next }",
+  "!closed && line ~ /^[[:space:]\\200-\\377]*\\[/ {",
+  "  hidden(attributes(line, 0)); checked = FNR",
   "  if (block == \"\") start = FNR",
   "  block = block \" \" line",
   "  open = count(line, \"\\\\[\") - count(line, \"\\\\]\")",
-  "  if (open > 0 || line !~ /\\][[:space:]]*(public|private|internal|protected|static|void|extern|unsafe|override|virtual|abstract|sealed|async|partial|new)[[:space:]]/) next",
+  "  if (open > 0 || length(attributes(line, 0)) == length(line)) next",
   "}",
   "{",
+  "  if (block != \"\" && checked != FNR) hidden(attributes(line, 0))",
   "  if (block ~ /[[,][[:space:]]*(PalLang\\.)?Lemma(Attribute)?[[:space:]]*[],(]/ && block !~ /Conditional(Attribute)?[[:space:]]*\\([[:space:]]*__PAL__[[:space:]]*\\)/) {",
   "    print FILENAME \":\" start \": a [Lemma] without [Conditional(\\\"PAL\\\")], so a normal build keeps every call to it\"; bad = 1",
   "  }",

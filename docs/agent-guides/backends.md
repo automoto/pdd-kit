@@ -270,7 +270,7 @@ Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, 
 
 Pulse for C# proves C# that carries `[Requires]` and `[Ensures]`, with `palcs` and F\*.
 
-- **Production IL check (`il`):** Builds the C# files with no `PAL` definition. It lists each method body outside `[Spec]` and `[Lemma]` that still calls `PalLang`, and each `.csproj` file whose `Release` or `Debug` `DefineConstants` include `PAL`. The check, prove, and CI commands also fail on each `[Lemma]` that has no `[Conditional("PAL")]`.
+- **Production IL check (`il`):** Builds the C# files with no `PAL` definition. It lists each method body outside `[Spec]` and `[Lemma]` that still calls `PalLang`, and each `.csproj` file whose `Release` or `Debug` `DefineConstants` include `PAL`. The check, prove, and CI commands also fail on each `[Lemma]` that has no `[Conditional("PAL")]`. They also fail on an attribute that holds a character outside ASCII, and on a form feed or a vertical tab in an attribute or before its member, outside a string or comment. C# may read such a character as white space, and the check does not. They fail on a line that holds U+0085, U+2028, U+2029, or a carriage return inside the line, which C# reads as a line break.
 - **Trust gate:** Confirms that `palcs` and an MSBuild Release build compile the same non-ghost members, tokens, bindings, and overflow semantics. It fails on `[Admit]` (`PALCS0900`), `Pal.Assume` (`PALCS0902`), F\* escapes, and generated F\* assumes or admits.
 
 </details>

@@ -182,9 +182,10 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 48);
+    assert.ok(files.length >= 67);
     for (const name of files) {
-        const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
+        const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => 0, (error: { code: number }) => error.code);
         assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
     }
 });
@@ -192,10 +193,10 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
 test("the [Lemma] check refuses an interpolated string it can't read, naming the file and line, and reads a preprocessor line as no literal", { skip: skipOnWindows }, async () => {
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const file = join(folder, "bad_interpolated_hole_over_lines.cs");
-    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file]).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
     assert.ok(out.split("\n").includes(`${file}:1: an interpolated string with a hole this check cannot follow (it runs past the line, holds a comment or does not close), which this check does not read; move the expression out of the string`), out);
     const region = join(folder, "bad_region_verbatim.cs");
-    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region]).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
     assert.deepEqual(read.split("\n").filter(Boolean), [`${region}:2: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
@@ -210,11 +211,51 @@ test("the [Lemma] check reads a file with CRLF line ends as C# does: a raw PAL o
     assert.deepEqual(out.split("\n").filter(Boolean), [`${fails}:4: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
+test("the [Lemma] check fails an attribute holding a character outside ASCII, or a form feed or a vertical tab before its member, and ends the run at a member however white space before or after its first word is written, naming the file and line in any locale", { skip: skipOnWindows }, async () => {
+    const script = csharp.ci.steps[0]!.run.argv[2]!;
+    const line = /^ *(LC_ALL=C awk '[^']*' \$files <\/dev\/null)$/m.exec(script)?.[1];
+    assert.ok(line, "the gate runs awk under LC_ALL=C");
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const hiddenAt = "an attribute, or the gap before its member, holds a character outside ASCII, a form feed or a vertical tab, which C# may read as white space and this check does not; write it with spaces";
+    const lemmaAt = "a [Lemma] without [Conditional(\"PAL\")], so a normal build keeps every call to it";
+    const cases: [string, [number, string][]][] = [
+        ["bad_no_break_space_before_member.cs", [[1, lemmaAt]]],
+        ["bad_em_space_before_member.cs", [[1, lemmaAt]]],
+        ["bad_no_break_space_after_keyword.cs", [[1, lemmaAt]]],
+        ["bad_form_feed_before_member.cs", [[1, hiddenAt]]],
+        ["bad_vertical_tab_in_attribute.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_before_attribute.cs", [[1, hiddenAt], [1, lemmaAt]]],
+        ["bad_no_break_space_in_attribute.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_line_in_attributes.cs", [[1, lemmaAt]]],
+        ["bad_no_break_space_after_char_quote.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_after_verbatim.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_after_block_comment.cs", [[2, hiddenAt], [2, lemmaAt]]],
+        ["bad_no_break_space_after_multiline_attribute.cs", [[3, lemmaAt]]],
+    ];
+    for (const locale of ["C", "C.UTF-8"]) {
+        for (const [name, lines] of cases) {
+            const file = join(folder, name);
+            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+                .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+            assert.deepEqual(out.split("\n").filter(Boolean), lines.map(([at, message]) => `${file}:${at}: ${message}`), `${locale} ${name}`);
+        }
+        for (const name of ["bad_line_separator_after_comment.cs", "bad_next_line_after_comment.cs", "bad_carriage_return_after_comment.cs"]) {
+            const file = join(folder, name);
+            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+                .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+            assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:1: a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline`], `${locale} ${name}`);
+        }
+        for (const name of ["ok_non_ascii_in_literal_and_comment.cs", "ok_non_ascii_outside_attributes.cs", "ok_non_ascii_in_member_body.cs", "ok_non_ascii_member_type.cs", "ok_two_lines.cs"]) {
+            await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: join(folder, name) } });
+        }
+    }
+});
+
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
     assert.deepEqual(csharp.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Check"]);
     const script = csharp.ci.steps[0]!.run.argv[2]!;
     assert.match(script, /for p in \$\(git ls-files '\*\.csproj'\); do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
-    assert.match(script, /awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
+    assert.match(script, /LC_ALL=C awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
     assert.match(script, /--report_assumes warn --message_format json/);
     assert.match(script, /node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp --out "\$w\/out" --palcs "\$d" --project "\$p" \$files/, "the gate compares palcs's reading with the project's Release build");
     assert.match(script, /names PalLang, and no project that references Pal\.Annotations compiles it/);

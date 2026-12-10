@@ -43,8 +43,11 @@ Everything lives in the user's projects, with no folder of its own.
   `Pal.Invariant` that names a `[Spec]`, or a lemma call, still has to compile in the stock build though the call is
   erased, so wrap those lines in `#if PAL`. Mark every lemma `[Conditional("PAL")]` yourself, whether or not the
   installed pal-csharp's `[Lemma]` declaration carries it (read it in PalLang's source to see): the check and CI fail on
-  a `[Lemma]` without it, and `il` shows the stock build keeps no call into `PalLang` outside `[Spec]` and `[Lemma]`
-  bodies. No project defines `PAL` for its own build: only palcs does.
+  a `[Lemma]` without it, and on attributes, or the gap before their member, written with a character outside ASCII, a
+  form feed or a vertical tab outside a string or comment, so write them with spaces and tabs, and on a line holding a
+  character C# reads as a line break, U+0085, U+2028, U+2029 or a carriage return inside it. `il` shows the stock
+  build keeps no call into `PalLang` outside `[Spec]` and `[Lemma]` bodies. No project defines `PAL` for its own build:
+  only palcs does.
 - **The plan's words above each promise.** The `//` comment above each `[Ensures]` that states one of the plan's
   invariants is that invariant's sentence, word for word, as the plan titles its fold. One invariant over several
   clauses carries it above the first; a clause that states none by itself carries none, and a fact the build needs
