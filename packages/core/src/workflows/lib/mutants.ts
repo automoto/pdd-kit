@@ -5,6 +5,7 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import { applied, keyOrder, sampledIndices } from "./mutant-rules.ts";
 import type { MutationKind } from "./verdicts.ts";
 
 /**
@@ -865,9 +866,9 @@ export function mutantsOf(text: string, language: MutantLanguage, kind?: Mutatio
 
 /** `text` with one mutant applied. */
 export const applyMutant = (text: string, mutant: Pick<Mutant, "start" | "end" | "replacement">) =>
-    `${text.slice(0, mutant.start)}${mutant.replacement}${text.slice(mutant.end)}`;
+    applied(text, mutant.start, mutant.end, mutant.replacement);
 
-/** A seeded generator in [0, 1): the same seed gives the same sample. */
+/** A seeded generator of whole numbers in [0, 2^32): the same seed gives the same sample. */
 function random(seed: string): () => number {
     let state = 2166136261;
     for (const char of seed) state = Math.imul(state ^ char.charCodeAt(0), 16777619) >>> 0;
@@ -876,7 +877,7 @@ function random(seed: string): () => number {
         let mixed = state;
         mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
         mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+        return (mixed ^ (mixed >>> 14)) >>> 0;
     };
 }
 
@@ -886,12 +887,11 @@ function random(seed: string): () => number {
  */
 export function mutantOrder(mutants: readonly Pick<Mutant, "operator">[], seed: string): number[] {
     const next = random(seed);
-    const order = mutants.map((mutant, index) => ({ mutant, index, key: next() }));
-    const byOperator = new Map<string, typeof order>();
-    for (const entry of order) byOperator.set(entry.mutant.operator, [...byOperator.get(entry.mutant.operator) ?? [], entry]);
-    const first = [...byOperator.values()].map(entries => entries.reduce((best, entry) => entry.key < best.key ? entry : best).index);
-    const firsts = new Set(first);
-    return [...first, ...[...order].sort((left, right) => left.key - right.key).map(entry => entry.index).filter(index => !firsts.has(index))];
+    const keys = mutants.map(() => next());
+    // With mutantsOf's fixed set of operator kinds, the sort keeps this O(n log n) for a long list. keyOrder checks the
+    // sort's result and sorts by itself if it ever isn't sorted.
+    const byKey = keys.map((_, index) => index).sort((left, right) => keys[left]! - keys[right]! || left - right);
+    return keyOrder(mutants.map(mutant => mutant.operator), keys, byKey);
 }
 
 /**
@@ -899,6 +899,7 @@ export function mutantOrder(mutants: readonly Pick<Mutant, "operator">[], seed: 
  * one mutant when `max` allows, so a sample is never all one kind of edit.
  */
 export function sampleMutants<T extends Pick<Mutant, "operator">>(mutants: readonly T[], max: number, seed: string): T[] {
+    // A list no longer than max is the sample, which sampledIndices would give too, without ordering it first.
     if (mutants.length <= max) return [...mutants];
-    return mutantOrder(mutants, seed).slice(0, Math.max(0, max)).sort((left, right) => left - right).map(index => mutants[index]!);
+    return sampledIndices(mutantOrder(mutants, seed), max).map(index => mutants[index]!);
 }

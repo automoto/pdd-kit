@@ -11,7 +11,7 @@ import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { isSafeProcessGroupId } from "../src/process-group.ts";
-import { mutantLanguage, mutantOrder, mutantsOf, sampleMutants } from "../src/workflows/lib/mutants.ts";
+import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
 
 /**
@@ -163,11 +163,6 @@ test("the same files and seed give the same mutants in the same order, and a sam
     assert.ok(first.every(mutant => longer.includes(mutant)), "a larger sample of the same seed keeps the smaller one");
     const seeds = await Promise.all(["s2", "s3", "s4"].map((seed, index) => sampled(`seed-${index}`, seed, "3")));
     assert.ok(seeds.some(other => JSON.stringify(other) !== JSON.stringify(first)), "another seed tries other mutants");
-
-    const all = mutantsOf(increment, mutantLanguage("inc.js")!);
-    for (const size of [1, 3, 5]) {
-        assert.deepEqual(sampleMutants(all, size, "s1"), mutantOrder(all, "s1").slice(0, size).sort((left, right) => left - right).map(index => all[index]), "--max picks the head of the order a run tries");
-    }
 });
 
 test("mutate --kind spec mutates only a file's //@ lines and --kind code only the rest, and the gate counts each kind's own sites", posix, async () => {

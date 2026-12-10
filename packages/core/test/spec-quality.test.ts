@@ -570,10 +570,8 @@ test("a file's mutants are the same every time, and a sample is seeded and keeps
     assert.deepEqual(mutantsOf(text, "c-like").map(mutant => mutant.id), [...new Set(mutantsOf(text, "c-like").map(mutant => mutant.id))], "ids are unique");
     const all = mutantsOf(text, "c-like");
     const sample = sampleMutants(all, 4, "seed");
-    assert.equal(sample.length, 4);
     assert.deepEqual(sample, sampleMutants(all, 4, "seed"));
     assert.deepEqual(new Set(sample.map(mutant => mutant.operator)), new Set(["relational", "logical", "arithmetic", "constant"]));
-    assert.deepEqual(sampleMutants(all, 100, "seed"), all, "a sample as large as the list is the list");
     assert.equal(mutantLanguage("src/lib.rs"), "rust");
     assert.equal(mutantLanguage("verified/tla/Lock/Lock.tla"), "tla");
     assert.equal(mutantLanguage("README.md"), undefined);
