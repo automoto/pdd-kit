@@ -3,6 +3,7 @@ import { registry } from "./registry.ts";
 import { subjectRule, unitSubjectOf } from "./registry-rules.ts";
 import { afterAnswer, firstRoute, languageApplies, type Route } from "./route-rules.ts";
 import type { BackendId, BackendSettings, ProofBackend, Resolution, Support, Unit } from "./types.ts";
+import { exactSetting, firstMentioned, folderSetting, isTestPath, withoutLocation } from "./unit-rules.ts";
 
 /** A backend the plan itself named refusing a unit: why, and the fallback the backend names. */
 export type PlanChoiceRefusal = { backend: BackendId; reasons: readonly string[]; fallback?: BackendId };
@@ -31,23 +32,21 @@ type Choice = {
 export const languageOf = (name: string) => normalizeLanguage(name) ?? languageKey(name);
 
 /** A file as a path: without the line range (`src/a.c:18-27`) or anchor (`src/a.c#L18-L27`) an agent may write after it. */
-export const pathOfFile = (file: string) => file.trim().replace(/(?::\d+(?:[-:]\d+)*|#L\d+(?:-L?\d+)?)$/, "");
+export const pathOfFile = (file: string) => withoutLocation(file.trim());
 
 /** Whether a path is a test by the usual conventions: under a test, tests or __tests__ directory, or named test_*, *_test.*, *.test.* or *.spec.*. A directory named spec is formal source, not a test. */
-export const isTestFile = (path: string) => {
-  const parts = pathOfFile(path).split("/");
-  return parts.slice(0, -1).some(part => ["test", "tests", "__tests__"].includes(part)) || /^test_|_test\.[^.]+$|\.(?:test|spec)\.[^.]+$/.test(parts.at(-1) ?? "");
-};
+export const isTestFile = (path: string) => isTestPath(pathOfFile(path));
 
 /**
  * A unit's source as backends read it, `<path>::<symbol>`, whose path they open. A plan may write a line range
  * on the path (`src/a.ts:3-9::f`), or a phrase that names one of the unit's files (`f in src/a.ts:3-9`), which is its path.
  */
 const sourceOf = (source: string, files: readonly string[]): string => {
-  const [path = "", ...symbol] = source.split("::");
-  if (symbol.length) return [pathOfFile(path), ...symbol].join("::");
-  const bare = pathOfFile(source);
-  return files.map(pathOfFile).find(file => source.includes(file)) ?? bare;
+  const symbol = source.indexOf("::");
+  if (symbol >= 0) return pathOfFile(source.slice(0, symbol)) + source.slice(symbol);
+  const paths = files.map(pathOfFile);
+  const mentioned = firstMentioned(source, paths);
+  return mentioned >= 0 ? paths[mentioned]! : pathOfFile(source);
 };
 
 /**
@@ -68,7 +67,6 @@ export const asUnit = (unit: { name: string; language: string; source: string; f
 };
 
 const pathOf = (source: string) => source.split("::")[0] ?? source;
-const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "");
 
 /**
  * The project setting for a unit: a key equal to its name, its source, its source's path or one of its files, in that
@@ -76,12 +74,12 @@ const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "");
  */
 export function unitSetting(unit: Unit, units: Readonly<Record<string, BackendId>>): { key: string; backend: BackendId } | undefined {
   const path = pathOf(unit.source);
-  const exact = [unit.name, unit.source, path, ...unit.files].find(key => Object.hasOwn(units, key));
-  if (exact !== undefined) return { key: exact, backend: units[exact]! };
-  const directory = Object.keys(units)
-    .filter(key => withoutTrailingSlash(key) !== "" && [path, ...unit.files].some(file => file.startsWith(`${withoutTrailingSlash(key)}/`)))
-    .sort((left, right) => withoutTrailingSlash(right).length - withoutTrailingSlash(left).length)[0];
-  return directory === undefined ? undefined : { key: directory, backend: units[directory]! };
+  const candidates = [unit.name, unit.source, path, ...unit.files];
+  const exact = exactSetting(candidates, candidates.filter(candidate => Object.hasOwn(units, candidate)));
+  if (exact >= 0) return { key: candidates[exact]!, backend: units[candidates[exact]!]! };
+  const keys = Object.keys(units);
+  const folder = folderSetting([path, ...unit.files], keys);
+  return folder < 0 ? undefined : { key: keys[folder]!, backend: units[keys[folder]!]! };
 }
 
 /**
