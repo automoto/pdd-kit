@@ -235,7 +235,7 @@ export function windowsText(folders: string[]): string {
 
 /**
  * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
- * and the folders joined by `;`. An encoding rule for a child's PATH; no shipped code writes a child's PATH with it yet.
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
  */
 export function windowsPathText(folders: string[]): string {
   // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
@@ -255,9 +255,9 @@ export function posixText(folders: string[]): string {
 }
 
 /**
- * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. An encoding rule for a child's
- * PATH; no shipped code writes a child's PATH with it yet. An empty list encodes to `""`: a caller with no admissible
- * folder left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
  */
 export function posixPathText(folders: string[]): string {
   // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
