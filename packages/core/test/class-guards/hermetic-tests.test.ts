@@ -282,8 +282,28 @@ const runnerFolders: GuardRule = {
   ],
 };
 
+const downloaders = new Set(["curl", "wget"]);
+const processLaunches = /(^|\.)(execFile|execFileSync|spawn|spawnSync)$|^promisify\(\s*execFile\s*\)$/;
+const loopbackHost = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
+
+/** The hosts outside this machine that a URL written in `node` names: the whole host, a bracketed IPv6 address included. */
+const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/(\[[^\]\s]*\]|[^/\s"'`:$?#\[]+)/gi)].map(match => match[1]!).filter(host => !loopbackHost.test(host));
+
+/** HT-5: a test that starts curl or wget on a URL outside this machine, so a slow or failing server can fail it. */
+const networkDownloads: GuardRule = {
+  id: "HT-5",
+  why: "a unit test fetches nothing from the network, so a slow or failing server can't fail it",
+  fix: "serve what the test needs from a loopback server or a stand-in, or have CI put a pinned file in place before the tests and fail when it isn't there",
+  find: project => project.getSourceFiles().flatMap(file => file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(call => {
+    if (!processLaunches.test(call.getExpression().getText().replace(/\s+/g, ""))) return false;
+    const [program, ...rest] = call.getArguments();
+    return !!program && (Node.isStringLiteral(program) || Node.isNoSubstitutionTemplateLiteral(program)) && downloaders.has(program.getLiteralText())
+      && rest.some(argument => remoteHosts(argument).length > 0);
+  }).map(call => hit(call))),
+};
+
 const allowlist = new URL("./hermetic-tests.allow.json", import.meta.url);
-for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin]) guardRule(rule, allowlist, testProject);
+for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin, networkDownloads]) guardRule(rule, allowlist, testProject);
 
 test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and not eventually.ts or a timer that settles nothing", () => {
   plantedViolation(sleepWaits, {
@@ -380,4 +400,22 @@ test("HT-4 finds a stdin write with no 'error' listener added before it on that 
       'function shadowed() { const child = spawn("cat"); child.stdin.on("error", () => {}); setImmediate(() => { const child = spawn("cat"); child.stdin.write("x"); }); }',
     ].join("\n"),
   }, 7);
+});
+
+test("HT-5 finds curl or wget a test starts on a URL outside this machine, and not one on loopback or a stand-in given a script", () => {
+  plantedViolation(networkDownloads, {
+    "tests/download.test.ts": [
+      'import { execFile, execFileSync, spawn } from "node:child_process";',
+      'import { promisify } from "node:util";',
+      'await promisify(execFile)("curl", ["-fsSL", "-o", "out", `https://github.com/o/r/releases/download/v${1}/x`]);',
+      'execFileSync("wget", ["-q", "https://example.com/x"]);',
+      'spawn("curl", ["-fsS", "http://127.0.0.1:9/x"]);',
+      'execFileSync("curl", ["--max-time", "5", "http://localhost:8080/health"]);',
+      'execFileSync("curl", ["-g", "http://[::1]:8080/health"]);',
+      'execFileSync("curl", ["-g", "http://[2001:db8::1]:8080/x"]);',
+      'execFileSync("git", ["clone", "https://github.com/o/r"]);',
+      'const stage = { fake: (name: string, script: string) => [name, script] };',
+      'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
+    ].join("\n"),
+  }, 3);
 });
