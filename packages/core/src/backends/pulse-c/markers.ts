@@ -1,4 +1,5 @@
-import { escapeNames, withoutCComments } from "../fstar-kit/index.ts";
+import { escapeNames } from "../fstar-kit/index.ts";
+import { readSourceText } from "../trust-kit/sites.ts";
 import type { SourceMarker } from "../types.ts";
 
 /** The pal.h macros that carry raw Pulse or an admit into the generated code. */
@@ -13,8 +14,9 @@ const palMacros = ["_requires", "_ensures", "_invariant", "_ghost_stmt", "_pal_a
  */
 export function cMarkers(source: string): SourceMarker[] {
   const found: SourceMarker[] = [];
-  const stripped = withoutCComments(source).split("\n");
-  const original = source.split("\n");
+  // The lines and comments as the trust gate reads them: \r\n, a lone \r and \n each end a line, and text is a comment
+  // only where every C dialect gcc and clang lex reads one, so a literal never hides a marker.
+  const { lines: original, uncommented: stripped } = readSourceText("", source, "c");
   for (const [index, line] of stripped.entries()) {
     const note = (marker: string) => found.push({ line: index + 1, marker, text: (original[index] ?? "").trim().slice(0, 160) });
     for (const word of new Set(line.match(/[A-Za-z_][\w]*/g) ?? [])) {

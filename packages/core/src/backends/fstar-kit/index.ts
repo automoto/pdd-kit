@@ -30,27 +30,3 @@ export const pulseSpotTemplate = (unit: Unit) => [
     "  (out = <the expected output>)",
     "}",
 ].join("\n");
-
-/** `text` without its C-family comments, `/* … *\/` and `//` to the end of the line; string and character literals keep every character. */
-export function withoutCComments(text: string): string {
-    let out = "";
-    for (let index = 0; index < text.length; index++) {
-        const character = text[index]!;
-        const next = text[index + 1];
-        if (character === "\"" || character === "'") {
-            let end = index + 1;
-            while (end < text.length && text[end] !== character) end += text[end] === "\\" ? 2 : 1;
-            out += text.slice(index, end + 1);
-            index = end;
-        } else if (character === "/" && next === "*") {
-            const end = text.indexOf("*/", index + 2);
-            index = end === -1 ? text.length : end + 1;
-            out += " ";
-        } else if (character === "/" && next === "/") {
-            const end = text.indexOf("\n", index);
-            index = end === -1 ? text.length : end - 1;
-        } else out += character;
-    }
-    return out;
-}
-

@@ -518,6 +518,25 @@ test("the C scan names raw Pulse, escape names, compiler conditionals, redefined
     ].map(([line, marker]) => [line, marker]));
 });
 
+test("the C scan takes text for a comment only where every C dialect does, so a literal never hides a marker and each line keeps its number", () => {
+    const scan = (lines: string[]) => cMarkers(lines.join("\n")).map(marker => [marker.line, marker.marker.split(" (")[0]]);
+    // C23 reads 1'000 as a number; C before it reads a character constant that ends inside the string after it.
+    assert.deepEqual(scan(["int a = 1'000; const char *s = \"it's\"; const char *u = \"//\"; _pal_admit();"]), [[1, "_pal_admit"]]);
+    // A quote that a line doesn't close ends with the line.
+    assert.deepEqual(scan(["#warning it's", "const char *a = \"x'y\"; const char *u = \"//\"; _pal_admit();"]), [[2, "_pal_admit"]]);
+    // GNU C reads a raw string, where other dialects read a string that ends at its first quote.
+    assert.deepEqual(scan(["const char *r = R\"x(\")x\"; const char *u = \"//\"; _pal_admit();"]), [[1, "_pal_admit"]]);
+    // A block comment over several lines keeps them.
+    assert.deepEqual(scan(["/* one", "   two */", "_pal_admit();"]), [[3, "_pal_admit"]]);
+});
+
+test("the C scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trust gates do, so each marker keeps its line and its text", () => {
+    for (const newline of ["\r\n", "\r"]) {
+        const markers = cMarkers(["// one", "_let x = 1;", "/* two", "   three */ _pal_admit();"].join(newline));
+        assert.deepEqual(markers.map(marker => [marker.line, marker.marker.split(" (")[0], marker.text]), [[2, "_let", "_let x = 1;"], [4, "_pal_admit", "three */ _pal_admit();"]], JSON.stringify(newline));
+    }
+});
+
 test("pdd-kit tool pulse-c survey, report and toolchain print what PAL and F* say, with the markers the catalogue names", { skip: skipOnWindows }, async t => {
     const { project, root } = await fakes(t);
     const clean = await cFile(project, "src/admit.c", "#include \"pal.h\"\nint32_t inc(int32_t x) _ensures(return == x + 7) { _ghost_stmt(admit()); return x + 1; }\n", { normal: { modules: [incModule("  admit ();\n  (var_x `Int32.add` 1l)")] } });

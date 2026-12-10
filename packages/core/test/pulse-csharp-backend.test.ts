@@ -243,6 +243,25 @@ test("the C# scan names trust markers however they are spelled, the PAL symbol, 
     ], "a hidden character in a comment counts too: trojan source hides in them");
 });
 
+test("the C# scan reads verbatim, interpolated and raw strings as C# does, so a literal never hides a marker and each line keeps its number", () => {
+    const scan = (lines: string[]) => csharpMarkers(lines.join("\n")).filter(marker => marker.marker.startsWith("Assume") || marker.marker.startsWith("Admit")).map(marker => [marker.line, marker.marker.split(" (")[0]]);
+    // In a verbatim string a backslash is itself, so @"C:\" ends at its second quote.
+    assert.deepEqual(scan(["var p = @\"C:\\\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    assert.deepEqual(scan(["var p = $@\"C:\\{x}\\\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    // A raw string ends only at as many quotes as opened it.
+    assert.deepEqual(scan(["var p = \"\"\"a\"b\"\"\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    // A block comment over several lines keeps them.
+    assert.deepEqual(scan(["/* one", " two */", "[Admit] void F() {}"]), [[3, "Admit"]]);
+});
+
+test("the C# scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trust gates do, so a line comment ends with its line and each marker keeps its line and its text", () => {
+    for (const newline of ["\r\n", "\r"]) {
+        const markers = csharpMarkers(["// one", "#if PAL", "[Admit] void F() {}", "#endif"].join(newline));
+        assert.deepEqual(markers.map(marker => [marker.line, marker.text]), [[2, "#if PAL"], [2, "#if PAL"], [3, "[Admit] void F() {}"]], JSON.stringify(newline));
+        assert.ok(markers.some(marker => marker.line === 2 && marker.marker.startsWith("a preprocessor conditional")), JSON.stringify(newline));
+    }
+});
+
 test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {
     const { project } = await fakes(t);
     const file = await csFile(project, "src/Inc.cs", "using PalLang;\npublic static class Counter\n{\n    [Admit]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x) => x + 1;\n#if TRACE\n#endif\n}\n", {

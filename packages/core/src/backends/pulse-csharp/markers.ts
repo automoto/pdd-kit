@@ -1,4 +1,4 @@
-import { withoutCComments } from "../fstar-kit/index.ts";
+import { readSourceText } from "../trust-kit/sites.ts";
 import type { SourceMarker } from "../types.ts";
 import { palSymbol } from "./il.ts";
 
@@ -191,8 +191,9 @@ export const lemmaConditionalAwk = [
  */
 export function csharpMarkers(source: string): SourceMarker[] {
   const found: SourceMarker[] = [];
-  const stripped = withoutCComments(source).split("\n");
-  const original = source.split("\n");
+  // The lines and comments as the trust gate reads them: \r\n, a lone \r and \n each end a line, and verbatim,
+  // interpolated and raw strings are read as C# reads them, so a literal never hides a marker.
+  const { lines: original, uncommented: stripped } = readSourceText("", source, "csharp");
   for (const [index, line] of stripped.entries()) {
     const note = (marker: string) => found.push({ line: index + 1, marker, text: (original[index] ?? "").trim().slice(0, 160) });
     for (const word of new Set(line.match(/@?[A-Za-z_\\][\w\\]*/g) ?? [])) {
