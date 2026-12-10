@@ -185,6 +185,11 @@ lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
 
+-- src/workflows/lib/rust-lex-rules.ts and its tests
+lean_lib RustLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«rust-lex-rules.types», `«rust-lex-rules.def», `«rust-lex-rules.spec», `«rust-lex-rules.proof», `«rust-lex-rules.test.def»]
+
 -- src/backends/verus/rust-text-rules.ts and its tests
 lean_lib RustTextRules where
   srcDir := "src/backends/verus"
