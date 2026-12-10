@@ -71,7 +71,7 @@ test("the trust gate a Verus-only project commits imports only Node's own module
 });
 
 /** A target of a stand-in crate: the log real Verus wrote that its `cargo verus verify` hands over, or none, as when Verus stops before writing one. */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string };
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -106,7 +106,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
-        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name })) })) }));",
+        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
         "else if (args.includes('-Zunpretty=expanded')) {",
@@ -714,8 +714,9 @@ test("real Verus, differential: on the fixture crate unchanged, with an injected
 
 test("a binary whose own crate Verus's log shows nothing of is unverified glue, trusted as a whole: the account lists it and doesn't compare its expansions, a linking attribute in it still needs its TRUSTED comment, it is compared again the moment it holds one verified item, a crate whose every target is glue has nothing verified and fails, and a missing log is never taken for an empty one", async t => {
     // The library's log holds two assumptions, at src/io.rs:7 and src/io.rs:15, each with its comment in io.rs.
-    const glueOutput = async (log: string | undefined, lib: string, library = true) => {
-        const targets: FakeTarget[] = [...library ? [{ kind: "lib" as const, name: "increment", log: vir("lemmas-and-io.vir") }] : [], { kind: "bin", name: "tool", ...log === undefined ? {} : { log } }];
+    const glueOutput = async (log: string | undefined, lib: string, library = true, rooted = true) => {
+        // The stand-in builds the binary as src/lib.rs as it is, so that is its root file.
+        const targets: FakeTarget[] = [...library ? [{ kind: "lib" as const, name: "increment", log: vir("lemmas-and-io.vir") }] : [], { kind: "bin", name: "tool", ...rooted ? { src: "src/lib.rs" } : {}, ...log === undefined ? {} : { log } }];
         const { crate, env } = await fakeProject(t, [{ name: "increment", targets }]);
         await writeFile(join(crate, "verifier-extra.rs"), "pub fn verifier_only() -> u64 { 0 }\n");
         await writeFile(join(crate, "src", "lib.rs"), lib);
@@ -735,10 +736,13 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
 
     const unlisted = await glueOutput(vir("lemmas-and-io.vir"), `${plain}#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.match(unlisted, /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names/m);
-    assert.match(unlisted, /^LINKING ATTRIBUTES IN GLUE increment --bin tool: what it builds holds 1 .* and the sources hold 0 under a TRUSTED comment/m);
+    assert.match(unlisted, /^LINKING ATTRIBUTES IN GLUE increment --bin tool: what it builds holds #\[no_mangle\] on hook, which no TRUSTED attribute of the sources is on/m);
     assert.equal(verdict(unlisted), "trust account: NOT JUSTIFIED");
     const listed = await glueOutput(vir("lemmas-and-io.vir"), `${plain}// TRUSTED: the C runtime calls hook at start-up, and it does nothing.\n#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.equal(verdict(listed), "trust account: justified", listed);
+    const rootless = await glueOutput(vir("lemmas-and-io.vir"), `${plain}// TRUSTED: the C runtime calls hook at start-up, and it does nothing.\n#[no_mangle]\npub extern "C" fn hook() {}\n`, true, false);
+    assert.match(rootless, /^UNREAD increment --bin tool: cargo metadata names no root file for the binary/m, "with no root file, no TRUSTED attribute can be told to stand for a linking attribute it builds");
+    assert.equal(verdict(rootless), "trust account: NOT JUSTIFIED");
 
     const toolCrate = join(await mkdtemp(join(tmpdir(), "pdd-kit-glue-")), "tool-crate.vir");
     t.after(() => rm(dirname(toolCrate), { recursive: true, force: true }));

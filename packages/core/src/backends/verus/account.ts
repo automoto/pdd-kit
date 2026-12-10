@@ -32,7 +32,7 @@ import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts
 import { findUnzipLines, unzipLine } from "./unzip.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
-import { justify, linkingAttributePattern, listedBuildOnlyAttributes, listedBuildOnlyModules, listedLinkingAttributes, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, type ResolvedPlaces, type Source } from "./justify.ts";
+import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { attributes, closingBracket, lineOf, maskRust, wordEndingAt } from "./rusttext.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
@@ -2452,17 +2452,18 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       if (flags[0] === "--lib") for (const item of account.verified ?? []) libraryItems.add(item);
       // A binary whose own crate Verus's log, read whole, shows nothing of (no function, no type, beside its library's)
       // holds no code any proof is about: it is unverified glue, trusted as a whole, and its expansions aren't compared. A
-      // library never is: other crates' proofs may rest on it. A linking attribute in
-      // what it builds still needs its TRUSTED comment, since it can change what verified code does at link or run time.
+      // library never is: other crates' proofs may rest on it. Each linking attribute in what it builds still needs a
+      // TRUSTED attribute of its own in the sources, since it can change what verified code does at link or run time.
       if (flags[0] === "--bin" && account.items !== undefined && account.verified !== undefined && [...account.verified].every(item => libraryItems.has(item))) {
         glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
         const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
         if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
         else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
         else {
-          const linking = [...maskRust(shipped.stdout).code.matchAll(linkingAttributePattern)].length;
-          const listed = packageSources.reduce((sum, source) => sum + listedLinkingAttributes(source), 0);
-          if (linking > listed) problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${linking} #[no_mangle], #[export_name], #[link_section], #[global_allocator], #[panic_handler] or #[used], and the sources hold ${listed} under a TRUSTED comment (a macro may have written one: write it by hand, with its comment)`);
+          // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
+          // an item the build leaves out, or in another target's files, must not stand for another one.
+          if (target.src_path === undefined) problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: cargo metadata names no root file for the binary, so which of the sources it builds, and so which TRUSTED attribute stands for each linking attribute it holds, can't be told`);
+          else for (const reason of unmatchedLinking(shipped.stdout, packageSources, [resolve(target.src_path)])) problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
         }
         continue;
       }

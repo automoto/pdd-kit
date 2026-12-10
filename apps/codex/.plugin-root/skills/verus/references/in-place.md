@@ -114,7 +114,8 @@ and fails. A place outside the project, in build output, or that can't be read, 
   a UI framework's `component` macro or serde's `derive(Deserialize)` when a probe shows the installed Verus refuses it: its comment must name the
   attribute (for a derive, each trait it derives), and the account lists "the build applies #[<attr>] to <item>, which
   Verus doesn't see". One on a statement or an expression, one naming several attributes, and rustc's own (`cfg`,
-  `cfg_attr`, `path`, `test`, `no_mangle`, `repr` and the like) are refused, and the crate as it ships must still build;
+  `cfg_attr`, `path`, `test`, `no_mangle`, `repr` and the like) are refused, and the crate as it ships must still build.
+  A raw identifier is read as rustc reads it, by its plain name: `r#path` is `path`, and is refused like it;
 - a module only the build compiles, `#[cfg(not(verus_keep_ghost))] mod <name>;`, for glue the installed Verus refuses,
   as a probe shows: the account lists it as unverified build-only code.
   Verified code can't reach it only as long as it holds no trait impl at all (a derive's or a macro's included, for any
@@ -122,7 +123,10 @@ and fails. A place outside the project, in build output, or that can't be read, 
   with nothing the verifier compiles in its place; the check holds it to that on the build's expansion. Glue that needs
   a trait impl goes in a normal module, where the rules above apply to it;
 - every `#[no_mangle]`, `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]` and `#[used]`,
-  which can change what verified code does at link or run time;
+  which can change what verified code does at link or run time, however it is written: raw (`#[r#no_mangle]`), inside
+  `unsafe(…)`, applied through `cfg_attr`, or inside its item (`#![no_mangle]` in a function's body). An attribute
+  whose name the check can't read, such as a macro's `#[$attr]`, which may stand for any of them, needs its comment
+  too;
 - the crate's build script, `build.rs`, which runs before every build and can change what it compiles: its comment sits
   at the top of the file, and every plan's gate checks it.
 
@@ -132,8 +136,8 @@ and doesn't compare what the build and the verifier compile there. The moment it
 comparison applies. A library is never glue, and a crate in which no target holds anything Verus verifies fails: an
 account with nothing to check proves nothing.
 
-A `#[automatically_derived]` written by hand fails whatever comment it has: nothing written by hand may pass for a
-derive's own impl.
+A `#[automatically_derived]` written by hand, raw or through `cfg_attr` too, fails whatever comment it has: nothing
+written by hand may pass for a derive's own impl.
 
 A `Drop` impl Verus doesn't verify on a type of the crate that Verus knows is one of the impls above; the account also
 checks that the build compiles one for that type, by the type's full path, since verified code runs it wherever it

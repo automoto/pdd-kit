@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
-import { buildOnlyAttributes, buildOnlyModules, justify, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
+import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -452,6 +452,250 @@ test("an attribute the build alone applies, #[cfg_attr(not(verus_keep_ghost), <a
     assert.match(text, /^REFUSED {4}#\[cfg_attr\(not\(verus_keep_ghost\), ::core::prelude::v1::test\)\] {2}lib\.rs:28 {2}\(#\[test\] is rustc's own attribute/m, "a built-in attribute written by its prelude path is the same one");
     assert.match(text, /^MISSING {4}the build applies #\[core::prelude::v1::derive\(Debug\)\] to Logged, which Verus doesn't see {2}lib\.rs:32 {2}\(the TRUSTED comment above it doesn't name Debug/m, "so is a derive");
     assert.equal(result.missing, 8);
+});
+
+test("rustc reads a raw identifier as its plain name, so r#path, r#cfg and a raw prelude path are refused as rustc's own attributes, and a raw derive or macro is named plainly", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-only-raw-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "// TRUSTED: r",
+        "#[cfg_attr(not(verus_keep_ghost), r#path = \"m/other.rs\")]",
+        "mod m;",
+        "",
+        "// TRUSTED: r",
+        "#[cfg_attr(not(verus_keep_ghost), r#cfg(test))]",
+        "pub fn Dropped(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: r test",
+        "#[cfg_attr(not(verus_keep_ghost), ::r#core::prelude::v1::r#test)]",
+        "pub fn Tested(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: r cfg",
+        "#[cfg_attr(not(verus_keep_ghost), core :: prelude :: rust_2021 :: r#cfg(any()))]",
+        "pub fn Gone(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: the framework's component macro writes the props struct.",
+        "#[cfg_attr(not(verus_keep_ghost), leptos::r#component)]",
+        "pub fn Named(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: serde's Deserialize reads the wire format.",
+        "#[cfg_attr(not(verus_keep_ghost), derive(serde::r#Deserialize))]",
+        "pub struct Wire { pub id: u64 }",
+        "} // verus!",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(buildOnlyAttributes(source).map(found => [found.names, found.item, found.refused?.replace(/ is rustc's own attribute.*$/, "") ?? null]), [
+        [["path"], "m", "#[path]"], [["cfg"], "Dropped", "#[cfg]"], [["test"], "Tested", "#[test]"], [["cfg"], "Gone", "#[cfg]"],
+        [["component"], "Named", null], [["Deserialize"], "Wire", null],
+    ], "a raw path names the attribute it reads as, so a built-in one stays refused whatever TRUSTED comment it has");
+    assert.deepEqual(listedBuildOnlyAttributes([source]).map(found => found.item), ["Named", "Wire"], "only the framework's macro and the derive are taken on trust");
+});
+
+test("every attribute check reads raw identifiers by their plain names: a raw cfg_attr or cfg of the build alone, a raw verifier::external, and a hand-written automatically_derived, raw or through cfg_attr", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-raw-checks-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "// TRUSTED: the framework's component macro writes the props struct.",
+        "#[r#cfg_attr(r#not(r#verus_keep_ghost), leptos::component)]",
+        "pub fn Named(count: u32) -> u32 { count }",
+        "",
+        "#[r#verifier::r#external]",
+        "impl Clone for Wire { fn clone(&self) -> Wire { Wire } }",
+        "pub struct Wire;",
+        "} // verus!",
+        "",
+        "#[r#cfg(not(verus_keep_ghost))]",
+        "mod glue;",
+        "",
+        "#[r#automatically_derived]",
+        "impl Copy for Wire {}",
+        "#[cfg_attr(all(), automatically_derived)]",
+        "impl PartialEq for Wire { fn eq(&self, _: &Wire) -> bool { true } }",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(buildOnlyAttributes(source).map(found => [found.attribute, found.names, found.item, found.refused ?? null]), [["leptos::component", ["component"], "Named", null]]);
+    assert.deepEqual(buildOnlyModules(source), [{ name: "glue", line: 13 }]);
+    assert.deepEqual(traitImpls(source).map(impl => [impl.trait, impl.outside]), [["Clone", true], ["Copy", true], ["PartialEq", true]], "an impl under #[r#verifier::r#external] is one Verus skips");
+    const lines = justify([], [source], dir, dir).lines.join("\n");
+    assert.match(lines, /^HAND-WRITTEN #\[automatically_derived\] {2}lib\.rs:15/m);
+    assert.match(lines, /^HAND-WRITTEN #\[automatically_derived\] {2}lib\.rs:17/m);
+});
+
+test("an attribute links or installs its item wherever a linking attribute's name stands in it as a whole word, or when its name can't be read: written raw, spaced, inside unsafe(…), through cfg_attr, inside its item, or a macro's #[$attr]; a longer name, or one in a string, is none", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-raw-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "#[r#no_mangle]",
+        "pub extern \"C\" fn raw() {}",
+        "#[r#cfg_attr(all(), no_mangle)]",
+        "pub extern \"C\" fn through_cfg_attr() {}",
+        "#[unsafe(r#export_name = \"symbol\")]",
+        "pub extern \"C\" fn wrapped() {}",
+        "# [ used ]",
+        "static KEPT: u8 = 0;",
+        "#[allow(unused_variables, clippy::used_underscore_binding)]",
+        "#[doc = \"no_mangle costs $5\"]",
+        "pub fn plain() {}",
+        "pub extern \"C\" fn inside() {",
+        "    # ! [no_mangle]",
+        "}",
+        "macro_rules! forward { ($a:meta) => { #[$a] pub extern \"C\" fn forwarded() {} } }",
+        "forward!(no_mangle);",
+        "macro_rules! later { ($a:meta) => { #[cfg_attr(all(), $a)] pub extern \"C\" fn later() {} } }",
+        "later!(no_mangle);",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["no_mangle", "applied", 2], ["no_mangle", "conditional", 4], ["export_name", "applied", 6], ["used", "applied", 8],
+        ["no_mangle", "applied", 14], ["$a", "unread", 15], ["cfg_attr(all(), $a)", "unread", 17],
+    ]);
+    const result = justify([], [source], dir, dir);
+    assert.equal(result.missing, 7, "each needs its TRUSTED comment");
+    assert.match(result.lines.join("\n"), /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names.* {2}lib\.rs:4 /m);
+    assert.match(result.lines.join("\n"), /^MISSING {4}#\[\$a\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:15 /m);
+});
+
+test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-sites-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const files: Record<string, string[]> = {
+        "main.rs": [
+            "mod ffi;",
+            "// TRUSTED: the C runtime calls hook at start-up.",
+            "#[no_mangle]",
+            "pub extern \"C\" fn hook() {}",
+            "#[cfg(any())]",
+            "mod dead {",
+            "    // TRUSTED: never built; it mustn't stand for anything the build holds.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn decoy() {}",
+            "}",
+            "#[cfg(feature = \"c\")]",
+            "mod optional {",
+            "    // TRUSTED: built with the c feature only.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn maybe() {}",
+            "}",
+            "#[cfg(not(verus_keep_ghost))]",
+            "mod glue {",
+            "    // TRUSTED: built only for the shipped binary.",
+            "    #[r#no_mangle]",
+            "    pub extern \"C\" fn shipped() {}",
+            "}",
+            "pub extern \"C\" fn inside() {",
+            "    // TRUSTED: exported from inside its body.",
+            "    #![no_mangle]",
+            "}",
+            "// TRUSTED: built only for the shipped binary, where its payload drops it.",
+            "#[cfg_attr(not(verus_keep_ghost), cfg(any()))]",
+            "#[no_mangle]",
+            "pub extern \"C\" fn payload_dropped() {}",
+            "#[path = \"elsewhere\"]",
+            "mod routed {",
+            "    mod inner;",
+            "}",
+            "macro_rules! declares { () => { mod declared; } }",
+            "#[cfg(any())]",
+            "pub mod public_dead {",
+            "    // TRUSTED: never built, though the module is pub.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn public_decoy() {}",
+            "}",
+            "#[path = \"elsewhere.rs\"]",
+            "pub(crate) mod public_routed;",
+            "#[cfg(any())]",
+            "pub extern \"C\" fn dropped_inside() {",
+            "    // TRUSTED: never built; its cfg sits before its pub.",
+            "    #![no_mangle]",
+            "}",
+            "macro_rules! hooked {",
+            "    () => {",
+            "        // TRUSTED: a template; where and how often it is used isn't told.",
+            "        #[no_mangle]",
+            "        pub extern \"C\" fn from_macro() {}",
+            "    };",
+            "}",
+            "",
+        ],
+        "public_routed.rs": ["// TRUSTED: rustc reads public_routed from elsewhere.rs, never this file.", "#[no_mangle]", "pub extern \"C\" fn public_routed_hook() {}", ""],
+        "routed/inner.rs": ["// TRUSTED: rustc reads routed::inner from elsewhere/inner.rs, never this file.", "#[no_mangle]", "pub extern \"C\" fn routed_hook() {}", ""],
+        "declared.rs": ["// TRUSTED: only a use of the macro would declare this module.", "#[no_mangle]", "pub extern \"C\" fn declared_hook() {}", ""],
+        "ffi.rs": ["// TRUSTED: the C caller's entry.", "#[unsafe(export_name = \"entry\")]", "pub extern \"C\" fn entry() {}", ""],
+        "stray.rs": ["// TRUSTED: no mod declares this file.", "#[no_mangle]", "pub extern \"C\" fn hook() {}", ""],
+    };
+    for (const [name, lines] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, name)), { recursive: true });
+        await writeFile(join(dir, name), lines.join("\n"));
+    }
+    const sources = await Promise.all(Object.keys(files).map(name => readSource(join(dir, name))));
+    const roots = [join(dir, "main.rs")];
+    const built = (...lines: string[]) => unmatchedLinking(lines.join("\n"), sources, roots);
+    assert.deepEqual(built(
+        "#![feature(prelude_import)]",
+        "mod ffi {",
+        "    #[unsafe(export_name = \"entry\")]",
+        "    pub extern \"C\" fn entry() {}",
+        "}",
+        "#[no_mangle]",
+        "pub extern \"C\" fn hook() {}",
+        "mod glue {",
+        "    #[no_mangle]",
+        "    pub extern \"C\" fn shipped() {}",
+        "}",
+        "pub extern \"C\" fn inside() {",
+        "    #![no_mangle]",
+        "}",
+    ), [], "each matches its own site: a file's module, a raw spelling, the build-only module, and an inner attribute");
+    assert.deepEqual(built("mod ffi {", "    #[unsafe(export_name = \"other\")]", "    pub extern \"C\" fn entry() {}", "}"), [
+        "#[unsafe(export_name=\"other\")] on ffi::entry, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "an attribute matches only one with the same arguments: the symbol an export_name gives is part of it");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn generated() {}"), [
+        "#[no_mangle] on generated, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a macro-written attribute isn't balanced by the TRUSTED one in a module the build leaves out");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn hook() {}", "#[no_mangle]", "pub extern \"C\" fn hook() {}"), [
+        "#[no_mangle] on hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "one TRUSTED site stands for one attribute the build holds");
+    assert.deepEqual(built("mod optional {", "    #[no_mangle]", "    pub extern \"C\" fn maybe() {}", "}"), [
+        `#[no_mangle] on optional::maybe, whose TRUSTED attribute at ${join(dir, "main.rs")}:15 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a site a cfg can leave out stands for nothing");
+    assert.deepEqual(built("mod stray {", "    #[no_mangle]", "    pub extern \"C\" fn hook() {}", "}"), [
+        "#[no_mangle] on stray::hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a file no mod declares isn't part of the build");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn payload_dropped() {}"), [
+        `#[no_mangle] on payload_dropped, whose TRUSTED attribute at ${join(dir, "main.rs")}:30 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a build-only cfg_attr's payload can drop its item too, so it stands for nothing");
+    assert.deepEqual(built("mod routed {", "    mod inner {", "        #[no_mangle]", "        pub extern \"C\" fn routed_hook() {}", "    }", "}"), [
+        "#[no_mangle] on routed::inner::routed_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a module a path attribute routes elsewhere isn't read from the file it would otherwise be");
+    assert.deepEqual(built("mod declared {", "    #[no_mangle]", "    pub extern \"C\" fn declared_hook() {}", "}"), [
+        "#[no_mangle] on declared::declared_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a mod declared in a macro_rules! body declares nothing until the macro is used");
+    assert.deepEqual(built("pub mod public_dead {", "    #[no_mangle]", "    pub extern \"C\" fn public_decoy() {}", "}"), [
+        `#[no_mangle] on public_dead::public_decoy, whose TRUSTED attribute at ${join(dir, "main.rs")}:40 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a pub module's cfg is read before its pub");
+    assert.deepEqual(built("pub(crate) mod public_routed {", "    #[no_mangle]", "    pub extern \"C\" fn public_routed_hook() {}", "}"), [
+        "#[no_mangle] on public_routed::public_routed_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a pub module's path attribute is read before its pub");
+    assert.deepEqual(built("pub extern \"C\" fn dropped_inside() {", "    #![no_mangle]", "}"), [
+        `#[no_mangle] on dropped_inside, whose TRUSTED attribute at ${join(dir, "main.rs")}:48 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "an inner attribute's item's cfg is read before its pub");
+    assert.deepEqual(built("macro_rules! unused { ($name:ident) => { #[used] static $name: u8 = 0; }; }"), [], "a macro_rules! definition the expansion keeps builds nothing");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn from_macro() {}"), [
+        "#[no_mangle] on from_macro, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a TRUSTED attribute in a macro_rules! body stands for nothing a use of it wrote");
+    assert.deepEqual(built("pub struct S;", "impl S {", "    #[no_mangle]", "    pub extern \"C\" fn method() {}", "}"), [
+        "#[no_mangle] at line 3 of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told",
+    ], "one on an impl's method can't be placed");
 });
 
 test("only ghost items may be the verifier's alone: the spec module holds only ghost items however deep its modules go and re-exports nothing that runs, an impl of nothing but types and specs is ghost, and a verifier-only use is vstd's prelude or the spec module's, renaming nothing", () => {
