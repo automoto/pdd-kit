@@ -55,7 +55,8 @@ const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node
  *   mustn't sit in a for-of or for-in over that name, and no use that shares the name can run before it: one that ends
  *   first, sits inside it, shares a loop with it whose body the name's binding is outside, or sits in a nested function.
  *   A use shares the name unless it reads a property or element, is a change admitted here, calls a method in
- *   `nonAliasing`, is a for-of's iterable, a spread, or a bare `return name;`.
+ *   `nonAliasing`, is a for-of's iterable, a spread, a bare `return name;`, or binds the name again to a new object or
+ *   array or to itself (`out = []`, `out = full ? [] : out`).
  * - A call (a tagged template too) is admitted only to a function lsc translates in a file of the unit, or one inside
  *   it, whose body the check reads; a name or dotted name in `externs`, which are trusted; `Math.*`, `Array.isArray`,
  *   `String.fromCharCode`; a method of a string, number, boolean or bigint; or a method in `mutators`, `nonAliasing` or
@@ -160,14 +161,42 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   };
   const methodName = callee => ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 
+  /** Whether `node` makes an object or array no name holds yet: a literal, or the standard library's new Map, Set or Array. */
+  const madeFresh = node => {
+    const value = skipWrappers(ts, node);
+    return ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)
+      || (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && ["Map", "Set", "Array"].includes(value.expression.text) && fromLibrary(checker.getSymbolAtLocation(value.expression)));
+  };
+  /** Whether each value `node` may take is one `madeFresh` makes or the name `symbol` itself: `[]`, or `full ? [] : out`. */
+  const renews = (node, symbol) => {
+    const value = skipWrappers(ts, node);
+    if (ts.isConditionalExpression(value)) return renews(value.whenTrue, symbol) && renews(value.whenFalse, symbol);
+    if (ts.isIdentifier(value)) return checker.getSymbolAtLocation(value) === symbol;
+    return madeFresh(value);
+  };
+  /**
+   * Whether `use`, a use of the fresh name `symbol`, is the target of an assignment `name = value`, or a branch of its
+   * value, where each value it may take is a new object or array or the name itself, and the assignment is a statement of
+   * its own. Such an assignment binds the name to what nothing else reaches, or leaves it as it was, so it shares nothing:
+   * lsc's Lean binds the name to the same value. Used as a value (`const alias = (out = [])`), it hands the array on.
+   */
+  const renewal = (use, symbol) => {
+    let at = use;
+    while (at.parent && (wrapper(ts, at.parent) || (ts.isConditionalExpression(at.parent) && at.parent.condition !== at))) at = at.parent;
+    const assignment = at.parent;
+    if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    if (at !== assignment.left && at !== assignment.right) return false;
+    if (!statement(assignment)) return false;
+    const target = skipWrappers(ts, assignment.left);
+    return ts.isIdentifier(target) && checker.getSymbolAtLocation(target) === symbol && renews(assignment.right, symbol);
+  };
+
   // Fresh names: a const or let bound to an object or array literal, or to the standard library's new Map, Set or Array.
   const fresh = new Map();
   for (const top of outermost) {
     const visit = node => {
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isVariableDeclarationList(node.parent) && (node.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
-        const value = skipWrappers(ts, node.initializer);
-        const made = ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)
-          || (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && ["Map", "Set", "Array"].includes(value.expression.text) && fromLibrary(checker.getSymbolAtLocation(value.expression)));
+        const made = madeFresh(node.initializer);
         // A loop's own binding is made once for the whole loop (a for's initializer) or bound to what it walks, never fresh.
         const loop = node.parent.parent && (ts.isForOfStatement(node.parent.parent) || ts.isForInStatement(node.parent.parent) || ts.isForStatement(node.parent.parent));
         if (made && !loop) fresh.set(checker.getSymbolAtLocation(node.name), { declaration: node, fn: functionOf(ts, node), shares: [], changes: [], walks: [] });
@@ -218,6 +247,8 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
             // A spread copies the elements; the name itself stays unshared.
           } else if (parent && ts.isReturnStatement(parent)) {
             // A bare return ends the function.
+          } else if (renewal(node, symbol)) {
+            // Bound again to a new object or array, or kept as it is: `out = []`, `out = full ? [] : out`.
           } else name.shares.push({ node: outer });
         }
       }
