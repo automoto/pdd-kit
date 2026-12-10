@@ -119,7 +119,8 @@ export function refuteRestEqualKeysReversed(): number {
 export function spotFirstTwoDiffer(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
-  return operators[order[0]!] !== operators[order[1]!];
+  // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
+  return operators[order[0]! - 0] !== operators[order[1]! - 0];
 }
 test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 
@@ -129,7 +130,8 @@ test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 export function refuteFirstTwoShareOperator(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
-  return operators[order[0]!] !== operators[order[1]!];
+  // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
+  return operators[order[0]! - 0] !== operators[order[1]! - 0];
 }
 
 // pdd_spot: a sample of at most 2 of 3 mutants whose order is 2, 0, 1 is 0 and 2, in file order.

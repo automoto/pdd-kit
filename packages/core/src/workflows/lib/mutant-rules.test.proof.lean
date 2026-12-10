@@ -173,6 +173,7 @@ prove_correct spotFirstTwoDiffer by
   have h1sz : 1 < res.size := by omega
   simp only [decide_eq_true_eq]
   intro heq
+  simp only [Int.sub_zero] at heq
   obtain ⟨k0, hk0, hx⟩ := h4 0 1 (by decide) h1sz heq 0 (by decide)
   obtain ⟨k2, hk2, hy⟩ := h4 0 1 (by decide) h1sz heq 2 (by decide)
   obtain rfl : k0 = 0 := by omega

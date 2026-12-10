@@ -51,7 +51,7 @@ def spotRestEqualKeysInFileOrder  : Int :=
 def spotFirstTwoDiffer  : Bool :=
   let operators := #["x", "x", "y"]
   let order := keyOrder operators #[1, 2, 3] #[0, 1, 2]
-  operators[(order[0]!).toNat]! ≠ operators[(order[1]!).toNat]!
+  operators[(order[0]! - 0).toNat]! ≠ operators[(order[1]! - 0).toNat]!
 
 def spotSampleTakesOrderHead  : Int :=
   (sampledIndices #[2, 0, 1] 2)[1]!
