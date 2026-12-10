@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { AgentProgram, type Machine, type SetupState, sha256 } from "./machine.ts";
+import { addStep, type Holder, keptPlugins, listsOurPlugin, namedHolder, removeStep } from "./marketplace-rules.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
 
 /** How one agent's step ended: done, with what changed, or failed, with why. */
@@ -41,9 +42,6 @@ function linksTo(link: string, target: string, platform: NodeJS.Platform): boole
   const pointsAt = resolve(dirname(link), readlinkSync(link).replace(/^\\\\\?\\/, ""));
   return platform === "win32" ? pointsAt.toLowerCase() === resolve(target).toLowerCase() : pointsAt === resolve(target);
 }
-
-/** Who holds a name in an agent: this PDD Kit, another source, nobody, or setup can't tell. */
-type Holder = "ours" | "other" | "none" | "unknown";
 
 const integration = (machine: Machine, name: string) => join(machine.app, "apps", name);
 
@@ -84,9 +82,9 @@ function namedMarketplace(read: (program: AgentProgram) => NamedListing): Market
   return {
     holder(program, machine) {
       const listing = read(program);
-      if (listing === undefined) return { holder: "unknown" };
-      if (!listing.found) return { holder: "none" };
-      return listing.root !== undefined && samePath(listing.root, machine.app, machine.platform) ? { holder: "ours", name: "pdd-kit" } : { holder: "other" };
+      const sameRoot = listing?.found === true && listing.root !== undefined && samePath(listing.root, machine.app, machine.platform);
+      const holder = namedHolder(listing !== undefined, listing?.found === true, sameRoot);
+      return holder === "ours" ? { holder, name: "pdd-kit" } : { holder };
     },
     add: (program, machine) =>
       program.change(["plugin", "marketplace", "add", machine.app]) ? { name: "pdd-kit" } : failed(`${program.name} plugin marketplace add failed`),
@@ -143,18 +141,14 @@ const droidMarketplace: Marketplace = {
 export function addMarketplace(program: AgentProgram, machine: Machine, agent: MarketplaceAgent): { name: string } | Failure {
   const { marketplace } = agent;
   const held = marketplace.holder(program, machine);
-  switch (held.holder) {
-    case "ours":
-      return marketplace.refresh?.(program, held.name) ?? { name: held.name };
-    case "none":
-      return marketplace.add(program, machine);
-    case "other": {
-      const command = marketplace.removeCommand && ` with \`${[agent.program, ...marketplace.removeCommand].join(" ")}\``;
-      return failed(`${agent.label} already has a marketplace named pdd-kit from another source; remove it${command ?? ""}, then run setup again`);
-    }
-    case "unknown":
-      return failed(`couldn't read ${agent.label}'s marketplaces`);
+  const step = addStep(held.holder);
+  if (step === "use" && held.holder === "ours") return marketplace.refresh?.(program, held.name) ?? { name: held.name };
+  if (step === "add") return marketplace.add(program, machine);
+  if (step === "refuse-other") {
+    const command = marketplace.removeCommand && ` with \`${[agent.program, ...marketplace.removeCommand].join(" ")}\``;
+    return failed(`${agent.label} already has a marketplace named pdd-kit from another source; remove it${command ?? ""}, then run setup again`);
   }
+  return failed(`couldn't read ${agent.label}'s marketplaces`);
 }
 
 /**
@@ -170,16 +164,11 @@ function removeAll(program: AgentProgram, steps: string[][]): Outcome {
 /** Removes PDD Kit's plugin and the marketplace that serves this PDD Kit from `agent` with `steps`, when this PDD Kit holds it. */
 export function removeMarketplace(program: AgentProgram, machine: Machine, agent: MarketplaceAgent, steps: (name: string) => string[][]): Outcome {
   const held = agent.marketplace.holder(program, machine);
-  switch (held.holder) {
-    case "ours":
-      return removeAll(program, steps(held.name));
-    case "other":
-      return done(`kept ${agent.label}'s pdd-kit marketplace: it comes from another source`);
-    case "unknown":
-      return failed(`couldn't read ${agent.label}'s marketplaces`);
-    case "none":
-      return done("nothing to remove");
-  }
+  const step = removeStep(held.holder);
+  if (step === "remove" && held.holder === "ours") return removeAll(program, steps(held.name));
+  if (step === "keep") return done(`kept ${agent.label}'s pdd-kit marketplace: it comes from another source`);
+  if (step === "nothing") return done("nothing to remove");
+  return failed(`couldn't read ${agent.label}'s marketplaces`);
 }
 
 /** Atomic and Pi load a package from a folder, so PDD Kit's package is the one at this PDD Kit's folder. */
@@ -521,7 +510,7 @@ export const agents: readonly Agent[] = [
       if ("ok" in config) return config;
       const entry = pathToFileURL(integration(machine, "opencode-plugin")).href;
       const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
-      if (plugins.includes(entry)) return done("already in the plugin list");
+      if (listsOurPlugin(plugins.map(plugin => plugin === entry))) return done("already in the plugin list");
       machine.say(`  ${machine.dryRun ? "would add" : "adding"} ${entry} to the plugin list in ${config.path}`);
       if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: [...plugins, entry] }));
       return done("installed");
@@ -531,9 +520,10 @@ export const agents: readonly Agent[] = [
       if ("ok" in config) return config;
       const entry = pathToFileURL(integration(machine, "opencode-plugin")).href;
       const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
-      if (!plugins.includes(entry)) return done("nothing to remove");
+      const ours = plugins.map(plugin => plugin === entry);
+      if (!listsOurPlugin(ours)) return done("nothing to remove");
       machine.say(`  ${machine.dryRun ? "would remove" : "removing"} ${entry} from the plugin list in ${config.path}`);
-      if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: plugins.filter(plugin => plugin !== entry) }));
+      if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: keptPlugins(ours).map(at => plugins[at]) }));
       return done("removed");
     },
   },

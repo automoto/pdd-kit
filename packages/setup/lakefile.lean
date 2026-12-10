@@ -20,3 +20,9 @@ lean_lib RemovalRules where
   srcDir := "src"
   roots := #[`«removal-rules.types», `«removal-rules.def», `«removal-rules.spec», `«removal-rules.proof»,
     `«removal-rules.test.types», `«removal-rules.test.def», `«removal-rules.test.proof»]
+
+-- src/marketplace-rules.ts and its tests
+lean_lib MarketplaceRules where
+  srcDir := "src"
+  roots := #[`«marketplace-rules.types», `«marketplace-rules.def», `«marketplace-rules.spec», `«marketplace-rules.proof»,
+    `«marketplace-rules.test.types», `«marketplace-rules.test.def», `«marketplace-rules.test.proof»]
