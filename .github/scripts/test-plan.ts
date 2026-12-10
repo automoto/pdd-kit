@@ -209,14 +209,13 @@ function main(): void {
     const shards = shardCount(chosen.length, perShard, most);
     return Array.from({ length: shards }, (_, index) => ({ os, node, shard: index + 1, shards }));
   };
-  const everyPlatform = event === "schedule" || event === "workflow_dispatch";
   const outputs = {
     tests: JSON.stringify(chosen),
     ubuntu: JSON.stringify(legs("ubuntu-latest", "24", 15, 8)),
     more: JSON.stringify([
       ...legs("ubuntu-latest", "current", 30, 4),
       ...legs("macos-latest", "24", 60, 2),
-      ...everyPlatform ? legs("windows-latest", "24", 20, 6) : [],
+      ...legs("windows-latest", "24", 10, 10),
     ]),
   };
   console.log(selection.full ? `${selection.reason}: all ${tests.length} test files` : `${chosen.length} of ${tests.length} test files depend on a changed file`);

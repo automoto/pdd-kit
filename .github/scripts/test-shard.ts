@@ -88,12 +88,14 @@ function main(argv: readonly string[]): number {
   const [mode, spec, ...files] = argv;
   const [shard, total] = (spec ?? "").split("/").map(Number);
   if (!shard || !total || shard > total || (mode !== "--by-file" && mode !== "--by-name")) {
-    console.error("usage: test-shard.ts --by-file SHARD/TOTAL [FILE…] | --by-name SHARD/TOTAL FILE…; --by-file reads a JSON list from TESTS when no file is named");
+    console.error("usage: test-shard.ts --by-file SHARD/TOTAL [FILE…] | --by-name SHARD/TOTAL FILE…; --by-file reads a JSON list from TESTS when no file is named, and leaves out the files TESTED_ELSEWHERE names");
     return 2;
   }
   const listed = files.length > 0 ? files : (JSON.parse(process.env.TESTS ?? "[]") as string[]);
+  // Files another job runs on this runner's system, named in TESTED_ELSEWHERE and split by spaces, run on no runner here.
+  const elsewhere = new Set((process.env.TESTED_ELSEWHERE ?? "").split(" ").filter(file => file !== ""));
   const runs = mode === "--by-file"
-    ? [part(listed, shard, total)].filter(run => run.length > 0)
+    ? [part(listed.filter(file => !elsewhere.has(file)), shard, total)].filter(run => run.length > 0)
     : byName(new Map(listed.map(file => [file, topLevelNames(readFileSync(file, "utf8"))])), shard, total);
   if (runs.length === 0) {
     console.log(`Runner ${shard} of ${total} has no tests in its part.`);

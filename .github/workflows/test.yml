@@ -7,8 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
-  # A pull request runs the suite on Linux and macOS; every night, and when run by hand, it runs on Windows too, which a
-  # pull request doesn't until the suite passes there.
+  # Every night, and when run by hand, the suite runs on every file.
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -23,6 +22,11 @@ permissions:
   contents: read
   # gh checks the build provenance of the release archives the installers download.
   attestations: read
+
+env:
+  # The Windows tests of the installers, pdd-kit setup and the plugins' start scripts: the install job's six Windows
+  # runners share them by test, so the test job's Windows runners leave them out.
+  WINDOWS_INSTALL_TESTS: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts
 
 jobs:
   # The test files this run tests, and the runners that share them. A pull request tests the files that import a file
@@ -132,10 +136,12 @@ jobs:
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
-      # This runner's part of the test files the plan chose, by position in the list.
+      # This runner's part of the test files the plan chose, by position in the list. On Windows, the install job runs
+      # the Windows installer tests, so they're left out here.
       - name: Test
         env:
           TESTS: ${{ needs.plan.outputs.tests }}
+          TESTED_ELSEWHERE: ${{ runner.os == 'Windows' && env.WINDOWS_INSTALL_TESTS || '' }}
         run: node .github/scripts/test-shard.ts --by-file ${{ matrix.shard }}/${{ matrix.shards }}
 
       # The proof jobs below run this repository's own copy of the trust gate in .github/pdd-kit, which must be the one
@@ -155,8 +161,8 @@ jobs:
         run: node --test --test-force-exit tests/release-install.test.ts
 
 
-  # The suite with the newest Node and on macOS, and on Windows every night and when run by hand, which a pull request
-  # doesn't until the suite passes there. Each runs the test job's steps.
+  # The suite with the newest Node, on macOS and on Windows. Each runs the test job's steps. None of them is a required
+  # check yet.
   test-more:
     name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
@@ -257,7 +263,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, part: 1/6, tests: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts }
+          - { os: windows-latest, part: 1/6, tests: *windows-tests }
           - { os: windows-latest, part: 2/6, tests: *windows-tests }
           - { os: windows-latest, part: 3/6, tests: *windows-tests }
           - { os: windows-latest, part: 4/6, tests: *windows-tests }
