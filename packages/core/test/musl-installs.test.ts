@@ -20,6 +20,7 @@ import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
+import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 import type { Command } from "../src/backends/types.ts";
 
@@ -217,6 +218,27 @@ test("on a musl Linux with the network, lsc and the TLA+ tools install with pdd-
     }
     const lsc = spawnSync(join(home, lscTool.tool, lscTool.version, "node_modules", ".bin", "lsc"), ["version"], { encoding: "utf8" });
     assert.equal(lsc.stdout.trim(), lscTool.version, lsc.stderr);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    removeTestFolder(home);
+  }
+});
+
+test("on a musl Linux without PDD Kit's native module, an install stops before it runs anything, and says how to build the module", { skip: onMusl && process.env.PDD_KIT_MUSL_NO_NATIVE === "1" ? false : "runs on a musl Linux with the native module removed, PDD_KIT_MUSL_NO_NATIVE=1, as CI's Alpine job runs it" }, async () => {
+  const home = temporary("pdd-kit-musl-no-native-");
+  const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
+  process.env.PDD_KIT_TOOLS_HOME = home;
+  // Online, so the stop is the native module's and not the offline session's; CI gives the container no network.
+  delete process.env.ATOMIC_OFFLINE;
+  delete process.env.PI_OFFLINE;
+  const tool = tlaToolsTool();
+  try {
+    await assert.rejects(pinnedToolHome(tool, AbortSignal.timeout(60_000)), (error: unknown) => {
+      assert.ok(error instanceof ToolInstallStop);
+      assert.ok(error.message.startsWith(`${tool.tool} ${tool.version} isn't installed: installs of a tool take turns through PDD Kit's native module, and this platform has no native module; build it with npm run build:native.`), error.message);
+      return true;
+    });
+    assert.equal(existsSync(join(home, tool.tool)), false, "and it leaves nothing of the tool behind");
   } finally {
     for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     removeTestFolder(home);

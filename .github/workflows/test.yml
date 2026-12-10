@@ -333,11 +333,85 @@ jobs:
   # PDD Kit's proofs of itself: the LemmaScript proofs of core's and setup's rules, the Verus proofs of the natives
   # kernel, and the TLA+ model of pdd-kit mcp's roots exchange. Each job runs pdd-kit's own CI steps for its backend, as
   # `pdd-kit tool <backend> knowledge` prints them, with the trust gate committed in .github/pdd-kit.
+  # The native module for the Alpine jobs below, which installs need for their lock: both musl targets built on x64 with
+  # zig, as release.yml builds them, through the same pinned script. Each file's SHA-256 goes to the jobs that use it.
+  musl-natives:
+    name: musl native modules (x64, and arm64 cross-built on x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      x64: ${{ steps.sums.outputs.x64 }}
+      arm64: ${{ steps.sums.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
+      # the Node it got is still below package.json's engines floor.
+      - name: Check Node.js against engines
+        shell: bash
+        run: |
+          node -e '
+            const floor = require("./package.json").engines.node;
+            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
+            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
+            const have = process.versions.node.split(".").map(Number);
+            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
+            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
+            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+
+      # rustup comes preinstalled on GitHub-hosted runners; using it directly needs no third-party action.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+
+      - name: Install zig and cargo-zigbuild
+        run: bash .github/scripts/install-zig.sh
+
+      - name: Install the build tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the native module for both musl targets
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            npm run build --workspace @githubnext/pdd-kit-natives -- --target "$target" --cross-compile
+          done
+
+      - name: Say each file's SHA-256
+        id: sums
+        run: |
+          for arch in x64 arm64; do
+            sum="$(sha256sum "packages/natives/pdd-kit-natives.linux-$arch-musl.node" | cut -d' ' -f1)"
+            echo "pdd-kit-natives.linux-$arch-musl.node $sum"
+            echo "$arch=$sum" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: musl-natives
+          path: packages/natives/pdd-kit-natives.linux-*-musl.node
+          if-no-files-found: error
+          retention-days: 1
+
   # On a Linux whose C library is musl, in Alpine containers on x64 and arm64: each verifier whose pinned tools have no
   # musl build stops at its first install step and in pdd-kit's own installs, with no network at all, naming the
-  # platforms it has; lsc and the TLA+ tools, which have none to need, still install with the network.
+  # platforms it has; lsc and the TLA+ tools, which have none to need, still install with the network. Without the
+  # native module, an install stops and says how to build it.
   musl:
     name: musl installs (Alpine, ${{ matrix.os }})
+    needs: musl-natives
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -378,11 +452,33 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: musl-natives
+          path: ${{ runner.temp }}/musl-natives
+
+      - name: Check this machine's native module against the SHA-256 its build said, and put it in place
+        env:
+          ARCH: ${{ matrix.os == 'ubuntu-24.04-arm' && 'arm64' || 'x64' }}
+          SUM_X64: ${{ needs.musl-natives.outputs.x64 }}
+          SUM_ARM64: ${{ needs.musl-natives.outputs.arm64 }}
+        run: |
+          file="$RUNNER_TEMP/musl-natives/pdd-kit-natives.linux-$ARCH-musl.node"
+          sum="$SUM_X64"; [ "$ARCH" = arm64 ] && sum="$SUM_ARM64"
+          [ -n "$sum" ] || { echo "::error::the build job said no SHA-256 for linux-$ARCH-musl"; exit 1; }
+          echo "$sum  $file" | sha256sum -c -
+          cp "$file" packages/natives/
+
       - name: Stop each verifier with no musl build before it downloads anything, with no network
         run: docker run --rm --network none -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit packages/core/test/musl-installs.test.ts
 
       - name: Install lsc and the TLA+ tools on musl, with the network
         run: docker run --rm -e PDD_KIT_MUSL_NETWORK=1 -v "$PWD:/repo" -w /repo "$IMAGE" sh -c 'apk add --no-cache curl && node --test --test-force-exit --test-name-pattern "lsc and the TLA" packages/core/test/musl-installs.test.ts'
+
+      - name: Without the native module, an install stops and says how to build it, with no network
+        run: |
+          rm packages/natives/pdd-kit-natives.linux-*-musl.node
+          docker run --rm --network none -e PDD_KIT_MUSL_NO_NATIVE=1 -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit --test-name-pattern "without PDD Kit's native module" packages/core/test/musl-installs.test.ts
 
   # Five runners share the units, each proving its part with every unit that part imports, directly or through other
   # modules, so its trust gate finds every proof they rest on. `proofs (LemmaScript)` passes only when all five pass.

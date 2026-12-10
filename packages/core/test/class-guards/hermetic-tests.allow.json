@@ -1,6 +1,13 @@
 [
   {
     "rule": "HT-1",
+    "file": "packages/core/test/backends-install.test.ts",
+    "symbol": "<module>",
+    "count": 4,
+    "reason": "shows that nothing happens for a while, which no event marks: a killed install's processes write nothing more, a held command runs nothing, a job held open keeps its process"
+  },
+  {
+    "rule": "HT-1",
     "file": "packages/core/test/mcp.test.ts",
     "symbol": "<module>",
     "count": 3,
@@ -40,6 +47,20 @@
     "symbol": "mutateProcess",
     "count": 1,
     "reason": "waits a set time, from before this guard; moves to tests/support/eventually.ts or holds the step it races"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/processes.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "shows that nothing happens for a while, which no event marks: a killed install's processes write nothing more, a held command runs nothing, a job held open keeps its process"
+  },
+  {
+    "rule": "HT-1",
+    "file": "packages/core/test/processes.test.ts",
+    "symbol": "gate",
+    "count": 1,
+    "reason": "shows that nothing happens for a while, which no event marks: a killed install's processes write nothing more, a held command runs nothing, a job held open keeps its process"
   },
   {
     "rule": "HT-2",

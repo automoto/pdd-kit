@@ -135,12 +135,17 @@ function identity(path: string, file: string): string | undefined {
 }
 
 /** The identity of a path --purge removes: setup's record, or a tool's folder by its mark. */
+/** The tools folder's folder of PDD Kit's own records of its installs: their locks (see the core's install.ts). */
+const installRecords = ".pdd-kit";
+
 const purgedIdentity = (path: string) => identity(path, basename(path) === "setup.json" ? path : join(path, ".pdd-kit-tool.json"));
 
 /**
  * What --purge removes from PDD Kit's data folder `data` besides the installer's copy: setup's record, and each
  * tools/<tool>/<version> folder that PDD Kit marked as its own install. Everything else there stays, by path: a copy in
- * app that the installer didn't make, toolchain folders without the mark, and anything someone put there.
+ * app that the installer didn't make, toolchain folders without the mark, and anything someone put there. The tools
+ * folder's `.pdd-kit`, PDD Kit's own records of its installs (their locks), is no toolchain: it is neither listed nor
+ * kept, and goes once no toolchain is left beside it.
  */
 function purgePlan(data: string, ownApp: boolean): { remove: string[]; keep: string[] } {
   const remove: string[] = [];
@@ -152,6 +157,7 @@ function purgePlan(data: string, ownApp: boolean): { remove: string[]; keep: str
       remove.push(path);
     } else if (entry.name === "tools" && entry.isDirectory()) {
       for (const tool of entries(path)) {
+        if (tool.name === installRecords) continue;
         const toolPath = join(path, tool.name);
         if (!tool.isDirectory()) keep.push(toolPath);
         else for (const version of entries(toolPath)) (version.isDirectory() && markedTool(join(toolPath, version.name), tool.name, version.name) ? remove : keep).push(join(toolPath, version.name));
@@ -328,7 +334,11 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
       }
       if (left.length) kept.push(keptLines(data, left.map(path => path.slice(data.length + 1))));
       const tools = join(data, "tools");
-      if (present(tools) && safeToRemove(tools, machine)) for (const inner of entries(tools)) if (inner.isDirectory()) removeIfEmpty(join(tools, inner.name));
+      if (present(tools) && safeToRemove(tools, machine)) {
+        for (const inner of entries(tools)) if (inner.isDirectory() && inner.name !== installRecords) removeIfEmpty(join(tools, inner.name));
+        const records = join(tools, installRecords);
+        if (entries(tools).every(inner => inner.name === installRecords) && present(records) && safeToRemove(records, machine)) rmSync(records, { recursive: true, force: true });
+      }
       for (const folder of [tools, data]) removeIfEmpty(folder);
     } else {
       problems.push(`kept ${data}: it is a link, or not a folder, so uninstall removes nothing in it. Replace it with a folder, or remove what you don't need in it yourself.`);

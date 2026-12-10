@@ -120,6 +120,67 @@ export declare function containedRead(folder: number, parts: Array<string>): str
  */
 export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): boolean
 
+/** A job [`install_job_open`] opened: its id, and whether it was there already, held by another process. */
+export interface InstallJob {
+  id: number
+  existed: boolean
+}
+
+/**
+ * How many processes are in the install's job `id`, on Windows: one leaves it once it has exited and no process holds
+ * it any more. 0 elsewhere.
+ */
+export declare function installJobActive(id: number): number
+
+/**
+ * Puts process `pid`, a command an install started and holds at its start, in the install's job `id`, on Windows;
+ * nothing elsewhere. Throws when it can't, so the command is never let start outside it.
+ */
+export declare function installJobAssign(id: number, pid: number): void
+
+/**
+ * Closes this install's handle of the job `id` on Windows: when no other install holds the job, the system kills
+ * every process still in it. Nothing elsewhere.
+ */
+export declare function installJobClose(id: number): void
+
+/**
+ * Opens the job object named `name` on Windows when a process holds it, never making one: its id, or null when there
+ * is none, as when every process that held it has closed it. Null elsewhere.
+ */
+export declare function installJobFind(name: string): number | null
+
+/**
+ * Opens the job object named `name`, on Windows, making it when no process holds it. One it makes lets no process
+ * break away, and kills every process in it once no process holds it; one that was there keeps its limits as they
+ * are, and `existed` says so. Elsewhere, where none is needed, id 0.
+ */
+export declare function installJobOpen(name: string): InstallJob
+
+/**
+ * Ends every process in the install's job `id`, on Windows, one by one, without waiting for them to end, so the job
+ * takes the next install's commands; nothing elsewhere.
+ */
+export declare function installJobTerminate(id: number): void
+
+/**
+ * Takes the exclusive lock on the file Node's descriptor `fd` names, without waiting: whether it took it. False when
+ * another open file of it holds the lock.
+ */
+export declare function installLockTry(fd: number): boolean
+
+/**
+ * This process's Windows session, which the install lock file names while the commands of the install holding it may
+ * still run; 0 elsewhere.
+ */
+export declare function installSession(): number
+
+/**
+ * Whether Windows session `id` is there: true also when Windows can't tell, so a session that may be there is never
+ * taken for gone. False elsewhere.
+ */
+export declare function installSessionLive(id: number): boolean
+
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {
   /** The system's error code as Node names it: `EACCES`, `EPERM` or `EROFS`. */

@@ -185,8 +185,10 @@ export const palcsInstall: Command = {
         // dotnet when it has that SDK.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
         ...pinnedDotnetLines,
-        // `command` runs the dotnet program itself, never a shell function of that name.
-        '(cd "$d" && command "$dotnet" build Pal.slnx)',
+        // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+        // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
+        // install would wait for one, which holds what the install gives its commands.
+        '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)',
         'make -C "$d" lib',
     ].join("\n")],
 };

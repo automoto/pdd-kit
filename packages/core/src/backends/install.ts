@@ -1,12 +1,15 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { constants, existsSync } from "node:fs";
-import { access, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
+import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
+import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
+
+import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
+import { shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
@@ -201,14 +204,16 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
  * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), a platform the tool has no
  * archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set) install nothing. An install that fails, or
  * that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which would hide a
- * copy installed later.
+ * copy installed later. Installs of one tool at one version take turns, by the lock `takeInstallLock` takes: one that
+ * waited for its turn uses the copy installed meanwhile. Each of its commands is done only once every process it
+ * started has ended, so nothing writes the tool's folder once its install has gone on, finished it or removed it.
  */
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
   if (!plainTool(tool)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed.`);
   }
   const dir = join(toolsHome(), tool.tool, tool.version);
-  if (await tool.installed(dir, signal)) return dir;
+  if (await usable(tool, dir, signal)) return dir;
   const table = tool.artifacts?.();
   const unpack = table === undefined ? [] : artifactInstall(tool, table);
   if (sessionOffline(process.env)) {
@@ -217,33 +222,69 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   const made = await missingFolders(dirname(dir));
   // The folders a first install makes on the way to the tool's are the person's own: no one else reads or writes them.
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-  const target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
-  const fresh = (await mkdir(target, { recursive: true })) !== undefined;
-  // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool. A repair of it in
-  // place takes the mark away first, so an uninstall that listed the folder meanwhile keeps the repaired tool, and marks
-  // it anew. A folder that was there before without the mark may hold someone's own files, and stays unmarked.
-  const mark = join(target, toolMark);
-  const owned = fresh || await isToolMark(mark, tool);
-  if (!fresh && owned) await rm(mark, { force: true });
-  const timeoutMs = tool.timeoutMs ?? defaultInstallTimeoutMs;
-  const how = installRemedy(tool, process.platform);
+  let lock: InstallLock | undefined;
+  let target: string | undefined;
   let installed = false;
   try {
+    const taken = await takeInstallLock(tool, signal, () => usable(tool, dir, signal));
+    // The install that held the lock before this one installed the tool, while this one waited.
+    if (taken === "installed") {
+      installed = true;
+      return dir;
+    }
+    lock = taken;
+    // ... or just before this one took the lock.
+    if (await usable(tool, dir, signal)) {
+      installed = true;
+      return dir;
+    }
+    // A record that can't be read says nothing of whose the folder is, or whether its install finished: nothing is
+    // touched.
+    const record = tool.relocatable ? "none" : await installRecord(tool);
+    if (record === "unknown") {
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${installRecordPath(tool)} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${dir} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
+    }
+    target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
+    let fresh = (await mkdir(target, { recursive: true })) !== undefined;
+    if (!fresh && record !== "none" && record.owned && !record.finished) {
+      // A pdd-kit install of it that stopped before it finished, now gone: this one starts again from an empty folder.
+      // The old one is renamed away whole first, so no one finds it part removed, and without its record.
+      const away = `${target}.unfinished-${randomBytes(6).toString("hex")}`;
+      await rename(target, away);
+      await rm(away, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+      fresh = (await mkdir(target, { recursive: true })) !== undefined;
+    }
+    // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool or its record of
+    // installing it. A repair of it in place takes the mark away first, so an uninstall that listed the folder meanwhile
+    // keeps the repaired tool, and marks it anew. A folder that was there before without either may hold someone's own
+    // files, and stays unmarked.
+    const mark = join(target, toolMark);
+    const owned = fresh || await isToolMark(mark, tool) || (record !== "none" && record.owned);
+    if (!fresh && owned) await rm(mark, { force: true });
+    // A tool that builds in place is unfinished from here until its install passes its check again.
+    if (!tool.relocatable) await writeInstallRecord(tool, owned, false);
+    const timeoutMs = tool.timeoutMs ?? defaultInstallTimeoutMs;
+    const how = installRemedy(tool, process.platform);
     for (const command of [...unpack, ...tool.install(target)]) {
-      const run = await runProcess(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
-      const failure = processFailure(run, timeoutMs);
+      const { result, ended } = await lock.run(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
+      const failure = processFailure(result, timeoutMs) ?? (ended ? undefined : `exited, and a process it started still ran after ${timeoutMs} ms`);
       if (failure !== undefined) {
         throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and installing it into ${dir} failed: \`${command.argv.map(shellQuote).join(" ")}\` ${failure}. ${how}`);
       }
     }
     if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${dir} finished without it. ${how}`);
+    lock.check();
     // `pdd-kit uninstall --purge` removes a tool's folder whole by this mark.
     if (owned) await writeFile(mark, markLine(tool.tool, tool.version, randomUUID()));
     if (tool.relocatable) await moveInto(tool, target, dir, signal);
+    else await writeInstallRecord(tool, owned, true);
     installed = true;
     return dir;
   } finally {
-    if (tool.relocatable) await rm(target, { recursive: true, force: true, maxRetries: 5 });
+    // A staging folder stays while a process a command started may still write it, and when it can't be removed, as
+    // one a dead install left: no install takes it for the tool, and the lock is given back all the same.
+    if (tool.relocatable && target !== undefined && lock?.quiet) await rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+    await lock?.release();
     if (!installed) {
       for (const folder of made) if (!await removeEmptyFolder(folder)) break;
     }
@@ -268,6 +309,432 @@ async function removeEmptyFolder(folder: string): Promise<boolean> {
     if (!again.includes(error.code ?? "")) return false;
   }
   return false;
+}
+
+/**
+ * The folder of PDD Kit's own records of `tool`'s installs, `<tools>/.pdd-kit/<tool>`: its install lock and its install
+ * record. Not the tool's own folder, nor beside it: a failed install leaves no folder of the tool's behind, which on a
+ * Chopin Planner's disk, kept across image rebuilds, would hide the copy a later image carries.
+ */
+const recordsFolder = (tool: Pick<PinnedTool, "tool">) => join(toolsHome(), ".pdd-kit", tool.tool);
+
+/**
+ * The record an install of a tool that builds in place keeps, `<version>.install.json` in `recordsFolder`: the tool, its
+ * version, whether the folder is PDD Kit's, and when the install finished, written once the tool passed its check
+ * there. Not in the tool's folder, so that folder is empty when the install's first command, such as a `git clone` into
+ * it, runs. The folder is used only with a finished record, so a folder an install is still building, or one an
+ * install that failed or died left, is never taken for the tool; and a PDD Kit folder an install left unfinished is
+ * installed again from empty.
+ */
+const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(recordsFolder(tool), `${tool.version}.install.json`);
+
+/**
+ * What the record file at `file` holds: its text; `"none"` only when nothing at all has that name; and `"unknown"`
+ * when the name is something else than a file, a link or a folder included, or the file can't be read.
+ */
+async function readRecord(file: string): Promise<{ kind: "none" } | { kind: "unknown" } | { kind: "text"; text: string }> {
+  // Opened once, and checked and read through that one handle, so nothing can be put in its place between them; and
+  // without waiting, as opening a FIFO with no writer would, before it is known to be a file.
+  let handle: FileHandle;
+  try {
+    handle = await openFile(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { kind: "unknown" };
+    // Windows opens through a link: a link to nothing has the name too.
+    return lstat(file).then(() => ({ kind: "unknown" as const }), (missing: NodeJS.ErrnoException) => ({ kind: missing.code === "ENOENT" ? "none" as const : "unknown" as const }));
+  }
+  try {
+    const opened = await handle.stat({ bigint: true });
+    const named = await lstat(file, { bigint: true }).catch(() => undefined);
+    // A file, and the one at the name, not one a link led to.
+    if (!opened.isFile() || named === undefined || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) return { kind: "unknown" };
+    return { kind: "text", text: await handle.readFile("utf8") };
+  } catch {
+    return { kind: "unknown" };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * The install record of `tool`, as an install writes it: `"none"` when there is no record, and `"unknown"` when it
+ * can't be read, or holds anything else, another tool's or version's included.
+ */
+async function installRecord(tool: PinnedTool): Promise<"none" | "unknown" | { owned: boolean; finished: boolean }> {
+  const read = await readRecord(installRecordPath(tool));
+  if (read.kind !== "text") return read.kind;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(read.text);
+  } catch {
+    return "unknown";
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "unknown";
+  const record = parsed as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
+  const finished = record.finished === null || (typeof record.finished === "string" && !Number.isNaN(Date.parse(record.finished)));
+  if (record.tool !== tool.tool || record.version !== tool.version || typeof record.owned !== "boolean" || !finished) return "unknown";
+  return { owned: record.owned, finished: record.finished !== null };
+}
+
+/** Writes the install record of `tool`, whole: it is written beside its place and renamed into it. */
+async function writeInstallRecord(tool: PinnedTool, owned: boolean, finished: boolean): Promise<void> {
+  await mkdir(recordsFolder(tool), { recursive: true, mode: 0o700 });
+  const next = `${installRecordPath(tool)}.${randomUUID()}`;
+  await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`, { flag: "wx" });
+  await replaceFile(next, installRecordPath(tool));
+}
+
+/**
+ * Renames the file `from` over the file `to`, so a reader finds the old one or the new one whole. Windows refuses to
+ * replace a file while another process has it open, as an install waiting for the lock does when it reads a record, so
+ * on Windows a refusal is tried again for a while.
+ */
+async function replaceFile(from: string, to: string): Promise<void> {
+  const again = process.platform === "win32" ? ["EPERM", "EACCES", "EBUSY"] : [];
+  for (const wait of [...emptyFolderWaitsMs, undefined]) {
+    const error = await rename(from, to).then(() => undefined, (failure: NodeJS.ErrnoException) => failure);
+    if (error === undefined) return;
+    if (wait === undefined || !again.includes(error.code ?? "")) throw error;
+    await sleep(wait);
+  }
+}
+
+/**
+ * Whether `dir` holds `tool` ready to use: the tool's own check passes there, and, for a tool that builds in place, its
+ * install record, read after the check, says its install finished, so a check that passed on a half-built folder is
+ * never taken. An install writes the record before it changes the folder. A folder with no record at all is one no
+ * install of this PDD Kit touched, one an earlier PDD Kit installed or someone built: it is used when its check passes,
+ * as it always was.
+ */
+async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
+  if (!await tool.installed(dir, signal)) return false;
+  if (tool.relocatable) return true;
+  // Only a record that isn't there says no install of this PDD Kit touched the folder; one that can't be read says
+  // nothing, and the folder isn't taken.
+  const record = await installRecord(tool);
+  return record === "none" || (record !== "unknown" && record.finished);
+}
+
+/** How often an install waiting for the lock tries it again, and looks whether the tool was installed meanwhile. */
+const lockRetryMs = 250;
+/** How often an install looks again whether a process one of its commands started still runs. */
+const settleRetryMs = 50;
+/** How long an install waits for the processes it ended, or its signal or a command's timeout killed, to be gone. */
+const stopGraceMs = 5_000;
+/** How long an install that took the lock on Windows waits for the processes of the job it ended to be gone. */
+const jobEndWaitMs = 30_000;
+
+/** The lock of installing one tool at one version, as the install holding it uses it. */
+type InstallLock = {
+  /**
+   * Runs `argv` as `runProcess` does, under the lock, then waits until no process it started runs any more: for at most
+   * `options.timeoutMs` from its start, and until `options.signal` ends the wait. Then, on Windows, it ends what still
+   * runs. `ended` says whether all of it ended by itself.
+   */
+  run(argv: readonly string[], options: Omit<ProcessOptions, "inherit" | "gate">): Promise<{ result: ProcessResult; ended: boolean }>;
+  /** Whether no process a command of this install started runs any more: false once one outlived its command's wait. */
+  readonly quiet: boolean;
+  /** Stops with ToolInstallStop when the lock file was removed or replaced since the lock was taken. */
+  check(): void;
+  /** Gives the lock back. */
+  release(): Promise<void>;
+};
+
+/**
+ * What a command run under the lock on Windows starts as: it waits for one line on its stdin, which the install sends
+ * once the command is in the install's job, and only then runs the command, `$@`; without that line it exits 97 and
+ * runs nothing.
+ */
+const jobGate = 'IFS= read -r _gate || exit 97; exec "$@"';
+
+/**
+ * Takes the lock of installing `tool`: an exclusive lock, which the system holds, on the file `<version>.lock` in
+ * `recordsFolder`, made when it isn't there and never removed or moved, since another install may be waiting on it.
+ * While another install holds it, this one tries it again every lockRetryMs, and returns `"installed"` as soon as
+ * `installed` says the tool is ready, which the holder makes so last. When `signal` ends the wait, it stops with
+ * ToolInstallStop.
+ *
+ * What a command started may run on after the command ends: the install goes on only once that has ended, as far as
+ * the lock sees it. On Linux and macOS each command gets, as its descriptor 3, a descriptor of `<version>.running` in
+ * `recordsFolder`, which the install holds an exclusive `flock` lock on, a lock of the open file: so does everything it
+ * starts that keeps that descriptor (one that closes it is not seen). Once a command ends, the install closes its own
+ * descriptor and takes that lock again on a new one, which it can only once none of them runs. An install that takes the lock of a killed one takes
+ * that lock first, so it waits for what the killed one started. On Windows each command starts held (`jobGate`) until
+ * it is in a job object named for the lock file, which lets no process leave it; once the command ends, the install
+ * waits until no process is in the job. Every install opens that job before it tries the lock, and holds it while it
+ * waits: the system kills every process in the job once no install holds it, and an install that takes the lock ends
+ * every process still in the job, what a killed install started, and waits until none is, before it goes on. Over NFS,
+ * Linux takes `flock` as a lock of the process alone, so what a command started doesn't hold it.
+ */
+async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed: () => Promise<boolean>): Promise<InstallLock | "installed"> {
+  let native: Awaited<ReturnType<typeof loadNativeBinding>>;
+  try {
+    native = await loadNativeBinding();
+  } catch (error) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: installs of a tool take turns through PDD Kit's native module, and this platform has no native module; build it with ${BUILD_COMMAND}. ${(error as Error).message}`);
+  }
+  const windows = process.platform === "win32";
+  const sh = windows ? shProgram() : undefined;
+  if (windows && sh === undefined) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install runs its commands through Git for Windows' sh, and there is none here. Install Git for Windows, then run this again.`);
+  }
+  // Windows: this process's session, which a job's name belongs to.
+  const session = windows ? native.installSession() : 0;
+  const folder = recordsFolder(tool);
+  const path = join(folder, `${tool.version}.lock`);
+  const running = join(folder, `${tool.version}.running`);
+  const jobRecord = join(folder, `${tool.version}.job`);
+  const open = async (file: string) => {
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    return openSync(file, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
+  };
+  // The file a descriptor names is the one at `file`: none removed or put in its place since it was opened, which
+  // would let another install lock another file of that name at once.
+  const atPath = (fd: number, file: string) => {
+    const [opened, named] = [fstatSync(fd, { bigint: true }), lstatSync(file, { bigint: true, throwIfNoEntry: false })];
+    return named !== undefined && named.isFile() && opened.dev === named.dev && opened.ino === named.ino;
+  };
+  /** Windows: how the name of a job an install of the lock file `fd` names begins: that file's volume and file id. */
+  const jobPrefix = (fd: number) => {
+    const { dev, ino } = fstatSync(fd, { bigint: true });
+    return `Local\\pdd-kit-install-${dev.toString(16)}-${ino.toString(16)}-`;
+  };
+  /**
+   * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
+   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. `"none"` when the
+   * file isn't there or is empty, as an install leaves it once its commands' processes all ended; `"unknown"` when it
+   * can't be read, or holds anything else.
+   */
+  const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
+    const read = await readRecord(jobRecord);
+    if (read.kind !== "text") return read.kind;
+    const text = read.text;
+    if (text === "") return "none";
+    // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
+    // install makes, and a newline.
+    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})\n$/.exec(text) ?? [];
+    return number === undefined || name === undefined || Number(number) > 0xffff_ffff ? "unknown" : { session: Number(number), name };
+  };
+  // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
+  // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
+  // ever found, never made, so a job held is that install's. And the job this install makes for its own commands once
+  // it holds the lock.
+  let held: { name: string; id: number } | undefined;
+  let job: { name: string; id: number } | undefined;
+  const closeHeld = () => {
+    if (held !== undefined) native.installJobClose(held.id);
+    held = undefined;
+  };
+  const closeJob = () => {
+    if (job !== undefined) native.installJobClose(job.id);
+    job = undefined;
+  };
+  let fd = -1;
+  try {
+    for (;;) {
+      fd = await open(path);
+      if (windows) {
+        const recorded = await recordedJob();
+        if (typeof recorded === "object" && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
+          closeHeld();
+          const found = native.installJobFind(recorded.name);
+          if (found !== null) held = { name: recorded.name, id: found };
+        }
+      }
+      if (native.installLockTry(fd) && atPath(fd, path)) break;
+      closeSync(fd);
+      fd = -1;
+      if (await installed()) {
+        closeHeld();
+        return "installed";
+      }
+      if (signal.aborted) {
+        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: another install of it holds its lock ${path}, and this one stopped waiting for it. Run this again once that install has finished.`);
+      }
+      await sleep(lockRetryMs, undefined, { signal }).catch(() => undefined);
+    }
+  } catch (error) {
+    if (fd >= 0) closeSync(fd);
+    closeHeld();
+    throw error;
+  }
+
+  // Linux and macOS: the descriptor of `running` this install holds the lock of, and gives each command; -1 while a
+  // process a command started may hold it.
+  let writers = -1;
+  const none = windows ? async () => native.installJobActive(job!.id) === 0 : async () => {
+    if (writers >= 0) {
+      const held = writers;
+      writers = -1;
+      closeSync(held);
+    }
+    const next = await open(running);
+    let taken = false;
+    try {
+      taken = native.installLockTry(next) && atPath(next, running);
+    } finally {
+      if (!taken) closeSync(next);
+    }
+    if (taken) writers = next;
+    return taken;
+  };
+  /**
+   * Ends what a command started, on Windows: every process in the job. Elsewhere nothing: what a command started is
+   * known only by the descriptor it keeps, and a process group, once its leader has exited, may be another's.
+   */
+  const end = () => {
+    if (job !== undefined) native.installJobTerminate(job.id);
+  };
+  /**
+   * Waits until no process a command started runs: `"ended"`; or, once `deadline` passes or `waitSignal` ends the
+   * wait, ends what it can each time it looks, so a process started meanwhile ends too, and waits `grace` more:
+   * `"stopped"` when all of it is gone then, and `"running"` when not.
+   */
+  const settle = async (deadline: number, waitSignal: AbortSignal, grace = stopGraceMs): Promise<"ended" | "stopped" | "running"> => {
+    for (let stopped: number | undefined; ;) {
+      if (await none()) return stopped === undefined ? "ended" : "stopped";
+      const now = Date.now();
+      if (stopped === undefined && (waitSignal.aborted || now >= deadline)) stopped = now;
+      if (stopped !== undefined) {
+        if (now - stopped >= grace) return "running";
+        end();
+      }
+      await sleep(settleRetryMs);
+    }
+  };
+  /** Windows: ends each process of the job `held`, again each time it looks, and says whether none was left within jobEndWaitMs. */
+  const endHeld = async () => {
+    for (const until = Date.now() + jobEndWaitMs; ; await sleep(settleRetryMs)) {
+      native.installJobTerminate(held!.id);
+      if (native.installJobActive(held!.id) === 0) return true;
+      if (Date.now() >= until) return false;
+    }
+  };
+  /** Writes `text` as `file`, whole: into a new file beside it, renamed into place, so no link at its name is followed. */
+  const record = async (file: string, text: string) => {
+    const next = `${file}.${randomUUID()}`;
+    await writeFile(next, text, { flag: "wx" });
+    await replaceFile(next, file);
+  };
+  /** Says, on stderr, what this install found of an earlier one. */
+  const note = (text: string) => process.stderr.write(`${tool.tool} ${tool.version}: ${text}\n`);
+  let quiet = false;
+  // Every step runs, so the lock file is closed whatever failed before it; the first failure is thrown then.
+  const release = async () => {
+    let failure: { error: unknown } | undefined;
+    for (const step of [() => quiet || end(), async () => job !== undefined && quiet && await record(jobRecord, ""), closeJob, closeHeld, () => writers >= 0 && closeSync(writers), () => closeSync(fd)]) {
+      try {
+        await step();
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+    writers = -1;
+    if (failure !== undefined) throw failure.error;
+  };
+  let elsewhere: number | undefined;
+  let unknown = false;
+  try {
+    if (!windows) {
+      // What a killed install that held the lock started and still runs, holding `running`: waited for until it ends,
+      // or `signal` stops the wait.
+      quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
+    } else {
+      // The job an install that held the lock recorded, with what its commands started that may still run.
+      // A record names a job of this lock file, or it is one no install of it wrote.
+      const read = await recordedJob();
+      const recorded = typeof read === "object" && !read.name.startsWith(jobPrefix(fd)) ? "unknown" : read;
+      if (recorded === "unknown") {
+        unknown = true;
+      } else if (recorded !== "none" && recorded.session !== session && native.installSessionLive(recorded.session)) {
+        elsewhere = recorded.session;
+      } else {
+        quiet = true;
+        if (recorded !== "none" && recorded.session === session) {
+          // A job this install held open while it waited, or that another waiting install holds, is that install's own:
+          // its processes are ended, and waited for, at most jobEndWaitMs. A job no process held any more ended when its
+          // last handle closed, and the system ended its processes then.
+          let there = held?.name === recorded.name;
+          if (!there) {
+            closeHeld();
+            const found = native.installJobFind(recorded.name);
+            if (found !== null) held = { name: recorded.name, id: found };
+            there = found !== null;
+          }
+          if (there) {
+            quiet = await endHeld();
+            if (quiet) note("an earlier install of it stopped while processes it started could still run; this install ended them, and waited until none ran.");
+          } else {
+            note("an earlier install of it stopped while processes it started could still run; no install had their job open any more, so Windows ended them when its last handle closed.");
+          }
+          closeHeld();
+        }
+        if (quiet) {
+          // The job of this install's own commands: a new one, of a name no other has.
+          const name = `${jobPrefix(fd)}${randomBytes(8).toString("hex")}`;
+          const made = native.installJobOpen(name);
+          if (made.existed) {
+            // Not a job this install made: its commands never run in one another process holds.
+            native.installJobClose(made.id);
+            throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: the new job ${name} its commands were to run in was there already, held by another process, so this install stopped. Run this again.`);
+          }
+          job = { name, id: made.id };
+          await record(jobRecord, `${session} ${name}\n`);
+        }
+      }
+    }
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  if (unknown) {
+    await release();
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${jobRecord}, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped. Once nothing of it runs, remove that file, then run this again.`);
+  }
+  if (elsewhere !== undefined) {
+    await release();
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: an earlier install of it, in Windows session ${elsewhere}, stopped while processes it started could still run there, and an install in this session can't see them. Run this again in that session, or once that session has ended.`);
+  }
+  if (!quiet) {
+    await release();
+    throw new ToolInstallStop(tool.tool, tool.version, windows
+      ? `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still ran ${jobEndWaitMs / 1000} s after this one ended it, so this one stopped. Run this again once it has ended.`
+      : `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still runs and holds ${running}, and this one stopped waiting for it to end. Run this again once it has ended; \`lsof ${running}\` names it.`);
+  }
+  const check = () => {
+    if (!atPath(fd, path)) {
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its lock file ${path} was removed or replaced while this install ran, so another install may run beside it, and this one stopped. Run this again.`);
+    }
+  };
+  const gate = async (pid: number) => {
+    try {
+      native.installJobAssign(job!.id, pid);
+    } catch (error) {
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: a command of its install couldn't be put where the install can end it, so it was stopped before it ran. ${(error as Error).message}`);
+    }
+  };
+  return {
+    async run(argv, options) {
+      check();
+      const start = Date.now();
+      let settled: Awaited<ReturnType<typeof settle>>;
+      let result: ProcessResult;
+      // Until the wait after it says otherwise, what the command starts may write the folder.
+      quiet = false;
+      try {
+        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate } : { inherit: [writers] } });
+      } finally {
+        settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
+        quiet = settled !== "running";
+      }
+      return { result, ended: settled === "ended" };
+    },
+    get quiet() {
+      return quiet;
+    },
+    check,
+    release,
+  };
 }
 
 /**
@@ -307,6 +774,12 @@ export function onPath(dir: string) {
 }
 
 /** Whether `home` is a git checkout of `commit` (its HEAD detached at it, as a setup install leaves it) with `binary` built and executable. */
+/** Whether `a` and `b` are one folder that is there: the same device and inode, whatever links or spellings name it. */
+async function sameFolder(a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([a, b].map(path => stat(path, { bigint: true }).catch(() => undefined)));
+  return first !== undefined && second !== undefined && first.dev === second.dev && first.ino === second.ino;
+}
+
 export async function isBuiltCheckout(home: string, commit: string, binary: string): Promise<boolean> {
   const head = await readFile(join(home, ".git", "HEAD"), "utf8").then(text => text.trim(), () => undefined);
   return head === commit && await access(binary, constants.X_OK).then(() => true, () => false);
@@ -318,7 +791,9 @@ export async function isBuiltCheckout(home: string, commit: string, binary: stri
  * `variable` from then on so this process's commands and sessions use it.
  */
 export async function pinnedCheckout(home: string, variable: string, tool: PinnedTool, binary: (home: string) => string, signal: AbortSignal): Promise<string> {
-  if (await isBuiltCheckout(home, tool.version, binary(home))) return home;
+  // pdd-kit's own copy is taken only through pinnedToolHome, which never takes one whose install isn't finished: also
+  // when `home` names it through a link or another spelling of its path.
+  if (!await sameFolder(home, join(toolsHome(), tool.tool, tool.version)) && await isBuiltCheckout(home, tool.version, binary(home))) return home;
   const installed = await pinnedToolHome(tool, signal);
   process.env[variable] = installed;
   return installed;

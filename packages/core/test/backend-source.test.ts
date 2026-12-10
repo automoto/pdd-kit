@@ -165,7 +165,7 @@ test("an unreachable source stops with the tool, its version, the git command th
   assert.match(run.err, /^fake source couldn't run: widget-source 1\.2\.3 isn't installed, and installing it into .*widget-source[\\/]1\.2\.3 failed: `git fetch -q --depth 1 --filter=blob:none origin 0{40}` exited 128: .*does not appear to be a git repository/s);
   assert.match(run.err, /otherwise check the network and that git can fetch file:.*no-such-repo\. Then run this again\.\n$/);
   assert.doesNotMatch(run.err, /pdd-setup/, "pdd-setup installs no source");
-  assert.deepEqual(await listing(tools), [], "no half-made checkout");
+  assert.deepEqual((await listing(tools)).filter(name => name !== ".pdd-kit"), [], "no half-made checkout: only PDD Kit's own records, its install lock among them, stay");
   process.env.ATOMIC_OFFLINE = "1";
   const offline = await tool([sourceOf(missing, "0".repeat(40))]);
   assert.match(offline.err, /this session is offline \(ATOMIC_OFFLINE or PI_OFFLINE is set\), so pdd-kit downloads nothing: run this again online\./);

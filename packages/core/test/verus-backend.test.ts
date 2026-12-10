@@ -188,7 +188,7 @@ test("a Verus that is missing or another build than the pin is installed at the 
             assert.match(error.message, /Its install downloads from github\.com, release-assets\.githubusercontent\.com, .*: when a network or sandbox blocks them, allow them/);
             return true;
         });
-        assert.deepEqual(await readdir(tools), [], "no empty verus folder is left behind");
+        assert.deepEqual((await readdir(tools)).filter(name => name !== ".pdd-kit"), [], "no empty verus folder is left behind: only PDD Kit's own records, its install lock among them, stay");
     });
     await t.test("an offline session downloads nothing and says so", async t => {
         await fakeVerus(t, { onPath: false, serveRelease: true });

@@ -96,6 +96,27 @@ test("--purge removes setup's record and the toolchains PDD Kit installed only a
   assert.ok(!existsSync(join(scripted.home, ".pdd-kit")));
 });
 
+test("--purge neither lists nor keeps the tools folder's records of PDD Kit's installs, and removes them once no toolchain is left", { skip }, async () => {
+    const w = await installed();
+    const records = join(w.tools, ".pdd-kit", "verus");
+    mkdirSync(records, { recursive: true });
+    writeFileSync(join(records, "1.0.lock"), "");
+    const { status, out } = await w.uninstall(["--purge", "--yes"]);
+    assert.equal(status, 0, out);
+    assert.doesNotMatch(out, /\.pdd-kit[\\/]verus|tools[\\/]\.pdd-kit/, "it isn't listed, removed or kept, as a toolchain");
+    assert.ok(!existsSync(join(w.home, ".pdd-kit")), "and it goes with the last toolchain");
+
+    const kept = await installed();
+    const someones = join(kept.tools, "mine", "1");
+    mkdirSync(someones, { recursive: true });
+    mkdirSync(join(kept.tools, ".pdd-kit", "mine"), { recursive: true });
+    writeFileSync(join(kept.tools, ".pdd-kit", "mine", "1.lock"), "");
+    const second = await kept.uninstall(["--purge", "--yes"]);
+    assert.equal(second.status, 0, second.out);
+    assert.ok(existsSync(someones) && existsSync(join(kept.tools, ".pdd-kit", "mine", "1.lock")), "beside a toolchain PDD Kit keeps, its records stay");
+    assert.doesNotMatch(second.out, /\.pdd-kit[\\/]mine/);
+});
+
 test("--dry-run prints what it would remove, and removes nothing", { skip }, async () => {
   const w = await installed();
   const before = w.calls().length;
