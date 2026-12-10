@@ -111,9 +111,11 @@ if (import.meta.main) {
   const root = resolve(import.meta.dirname, "../../../..");
   const run = makeRunFolder();
   try {
+    // Coverage is of a fresh recording: a PDD_RECORDED the environment names would replay saved runs, which run no server.
+    const { PDD_RECORDED: _saved, ...inherited } = process.env;
     const recorded = spawnSync(process.execPath, [join(import.meta.dirname, "replay.mjs")], {
       cwd: import.meta.dirname,
-      env: { ...process.env, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder },
+      env: { ...inherited, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder },
       stdio: ["ignore", "ignore", "inherit"],
     });
     if (recorded.status !== 0) throw new Error(`replay.mjs exited ${recorded.status ?? recorded.signal} while recording for coverage`);

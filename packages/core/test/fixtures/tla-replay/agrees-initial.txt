@@ -1,0 +1,26 @@
+COUNTEREXAMPLE: invariant TraceUnfinished is violated by an initial state, by this trace:
+  1. Initial predicate: i = 1, x = 0
+
+$ java -XX:+UseParallelGC -Djava.io.tmpdir=/tmp/pdd-kit-tlc -cp ~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar tlc2.TLC -cleanup -metadir /tmp/pdd-kit-tlc/states -config /work/trace/MCTrace.cfg -workers 1 /work/trace/MCTrace.tla
+exit 12
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 85 and seed 0 with 1 worker.
+Parsing file /work/trace/MCTrace.tla
+Parsing file /work/trace/TraceCounter.tla
+Parsing file /tmp/pdd-kit-tlc/Naturals.tla
+Parsing file /tmp/pdd-kit-tlc/Sequences.tla
+Parsing file /work/trace/Counter.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module Counter
+Semantic processing of module TraceCounter
+Semantic processing of module MCTrace
+Starting... (2026-12-10 13:01:15)
+Computing initial states...
+Error: Invariant TraceUnfinished is violated by the initial state:
+/\ i = 1
+/\ x = 0
+
+Finished in 00s at (2026-12-10 13:01:16)
+
+

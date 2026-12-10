@@ -1,6 +1,7 @@
 // Trace replay for models/tla/McpRoots: drives the real `pdd-kit mcp` with seeded client scripts, records what it
 // read and wrote, and asks TLC whether McpRoots can read and write the same in the same order (TraceMcpRoots.tla).
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}; a run that only
+// records prints {"recording_only", "recorded", "errors"} instead, which no differential takes for a replay.
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,18 +9,36 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
+import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
+import { exitCodeOf, pathKinds, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, wellFormedEvent, wholeSetting } from "./verdict.mjs";
+
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
 const server = join(root, "packages", "core", "bin", "pdd-kit.mjs");
 const seed = process.env.PDD_SEED ?? "1";
-const cases = Number(process.env.PDD_CASES ?? "100");
-const parallel = Number(process.env.PDD_PARALLEL ?? "6");
-// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
-// PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
-const replaying = Boolean(process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED));
+const cases = wholeSetting(process.env.PDD_CASES, 100, 0);
+const parallel = wholeSetting(process.env.PDD_PARALLEL, 6, 1);
+if (cases === undefined || parallel === undefined) {
+  console.error(`PDD_CASES must be a whole number from 0 and PDD_PARALLEL one from 1 (they are ${JSON.stringify(process.env.PDD_CASES)} and ${JSON.stringify(process.env.PDD_PARALLEL)}): nothing ran`);
+  process.exit(2);
+}
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs; every
+// trace must be in it, with the scenario's client events and end markers (savedRunProblem), which says nothing of where
+// the file came from. PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE.
+const recordedFile = process.env.PDD_RECORDED || undefined;
+if (recordedFile !== undefined && !existsSync(recordedFile)) {
+  console.error(`PDD_RECORDED names ${recordedFile}, which isn't there: nothing ran`);
+  process.exit(2);
+}
+const replaying = recordedFile !== undefined;
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
-const saved = replaying ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
+const clash = settingsProblem({ recordOnly, recorded: recordedFile });
+if (clash) {
+  console.error(`${clash}: nothing ran`);
+  process.exit(2);
+}
+const saved = replaying ? JSON.parse(readFileSync(recordedFile, "utf8")) : undefined;
 
 function random(text) {
   let state = 2166136261;
@@ -64,7 +83,6 @@ function makeFolders() {
     symlinkSync(join(folder, "loop-a"), join(folder, "loop-b"), folderLink);
   }
 }
-const pathKinds = ["inside", "missingInside", "outside", "missingUnderOutsideLink", "danglingToOutside", "danglingToInside", "loop"];
 const pathIn = {
   inside: ["lib.rs"],
   missingInside: ["not-yet", "lib.rs"],
@@ -277,35 +295,29 @@ const edges = [
   { name: "plainLinks", roots: false, steps: [{ k: "call", valid: true, t: "f1", pk: "danglingToOutside" }, { k: "call", valid: true, t: "f1", pk: "loop" }, { k: "call", valid: true, t: "f1", pk: "outside" }] },
 ];
 
-const tla = value => {
-  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string") return JSON.stringify(value);
-  if (Array.isArray(value)) return `{${value.map(tla).join(", ")}}`;
-  return `[${Object.entries(value).map(([key, field]) => `${key} |-> ${tla(field)}`).join(", ")}]`;
-};
-
 /** Asks TLC whether McpRoots can take the recorded log, through pdd-kit's own TLC wrapper. */
 async function replay(name, recorded) {
+  if (!recorded.log.every(wellFormedEvent)) return "error: the log has an event TraceMcpRoots.tla can't read";
   const dir = join(scratch, "tlc", name);
   mkdirSync(dir, { recursive: true });
   for (const file of ["McpRoots.tla"]) copyFileSync(join(here, "..", file), join(dir, file));
   copyFileSync(join(here, "TraceMcpRoots.tla"), join(dir, "TraceMcpRoots.tla"));
   const calls = Array.from({ length: Math.max(1, recorded.calls) }, (_, k) => `"c${k + 1}"`).join(", ");
-  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceMcpRoots\nTheLog == <<\n  ${recorded.log.map(tla).join(",\n  ")}\n>>\n====\n`);
+  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceMcpRoots\nTheLog == <<\n  ${recorded.log.map(tlaEvent).join(",\n  ")}\n>>\n====\n`);
   writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    Calls = {${calls}}\n    Folders = {"f1", "f2"}\n    Outside = "out"\n    MaxAsks = ${Math.max(1, recorded.requests)}\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
-  const output = await new Promise(done => {
+  const run = await new Promise(done => {
     mkdirSync(join(dir, "tmp"));
     const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
     const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
-    let text = "";
-    child.stdout.on("data", chunk => (text += chunk));
-    child.stderr.on("data", chunk => (text += chunk));
-    child.on("close", () => done(text));
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => (stdout += chunk));
+    child.stderr.on("data", chunk => (stderr += chunk));
+    child.on("error", error => done({ stdout, stderr: `${stderr}${error.message}`, code: null, signal: null }));
+    child.on("close", (code, signal) => done({ stdout, stderr, code, signal }));
   });
-  if (/^COUNTEREXAMPLE/m.test(output) && /TraceUnfinished/.test(output)) return "agrees";
-  if (/^PASS/m.test(output)) return "disagrees";
-  return `error: ${output.split("\n").slice(0, 3).join(" ")}`;
+  const { verdict, detail } = runVerdict(run);
+  return verdict === "error" ? `error: ${detail}` : verdict;
 }
 
 async function pool(items, limit, work) {
@@ -324,24 +336,29 @@ const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => ({ name: `generated-${n + 1}`, ...generate(next) }));
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
 const logs = {};
-let disagreements = 0;
+// One verdict for each trace: agrees, disagrees, or error for a trace TLC couldn't judge or that couldn't be recorded.
+const verdicts = [];
 const examples = [];
 const errors = [];
 try {
-  if (all.some(script => saved?.[script.name] === undefined)) makeFolders();
+  if (!replaying) makeFolders();
   await pool(all, parallel, async script => {
     try {
-      const recorded = saved?.[script.name] ?? await record(script);
+      if (replaying && saved[script.name] === undefined) throw new Error(`${recordedFile} holds no run of this trace`);
+      const problem = replaying ? savedRunProblem(saved[script.name], script) : "";
+      if (problem) throw new Error(`${recordedFile}'s run of this trace can't be replayed: ${problem}`);
+      const recorded = replaying ? saved[script.name] : await record(script);
       logs[script.name] = recorded;
       if (recordOnly) return;
       const verdict = await replay(script.name, recorded);
       console.log(`${script.name}: ${verdict} (${recorded.log.length} events, exit ${recorded.code})`);
+      verdicts.push(verdict === "agrees" || verdict === "disagrees" ? verdict : "error");
       if (verdict !== "agrees") {
-        if (verdict === "disagrees") disagreements++;
-        else errors.push(`${script.name}: ${verdict}`);
+        if (verdict !== "disagrees") errors.push(`${script.name}: ${verdict}`);
         if (examples.length < 5) examples.push({ trace: script.name, verdict, log: recorded.log });
       }
     } catch (error) {
+      verdicts.push("error");
       errors.push(`${script.name}: ${error.message}`);
       console.log(`${script.name}: error: ${error.message}`);
     }
@@ -355,6 +372,11 @@ try {
   }
   else console.log(`kept ${scratch}`);
 }
+// A planned trace that gave no verdict, or no recording, never counts as checked.
+const missing = all.length - (recordOnly ? Object.keys(logs).length : verdicts.length);
+if (missing > 0) errors.push(`${missing} of ${all.length} planned traces gave ${recordOnly ? "no recording" : "no verdict"}`);
+const judged = recordOnly ? verdicts : plannedVerdicts(verdicts, all.length);
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
-if (recordOnly && errors.length) process.exitCode = 1;
+if (!recordOnly) console.log(`replay: ${replayPasses(judged) ? "passes" : "fails"}, ${disagreementCount(judged)} of ${judged.length} traces not taken`);
+console.log(summaryLine({ recordOnly, cases: generated.length, edgeCases: edges.length, recorded: Object.keys(logs).length, verdicts: judged, errors: errors.length, examples }));
+process.exitCode = exitCodeOf({ recordOnly, verdicts: judged, errors: errors.length });

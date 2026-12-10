@@ -1,0 +1,29 @@
+PASS: TLC explored all 1 distinct reachable states (1 generated, depth 1) and found no violation. This holds for the configuration's constants and constraints only.
+
+$ java -XX:+UseParallelGC -Djava.io.tmpdir=/tmp/pdd-kit-tlc -cp ~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar tlc2.TLC -cleanup -metadir /tmp/pdd-kit-tlc/states -config /work/trace/MCTrace.cfg -workers 1 /work/trace/MCTrace.tla
+exit 0
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 24 and seed 0 with 1 worker.
+Parsing file /work/trace/MCTrace.tla
+Parsing file /work/trace/TraceCounter.tla
+Parsing file /tmp/pdd-kit-tlc/Naturals.tla
+Parsing file /tmp/pdd-kit-tlc/Sequences.tla
+Parsing file /work/trace/Counter.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module Counter
+Semantic processing of module TraceCounter
+Semantic processing of module MCTrace
+Starting... (2026-12-10 13:01:17)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-10 13:01:17.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 0.0
+1 states generated, 1 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 1.
+The average outdegree of the complete state graph is 0 (minimum is 0, the maximum 0 and the 95th percentile is 0).
+Finished in 00s at (2026-12-10 13:01:17)
+
+

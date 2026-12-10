@@ -1,0 +1,36 @@
+COUNTEREXAMPLE: invariant Small is violated, by this trace:
+  1. Initial predicate: i = 1, x = 0
+  2. TraceNext (line 7, col 14 to line 7, col 68 of module TraceUnfinishedCounter): i = 2, x = 1
+
+$ java -XX:+UseParallelGC -Djava.io.tmpdir=/tmp/pdd-kit-tlc -cp ~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar tlc2.TLC -cleanup -metadir /tmp/pdd-kit-tlc/states -config /work/trace/MCTrace.cfg -workers 1 /work/trace/MCTrace.tla
+exit 12
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 57 and seed 0 with 1 worker.
+Parsing file /work/trace/MCTrace.tla
+Parsing file /work/trace/TraceUnfinishedCounter.tla
+Parsing file /tmp/pdd-kit-tlc/Naturals.tla
+Parsing file /tmp/pdd-kit-tlc/Sequences.tla
+Parsing file /work/trace/Counter.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module Counter
+Semantic processing of module TraceUnfinishedCounter
+Semantic processing of module MCTrace
+Starting... (2026-12-10 13:18:58)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-10 13:18:58.
+Error: Invariant Small is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ i = 1
+/\ x = 0
+
+State 2: <TraceNext line 7, col 14 to line 7, col 68 of module TraceUnfinishedCounter>
+/\ i = 2
+/\ x = 1
+
+2 states generated, 2 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 2.
+Finished in 00s at (2026-12-10 13:18:58)
+
+

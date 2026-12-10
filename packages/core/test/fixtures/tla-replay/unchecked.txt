@@ -1,0 +1,25 @@
+UNCHECKED, never proved:
+  - TLC ran in simulation mode, which samples behaviors up to a depth and never explores the whole state space
+  - TLC never printed "Model checking completed. No error has been found.", so it stopped before it explored every reachable state
+  - TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state
+
+$ java -XX:+UseParallelGC -Djava.io.tmpdir=/tmp/pdd-kit-tlc -cp ~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar tlc2.TLC -cleanup -metadir /tmp/pdd-kit-tlc/states -config /work/trace/MCTrace.cfg -workers 1 -simulate num=5 -depth 2 /work/trace/MCTrace.tla
+exit 0
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 0 with 1 worker.
+Parsing file /work/trace/MCTrace.tla
+Parsing file /work/trace/TraceCounter.tla
+Parsing file /tmp/pdd-kit-tlc/Naturals.tla
+Parsing file /tmp/pdd-kit-tlc/Sequences.tla
+Parsing file /work/trace/Counter.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module Counter
+Semantic processing of module TraceCounter
+Semantic processing of module MCTrace
+Starting... (2026-12-10 13:01:26)
+Computed 1 initial states...
+Progress: 1 states checked.
+Finished in 00s at (2026-12-10 13:01:26)
+
+

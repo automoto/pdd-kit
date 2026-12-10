@@ -1,0 +1,33 @@
+ERROR: TLC couldn't check this: Parsing or semantic analysis failed.
+
+$ java -XX:+UseParallelGC -Djava.io.tmpdir=/tmp/pdd-kit-tlc -cp ~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar tlc2.TLC -cleanup -metadir /tmp/pdd-kit-tlc/states -config /work/trace/MCTrace.cfg -workers 1 /work/trace/MCTrace.tla
+exit 150
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 22 and seed 0 with 1 worker.
+Parsing file /work/trace/MCTrace.tla
+***Parse Error***
+Encountered "====" at line 4, column 1 and token "," 
+
+Residual stack trace follows:
+ExtendableExpr starting at line 4, column 1.
+Expression starting at line 4, column 1.
+Some << -- >> or >>_ Form starting at line 3, column 11.
+ExtendableExpr starting at line 3, column 11.
+Expression starting at line 3, column 11.
+
+
+Fatal errors while parsing TLA+ spec in file MCTrace
+
+tla2sany.semantic.AbortException
+*** Abort messages: 1
+
+In module MCTrace
+
+Could not parse module MCTrace from file MCTrace.tla
+
+
+Starting... (2026-12-10 13:01:19)
+Error: Parsing or semantic analysis failed.
+Finished in 00s at (2026-12-10 13:01:19)
+
+
