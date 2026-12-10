@@ -14,6 +14,8 @@ structure CsharpString where
   raw : String
 deriving Repr, Inhabited, DecidableEq
 
+abbrev Position := Nat
+
 namespace Pure
 
 def isSpace (c : String) : Bool :=

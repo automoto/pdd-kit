@@ -699,7 +699,7 @@ method spotTermIsName  returns (res : Bool)
     let _t62 ← explained #[" len "] "len"
     return _t62
 
-method spotUnexplainedOnce  returns (res : Array Nat)
+method spotUnexplainedOnce  returns (res : Array Position)
   ensures ensures_1: (res = #[0, 3] : Prop)
   do
     let _t63 ← unexplained #["f", "g", "f", "h"] #["`g`"]

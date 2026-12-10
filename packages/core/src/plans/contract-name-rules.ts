@@ -649,6 +649,10 @@ export function explained(terms: string[], name: string): boolean {
   return hit;
 }
 
+/** A position in the list of names the plan's shown contracts call. */
+//@ type nat
+export type Position = number;
+
 /** The positions of `names` from the `k`th on, after `found`, whose name no earlier position holds and no term of `terms` explains. */
 //@ pure
 export function unexplainedFrom(names: string[], terms: string[], k: number, found: number[]): number[] {
@@ -912,8 +916,7 @@ export function spotTermIsName(): boolean {
 }
 
 // pdd_spot: each name no term explains is named once, at its first call.
-//@ type \result nat[]
 //@ ensures \result === [0, 3]
-export function spotUnexplainedOnce(): number[] {
+export function spotUnexplainedOnce(): Position[] {
   return unexplained(["f", "g", "f", "h"], ["`g`"]);
 }
