@@ -301,7 +301,7 @@ prove_correct spotMutableNumber by
 prove_correct spotMutableIndented by
   velvet_vcgen [spotMutableIndented] with (expose_names; try finish)
   subst_vars
-  simp (config := {decide := true}) 
+  simp (config := {decide := true})
 
 prove_correct spotMutableNewer by
   velvet_vcgen [spotMutableNewer] with (expose_names; try finish)
@@ -334,7 +334,7 @@ prove_correct spotEscapeFour by
   velvet_vcgen [spotEscapeFour] with (expose_names; try finish)
   have h := ensures_1
   refine h.mpr ⟨0, by decide, ?_⟩
-  simp (config := {decide := true}) 
+  simp (config := {decide := true})
 
 prove_correct spotEscapeBraces by
   velvet_vcgen [spotEscapeBraces] with (expose_names; try finish)
@@ -366,7 +366,7 @@ prove_correct spotHidden by
   velvet_vcgen [spotHidden] with (expose_names; try finish)
   have h := ensures_1
   refine h.mpr ⟨1, by decide, ?_⟩
-  simp (config := {decide := true}) 
+  simp (config := {decide := true})
 
 prove_correct spotHiddenNone by
   velvet_vcgen [spotHiddenNone] with (expose_names; try finish)
