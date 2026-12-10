@@ -41,7 +41,7 @@ function runOutput(result: ProcessResult, stdout: string, lead?: string): Pick<L
 /** The audit program pdd-kit ships: `lake env lean --run <it> <modules...>` in a built Lake project. */
 export const leanAuditProgram = fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url));
 
-export { isAuditedConstant, nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "./audit-records.ts";
+export { isAuditedConstant, parseLeanAudit, type AuditedConstant } from "./audit-records.ts";
 
 /** What the audit program found in a built project: its modules and every constant they hold. */
 export type LeanAudit = LeanRun & {

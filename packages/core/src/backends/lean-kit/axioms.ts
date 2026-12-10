@@ -1,4 +1,5 @@
-import { nativeAxioms, runLeanAudit, standardAxioms } from "./audit.ts";
+import { runLeanAudit } from "./audit.ts";
+import { isNativeAxiom, isStandardAxiom, isUnmarked } from "./audit-rules.ts";
 
 /**
  * Lean's own account of what the built modules of the Lake project at `dir` depend on, as lines to read: the audit
@@ -16,23 +17,23 @@ export async function describeAxioms(dir: string, modules: readonly string[], si
   lines.push(`${audit.constants.length} constant(s) in ${audit.modules.join(", ") || "no module"}`);
   let standard = 0;
   for (const constant of [...audit.constants].sort((left, right) => left.module.localeCompare(right.module) || left.user_name.localeCompare(right.user_name))) {
-    const marks: string[] = [];
-    if (constant.axioms.includes("sorryAx")) marks.push("SORRY: it depends on sorryAx");
-    const isNative = (axiom: string) => nativeAxioms.includes(axiom) || axiom.includes("native_decide");
-    const native = constant.axioms.filter(isNative);
-    if (native.length) marks.push(`native_decide trusts the compiler: ${native.join(", ")}`);
-    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !standardAxioms.includes(axiom) && !isNative(axiom));
-    if (other.length) marks.push(`non-standard axiom(s): ${other.join(", ")}`);
-    if (constant.kind === "axiom" && constant.declared) marks.push("declares an axiom");
-    if (constant.kind === "opaque" && constant.declared) marks.push("opaque: its value is hidden from proofs");
-    if (constant.extern) marks.push("@[extern]: compiled code runs foreign code in its place");
-    if (constant.implemented_by !== null) marks.push(`@[implemented_by ${constant.implemented_by}]`);
-    if (marks.length) lines.push(`${constant.module} ${constant.kind} ${constant.user_name}: ${marks.join("; ")}`);
-    else {
+    if (!isUnmarked(constant.axioms, constant.kind, constant.declared, constant.extern, constant.implemented_by !== null)) {
+      const marks: string[] = [];
+      if (constant.axioms.includes("sorryAx")) marks.push("SORRY: it depends on sorryAx");
+      const native = constant.axioms.filter(isNativeAxiom);
+      if (native.length) marks.push(`native_decide trusts the compiler: ${native.join(", ")}`);
+      const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isStandardAxiom(axiom) && !isNativeAxiom(axiom));
+      if (other.length) marks.push(`non-standard axiom(s): ${other.join(", ")}`);
+      if (constant.kind === "axiom" && constant.declared) marks.push("declares an axiom");
+      if (constant.kind === "opaque" && constant.declared) marks.push("opaque: its value is hidden from proofs");
+      if (constant.extern) marks.push("@[extern]: compiled code runs foreign code in its place");
+      if (constant.implemented_by !== null) marks.push(`@[implemented_by ${constant.implemented_by}]`);
+      lines.push(`${constant.module} ${constant.kind} ${constant.user_name}: ${marks.join("; ")}`);
+    } else {
       if (constant.kind === "theorem") standard++;
       if (options.list && constant.declared) lines.push(`${constant.module} ${constant.kind} ${constant.user_name}`);
     }
   }
-  lines.push(`${standard} theorem(s) depend on no axiom beyond ${standardAxioms.join(", ")}.`);
+  lines.push(`${standard} theorem(s) depend on no axiom beyond propext, Classical.choice, Quot.sound.`);
   return lines;
 }

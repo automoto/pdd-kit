@@ -2,6 +2,7 @@
  * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
  * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
  */
+import { auditLineKind, isAuditRecord, statedTheorem } from "./audit-rules.ts";
 
 /** One constant of the project as the audit program printed it. */
 export type AuditedConstant = {
@@ -30,34 +31,28 @@ export type AuditedConstant = {
   axioms: string[];
 };
 
-/** The only axioms an accepted declaration may depend on. */
-export const standardAxioms: readonly string[] = ["propext", "Classical.choice", "Quot.sound"];
+/** The JSON shape of a parsed value, as the audit rules name it. */
+function shapeOf(value: unknown): string {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return "boolean";
+  if (typeof value === "number") return Number.isInteger(value) ? "integer" : "number";
+  if (typeof value === "string") return "string";
+  if (Array.isArray(value)) return value.every(entry => typeof entry === "string") ? "strings" : "array";
+  return "object";
+}
 
-/** Core axioms a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
-export const nativeAxioms: readonly string[] = ["Lean.ofReduceBool", "Lean.ofReduceNat", "Lean.trustCompiler"];
-
-const kinds = new Set(["theorem", "def", "axiom", "opaque", "inductive", "constructor", "recursor", "quot"]);
-const fields = ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"];
-const text = (value: unknown, nonEmpty = false) => typeof value === "string" && (!nonEmpty || value.length > 0);
-const texts = (value: unknown) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
+function fieldsOf(value: unknown): { keys: string[]; shapes: string[]; texts: string[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { keys: [], shapes: [], texts: [] };
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
+}
 
 /** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
 export function isAuditedConstant(value: unknown): value is AuditedConstant {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  return Object.keys(record).length === fields.length && fields.every(field => Object.hasOwn(record, field))
-    && text(record.name, true) && text(record.user_name, true) && text(record.module, true) && kinds.has(record.kind as string)
-    && typeof record.declared === "boolean" && texts(record.levels) && text(record.type) && (record.value === null || text(record.value))
-    && texts(record.type_uses) && texts(record.value_uses) && typeof record.extern === "boolean"
-    && (record.implemented_by === null || text(record.implemented_by)) && texts(record.axioms);
-}
-
-/** Whether `value` is exactly one `states` line: the theorem `<f>.spec` and the def `<f>.spec_triple` it states, and nothing else. */
-function isStatesLine(value: Record<string, unknown>): value is { states: { theorem: string; def: string } } {
-  const states = value.states;
-  if (!states || typeof states !== "object" || Array.isArray(states)) return false;
-  const pair = states as Record<string, unknown>;
-  return Object.keys(pair).length === 2 && text(pair.theorem, true) && text(pair.def, true);
+  const { keys, shapes, texts } = fieldsOf(value);
+  return isAuditRecord(keys, shapes, texts);
 }
 
 /**
@@ -81,12 +76,17 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
       problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
       return;
     }
-    const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-    const keys = Object.keys(record);
-    if (keys.length === 1 && typeof record.module === "string") modules.push(record.module);
-    else if (keys.length === 1 && Number.isInteger(record.constants) && count === undefined) count = record.constants as number;
-    else if (keys.length === 1 && isStatesLine(record) && !states.has(record.states.theorem)) states.set(record.states.theorem, record.states.def);
-    else if (isAuditedConstant(value)) constants.push(value);
+    const { keys, shapes, texts } = fieldsOf(value);
+    const record = value as Record<string, unknown>;
+    const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+    const stated = states.has(statedTheorem(pair.keys, pair.texts));
+    const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
+    if (kind === "module") modules.push(texts[0]!);
+    else if (kind === "count") count = record.constants as number;
+    else if (kind === "states") {
+      const { theorem, def } = record.states as { theorem: string; def: string };
+      states.set(theorem, def);
+    } else if (kind === "constant") constants.push(value as AuditedConstant);
     else problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
   });
   if (count === undefined) problems.push("the audit didn't finish: its closing count is missing");
