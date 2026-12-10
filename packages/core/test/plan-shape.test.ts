@@ -9,7 +9,7 @@ import { palSource } from "../src/backends/pulse-c/sources.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { checkPlan, planCheckMessage, planFails } from "../src/plans/plan-check.ts";
 import { planTestProblems } from "../src/plans/plan-tests.ts";
-import { planShapeMessage, planShapeProblems, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
+import { planShapeMessage, planShapeProblems, planTests, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { repoRoot } from "./support/repo.ts";
@@ -1675,4 +1675,20 @@ test("each Summary, Description and diagram problem's message says its own fix",
   assert.match(message({ at: atEntry, problem: "entrypoint-description", found: "Renews a loan. It moves.", expected: "sentence" }), /write the entrypoint's Description as one sentence that ends with a period; it reads "Renews a loan\. It moves\."/);
   assert.match(message({ at: titles.unit, problem: "diagram", entrypoints: [atEntry] }), /open the invariant's fold, under the entrypoint `POST \/loans\/\{id\}\/renew` → `renew_loan`, with its diagram: any diagram or picture that shows the invariant best, with its "\*\*Caption:\*\*" line right under it, before "\*\*Formal spec\*\*", "\*\*Formal model\*\*" and "\*\*Tests\*\*"; a test's storyboard doesn't count/);
   assert.match(message({ at: "Summary", problem: "summary-description", found: "Renews a loan.", expected: "The loan page asks to renew a loan.", entrypoints: [atEntry] }), /end the Summary's entry for `POST \/loans\/\{id\}\/renew` → `renew_loan` with its Description, word for word: "The loan page asks to renew a loan\."; the entry reads "Renews a loan\."/);
+});
+
+test("planTests reads a long line with no link, a long link target, and a long, deeply indented scenario title, with no recursion that runs out of stack", () => {
+  const long = "a".repeat(100000);
+  const markdown = plan({
+    model: fold(titles.model, sketch("Workers w-1 and w-2 both take renewal r-1, and it is applied once."), `${formalModel}\n\nTest data: ${long}\n\n[data](${long}.ts)`, "**Tests**", [
+      "```gherkin",
+      "@test @checked @AppliedOnce",
+      `${" ".repeat(100000)}Scenario: ${long}`,
+      "  Given renewal r-1 is queued",
+      "```",
+    ].join("\n")),
+  });
+  const { scenarios, links } = planTests(markdown);
+  assert.ok(scenarios.some(scenario => scenario.title === long && scenario.names.includes("AppliedOnce")));
+  assert.ok(links.includes(`${long}.ts`));
 });

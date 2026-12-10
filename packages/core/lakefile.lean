@@ -215,6 +215,11 @@ lean_lib ScaffoldRules where
   srcDir := "src/backends/verus"
   roots := #[`«scaffold-rules.types», `«scaffold-rules.def», `«scaffold-rules.spec», `«scaffold-rules.proof», `«scaffold-rules.test.def»]
 
+-- src/plans/scenario-rules.ts and its tests
+lean_lib ScenarioRules where
+  srcDir := "src/plans"
+  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.spec», `«scenario-rules.proof», `«scenario-rules.test.def»]
+
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"

@@ -73,6 +73,7 @@ import {
 } from "./fold-shape.ts";
 import { azureGitLink, commitPart, linkPinsCommit } from "./commit-link-rules.ts";
 import { closest, commentsOf, holds, isNote, keepingOnly, sentence, sentencesOf } from "./promise-comments.ts";
+import { linkTargetsOf, readScenarios, testNamesOf } from "./scenario-rules.ts";
 import { foldKind, homeOf, numberIs, numberedTitle, outOfOrder, subsectionOrder } from "./subsection-rules.ts";
 
 export { glossaryFoldTitle };
@@ -396,31 +397,17 @@ interface Scenario {
   own: string[];
 }
 
-/** The scenarios of a Gherkin block, each with the tags written above it and above its Feature. */
+/** The scenarios of a Gherkin block, each with the tags written above it and above its Feature, as scenario-rules.ts reads them. */
 function scenariosOf(text: string): Scenario[] {
-  const scenarios: Scenario[] = [];
-  let pending: string[] = [];
-  let feature: string[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    if (line.startsWith("@")) {
-      pending.push(...line.split(/\s+/).map(tag => tag.replace(/^@/, "")));
-      continue;
-    }
-    const scenario = /^(?:Scenario(?: Outline| Template)?|Example):\s*(.*)$/.exec(line);
-    if (/^Feature:/.test(line)) feature = pending;
-    else if (scenario) scenarios.push({ title: scenario[1]!.trim(), tags: [...feature, ...pending], own: pending });
-    pending = [];
-  }
-  return scenarios;
+  const { titles, tags, own } = readScenarios(text);
+  return titles.map((title, index) => ({ title, tags: tags[index]!, own: own[index]! }));
 }
 
-/** The tags a scenario's evidence is written with; any other tag a `@test` scenario carries is its test's name. */
-const evidenceTags = new Set([testTag, ...statusTags, ...empiricalTags, ...computerUseTags]);
-
-/** The names a `@test` scenario gives its test: its own tags beside its evidence, exactly one when it is written right. */
-const testNames = (scenario: Scenario) => scenario.own.filter(tag => !evidenceTags.has(tag));
+/**
+ * The names a `@test` scenario gives its test: its own tags beside its evidence (`test`, a status, an empirical test's
+ * kind or a computer use test's tool), exactly one when it is written right.
+ */
+const testNames = (scenario: Scenario) => testNamesOf(scenario.own);
 
 type CodeBlock = Extract<Block, { kind: "code" }>;
 type FoldBlock = Extract<Block, { kind: "fold" }>;
@@ -742,7 +729,7 @@ export function planTests(markdown: string): { scenarios: TestScenario[]; links:
     ...outline.entrypointInfo.flatMap(({ folds }) => folds.flatMap(fold => fold.contents)),
   ];
   const links = contents.flatMap(block =>
-    block.kind === "text" ? [...block.text.matchAll(/\]\(([^)#\s]+)/g)].map(([, target]) => target!) : []);
+    block.kind === "text" ? linkTargetsOf(block.text) : []);
   const bare = outline.invariants.filter(invariant => !invariant.groups.length && scenariosIn(invariant).length && invariant.entrypoint.names.size)
     .map(invariant => ({ at: invariant.title, names: [...invariant.entrypoint.names] }));
   return { scenarios, links: [...new Set(links)], bare };
