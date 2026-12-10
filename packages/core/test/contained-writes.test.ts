@@ -6,7 +6,8 @@ import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, rename, r
 import { renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
@@ -593,4 +594,34 @@ test("pdd-kit tool verus scaffold refuses, before it writes anything, when PDD K
   assert.equal(await readFile(join(crate, "Cargo.toml"), "utf8"), manifest);
   assert.deepEqual((await readdir(join(crate, "src"))).sort(), ["lib.rs"]);
   assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "pub fn f() {}\n");
+});
+
+test("a lookup the native module answers in another shape, as one built from older sources does, stops, naming what it gave and how to rebuild it, never the answer itself", native, async t => {
+  const root = await folder(t);
+  await writeFile(join(root, "notes.txt"), "private text\n");
+  const natives = pathToFileURL(createRequire(import.meta.url).resolve("@githubnext/pdd-kit-natives")).href;
+  const cases = [
+    ["containedRead", "read", "() => \"private text\\n\"", "a string, where this PDD Kit takes a file's text and which file it is"],
+    ["containedKind", "kind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
+    ["containedList", "list", "() => [{ name: \"notes.txt\" }]", "a list of another shape, where this PDD Kit takes a list of names, each with its kind"],
+  ] as const;
+  for (const [name, lookup, answer, said] of cases) {
+    const older = join(root, `${name}.mjs`);
+    await writeFile(older, [
+      "import { registerHooks } from \"node:module\";",
+      "registerHooks({ load(url, context, nextLoad) {",
+      "  const loaded = nextLoad(url, context);",
+      `  if (url !== ${JSON.stringify(natives)}) return loaded;`,
+      `  return { ...loaded, source: String(loaded.source).replace(${JSON.stringify(`export { ${name} }`)}, ${JSON.stringify(`const older = ${answer};\nexport { older as ${name} }`)}) };`,
+      "} });",
+      "",
+    ].join("\n"));
+    const probe = `const { containedWrites } = await import(${JSON.stringify(new URL("../src/backends/contained-writes.ts", import.meta.url).href)});
+const files = await containedWrites(${JSON.stringify(join(root, "new"))});
+try { await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files.close(); }`;
+    const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, "--input-type=module", "-e", probe], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+    assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.doesNotMatch(run.stdout, /private text/, `${name}: the answer itself stays out of the message`);
+  }
 });

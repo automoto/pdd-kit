@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMismatch, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
@@ -246,7 +246,11 @@ async function stateThrough(files: ContainedWrites, folder: string, backend: Gat
   // The earlier trust-check.mjs is read only when it is a file of its own: a link, which the handles refuse, or anything
   // else, is never opened for it, and only means there is no earlier check to retire.
   const retiredFile = join(folder, retiredVerusCheck);
-  const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck((await files.read(retiredFile))?.text ?? "");
+  const retired = await files.kind(retiredFile).catch((error: unknown) => {
+    // A native module answering in another shape stops the caller: only a refusal of the name, as of a link, means "other".
+    if (error instanceof NativeModuleMismatch) throw error;
+    return "other";
+  }) === "file" && isRetiredVerusCheck((await files.read(retiredFile))?.text ?? "");
   const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
   // What writing the gate gives is known only for a gate that serves the backend: one that doesn't, or isn't there, is
   // decided before it is asked. The files are read in order up to the first that isn't there or holds other text, which
@@ -347,6 +351,11 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   const handles = await gateHandles(folder);
   try {
     return await writeThrough(handles, folder, backend, check);
+  } catch (error) {
+    // The gate's files are all read before any is written, so a lookup the native module answers in another shape stops
+    // the writing before it starts: a gate is never written from a misread one, which would drop the backends it served.
+    if (!(error instanceof NativeModuleMismatch)) throw error;
+    throw new Error(`reading the trust gate needs the native module built with this PDD Kit, so nothing was written.\n${error.message}`);
   } finally {
     handles.close();
   }

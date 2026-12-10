@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 
-import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
+import { BUILD_COMMAND, hasCrateSources, loadNativeBinding, nativesDirectory } from "@githubnext/pdd-kit-natives/binding";
 
 import { repositoryTop } from "./contained.ts";
 
@@ -61,6 +61,32 @@ export type ContainedWrites = {
 export class NativeModuleMissing extends Error {}
 
 /**
+ * PDD Kit's native module gave a lookup's answer in a shape this PDD Kit doesn't take, as a module built from older
+ * sources does; the message says how to get the one built with it.
+ */
+export class NativeModuleMismatch extends Error {}
+
+/** What `value` is, by its type alone: the value may be a file's text, which never goes in a message. */
+const shapeOf = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "a list of another shape" : typeof value === "object" ? "an object of another shape" : typeof value === "undefined" ? "nothing" : `a ${typeof value}`;
+
+/** `value`, which the native module's `name` gave, when `fits` takes it; otherwise a {@link NativeModuleMismatch}. */
+function taken<T>(name: string, takes: string, value: unknown, fits: (value: unknown) => value is T): T {
+  if (fits(value)) return value;
+  const fix = hasCrateSources()
+    ? `Rebuild it in the PDD Kit checkout: cd ${JSON.stringify(resolve(nativesDirectory, "..", ".."))} && ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`
+    : "Run PDD Kit's installer again: it installs the native module built with this PDD Kit.";
+  throw new NativeModuleMismatch(`PDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${shapeOf(value)}, where this PDD Kit takes ${takes}.\n${fix}`);
+}
+
+const kinds = ["missing", "file", "folder", "other"] as const;
+const entryKinds = ["file", "folder", "link", "other"] as const;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isText = (value: unknown): value is { text: string; file: string } | null => value === null || (isRecord(value) && typeof value.text === "string" && typeof value.file === "string");
+const isKind = (value: unknown): value is (typeof kinds)[number] => kinds.includes(value as (typeof kinds)[number]);
+const isEntries = (value: unknown): value is { name: string; kind: (typeof entryKinds)[number] }[] | null =>
+  value === null || (Array.isArray(value) && value.every(entry => isRecord(entry) && typeof entry.name === "string" && entryKinds.includes(entry.kind as (typeof entryKinds)[number])));
+
+/**
  * `folder`, or when it doesn't exist yet, the nearest folder above it that does. Only a missing folder moves the search
  * up: any other error, such as one that can't be read, is thrown as it is.
  */
@@ -117,9 +143,11 @@ async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
       return done.text ?? undefined;
     },
     replace: async (path, bytes) => native.containedReplace(folder, parts(path), bytes),
-    read: async path => native.containedRead(folder, parts(path)) ?? undefined,
-    kind: async path => native.containedKind(folder, parts(path)) as "missing" | "file" | "folder" | "other",
-    list: async path => native.containedList(folder, parts(path))?.map(({ name, kind }) => ({ name, kind: kind as "file" | "folder" | "link" | "other" })) ?? undefined,
+    // The lookups decide what is written, so an answer in another shape, as a module built from older sources gives,
+    // stops the caller rather than reading as no file.
+    read: async path => taken("containedRead", "a file's text and which file it is", native.containedRead(folder, parts(path)), isText) ?? undefined,
+    kind: async path => taken("containedKind", `one of ${kinds.join(", ")}`, native.containedKind(folder, parts(path)), isKind),
+    list: async path => taken("containedList", "a list of names, each with its kind", native.containedList(folder, parts(path)), isEntries) ?? undefined,
     remove: async path => native.containedRemove(folder, parts(path)),
     identity: () => native.containedIdentity(folder),
     close: () => native.containedClose(folder),

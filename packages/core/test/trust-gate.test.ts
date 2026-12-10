@@ -6,7 +6,7 @@ import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, wri
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
@@ -2387,6 +2387,36 @@ test("a gate that holds other text is stale on its own text: the audit program b
   assert.equal(check.signal, null, "the check waited on the audit program");
   assert.equal(check.status, 1, `${check.stdout}${check.stderr}`);
   assert.match(check.stdout, /trust-gate\.mjs isn't the trust gate this pdd-kit writes/);
+});
+
+test("a native module built from older sources stops the trust gate's writing, naming the module and how to rebuild it, and the gate keeps every backend it served", async t => {
+  const natives = pathToFileURL(createRequire(import.meta.url).resolve("@githubnext/pdd-kit-natives")).href;
+  // The native module as built before its contained read said which file it read, which gives the file's text alone, and
+  // one whose kind lookup answers in a shape this PDD Kit doesn't take, as the gate asks of a trust-check.mjs beside it.
+  const olderModules = [
+    ["containedRead", "(folder, parts) => containedRead(folder, parts)?.text ?? null", "a string, where this PDD Kit takes a file's text and which file it is"],
+    ["containedKind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
+  ] as const;
+  for (const [name, answer, said] of olderModules) {
+    const dir = await project(t, { ".git/HEAD": "ref: refs/heads/main\n" });
+    assert.equal((await writeGate(dir, "lemmascript")).code, 0);
+    assert.equal((await writeGate(dir, "verus")).code, 0);
+    const before = await gateOf(dir);
+    const older = join(temporary("pdd-kit-older-native-"), "older-native.mjs");
+    await writeFile(older, [
+      "import { registerHooks } from \"node:module\";",
+      "registerHooks({ load(url, context, nextLoad) {",
+      "  const loaded = nextLoad(url, context);",
+      `  if (url !== ${JSON.stringify(natives)}) return loaded;`,
+      `  return { ...loaded, source: String(loaded.source).replace(${JSON.stringify(`export { ${name} }`)}, ${JSON.stringify(`const older = ${answer};\nexport { older as ${name} }`)}) };`,
+      "} });",
+      "",
+    ].join("\n"));
+    const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", join(dir, ".github", "pdd-kit")], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+    assert.equal(run.status, 1, `${name}: ${run.stdout}${run.stderr}`);
+    assert.match(run.stderr, new RegExp(`^lemmascript trust-gate couldn't run: reading the trust gate needs the native module built with this PDD Kit, so nothing was written\\.\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.equal(await gateOf(dir), before, `${name}: the gate still serves lemmascript and verus`);
+  }
 });
 
 test("the trust gate is written through a file of its own beside it, renamed into place, so nothing is left half written and no other file is opened", async t => {

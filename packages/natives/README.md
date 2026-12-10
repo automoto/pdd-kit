@@ -48,6 +48,10 @@ The error names the host's platform and the fix. In a checkout, it starts with `
 1. Check that the `.node` file's name has the host's `PLATFORM`. A module built on another platform does not load.
 1. In an install from a release, reinstall PDD Kit. The release carries the module for its platform. A platform without a release build needs an install from source.
 
+### If the module is older than the checkout
+
+A module built before you pulled new Rust sources still loads, but it may answer in a shape this PDD Kit does not take. A command that reads a project's files through the module then stops with an error that starts with `PDD Kit's native module doesn't match this PDD Kit`. `pdd-kit tool BACKEND trust-gate` stops before it writes the trust gate, so the gate keeps every backend it served. Run `npm run build:native` in the checkout, then run the command again.
+
 ## How the module loads
 
 The loader, `index.js`, comes from `napi build`, and each build writes it again, so do not edit it by hand. Change the loading in [`binding.mjs`](binding.mjs) instead.
