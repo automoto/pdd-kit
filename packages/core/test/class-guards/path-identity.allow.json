@@ -239,7 +239,7 @@
   },
   {
     "rule": "PI-2",
-    "file": "packages/core/src/backends/source.ts",
+    "file": "packages/core/src/backends/source-rules.ts",
     "symbol": "isFolderName",
     "count": 1,
     "reason": "A rule for one folder name under the tools home, which refuses `..` anywhere in it: not containment."

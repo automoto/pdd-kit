@@ -8,6 +8,9 @@ import { pinnedToolHome, type PinnedTool } from "./install.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, Command } from "./types.ts";
 import { nullFile } from "../null-file.ts";
+import { isFolderName, isFullCommit, isLinkEntry, isPinnedCheckout } from "./source-rules.ts";
+
+export { isFolderName };
 
 /** A folder or file in a formal tool's source, and what reading it tells about what the tool takes. */
 export interface SourcePlace { path: string; holds: string }
@@ -43,9 +46,6 @@ export interface ToolSource {
 }
 
 const checkoutTimeoutMs = 30 * 60_000;
-
-/** A name or version safe as one folder name under the tools home: no separator, no `..`, nothing a shell or a path reads specially. */
-export const isFolderName = (text: string) => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(text) && !text.includes("..");
 
 /** The host a repository URL names, for the message when its checkout fails: an https URL's, or an scp-like `git@host:path` one's. */
 export function repositoryHost(repository: string): string {
@@ -86,10 +86,9 @@ export function checkoutCommands(source: ToolSource): Command[] {
   ];
 }
 
-/** The commit a checkout's HEAD is detached at, or undefined when it isn't one. */
-async function detachedHead(dir: string): Promise<string | undefined> {
-  const head = (await readFile(join(dir, ".git", "HEAD"), "utf8").catch(() => "")).trim();
-  return /^[0-9a-f]{40}$/.test(head) ? head : undefined;
+/** What a checkout's `.git/HEAD` says, without its surrounding whitespace: a commit id when HEAD is detached. */
+async function headText(dir: string): Promise<string> {
+  return (await readFile(join(dir, ".git", "HEAD"), "utf8").catch(() => "")).trim();
 }
 
 /** The URL a checkout's `origin` remote names, from its .git/config. */
@@ -108,8 +107,10 @@ export function sourceCheckout(source: ToolSource): PinnedTool {
     tool: `${source.name}-source`,
     version: sourceFolder(source),
     installed: async dir => {
-      const head = await detachedHead(dir);
-      return head !== undefined && (source.commit === undefined || head === source.commit) && await originUrl(dir) === source.repository;
+      const head = await headText(dir);
+      // A HEAD that is no commit, or not the pinned one, already settles it: the checkout's .git/config isn't read.
+      if (!isFullCommit(head) || source.commit !== undefined && head !== source.commit) return false;
+      return isPinnedCheckout(head, source.commit !== undefined, source.commit ?? "", await originUrl(dir) ?? "", source.repository);
     },
     install: () => checkoutCommands(source),
     // No user or system git configuration (signing, URL rewrites, hooks) shapes the checkout or the merge.
@@ -225,7 +226,7 @@ async function pinnedText(source: ToolSource, home: string, path: string, signal
   let read = path;
   for (let links = 0; links <= linkLimit; links++) {
     const entry = await git("ls-tree", commit, "--", read);
-    if (!entry.startsWith("120000 ")) return await git("show", `${commit}:${read}`);
+    if (!isLinkEntry(entry)) return await git("show", `${commit}:${read}`);
     read = posix.normalize(posix.join(posix.dirname(read), (await git("show", `${commit}:${read}`)).trim()));
   }
   throw new Error(`${source.title}'s source at ${commit} links ${path} through more than ${linkLimit} links`);

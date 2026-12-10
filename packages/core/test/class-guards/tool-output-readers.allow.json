@@ -148,13 +148,6 @@
   },
   {
     "rule": "TR-1",
-    "file": "packages/core/src/backends/source.ts",
-    "symbol": "pinnedText",
-    "count": 1,
-    "reason": "reads git's listing; moves into a git reader under src/readers/"
-  },
-  {
-    "rule": "TR-1",
     "file": "packages/core/src/backends/spec-quality-tools.ts",
     "symbol": "lines",
     "count": 1,
