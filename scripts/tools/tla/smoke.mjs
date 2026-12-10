@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// Named imports, so a name the core no longer exports stops this script before it runs, and the test that runs it with
+// no arguments fails: tests/tools-tla-smoke.test.ts.
+import { programAt, spawnProgramSync } from "../../../packages/core/src/program-launch.ts";
+import { apalacheBinary, apalachePin, apalacheTool, javaRuntimePin, tlaToolsPin, tlaToolsTool } from "../../../packages/core/src/backends/tla/pins.ts";
+import { tlaReady } from "../../../packages/core/src/backends/tla/tlc.ts";
+
 // See smoke.sh. Usage: node smoke.mjs <folder holding the zips> <the archives' platform key> <this runner's platform key>
 const [dist, platform, host] = process.argv.slice(2);
 const here = `${process.platform}-${process.arch}`;
@@ -12,9 +18,6 @@ if (!dist || !platform || !host) throw new Error("usage: node smoke.mjs <folder 
 if (host !== here) throw new Error(`this runner is ${here}, not ${host}`);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const load = path => import(pathToFileURL(join(root, path)).href);
-const pins = await load("packages/core/src/backends/tla/pins.ts");
-const { tlaReady } = await load("packages/core/src/backends/tla/tlc.ts");
 const installer = join(root, "packages/core/scripts/artifact-install.mjs");
 const windows = process.platform === "win32";
 const timeout = 15 * 60_000;
@@ -39,11 +42,13 @@ function environment(jre) {
   return env;
 }
 
-const run = (argv, options) => {
+/** What a start gave: its exit status, its output and error, and how long it ran. */
+const timed = start => {
   const started = Date.now();
-  const result = spawnSync(argv[0], argv.slice(1), { encoding: "utf8", timeout, ...options });
+  const result = start();
   return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}`, error: result.error, seconds: (Date.now() - started) / 1000 };
 };
+const run = (argv, options) => timed(() => spawnSync(argv[0], argv.slice(1), { encoding: "utf8", timeout, ...options }));
 
 /** Installs `file` from `dist` as `tool` at `version` with pdd-kit's own installer, as the core does; returns its folder. */
 function install(file, tool, version) {
@@ -58,13 +63,13 @@ function install(file, tool, version) {
 }
 
 mkdirSync(join(home, "tmp"), { recursive: true });
-const jrePin = pins.javaRuntimePin;
-const tla = install(`tla2tools-${pins.tlaToolsPin.version}.zip`, pins.tlaToolsPin.tool, pins.tlaToolsPin.version);
-const apalache = install(`apalache-${pins.apalachePin.version}.zip`, pins.apalachePin.tool, pins.apalachePin.version);
+const jrePin = javaRuntimePin;
+const tla = install(`tla2tools-${tlaToolsPin.version}.zip`, tlaToolsPin.tool, tlaToolsPin.version);
+const apalache = install(`apalache-${apalachePin.version}.zip`, apalachePin.tool, apalachePin.version);
 const jre = install(`temurin-jre-${jrePin.version}-${platform}.zip`, jrePin.tool, jrePin.version);
 const signal = AbortSignal.timeout(timeout);
-check("tla2tools installed(dir)", await pins.tlaToolsTool().installed(tla, signal));
-check("apalache installed(dir)", await pins.apalacheTool().installed(apalache, signal));
+check("tla2tools installed(dir)", await tlaToolsTool().installed(tla, signal));
+check("apalache installed(dir)", await apalacheTool().installed(apalache, signal));
 const release = existsSync(join(jre, "release")) ? readFileSync(join(jre, "release"), "utf8") : "";
 check("temurin-jre release file", release.includes(`JAVA_RUNTIME_VERSION="${jrePin.version}`) && release.includes('IMAGE_TYPE="JRE"'), /JAVA_RUNTIME_VERSION=.*/.exec(release)?.[0]);
 
@@ -89,10 +94,11 @@ writeFileSync(join(work, "Small.cfg"), "INIT Init\nNEXT Next\nINVARIANT Small\nC
 const violated = run([java, "-XX:+UseParallelGC", "-cp", join(tla, "tla2tools.jar"), "tlc2.TLC", "-cleanup", "-metadir", join(work, "states"), "-config", "Small.cfg", "Smoke.tla"], { env, cwd: work });
 check("TLC finds the violated invariant", violated.status !== 0 && violated.output.includes("Invariant Small is violated"), `exit ${violated.status}, ${violated.seconds}s`);
 
-const apalacheMc = pins.apalacheBinary(apalache);
+// apalache-mc starts as the backend starts it, through pdd-kit's door, which runs apalache-mc.bat through cmd.exe on Windows.
+const apalacheMc = programAt(apalacheBinary(apalache));
 for (const [invariant, status, outcome] of [["Bounded", 0, "The outcome is: NoError"], ["Small", 12, "The outcome is: Error"]]) {
-  const command = pins.apalacheCommand(apalacheMc, ["check", "--no-deadlock", "--init=Init", "--next=Next", `--inv=${invariant}`, "--length=2", "Smoke.tla"], process.platform, env);
-  const result = run(command.argv, { env, cwd: work, windowsVerbatimArguments: command.verbatim });
+  const args = ["check", "--no-deadlock", "--init=Init", "--next=Next", `--inv=${invariant}`, "--length=2", "Smoke.tla"];
+  const result = timed(() => spawnProgramSync(apalacheMc, args, { encoding: "utf8", timeout, env, cwd: work }));
   check(`Apalache --inv=${invariant}`, result.status === status && result.output.includes(outcome), `exit ${result.status}, ${result.seconds}s${result.status === status ? "" : `\n${result.output.slice(-3000)}`}`);
 }
 
