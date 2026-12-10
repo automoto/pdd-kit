@@ -2,8 +2,9 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -274,6 +275,35 @@ test("Java's version is read from what java -version prints, old and new numberi
     assert.equal(javaRelease('java version "1.8.0_402"'), 8);
     assert.equal(javaRelease('openjdk version "17" 2021-09-14'), 17);
     assert.equal(javaRelease("command not found"), undefined);
+});
+
+// TLC copies each standard module a spec extends into java.io.tmpdir, over whatever is there, and deletes it when it
+// exits. A run that shares the folder, as with mutate's TLC runs beside this file's, can read a module another run is
+// rewriting or has deleted: a parse error, which reads as an error whatever the spec says.
+test("runTlc gives each TLC run, even two side by side, an empty java.io.tmpdir of its own, and removes it after", { skip: process.platform === "win32" && "the stand-in java is a POSIX shell script" }, async t => {
+    const dir = temporary("pdd-kit-tlc-tmpdir-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const log = join(dir, "tmpdirs.log");
+    // A java that logs the java.io.tmpdir it was given, fails as TLC does unless that folder is there and empty, and then
+    // copies a module into it, as TLC does.
+    await writeFile(join(bin, "java"), [
+        "#!/bin/sh",
+        'd=""; for a; do case "$a" in -Djava.io.tmpdir=*) d="${a#-Djava.io.tmpdir=}";; esac; done',
+        `echo "$d" >> ${JSON.stringify(log)}`,
+        '[ -n "$d" ] && [ -d "$d" ] && [ -z "$(ls -A "$d")" ] || { echo "Error: Parsing or semantic analysis failed."; exit 150; }',
+        'echo x > "$d/Naturals.tla"',
+        "",
+    ].join("\n"), { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path ?? ""}`;
+    t.after(() => { process.env.PATH = path; });
+    const runs = await Promise.all([1, 2].map(() => runTlc("Spec.tla", { cwd: dir, signal: signal(), jar: join(dir, "tla2tools.jar") })));
+    assert.deepEqual(runs.map(run => run.exitCode), [0, 0], runs.map(run => run.output).join("\n"));
+    const folders = (await readFile(log, "utf8")).trim().split("\n");
+    assert.equal(new Set(folders).size, 2, `each run's folder is its own: ${folders.join(", ")}`);
+    assert.deepEqual(folders.filter(folder => existsSync(folder)), [], "and each is gone after its run");
 });
 
 const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\nVARIABLE x\nInit == x = 0\nNext == x < Max /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nBounded == x <= Max\nSmall == x < 2\nReaches == <>(x = Max)\n====\n";
