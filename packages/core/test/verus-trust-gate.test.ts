@@ -43,21 +43,78 @@ test("trust-gate-body.mjs is what TypeScript's compiler emits from the code `pdd
     assert.equal(await readFile(verusGateBody, "utf8"), await emittedVerusGateBody());
 });
 
-test("the generator joins the compiled modules in import order with one import per Node module, reads \\r\\n as a Windows compiler writes it, and stops on a module it wasn't told of, one that's missing, or any other import", () => {
+test("the generator keeps each compiled module in a scope of its own, imports each Node module once as a namespace, and ends with the last module's result as verusGateModule", async () => {
     const emitted = (newline: string) => new Map([
         ["a.js", ["import { join } from \"node:path\";", "/** A. */", "export const a = join(\"x\");", ""].join(newline)],
-        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join } from \"node:path\";", "import { readFile } from \"node:fs/promises\";", "export function b() { return readFile(dirname(join(a))); }", ""].join(newline)],
+        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join as joined } from \"node:path\";", "export function b() { return dirname(joined(a, \"y\")); }", ""].join(newline)],
     ]);
-    const joined = 'import { dirname, join } from "node:path";\nimport { readFile } from "node:fs/promises";\n\n// a.ts\n/** A. */\nconst a = join("x");\n\n// b.ts\nfunction b() { return readFile(dirname(join(a))); }\n';
+    const joined = [
+        'import * as node_path from "node:path";', "",
+        "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
+        "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
+        "const verusGateModule = module_backends_verus_b;", "",
+    ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");
+    assert.equal(await run(`${joined}\nexport const result = verusGateModule.b();`), "x", "the joined module runs");
     assert.throws(() => joinEmitted(new Map([...emitted("\n"), ["c.js", "export const c = 1;\n"]]), ["a", "b"]), /emitted a\.js, b\.js, c\.js.*add c\.js to verusGateModules/);
     assert.throws(() => joinEmitted(new Map([...emitted("\n")].slice(0, 1)), ["a", "b"]), /b\.js wasn't emitted/);
-    assert.throws(() => joinEmitted(new Map([["a.js", "import ts from \"typescript\";\n"], ["b.js", ""]]), ["a", "b"]), /a\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
-    // A reader under src/readers/, which the Verus modules import from there, joins as one of them, named by its folder.
-    const read = new Map([["r.js", "export const r = 1;\n"], ["b.js", "import { r } from \"../../readers/r.js\";\nexport const b = r;\n"]]);
-    assert.equal(joinEmitted(read, ["r", "b"], new Set(["r"])), "\n\n// readers/r.ts\nconst r = 1;\n\n// b.ts\nconst b = r;\n");
-    assert.throws(() => joinEmitted(read, ["r", "b"], new Set()), /b\.js imports something trust-gate\.mjs can't carry: import \{ r \} from "\.\.\/\.\.\/readers\/r\.js";/);
+});
+
+/** The `result` export of the ES module `code`, run in this Node. */
+async function run(code: string): Promise<unknown> {
+    return (await import(`data:text/javascript,${encodeURIComponent(code)}`) as { result: unknown }).result;
+}
+
+test("the generator carries a module from outside the Verus folder, named by its path from that folder, as one of the gate's own", () => {
+    const emitted = new Map([
+        ["../../words.js", "export const quote = (text) => `'${text}'`;\n"],
+        ["account.js", "import { quote } from \"../../words.js\";\nexport const line = quote(\"x\");\n"],
+    ]);
+    assert.match(joinEmitted(emitted, ["../../words", "account"]), /const module_words = \(\(\) => \{\nconst quote = \(text\) => `'\$\{text\}'`;\nreturn \{ quote \};[\s\S]*const \{ quote \} = module_words;/);
+    assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
+});
+
+test("each module keeps its own names in the joined gate: a global another module shadows, a Node import renamed to a global's name and a name two modules declare change nothing elsewhere", async () => {
+    const join = (words: string, account: string) => joinEmitted(new Map([["../../words.js", words], ["account.js", account]]), ["../../words", "account"]);
+    assert.equal(await run(`${join("export const process = { env: { HOME: \"shadowed\" } };\nexport const own = process.env.HOME;\n", "export const result = process.env.HOME === undefined || process.env.HOME !== \"shadowed\";\n")}\nexport const result = verusGateModule.result;`), true, "a shadowed global");
+    assert.deepEqual(await run(`${join("import { join as Array } from \"node:path\";\nexport const joined = Array(\"a\", \"b\");\n", "export const result = Array.of(7);\n")}\nexport const result = verusGateModule.result;`), [7], "a renamed Node import");
+    assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
+});
+
+test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
+    for (const line of ['import q from "../../words.js";', 'import * as q from "../../words.js";', 'import ts from "typescript";']) {
+        assert.throws(() => account(`${line}\n`), /account\.js imports something trust-gate\.mjs can't carry/, line);
+    }
+    assert.throws(() => account('import { quote } from "../../words.js";\n', ["account", "../../words"]), /comes after it in verusGateModules/);
+    assert.throws(() => account('import { other } from "../../words.js";\n'), /exports no other/);
+    for (const [text, why] of [
+        ['export { quote } from "../../words.js";\n', /exports by a list, a default or a re-export/],
+        ["const a = 1;\nexport { a };\n", /exports by a list, a default or a re-export/],
+        ["export default function f() {}\n", /exports a default/],
+        ["const module_backends_verus_words = 1;\n", /names module_backends_verus_words, which is one of the gate's own names/],
+    ] as const) assert.throws(() => account(text), why, text);
+});
+
+test("the generator binds a module's imports before its code, as an ES module does, and refuses what a function scope can't carry: an export that can change, a top-level await and two modules that would share a name", async () => {
+    const words = ["../../words.js", "export const three = 3;\n"] as const;
+    const join = (account: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", account]]), modules);
+    assert.equal(await run(`${join('export const result = three;\nimport { three } from "../../words.js";\n')}\nexport const result = verusGateModule.result;`), 3, "a read before a later import");
+    assert.throws(() => join("export let count = 0;\n"), /exports a binding it can change/);
+    assert.throws(() => join("export function count() {}\nexport function bump() { count = 1; }\n"), /assigns count again/);
+    assert.throws(() => join("export const ready = await Promise.resolve(1);\n"), /awaits at its top level/);
+    assert.throws(() => joinEmitted(new Map([["a_b.js", "export const x = 1;\n"], ["a/b.js", "export const y = 2;\n"]]), ["a_b", "a/b"]), /would share the name module_backends_verus_a_b/);
+});
+
+test("the gate reads the last module's exports from its result, so no export of it hides a global from an earlier module, and every write to an export is refused, destructuring and loop targets included", async () => {
+    const joined = joinEmitted(new Map([["../../words.js", "export const arch = process.arch;\n"], ["account.js", "export const process = 1;\nexport const result = process;\n"]]), ["../../words", "account"]);
+    assert.equal(await run(`${joined}\nexport const result = [verusGateModule.result, module_words.arch === globalThis.process.arch];`).then(JSON.stringify), "[1,true]");
+    const write = (text: string) => joinEmitted(new Map([["account.js", `export function count() {}\n${text}\n`]]), ["account"]);
+    for (const text of ["[count] = [() => 1];", "({ count } = { count: () => 1 });", "({ a: count } = { a: () => 1 });", "[...count] = [];", "for (count of [() => 1]);", "for (count in { a: 1 });"]) {
+        assert.throws(() => write(text), /assigns count again/, text);
+    }
 });
 
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
