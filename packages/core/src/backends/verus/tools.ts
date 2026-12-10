@@ -12,6 +12,7 @@ import { buildEnvironment, cargoPackages, configEntries, filesWithExpect, missin
 import { trustGateAdvice, trustGateFolderOf, trustGateState } from "../trust-kit/file.ts";
 import { justifiedLine } from "../trust-kit/ledger.ts";
 import { trustGateTool } from "../trust-kit/tools.ts";
+import { describeReports, functionResults, jsonObjectTexts, type FunctionEntry } from "./verus-result-rules.ts";
 
 const quickTimeoutMs = 120_000;
 
@@ -51,29 +52,15 @@ const optionOf = (args: readonly string[], name: string): string | undefined => 
 /** `--crate <dir>` when given, else the crate in the current folder. */
 const crateOf = (args: readonly string[]): string => resolve(optionOf(args, "--crate") || ".");
 
-/** Each top-level JSON object in `text`, the way Verus prints one for each package it verified. */
+/** Each top-level JSON object in `text`, the way Verus prints one for each package it verified; one that isn't valid JSON is left out. */
 export function jsonObjects(text: string): unknown[] {
-  const objects: unknown[] = [];
-  let depth = 0;
-  let start = -1;
-  let inString = false;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (inString) {
-      if (char === "\\") index++;
-      else if (char === "\"") inString = false;
-    } else if (char === "\"" && depth > 0) inString = true;
-    else if (char === "{") {
-      if (depth++ === 0) start = index;
-    } else if (char === "}" && depth > 0 && --depth === 0) {
-      try {
-        objects.push(JSON.parse(text.slice(start, index + 1)));
-      } catch {
-        continue;
-      }
+  return jsonObjectTexts(text).flatMap(object => {
+    try {
+      return [JSON.parse(object)];
+    } catch {
+      return [];
     }
-  }
-  return objects;
+  });
 }
 
 type VerusJson = {
@@ -87,21 +74,20 @@ type VerusJson = {
  * result. A function it lists as failed is a failure; a function it doesn't list was not checked.
  */
 export function describeResults(stdout: string): string[] {
-  const lines: string[] = [];
   const reports = (jsonObjects(stdout) as VerusJson[]).filter(object => typeof object["verification-results"] === "object");
-  if (!reports.length) return ["Verus printed no verification results: either it didn't run (cargo found the crate fresh), the package sets no `verify = true` under [package.metadata.verus], or the run failed before verifying. Read the output below."];
-  for (const [index, report] of reports.entries()) {
+  return describeReports(reports.map(report => {
     const results = report["verification-results"]!;
-    lines.push(`result ${index + 1}: success=${results.success} verified=${results.verified} errors=${results.errors} whole-crate=${results["is-verifying-entire-crate"]} vir-error=${results["encountered-vir-error"]}`);
-    const functions = new Map<string, boolean>();
+    const entries: FunctionEntry[] = [];
     for (const module of report["times-ms"]?.smt?.["smt-run-module-times"] ?? []) {
       for (const entry of module["function-breakdown"] ?? []) {
-        if (typeof entry.function === "string") functions.set(entry.function, (functions.get(entry.function) ?? true) && entry.success === true);
+        if (typeof entry.function === "string") entries.push({ name: entry.function, success: entry.success === true });
       }
     }
-    for (const [name, ok] of [...functions].sort(([left], [right]) => left.localeCompare(right))) lines.push(`  ${ok ? "verified" : "FAILED  "} ${name}`);
-  }
-  return lines;
+    return {
+      header: `success=${results.success} verified=${results.verified} errors=${results.errors} whole-crate=${results["is-verifying-entire-crate"]} vir-error=${results["encountered-vir-error"]}`,
+      functions: functionResults(entries).sort((left, right) => left.name.localeCompare(right.name)),
+    };
+  }));
 }
 
 const readPackages = (crate: string, signal: AbortSignal, graph: boolean) => cargoPackages(crate, runIn(signal), graph);

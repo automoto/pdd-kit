@@ -11,6 +11,7 @@ import { pinnedToolHome } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, Support, Unit } from "../types.ts";
 import { bundledVerus, installedPinnedVerus, useVerus, verusProgram, verusTool } from "./bundle.ts";
+import { innerAttributeLines, jsonLines } from "./verus-result-rules.ts";
 
 /**
  * Whether `path`, absolute, is `top` or inside it, by `relative` and the folder rule: so `/` and a drive root such as `C:\`
@@ -135,8 +136,7 @@ type Diagnostic = { message: string; code: string | null; level: string; line?: 
 
 /** rustc's `--error-format=json` lines: one diagnostic per line, among whatever else was printed. */
 function diagnostics(output: string): Diagnostic[] {
-  return output.split("\n").flatMap(line => {
-    if (!line.startsWith("{")) return [];
+  return jsonLines(output).flatMap(line => {
     try {
       const value = JSON.parse(line) as { message?: unknown; code?: { code?: unknown } | null; level?: unknown; spans?: { is_primary?: boolean; line_start?: number }[] };
       if (typeof value.message !== "string" || typeof value.level !== "string") return [];
@@ -159,32 +159,11 @@ type Probe = { refusals: string[] } | { unchecked: string };
 function innerAttributes(source: string): { head: { line: number; text: string }[]; body: string } {
   const lines = source.split("\n");
   const head: { line: number; text: string }[] = [];
-  const take = (from: number, to: number) => {
-    for (let index = from; index <= to; index++) {
-      head.push({ line: index + 1, text: lines[index]! });
-      lines[index] = "";
-    }
-    return to + 1;
-  };
-  let at = 0;
-  while (at < lines.length) {
-    const line = lines[at]!.trim();
-    if (line === "" || line.startsWith("//") && !line.startsWith("//!") && !line.startsWith("///")) at++;
-    else if (line.startsWith("//!")) at = take(at, at);
-    else if (line.startsWith("/*!")) {
-      let end = at;
-      while (end < lines.length - 1 && !lines[end]!.includes("*/")) end++;
-      at = take(at, end);
-    } else if (line.startsWith("#![")) {
-      let depth = 0;
-      let end = at;
-      for (; end < lines.length; end++) {
-        for (const char of lines[end]!) depth += char === "[" ? 1 : char === "]" ? -1 : 0;
-        if (depth <= 0) break;
-      }
-      at = take(at, Math.min(end, lines.length - 1));
-    } else break;
-  }
+  innerAttributeLines(lines.map(line => line.trim())).forEach((moved, index) => {
+    if (!moved) return;
+    head.push({ line: index + 1, text: lines[index]! });
+    lines[index] = "";
+  });
   return { head, body: lines.join("\n") };
 }
 
