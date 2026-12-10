@@ -120,8 +120,10 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   };
   const pddKit = join(repository, "packages", "core", "bin", "pdd-kit.mjs");
   // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, the pinned lsc among them,
-  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal,
-  // whichever it was.
+  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or a refusal,
+  // whichever it was: the launch's, or the install's for a command its job gate finds no program file for, such as PAL's
+  // sh where no Git for Windows is beside the git on PATH. A stand-in Node can't start as itself, such as java.exe given
+  // -version, which Node reads as a bad option of its own before the marker runs, shows in what the run says by its path.
   // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc. On
   // Windows the install runs npm's own npm-cli.js with this Node.js, which looks nothing up, so that run is elsewhere only.
   const noLsc = { PDD_KIT_TOOLS_HOME: join(home, "tools-without-lsc") };
@@ -144,7 +146,8 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     const output = `${run.stdout}${run.stderr}`;
     assert.equal(run.error, undefined, `${what}: ${run.error?.message}`);
     assert.deepEqual(startedNames.filter(ran), [], `${what} ran a program the project holds:\n${output}`);
-    if (process.platform === "win32") assert.ok(started().size > 0 || /isn't in any absolute folder of PATH/.test(output), `${what} looked no program up:\n${output}`);
+    const named = startedNames.some(name => output.toLowerCase().includes(`${join(standIns, name)}.exe`.toLowerCase()));
+    if (process.platform === "win32") assert.ok(started().size > 0 || named || /isn't in any absolute folder of PATH|is no program file PATH names/.test(output), `${what} looked no program up:\n${output}`);
     else if (reached instanceof RegExp) assert.match(output, reached, what);
     else assert.deepEqual(reached.filter(name => !started().has(name)), [], `${what} started ${[...started()].join(", ") || "nothing"}:\n${output}`);
   }
