@@ -1,14 +1,29 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
-import { palcsSdkPin, sdkGlobalJson } from "./setup.ts";
+import { toolsHome } from "../tools-home.ts";
+import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } from "./setup.ts";
 
 /** How to get the pinned SDK, for a refusal. */
-export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version}) and put its dotnet on PATH`;
+export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+
+/** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
+export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
+
+/**
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
+ * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ */
+export function dotnetEnv(program: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+    const home = dotnetSdkHome(env);
+    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+}
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 const run = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<Ran> => new Promise(done => {
@@ -34,30 +49,49 @@ export function dotnetProgram(env: NodeJS.ProcessEnv = process.env): string {
     return program;
 }
 
+/**
+ * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv` and LC_ALL=C in
+ * `cwd`, exits 0 and lists the pinned SDK, with no line it can't read; else undefined.
+ */
+async function pinnedDotnet(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    if (!existsSync(pinned)) return undefined;
+    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    if (listed.code !== 0) return undefined;
+    const sdks = readDotnetSdks(listed.stdout);
+    return !sdks.unread.length && sdks.records.includes(palcsSdkPin.version) ? pinned : undefined;
+}
+
+/**
+ * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), asked in `cwd`, else undefined: the muxer
+ * pdd-kit runs its own framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder
+ * holds.
+ */
+export const pinnedDotnetProgram = (cwd: string, env: NodeJS.ProcessEnv = process.env) => pinnedDotnet(env, cwd);
+
 const checked = new Map<string, Promise<string>>();
 
 /**
- * The dotnet on PATH (see `dotnetProgram`), checked to run exactly the pinned SDK in a project of pdd-kit's own: in a
- * folder holding only `sdkGlobalJson`, `dotnet --version` must print the pinned version. Every .NET project pdd-kit
- * builds itself (palcs's, the trust account's TrustMarkers, the il tool's stock build) builds with this dotnet and that
- * global.json. Throws, saying how to install the pinned SDK, otherwise. A dotnet checked once isn't checked again.
+ * The dotnet pdd-kit's own projects build with, checked to run exactly the pinned SDK in a project of pdd-kit's own: the
+ * pinned folder's (`dotnetSdkHome`) when `dotnet --list-sdks` there lists that SDK, else the dotnet on PATH (see
+ * `dotnetProgram`). In a folder holding only `sdkGlobalJson`, its `dotnet --version`, run with `dotnetEnv`, must print
+ * the pinned version. Every .NET project pdd-kit builds itself (palcs's, the trust account's TrustMarkers, the il tool's
+ * stock build) builds with this dotnet, `dotnetEnv` and that global.json. Throws, saying how to install the pinned SDK,
+ * otherwise. A dotnet checked once isn't checked again.
  */
 export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string> {
-    let program: string;
-    try {
-        program = dotnetProgram(env);
-    } catch (error) {
-        return Promise.reject(error);
-    }
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    const onPath = programOnPath("dotnet", env);
     // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
-    const key = JSON.stringify([program, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const key = JSON.stringify([pinned, onPath ?? null, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
     const known = checked.get(key);
     if (known !== undefined) return known;
     const check = (async () => {
         const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
         try {
+            const program = await pinnedDotnet(env, scratch) ?? dotnetProgram(env);
             await writeFile(join(scratch, "global.json"), sdkGlobalJson);
-            const version = await run([program, "--version"], scratch, env);
+            const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version) return program;
             const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;

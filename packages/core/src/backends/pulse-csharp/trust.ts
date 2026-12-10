@@ -37,7 +37,7 @@ import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/reposit
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
-import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
+import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
@@ -349,10 +349,11 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
     await writeFile(join(project, "TrustMarkers.csproj"), csproj);
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
-    const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
+    const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
     if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
   }
-  const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? {} : {
+  const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+    ...dotnetEnv(dotnet),
     PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
   });
   if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;

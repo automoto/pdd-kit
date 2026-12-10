@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { access, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -10,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
+import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
 
 /**
@@ -27,11 +27,7 @@ export class ToolInstallStop extends Error {
   }
 }
 
-/**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools.
- */
-export const toolsHome = (env: NodeJS.ProcessEnv = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+export { toolsHome };
 
 /**
  * The file a finished install of a tool leaves in the folder it made for the tool, naming the tool, its version, and an

@@ -42,6 +42,60 @@ export const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "h
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
 
+/** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
+export const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+
+/**
+ * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
+ * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
+ * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
+ * (`pinnedEnv`), exits 0 and lists the pinned SDK.
+ */
+const pinnedEnv = 'DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1';
+const pinnedSdkLines = [
+    'tools="${PDD_KIT_TOOLS_HOME:-}"',
+    'tools="${tools#"${tools%%[![:space:]]*}"}"',
+    'tools="${tools%"${tools##*[![:space:]]}"}"',
+    '[ -n "$tools" ] || tools="$HOME/.pdd-kit/tools"',
+    // Absolute from the real folder the script runs in, as Node's process.cwd() is, then as Node's path.resolve makes it:
+    // each empty or `.` part dropped and each `..` taking away the part before it, never by following a link.
+    'case "$tools" in (/*) ;; (*) tools="$(pwd -P)/$tools";; esac',
+    `tools="$(IFS=/; set -f; norm=""; for part in $tools; do case "$part" in ("" | .) ;; (..) norm="\${norm%/*}";; (*) norm="$norm/$part";; esac; done; printf '%s' "\${norm:-/}")"`,
+    `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
+    // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
+    // and one of them the pinned version's; a line that is neither means the listing isn't taken.
+    `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
+    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
+];
+
+/**
+ * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
+ * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other
+ * installation's SDKs or workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ */
+const pinnedDotnetLines = [
+    ...pinnedSdkLines,
+    "if pinned_sdk; then",
+    '    dotnet="$sdk/dotnet"',
+    `    ${pinnedEnv}`,
+    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "else",
+    "    dotnet=dotnet",
+    "fi",
+];
+
+/**
+ * Shell lines, after `d` names a pal-csharp checkout, that define `palcs`: palcs.dll run by the tools folder's dotnet when
+ * that folder has the pinned SDK (`pinned_sdk`), so the framework-dependent program runs on the .NET runtime that folder
+ * holds, whatever DOTNET_ROOT or an architecture's DOTNET_ROOT_<arch> names; else palcs's own launcher, on the
+ * machine's runtime, as before.
+ */
+export const palcsLines = [
+    ...pinnedSdkLines,
+    'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
+    'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+];
+
 /**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
@@ -58,6 +112,7 @@ const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_d
 /** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
 export const palcsPaths = (home: string) => ({
     palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
+    palcsDll: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"),
     annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
     library: join(home, "pulse"),
     libraryCache: join(home, "pulse", "_cache"),
@@ -77,17 +132,20 @@ export const pins: readonly ToolPin[] = [
 /**
  * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
  * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard).
+ * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 export const dotnetInstall: Command = {
     argv: [posixSh, "-c", [
         ...palcsGuard,
         ...absolutePathLines,
-        `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+        ...pinnedSdkLines,
+        "pinned_sdk && exit 0",
+        `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
         // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
         'script="$(mktemp)"',
         `trap 'rm -f "$script"' EXIT`,
-        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
+        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
     ].join("\n")],
 };
 
@@ -123,10 +181,12 @@ export const palcsInstall: Command = {
         // change its hash.
         // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
+        // dotnet when it has that SDK.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+        ...pinnedDotnetLines,
         // `command` runs the dotnet program itself, never a shell function of that name.
-        '(cd "$d" && command dotnet build Pal.slnx)',
+        '(cd "$d" && command "$dotnet" build Pal.slnx)',
         'make -C "$d" lib',
     ].join("\n")],
 };
@@ -136,10 +196,11 @@ export const palcsSmoke: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
         `d=${palcsCheckout}`,
+        ...palcsLines,
         'w="$(mktemp -d)"',
         "trap 'rm -rf \"$w\"' EXIT",
         "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
-        `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" "$w/Smoke.cs"`,
+        'palcs -o "$w/out" "$w/Smoke.cs"',
         `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
     ].join("\n")],
 };

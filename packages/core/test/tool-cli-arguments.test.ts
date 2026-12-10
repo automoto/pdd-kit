@@ -673,7 +673,7 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   assert.equal(await realpath((await readFile(join(dir, "good", "msbuild-folder"), "utf8")).trim()), await realpath(join(project, "src")));
   assert.match(passed.out, new RegExp(`\\nSources: the Compile items of src/App\\.csproj, evaluated in its folder by \\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")}, the SDK dotnet selects in that folder\\.\\n`));
   const report = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
-  assert.ok(report.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs Counter.Tests/CounterSpots.cs "), report.check);
+  assert.ok(report.check.includes("palcs -o \"$w/out\" src/Counter.cs src/Step.cs Counter.Tests/CounterSpots.cs "), report.check);
   assert.ok(report.mutants.some(({ after }) => after.includes("Ensures")), "the Ensures has mutants");
   const unread = [["[Ensures(\"Result == x - 1\")]", "unviable"]];
   assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), unread, "each the check judged, the Ensures' included, is killed; the one palcs can't read is unviable");
@@ -692,20 +692,20 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
     () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/Counter.cs"));
   assert.equal(inline.code, 0, inline.err);
   const inlined = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { after: string; outcome: string }[] };
-  assert.ok(inlined.check.includes("/palcs\" -o \"$w/out\" src/Counter.cs src/Step.cs src/InlineSpots.cs "), inlined.check);
+  assert.ok(inlined.check.includes("palcs -o \"$w/out\" src/Counter.cs src/Step.cs src/InlineSpots.cs "), inlined.check);
   assert.deepEqual(inlined.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), unread, "the project's own SPOT kills the Ensures' mutants it reads");
   // A code run's prove leaves the SPOTs out: a SPOT pins a contract, never the code, and one of a test project would be
   // compiled where the project's own build never compiles it.
   await rm(join(dir, "work"), { recursive: true, force: true });
   const good = await standInDotnet(join(dir, "good"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs")]);
   const code = await withPath(good, () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "Counter.Tests/CounterSpots.cs", "src/Counter.cs"));
-  const proved = code.err.split("\n").find(line => line.includes("/palcs\" -o "));
+  const proved = code.err.split("\n").find(line => line.includes("palcs -o \"$w/out\""));
   assert.ok(proved !== undefined && proved.includes(" src/Counter.cs src/Step.cs") && !code.err.includes("CounterSpots"), `${code.out}${code.err}`);
   // A SPOT the project compiles stays among its Compile items, in a code run too, though --input names it as well.
   await rm(join(dir, "work"), { recursive: true, force: true });
   const compiled = await standInDotnet(join(dir, "compiled"), palcsSdkPin.version, [join(project, "src", "Counter.cs"), join(project, "src", "Step.cs"), join(project, "src", "InlineSpots.cs")]);
   const inlineCode = await withPath(compiled, () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "src/InlineSpots.cs", "src/Counter.cs"));
-  const inlineProved = inlineCode.err.split("\n").find(line => line.includes("/palcs\" -o "));
+  const inlineProved = inlineCode.err.split("\n").find(line => line.includes("palcs -o \"$w/out\""));
   assert.ok(inlineProved !== undefined && inlineProved.includes(" src/Counter.cs src/Step.cs src/InlineSpots.cs"), `${inlineCode.out}${inlineCode.err}`);
   // And a spec run, the SPOT named through the project's own link to its folder (alias → src): one file, translated once.
   await rm(join(dir, "work"), { recursive: true, force: true });

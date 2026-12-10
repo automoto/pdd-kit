@@ -4,11 +4,11 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { fstarSkills } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
-import { isBuiltCheckout, pinnedCheckout, requireBuild, type PinnedTool } from "../install.ts";
+import { isBuiltCheckout, pinnedCheckout, requireBuild, toolsHome, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
 import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsPaths, palcsPin, palcsCheckout, palcsSdkPin, palcsSmoke, pins } from "./setup.ts";
+import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsLines, palcsPaths, palcsPin, palcsCheckout, palcsSdkPin, palcsSmoke, pins } from "./setup.ts";
 import { lemmaConditionalAwk } from "./markers.ts";
 import { pulseCsharpTerms } from "./terms.ts";
 import { pulseCsharpTools } from "./tools.ts";
@@ -74,12 +74,13 @@ function palcsAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Co
         argv: ["sh", "-c", [
             "set -eu",
             `d="${home}"`,
+            ...palcsLines,
             lemmasErased(files.map(shellQuote).join(" ")),
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
             ...strict
-                ? ['mkdir -p "$w/out"', `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir ${files.map(shellQuote).join(" ")} > "$w/out/${palcsIrFile}" 2>&1 || { s=$?; tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`]
-                : [`"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" ${files.map(shellQuote).join(" ")} || { s=$?; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`],
+                ? ['mkdir -p "$w/out"', `palcs -o "$w/out" --print-ir ${files.map(shellQuote).join(" ")} > "$w/out/${palcsIrFile}" 2>&1 || { s=$?; tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`]
+                : [`palcs -o "$w/out" ${files.map(shellQuote).join(" ")} || { s=$?; cat "$w/out/diagnostics.json" 2>/dev/null; ${palcsRefused} }`],
             'cat "$w/out/diagnostics.json"',
             ...strict ? [
                 ...fstarEachModule(),
@@ -153,7 +154,9 @@ export const palcsTool: PinnedTool = {
         requireBuild({ tool: "pal-csharp", version: palcsPin.version }, `pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds));
         return [dotnetInstall, ocamlInstall, palcsInstall];
     },
-    env: dir => ({ PDD_KIT_PALCS_HOME: dir }),
+    // The commands run in the install's own folder: the tools folder they install the pinned SDK in is the one pdd-kit
+    // reads, made absolute from where pdd-kit runs.
+    env: dir => ({ PDD_KIT_PALCS_HOME: dir, PDD_KIT_TOOLS_HOME: resolve(toolsHome()) }),
     hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org"],
     relocatable: false,
 };
@@ -227,6 +230,7 @@ export const pulseCsharp = {
                 argv: ["sh", "-c", [
                     "set -eu",
                     `d="${home}"`,
+                    ...palcsLines,
                     'top="$(mktemp -d)"',
                     "trap 'rm -rf \"$top\"' EXIT",
                     'covered=""',
@@ -239,7 +243,7 @@ export const pulseCsharp = {
                     '  covered="$covered $(echo $files)"',
                     '  i=$((i + 1)); w="$top/$i"; mkdir -p "$w/out"',
                     `  ${lemmasErased("$files")}`,
-                    `  "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" --print-ir $files > "$w/out/${palcsIrFile}" 2>&1 || { tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`,
+                    `  palcs -o "$w/out" --print-ir $files > "$w/out/${palcsIrFile}" 2>&1 || { tail -n 20 "$w/out/${palcsIrFile}"; cat "$w/out/diagnostics.json" 2>/dev/null; exit 1; }`,
                     ...fstarEachModule("  "),
                     `  node ${trustGateFolder}/${trustGateFile} pulse-csharp --out "$w/out" --palcs "$d" --project "$p" $files`,
                     "done",

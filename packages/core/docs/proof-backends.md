@@ -270,7 +270,7 @@ To run each gate on your machine, use these commands:
 - `[Admit]`, `Pal.Assume`, and escapes to F\* fail.
 - These items need a `// TRUSTED:` comment each: `[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, `[SpecBinding]`, `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`, `[NonNull]`, and `Pal.InlinePulse`.
 - `palcs` and a Release build must compile the same code. `pdd-kit tool pulse-csharp il` also fails a production build that still calls `PalLang`, or that defines `PAL`.
-- PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK. Without it, these steps stop and say how to install it.
+- PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK under PDD Kit's tools folder (`~/.pdd-kit/tools/dotnet-sdk/<version>`, or `PDD_KIT_TOOLS_HOME`), and these steps take it from there before `PATH`. Without it, they stop and say how to install it.
 - The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
 
 </details>

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import type { Unit } from "../types.ts";
+import { pinnedDotnetProgram } from "./dotnet.ts";
 import { palcsCheckout, palcsPaths } from "./setup.ts";
 
 /** The pal-csharp checkout to use: PDD_KIT_PALCS_HOME when set, else the one pdd-setup makes in the project. */
@@ -20,7 +21,9 @@ export interface PalcsRun { command: string; exitCode: number | null; startError
  * are warnings, so a reader looks at every diagnostic, not the exit code.
  */
 export async function runPalcs(home: string, files: readonly string[], out: string, cwd: string, signal: AbortSignal): Promise<PalcsRun> {
-    const argv = [palcsPaths(home).palcs, "-o", out, ...files];
+    // Through the tools folder's dotnet when it has the pinned SDK, so palcs runs on the runtime that folder holds; else its own launcher.
+    const via = await pinnedDotnetProgram(cwd);
+    const argv = [...via === undefined ? [palcsPaths(home).palcs] : [via, palcsPaths(home).palcsDll], "-o", out, ...files];
     const run = await runProcess(argv, { cwd, signal, maxStdoutBytes: 1024 * 1024 });
     const problems: string[] = [];
     // palcs exits 1 when it reports an error; that is read from its diagnostics, so only a crash is a problem here.

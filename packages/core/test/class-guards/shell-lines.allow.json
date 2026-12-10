@@ -241,7 +241,7 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-csharp/setup.ts",
     "symbol": "<module>",
-    "count": 11,
+    "count": 14,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {

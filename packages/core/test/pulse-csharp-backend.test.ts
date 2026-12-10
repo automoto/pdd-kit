@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
+import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -103,7 +103,15 @@ test("a palcs that isn't built at the pinned commit is installed with pdd-setup'
     await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal-csharp ${palcsPin.version} isn't installed in `) && /this session is offline/.test(error.message));
     assert.deepEqual(palcsTool.install("x").map(command => command.argv.join(" ")), [...pulseCsharp.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
-    assert.deepEqual(palcsTool.env?.("/tools/palcs"), { PDD_KIT_PALCS_HOME: "/tools/palcs" });
+    // The install runs in its own folder; the tools folder it puts the pinned SDK in is the one pdd-kit reads, absolute.
+    assert.deepEqual(palcsTool.env?.("/tools/palcs"), { PDD_KIT_PALCS_HOME: "/tools/palcs", PDD_KIT_TOOLS_HOME: resolve(toolsHome()) });
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = " tools ";
+    try {
+      assert.equal(palcsTool.env?.("/tools/palcs").PDD_KIT_TOOLS_HOME, join(process.cwd(), "tools"), "a relative PDD_KIT_TOOLS_HOME is made absolute from where pdd-kit runs, not from the install's folder");
+    } finally {
+      if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
+    }
 });
 
 test("setup pins pal-csharp and its F*, builds both from the pinned commit, and is ready when palcs translates a smoke file and F* verifies it", () => {
@@ -115,8 +123,8 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" tools/);
     assert.ok(script.includes(`printf '%s\\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' > "$d/global.json"`), "palcs's global.json pins the SDK with no roll-forward");
-    assert.ok(script.includes('(cd "$d" && command dotnet build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function");
-    assert.ok(dotnetInstall.argv[2]!.includes("grep -q '^10\\.0\\.405 '") && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
+    assert.ok(script.includes('(cd "$d" && command "$dotnet" build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function");
+    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405 --install-dir "$sdk" --no-path'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /make -C "\$d" lib/);
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
