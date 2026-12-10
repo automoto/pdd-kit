@@ -97,6 +97,7 @@ test("a TypeScript unit lsc takes resolves in place; JavaScript, an lsc refusal,
                 return result.reasons.join("\n");
             };
             assert.match(await reasons("src/plain.js", "f"), /src\/plain\.js is JavaScript, and LemmaScript reads TypeScript only/);
+            assert.equal(await reasons("Makefile", "build"), "Makefile is a file with no extension, and LemmaScript reads TypeScript only");
             assert.match(await reasons("src/wait.ts", "wait"), /lsc gen --backend=lean refuses src\/wait\.ts: Unsupported expression: await Promise\.resolve\(x\)/);
             assert.match(await reasons("src/refs.ts", "same"), /lsc gen --backend=lean warns about src\/refs\.ts: === on arrays compares structurally here and by reference in JavaScript/);
             assert.match(await reasons("src/size.ts", "size"), /src\/size\.ts line 1: size's parameter n defaults to `a\.push\(9\)`.*lsc drops it/);

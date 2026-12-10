@@ -13,7 +13,7 @@ import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 /** What each JavaScript-family extension is, for the reason a refused unit gives. */
 const notTypeScript = (file: string) => extname(file) === ".tsx"
   ? `${file} is TSX, which LemmaScript doesn't read`
-  : `${file} is ${[".js", ".mjs", ".cjs", ".jsx"].includes(extname(file)) ? "JavaScript" : `a ${extname(file) || "file with no extension"} file`}, and LemmaScript reads TypeScript only`;
+  : `${file} is ${[".js", ".mjs", ".cjs", ".jsx"].includes(extname(file)) ? "JavaScript" : extname(file) ? `a ${extname(file)} file` : "a file with no extension"}, and LemmaScript reads TypeScript only`;
 
 /**
  * Whether the LemmaScript backend takes `unit`: every file it covers must be TypeScript, none may have a closure that
