@@ -1,12 +1,14 @@
 import { test } from "node:test";
 
-import { Node, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind, type SourceFile } from "ts-morph";
 
 import { callsTo, guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
 /**
  * The hermetic-tests class: a test waits for what it expects by the event or state that shows it happened, never for a
  * set time, so a slow machine makes it slower, never wrong. tests/support/eventually.ts is the one place that pauses.
+ * And a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home,
+ * so what one machine keeps there can't change its outcome.
  */
 const eventuallyModule = /(^|\/)tests?\/support\/eventually\.ts$/;
 const inEventually = (file: SourceFile) => eventuallyModule.test(file.getFilePath().split("\\").join("/"));
@@ -122,8 +124,166 @@ const unguardedStdin: GuardRule = {
   }).map(call => hit(call))),
 };
 
+const hermeticModule = /(^|\/)tests?\/support\/hermetic\.ts$/;
+const inHermetic = (file: SourceFile) => hermeticModule.test(file.getFilePath().split("\\").join("/"));
+const runnerFolderVariables = new Set(["TMPDIR", "TMP", "TEMP", "HOME", "USERPROFILE"]);
+// Windows finds an environment variable by its name in any case, so process.env.Home reads HOME there.
+const namesRunnerFolder = (name: string) => runnerFolderVariables.has(name.toUpperCase());
+const processModules = new Set(["process", "node:process"]);
+
+/** `node` without the parentheses, non-null assertions and type assertions around it. */
+function unwrapped(node: Node): Node {
+  while (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node) || Node.isSatisfiesExpression(node) || Node.isTypeAssertion(node)) node = node.getExpression();
+  return node;
+}
+
+/** The declaration a name resolves to, unless it's one of the global declarations TypeScript ships. */
+function declarationOf(name: Node): Node | undefined {
+  const declaration = name.getSymbol()?.getDeclarations()[0];
+  return declaration && !declaration.getSourceFile().isDeclarationFile() ? declaration : undefined;
+}
+
+/** Whether `node` is Node's own require, not a local function that only shares its name. */
+const isRequire = (node: Node) => Node.isIdentifier(node) && node.getText() === "require" && (node.getSymbol()?.getDeclarations() ?? []).every(declaration => declaration.getSourceFile().isDeclarationFile());
+
+/** The module a `require("m")` loads, if `node` is one. */
+function required(node: Node): string | undefined {
+  node = unwrapped(node);
+  if (!Node.isCallExpression(node) || !isRequire(node.getExpression())) return undefined;
+  const [first] = node.getArguments();
+  return first && Node.isStringLiteral(first) ? first.getLiteralValue() : undefined;
+}
+
+/** The module an import declaration that `declaration` belongs to imports from, if it's part of one. */
+const importedFrom = (declaration: Node) => declaration.getFirstAncestorByKind(SyntaxKind.ImportDeclaration)?.getModuleSpecifierValue();
+
+/** The value a name declared once with const holds, followed through other such names; each declaration is read once. */
+function constValue(name: Node, seen: Set<Node>): Node | undefined {
+  const declaration = declarationOf(name);
+  if (!declaration || seen.has(declaration) || !Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode())) return undefined;
+  const list = declaration.getParent();
+  if (!Node.isVariableDeclarationList(list) || list.getDeclarationKind() !== VariableDeclarationKind.Const) return undefined;
+  seen.add(declaration);
+  return declaration.getInitializer();
+}
+
+/** The text a key names when it's known without running the code: a string, or a const name holding one. */
+function staticKey(node: Node | undefined, seen = new Set<Node>()): string | undefined {
+  if (!node) return undefined;
+  node = unwrapped(node);
+  if (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) return node.getLiteralValue();
+  return Node.isIdentifier(node) ? staticKey(constValue(node, seen), seen) : undefined;
+}
+
+/** The property a destructuring takes in `element`, when its name is known: `{ HOME }`, `{ HOME: h }`, `{ "HOME": h }`, `{ ["HOME"]: h }`. */
+function takenProperty(element: Node): string | undefined {
+  const name = Node.isBindingElement(element) ? element.getPropertyNameNode() ?? element.getNameNode()
+    : Node.isPropertyAssignment(element) || Node.isShorthandPropertyAssignment(element) ? element.getNameNode() : undefined;
+  if (!name) return undefined;
+  if (Node.isIdentifier(name)) return name.getText();
+  if (Node.isStringLiteral(name) || Node.isNoSubstitutionTemplateLiteral(name)) return name.getLiteralValue();
+  return Node.isComputedPropertyName(name) ? staticKey(name.getExpression()) : undefined;
+}
+
+/**
+ * Whether `node` is Node's process object: the global `process` or `globalThis.process`, node:process imported or
+ * required, or a name holding one of them. Each declaration on the way is read once, so a name defined by itself ends.
+ */
+function isProcess(node: Node, seen = new Set<Node>()): boolean {
+  node = unwrapped(node);
+  if (processModules.has(required(node) ?? "")) return true;
+  if (Node.isPropertyAccessExpression(node)) return node.getName() === "process" && node.getExpression().getText() === "globalThis";
+  if (!Node.isIdentifier(node)) return false;
+  const declaration = declarationOf(node);
+  if (!declaration) return node.getText() === "process";
+  if (Node.isImportClause(declaration) || Node.isNamespaceImport(declaration)) return processModules.has(importedFrom(declaration) ?? "");
+  if (seen.has(declaration) || !Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode())) return false;
+  seen.add(declaration);
+  const value = declaration.getInitializer();
+  return !!value && isProcess(value, seen);
+}
+
+/**
+ * Whether `node` is process.env: read off the process object, imported from node:process, destructured from it, or a
+ * name holding any of those. Each declaration on the way is read once, so a name defined by itself ends.
+ */
+function isProcessEnv(node: Node, seen = new Set<Node>()): boolean {
+  node = unwrapped(node);
+  if (Node.isPropertyAccessExpression(node)) return node.getName() === "env" && isProcess(node.getExpression(), seen);
+  if (Node.isElementAccessExpression(node)) return staticKey(node.getArgumentExpression()) === "env" && isProcess(node.getExpression(), seen);
+  if (!Node.isIdentifier(node)) return false;
+  const declaration = declarationOf(node);
+  if (!declaration || seen.has(declaration)) return false;
+  seen.add(declaration);
+  if (Node.isImportSpecifier(declaration)) return declaration.getName() === "env" && processModules.has(importedFrom(declaration) ?? "");
+  if (Node.isBindingElement(declaration)) {
+    const holder = declaration.getFirstAncestorByKind(SyntaxKind.VariableDeclaration)?.getInitializer();
+    return takenProperty(declaration) === "env" && !!holder && isProcess(holder, seen);
+  }
+  if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode())) return false;
+  const value = declaration.getInitializer();
+  return !!value && isProcessEnv(value, seen);
+}
+
+/** Whether `node` is the target of a plain assignment or a delete, which sets the test's own environment, not reads it. */
+function setsOrDeletes(node: Node): boolean {
+  let target: Node = node;
+  while (Node.isParenthesizedExpression(target.getParent())) target = target.getParentOrThrow();
+  const parent = target.getParent();
+  return Node.isDeleteExpression(parent)
+    || (Node.isBinaryExpression(parent) && parent.getLeft() === target && parent.getOperatorToken().getKind() === SyntaxKind.EqualsToken);
+}
+
+/** The members of a destructuring from process.env that read a runner-folder variable, or might: a rest, or a name it can't read. */
+function destructuredReads(members: readonly Node[]): Array<{ node: Node; detail?: string }> {
+  return members.flatMap(member => {
+    if ((Node.isBindingElement(member) && member.getDotDotDotToken()) || Node.isSpreadAssignment(member)) return [{ node: member, detail: "takes every variable left, these among them" }];
+    const name = takenProperty(member);
+    if (name === undefined) return [{ node: member, detail: "takes a variable whose name the guard can't read" }];
+    return namesRunnerFolder(name) ? [{ node: member }] : [];
+  });
+}
+
+/**
+ * The reads in `file` of a variable naming the runner's temporary folder or home from process.env, however process.env
+ * is reached (see isProcessEnv): by a name or a key known without running the code, in any case, or destructured in a
+ * declaration, a parameter or an assignment. A key the guard can't name counts too, as it may be one of them.
+ */
+function runnerFolderReads(file: SourceFile): Array<{ node: Node; detail?: string }> {
+  const reads: Array<{ node: Node; detail?: string }> = [];
+  file.forEachDescendant(node => {
+    if (Node.isObjectBindingPattern(node)) {
+      const holder = node.getParent();
+      const value = Node.isVariableDeclaration(holder) || Node.isParameterDeclaration(holder) ? holder.getInitializer() : undefined;
+      if (value && isProcessEnv(value)) reads.push(...destructuredReads(node.getElements()));
+      return;
+    }
+    if (Node.isBinaryExpression(node) && node.getOperatorToken().getKind() === SyntaxKind.EqualsToken) {
+      const pattern = unwrapped(node.getLeft());
+      if (Node.isObjectLiteralExpression(pattern) && isProcessEnv(node.getRight())) reads.push(...destructuredReads(pattern.getProperties()));
+      return;
+    }
+    if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) || !isProcessEnv(node.getExpression()) || setsOrDeletes(node)) return;
+    const name = Node.isPropertyAccessExpression(node) ? node.getName() : staticKey(node.getArgumentExpression());
+    if (name === undefined) reads.push({ node, detail: "reads a variable whose name the guard can't read" });
+    else if (namesRunnerFolder(name)) reads.push({ node });
+  });
+  return reads;
+}
+
+/** HT-3: a test reading the runner's temporary folder or home, which differ from one machine to the next. */
+const runnerFolders: GuardRule = {
+  id: "HT-3",
+  why: "a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home, so what a machine keeps there can't change its outcome",
+  fix: "make the folder with support/hermetic.ts: temporary(), home() for a HOME, or shortSocketFolder() for a Unix socket",
+  find: project => [
+    ...callsTo(project, ["node:os", "os"], ["tmpdir", "homedir"]).filter(call => !inHermetic(call.getSourceFile())).map(call => hit(call)),
+    ...project.getSourceFiles().filter(file => !inHermetic(file)).flatMap(runnerFolderReads).map(read => hit(read.node, read.detail)),
+  ],
+};
+
 const allowlist = new URL("./hermetic-tests.allow.json", import.meta.url);
-for (const rule of [sleepWaits, elapsedAsserted, unguardedStdin]) guardRule(rule, allowlist, testProject);
+for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin]) guardRule(rule, allowlist, testProject);
 
 test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and not eventually.ts or a timer that settles nothing", () => {
   plantedViolation(sleepWaits, {
@@ -149,6 +309,60 @@ test("HT-2 finds an assertion on a wall-clock difference, inline, through a vari
       "function saved() { const before = Date.now(); const after = Date.now(); assert.ok(after - before < 500); }",
     ].join("\n"),
   }, 3);
+});
+
+test("HT-3 finds a read of the runner's temporary folder or home, through node:os or process.env however it's reached, by any key it may be, and not a write, a delete, a local tmpdir or require, another object, a name defined by itself or hermetic.ts", () => {
+  plantedViolation(runnerFolders, {
+    "tests/folders.test.ts": [
+      'import os, { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      'const scratch = join(tmpdir(), "scratch");',
+      "const home = os.homedir();",
+      'const temporary = process.env.TMPDIR ?? "/tmp";',
+      'const person = process.env["HOME"];',
+      "const { HOME, PATH } = process.env;",
+      'const loaded = require("node:os").tmpdir();',
+      'process.env.HOME = "/home/test";',
+      "delete process.env.TMPDIR;",
+      "const path = process.env.PATH;",
+      'const env = { ...process.env, HOME: "/home/test" };',
+      'function local() { const tmpdir = () => "/x"; return tmpdir(); }',
+      "const wrapped = (process.env).TMPDIR;",
+      "const environment = process.env;",
+      "const throughName = environment.HOME;",
+      'const { env: variables } = process;',
+      'const destructured = variables["USERPROFILE"];',
+      'const own = { HOME: "/home/test" };',
+      "const notTheEnvironment = own.HOME;",
+      'const { "HOME": quoted } = process.env;',
+      'const { ["TMPDIR"]: computed } = process.env;',
+      'const key = "TEMP";',
+      "const byConst = process.env[key];",
+      "let assigned;",
+      "({ USERPROFILE: assigned } = process.env);",
+      "const lower = process.env.Home;",
+      "const { ...everything } = process.env;",
+      "const dynamic = (name: string) => process.env[name];",
+      "function parameter({ HOME } = process.env) { return HOME; }",
+      "const loop: any = loop.env;",
+      "const throughLoop = loop.HOME;",
+    ].join("\n"),
+    "tests/local-require.test.ts": [
+      "export {};",
+      'function require(name: string) { return { env: { HOME: name } }; }',
+      'const notNodes = require("node:process").env.HOME;',
+    ].join("\n"),
+    "tests/imported.test.ts": [
+      'import { env } from "node:process";',
+      'import { env as e } from "process";',
+      'import proc from "node:process";',
+      "const a = env.HOME;",
+      'const b = e["TMPDIR"];',
+      "const c = proc.env.TEMP;",
+      'const { TMP } = require("node:process").env;',
+    ].join("\n"),
+    "tests/support/hermetic.ts": 'import { tmpdir } from "node:os";\nexport const inherited = tmpdir() + (process.env.TMPDIR ?? "");\n',
+  }, 21);
 });
 
 test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time, other child's or shadowed child's listener included, and not one with a listener around it or a bare end()", () => {

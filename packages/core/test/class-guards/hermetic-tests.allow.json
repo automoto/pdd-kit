@@ -56,6 +56,923 @@
     "reason": "asserts wall-clock time, from before this guard; moves to the order of events or fake timers"
   },
   {
+    "rule": "HT-3",
+    "file": "apps/amp-plugin/test/amp-plugin.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "apps/atomic-extension/test/extension.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "apps/atomic-extension/test/extension.test.ts",
+    "symbol": "inScratchHome",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "apps/opencode-plugin/test/opencode-plugin.test.ts",
+    "symbol": "<module>",
+    "count": 4,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "apps/pi-extension/test/extension.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "apps/pi-extension/test/extension.test.ts",
+    "symbol": "inScratchHome",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/src/backends/fstar-kit/fstar-scan-rules.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/ast-grep-paging-end-to-end.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/ast-grep-parity.test.ts",
+    "symbol": "<module>",
+    "count": 6,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/ast-grep.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-knowledge-cli.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-source.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-source.test.ts",
+    "symbol": "toolRepository",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-source.test.ts",
+    "symbol": "toolsFolder",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-which-cli.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backend-which-cli.test.ts",
+    "symbol": "which",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backends-install.test.ts",
+    "symbol": "<module>",
+    "count": 7,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backends-install.test.ts",
+    "symbol": "online",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backends-planned-files.test.ts",
+    "symbol": "builtTools",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backends-planned-files.test.ts",
+    "symbol": "environment",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/backends-planned-files.test.ts",
+    "symbol": "freshRepository",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/class-guards/guard.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/class-guards/guard.test.ts",
+    "symbol": "allowlist",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/cli.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/contained-writes.test.ts",
+    "symbol": "folder",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/eventually.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/hermetic.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/image-unpack.test.ts",
+    "symbol": "unpack",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lean-audit.test.ts",
+    "symbol": "scratch",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lean-kit-elan.test.ts",
+    "symbol": "<module>",
+    "count": 17,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lean-printers.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lean-printers.test.ts",
+    "symbol": "withLake",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-backend.test.ts",
+    "symbol": "<module>",
+    "count": 17,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-backend.test.ts",
+    "symbol": "coreOnlyCheckout",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-backend.test.ts",
+    "symbol": "fixture",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-backend.test.ts",
+    "symbol": "project",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-closures-differential.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/lemmascript-mutations.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/mcp.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/musl-installs.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/musl-installs.test.ts",
+    "symbol": "runAs",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/mutate-runs.test.ts",
+    "symbol": "<module>",
+    "count": 8,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/mutate-runs.test.ts",
+    "symbol": "project",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/path-program.test.ts",
+    "symbol": "<module>",
+    "count": 4,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/path-spellings.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/path-spellings.test.ts",
+    "symbol": "spelledProject",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/plan-contract-names.test.ts",
+    "symbol": "<module>",
+    "count": 8,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/plan-shape.test.ts",
+    "symbol": "loanRepository",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/processes.test.ts",
+    "symbol": "<module>",
+    "count": 5,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-c-backend.test.ts",
+    "symbol": "<module>",
+    "count": 7,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-c-backend.test.ts",
+    "symbol": "fakes",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-c-llvm-install.test.ts",
+    "symbol": "fakeApt",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-csharp-backend.test.ts",
+    "symbol": "<module>",
+    "count": 4,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-csharp-backend.test.ts",
+    "symbol": "fakes",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-csharp-dotnet.test.ts",
+    "symbol": "<module>",
+    "count": 14,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-csharp-dotnet.test.ts",
+    "symbol": "standIn",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/readers-depfile.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/readers-nm.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/repository-paths.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/rustup-pinned.test.ts",
+    "symbol": "<module>",
+    "count": 4,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/rustup-pinned.test.ts",
+    "symbol": "install",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/shell-startup.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/shell-startup.test.ts",
+    "symbol": "decoyHome",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/spec-quality-tools.test.ts",
+    "symbol": "<module>",
+    "count": 7,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/spec-quality-tools.test.ts",
+    "symbol": "project",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/spec-quality.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/spec-quality.test.ts",
+    "symbol": "project",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/spec-quality.test.ts",
+    "symbol": "rustcTokens",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/cargo-target.ts",
+    "symbol": "ownTargetDir",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/fake-verus.ts",
+    "symbol": "fakeVerus",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/fake-verus.ts",
+    "symbol": "setFor",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/lemmascript-project.ts",
+    "symbol": "fakeElanHome",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/lemmascript-project.ts",
+    "symbol": "fakeTools",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/lemmascript-project.ts",
+    "symbol": "lemmascriptProject",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/links.ts",
+    "symbol": "linksWork",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/native-addon.ts",
+    "symbol": "addonLoads",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/offline-tools.ts",
+    "symbol": "offlineWithNoTools",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/pdd-kit-shim.ts",
+    "symbol": "pddKitShim",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/setup.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/stand-in.ts",
+    "symbol": "builtLauncher",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/tla-tools.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tla-backend.test.ts",
+    "symbol": "<module>",
+    "count": 5,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tla-backend.test.ts",
+    "symbol": "online",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tool-cli-arguments.test.ts",
+    "symbol": "folder",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tool-env.test.ts",
+    "symbol": "scratch",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tool-help.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tool-mark.test.ts",
+    "symbol": "online",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/tool-missing-programs.test.ts",
+    "symbol": "<module>",
+    "count": 5,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/trust-gate.test.ts",
+    "symbol": "<module>",
+    "count": 10,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/trust-gate.test.ts",
+    "symbol": "project",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-async-example.test.ts",
+    "symbol": "verify",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-backend.test.ts",
+    "symbol": "<module>",
+    "count": 20,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-backend.test.ts",
+    "symbol": "project",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-environment.test.ts",
+    "symbol": "<module>",
+    "count": 9,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-examples-corpus.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-in-place.test.ts",
+    "symbol": "<module>",
+    "count": 30,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-in-place.test.ts",
+    "symbol": "buildOnlyProject",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-in-place.test.ts",
+    "symbol": "probeAccount",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-in-place.test.ts",
+    "symbol": "realProbe",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-in-place.test.ts",
+    "symbol": "scaffoldProject",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-trust-gate.test.ts",
+    "symbol": "<module>",
+    "count": 5,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-trust-gate.test.ts",
+    "symbol": "fakeProject",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/verus-trust-gate.test.ts",
+    "symbol": "tool",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/natives/test/binding.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/setup/test/installed-copy.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/setup/test/setup-windows.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/setup/test/world.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/backend-guidance.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/backend-skills-ast-grep.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/gh-release-shim.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/install-matrix.test.ts",
+    "symbol": "places",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/install-real.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/install-windows.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/install.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/mcp-roots-coverage.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/plugins.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/plugins.test.ts",
+    "symbol": "scratch",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/release-archive.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/release-install.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/release-install.test.ts",
+    "symbol": "ghStandIn",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/release-version.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/run-ci-steps.test.ts",
+    "symbol": "<module>",
+    "count": 6,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/source-install.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/support/cargo-target.ts",
+    "symbol": "ownTargetDir",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/support/crate-copy.ts",
+    "symbol": "ownCopy",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/test-shard.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/tool-mark.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/tool-mark.test.ts",
+    "symbol": "installVerus",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/vendor-skills.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/verus-references.test.ts",
+    "symbol": "<module>",
+    "count": 3,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/verus-references.test.ts",
+    "symbol": "verify",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
     "rule": "HT-4",
     "file": "packages/core/test/mcp.test.ts",
     "symbol": "rawServer.send",

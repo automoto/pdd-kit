@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -21,7 +21,9 @@ const posixLinks = { skip: needsLinks || (process.platform === "win32" ? "on Win
 
 /** Unpacks an archive of `entries` into `box/folder`, a fresh folder; returns both. */
 function unpack(t: TestContext, entries: ZipEntry[], options: { zip64?: boolean } = {}) {
-  const box = mkdtempSync(join(tmpdir(), "pdd-kit-unzip-"));
+  // By its real path, so the only links followed are those the archive makes, however many links lead to the temporary
+  // folder: the chain below counts them against the system's limit.
+  const box = realpathSync(mkdtempSync(join(tmpdir(), "pdd-kit-unzip-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const archive = join(box, "archive.zip");
   writeFileSync(archive, zip(entries, options));
@@ -72,7 +74,8 @@ test("nothing is unpacked through a link the archive made, and a link that leads
   const dangling = unpack(t, [link("gone", "nothing-here")]);
   await assert.rejects(dangling.run, /the zip entry gone links to nothing in the folder/);
 
-  // Each link doubles the links the next one is followed through: past 40 in all, it leads to nothing.
+  // Each link doubles the links the next one is followed through: past the system's limit, 40 on Linux and 32 on macOS,
+  // it leads to nothing.
   const chain = (levels: number) => [{ name: "d0/", mode: 0o40755 }, link("l1", "d0/../d0"), ...Array.from({ length: levels - 1 }, (_, index) => link(`l${index + 2}`, `l${index + 1}/../l${index + 1}`))];
   await unpack(t, chain(5)).run();
   await assert.rejects(unpack(t, chain(6)).run, /the zip entry l6 links to nothing in the folder/);
