@@ -109,9 +109,23 @@ export declare function containedOpen(from: string): number
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
- * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused.
+ * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused, and so
+ * is anything but a regular file.
  */
 export declare function containedRead(folder: number, parts: Array<string>): string | null
+
+/**
+ * Replaces the file `parts` names below bound folder `folder` with `bytes`, making every missing folder on the way.
+ * The bytes are staged in a new file that no other user can change or swap, synced, given the access the replaced file
+ * gives, and then moved over the name through the folder's handle. So the name holds the old file or the new one
+ * whole, never part of either, and never a file another user staged. A link, or anything but a regular file, already
+ * at the name is refused, and so is a file whose access the new one can't be given; a link put there while this runs
+ * is replaced by the move, never followed. A folder on the way that is a link is refused. When the replace fails, what
+ * it staged is removed. A crash can leave it in the file's folder: a hidden folder named `.pdd.<…>.tmp` holding the
+ * file, or on Windows a file named `PD<…>.PDD`, hidden unless the crash came after the file was made ordinary again,
+ * just before the move.
+ */
+export declare function containedReplace(folder: number, parts: Array<string>, bytes: Buffer): void
 
 /**
  * Creates the file `parts` names below bound folder `folder`, with every missing folder on the way, and writes `text`

@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -205,6 +205,149 @@ test("an edit of a file that can't be written still reads it, and fails only whe
   } finally {
     await chmod(path, 0o644);
   }
+});
+
+test("a replace writes the bytes whole through the handles, making the missing folders, and replaces a file already there, leaving no temporary file", native, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  const path = join(root, "plan.assets", "cap.png");
+  const first = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+  await files.replace(path, first);
+  assert.deepEqual(await readFile(path), first);
+  const second = Buffer.from([0x00, 0x01]);
+  await files.replace(path, second);
+  assert.deepEqual(await readFile(path), second, "a shorter picture leaves nothing of the old one behind");
+  assert.deepEqual(await readdir(join(root, "plan.assets")), ["cap.png"]);
+});
+
+test("a replace writes and replaces a file whose name is 255 bytes, of ASCII or of four-byte characters, leaving no temporary file", native, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  for (const name of ["a".repeat(251) + ".png", "\u{1F600}".repeat(62) + "abc.png"]) {
+    assert.equal(Buffer.byteLength(name), 255);
+    const path = join(root, name);
+    await files.replace(path, Buffer.from("old"));
+    await files.replace(path, Buffer.from("new"));
+    assert.equal(await readFile(path, "utf8"), "new");
+  }
+  assert.equal((await readdir(root)).length, 2, "only the two files");
+});
+
+const unixModes = { skip: needsNativeAddon || (windows ? "Windows has no mode bits" : false) };
+
+/** Makes the file `path` with `text` and gives it `mode`, and `group` when one is named, through one handle. */
+async function made(path: string, text: string, mode: number, group?: number) {
+  const handle = await open(path, "wx");
+  try {
+    await handle.writeFile(text);
+    if (group !== undefined) await handle.chown((await handle.stat()).uid, group);
+    await handle.chmod(mode);
+  } finally {
+    await handle.close();
+  }
+}
+
+test("a replace keeps the read, write and run bits of the file it replaces, so a private file stays private, but never its set-user bit, and a new file gets an ordinary new file's", unixModes, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  for (const [mode, kept] of [[0o600, 0o600], [0o640, 0o640], [0o444, 0o444], [0o4755, 0o755]] as const) {
+    const path = join(root, `kept-${mode.toString(8)}.png`);
+    await made(path, "old", mode);
+    await files.replace(path, Buffer.from("new"));
+    assert.equal(await readFile(path, "utf8"), "new");
+    assert.equal((await lstat(path)).mode & 0o7777, kept, `mode ${mode.toString(8)} becomes ${kept.toString(8)}`);
+  }
+  await writeFile(join(root, "ordinary.png"), "x");
+  await files.replace(join(root, "fresh.png"), Buffer.from("x"));
+  assert.equal((await lstat(join(root, "fresh.png"))).mode & 0o7777, (await lstat(join(root, "ordinary.png"))).mode & 0o7777);
+});
+
+test("a replace keeps the group of the file it replaces when it isn't the one a new file gets, so the same people can read it", unixModes, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  await writeFile(join(root, "probe.png"), "x");
+  const { gid } = await lstat(join(root, "probe.png"));
+  const other = process.getgroups?.().find(group => group !== gid);
+  if (other === undefined) return t.skip("this user is in no other group");
+  const path = join(root, "cap.png");
+  await made(path, "old", 0o640, other);
+  await files.replace(path, Buffer.from("new"));
+  assert.equal(await readFile(path, "utf8"), "new");
+  const after = await lstat(path);
+  assert.equal(after.gid, other);
+  assert.equal(after.mode & 0o777, 0o640);
+});
+
+/** Runs a command, and says whether it ran and exited 0. */
+const ran = (command: string, args: string[]) => spawnSync(command, args, { encoding: "utf8" }).status === 0;
+const listed = (command: string, args: string[]) => spawnSync(command, args, { encoding: "utf8" }).stdout ?? "";
+
+test("a replace keeps the POSIX access control list of the file it replaces, and one staged in a folder with a default list gets an ordinary file's none", { skip: needsNativeAddon || (process.platform !== "linux" ? "POSIX access control lists are Linux's" : false) }, async t => {
+  const root = await folder(t);
+  if (!ran("setfacl", ["-m", "u:nobody:r", root])) return t.skip("setfacl isn't here, or this file system has no access control lists");
+  const files = await bind(t, root);
+  const listedPath = join(root, "listed.png");
+  await made(listedPath, "old", 0o640);
+  assert.ok(ran("setfacl", ["-m", "u:nobody:r", listedPath]));
+  await files.replace(listedPath, Buffer.from("new"));
+  assert.equal((await lstat(listedPath)).mode & 0o777, 0o640, "its bits are kept");
+  assert.match(listed("getfacl", ["-c", listedPath]), /^user:nobody:r--$/m, "its list is kept");
+  const plain = join(root, "plain.png");
+  await made(plain, "old", 0o644);
+  assert.ok(ran("setfacl", ["-d", "-m", "u:nobody:rw", root]));
+  await files.replace(plain, Buffer.from("new"));
+  assert.equal((await lstat(plain)).mode & 0o777, 0o644, "the plain file's bits are kept");
+  assert.doesNotMatch(listed("getfacl", ["-c", plain]), /user:nobody/, "the folder's default list isn't inherited");
+});
+
+test("a replace keeps the macOS access control list of the file it replaces, and one staged in a folder with an inherited list gets none", { skip: needsNativeAddon || (process.platform !== "darwin" ? "extended access control lists are macOS's" : false) }, async t => {
+  const root = await folder(t);
+  const files = await bind(t, root);
+  const listedPath = join(root, "listed.png");
+  await made(listedPath, "old", 0o640);
+  if (!ran("chmod", ["+a", "everyone allow read", listedPath])) return t.skip("this volume has no access control lists");
+  await files.replace(listedPath, Buffer.from("new"));
+  assert.equal((await lstat(listedPath)).mode & 0o777, 0o640, "its bits are kept");
+  assert.match(listed("ls", ["-le", listedPath]), /everyone allow read/, "its list is kept");
+  const plain = join(root, "plain.png");
+  await made(plain, "old", 0o644);
+  assert.ok(ran("chmod", ["+a", "everyone allow read,write,append,delete,add_file,add_subdirectory,delete_child,file_inherit,directory_inherit", root]));
+  await files.replace(plain, Buffer.from("new"));
+  assert.equal((await lstat(plain)).mode & 0o777, 0o644, "the plain file's bits are kept");
+  assert.doesNotMatch(listed("ls", ["-le", plain]), /allow/, "the folder's inherited list isn't kept");
+});
+
+test("a replace refuses a file that is a link, and writes nothing where it points", fileLinks, async t => {
+  const root = await folder(t);
+  await writeFile(join(root, "outside.png"), "keep");
+  await mkdir(join(root, "plan.assets"));
+  await symlink(join(root, "outside.png"), join(root, "plan.assets", "cap.png"));
+  await assert.rejects((await bind(t, root)).replace(join(root, "plan.assets", "cap.png"), Buffer.from("new")), /cap\.png is reached through the symbolic link .*cap\.png, so nothing was written to it/);
+  assert.equal(await readFile(join(root, "outside.png"), "utf8"), "keep");
+  assert.deepEqual(await readdir(join(root, "plan.assets")), ["cap.png"], "no temporary file is left");
+});
+
+test("a replace refuses a folder planted as a link between the bind and the write at its level, and makes nothing where it points", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  const plans = join(root, "plans");
+  await mkdir(plans);
+  const files = await bind(t, plans);
+  await folderLink(outside, join(plans, "plan.assets"));
+  await assert.rejects(files.replace(join(plans, "plan.assets", "cap.png"), Buffer.from("x")), /is reached through the symbolic link .*plan\.assets, so nothing was written to it/);
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test("a replace of a path outside the bound folder is refused before anything is made", native, async t => {
+  const root = await folder(t);
+  const crate = join(root, "crate");
+  await mkdir(crate);
+  // With no repository, the writes start from the crate's parent, root: a path above root is outside.
+  const files = await bind(t, crate);
+  const outside = `${root}-outside`;
+  await assert.rejects(files.replace(join(outside, "cap.png"), Buffer.from("x")), /"\.\." isn't one name in a folder/);
+  assert.equal(await lstat(outside).catch(() => undefined), undefined, "nothing was made outside");
 });
 
 test("a folder swapped for a link while an edit runs can't redirect its write", native, async t => {

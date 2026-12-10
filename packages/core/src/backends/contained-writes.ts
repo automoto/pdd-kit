@@ -16,6 +16,11 @@ export type ContainedWrites = {
    */
   edit(path: string, edit: (text: string) => string | undefined): Promise<string | undefined>;
   /**
+   * Replaces `path` with `bytes`, with any missing folder on the way: a reader sees the old file or the new one whole,
+   * never part of either. A link, or anything but a regular file, already at `path` is refused.
+   */
+  replace(path: string, bytes: Buffer): Promise<void>;
+  /**
    * The text of the regular file `path`, read through the same handles a write walks, or undefined when it, or a folder
    * on the way, isn't there. A link on the way, or at `path`, is refused.
    */
@@ -88,6 +93,7 @@ async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
       if (done.refused) throw Object.assign(new Error(done.refused.message), { code: done.refused.code });
       return done.text ?? undefined;
     },
+    replace: async (path, bytes) => native.containedReplace(folder, parts(path), bytes),
     read: async path => native.containedRead(folder, parts(path)) ?? undefined,
     kind: async path => native.containedKind(folder, parts(path)) as "missing" | "file" | "folder" | "other",
     close: () => native.containedClose(folder),

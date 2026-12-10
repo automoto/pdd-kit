@@ -773,13 +773,14 @@ if (
   }
 }
 
-const { astGrep, containedClose, containedEdit, containedKind, containedOpen, containedRead, containedWriteNew, installJobActive, installJobAssign, installJobClose, installJobFind, installJobOpen, installJobTerminate, installLockTry, installSession, installSessionLive } = nativeBinding
+const { astGrep, containedClose, containedEdit, containedKind, containedOpen, containedRead, containedReplace, containedWriteNew, installJobActive, installJobAssign, installJobClose, installJobFind, installJobOpen, installJobTerminate, installLockTry, installSession, installSessionLive } = nativeBinding
 export { astGrep }
 export { containedClose }
 export { containedEdit }
 export { containedKind }
 export { containedOpen }
 export { containedRead }
+export { containedReplace }
 export { containedWriteNew }
 export { installJobActive }
 export { installJobAssign }
