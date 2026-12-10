@@ -378,9 +378,10 @@ export async function fileFindings(ts, file, text, importReason) {
   /** The first problem in `fn` or a function inside it. */
   const problemIn = fn => problems.find(problem => within(fn.node, problem.at.node));
 
-  // Names lsc may tie to another binding than TypeScript does: lsc 0.6.6 drops the braces of a block that stands on its
-  // own, so in its Lean that block's declarations stay in scope after it. A bare block that declares a name is refused,
-  // and so is any declaration that hides a name of a scope around it, short of the module's.
+  // Names lsc may tie to another binding than TypeScript does: lsc releases before 0.6.15 dropped the braces of a block
+  // that stands on its own, so in their Lean that block's declarations stayed in scope after it. The check doesn't rest
+  // on lsc's renaming them since: a bare block that declares a name is refused, and so is any declaration that hides a
+  // name of a scope around it, short of the module's.
   const scoped = [];
   const declaredBy = statement => {
     if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(declaration => namesOf(declaration.name).map(name => ({ name, node: declaration })));
@@ -403,8 +404,8 @@ export async function fileFindings(ts, file, text, importReason) {
   const moduleNames = new Map(bindings.filter(binding => binding.owner === undefined).map(binding => [binding.name, binding.line]));
   /**
    * Opens a scope with `names`, each refused when a scope around it inside a function declares it too. A `for` loop's
-   * counter is refused when any scope around it, the module's included, declares its name: lsc 0.6.6 declares the
-   * counter in the scope around the loop, so after the loop its Lean reads the counter where TypeScript reads the other.
+   * counter is refused when any scope around it, the module's included, declares its name: an earlier lsc declared the
+   * counter in the scope around the loop, so after the loop its Lean read the counter where TypeScript reads the other.
    */
   const open = (names, inFunction, counter = false) => {
     for (const { name, node } of names) {
@@ -412,9 +413,9 @@ export async function fileFindings(ts, file, text, importReason) {
       const outer = scopes.findLast(scope => (counter || scope.inFunction) && scope.names.has(name));
       const outerLine = outer?.names.get(name) ?? (counter ? moduleNames.get(name) : undefined);
       if (counter && outerLine !== undefined) {
-        scoped.push({ kind: "scope", line, detail: `\`${name}\`, the counter of the \`for\` on line ${line}, has the name of the \`${name}\` declared on line ${outerLine}. lsc 0.6.6 declares a \`for\` loop's counter in the scope around the loop, so after the loop its Lean reads the counter where TypeScript reads the other \`${name}\`: rename the counter` });
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, the counter of the \`for\` on line ${line}, has the name of the \`${name}\` declared on line ${outerLine}. An earlier lsc declared a \`for\` loop's counter in the scope around the loop, so after the loop its Lean read the counter where TypeScript reads the other \`${name}\`, and the check doesn't rest on lsc's renaming it since: rename the counter` });
       } else if (inFunction && outer !== undefined) {
-        scoped.push({ kind: "scope", line, detail: `\`${name}\`, declared on line ${line}, hides the \`${name}\` declared on line ${outerLine}. lsc's Lean can tie a reused name to another binding than TypeScript does, as it does for a block on its own, so a name in scope may not be declared again: rename it` });
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, declared on line ${line}, hides the \`${name}\` declared on line ${outerLine}. lsc's Lean has tied a reused name to another binding than TypeScript does, for a block on its own, so a name in scope may not be declared again: rename it` });
       }
     }
     scopes.push({ inFunction, names: new Map(names.map(({ name, node }) => [name, lineOf(node.getStart(source))])) });
@@ -435,7 +436,7 @@ export async function fileFindings(ts, file, text, importReason) {
       const names = statements.flatMap(declaredBy).filter(declared => !ts.isVariableDeclaration(declared.node) || (declared.node.parent.flags & ts.NodeFlags.BlockScoped) !== 0);
       if (ts.isBlock(node) && standsAlone(node) && statements.flatMap(declaredBy).length) {
         const line = lineOf(node.getStart(source));
-        scoped.push({ kind: "scope", line, detail: `a block on its own, \`{ }\`, declares \`${[...new Set(statements.flatMap(declaredBy).map(declared => declared.name))].join("`, `")}\`. lsc 0.6.6 drops the braces of such a block, so in its Lean what the block declares stays in scope after it: \`const v = 1; { const v = 2; } return v;\` proves \`\\result === 2\` while node returns 1. Declare the names outside the block, or move the block into a function of its own` });
+        scoped.push({ kind: "scope", line, detail: `a block on its own, \`{ }\`, declares \`${[...new Set(statements.flatMap(declaredBy).map(declared => declared.name))].join("`, `")}\`. lsc releases before 0.6.15 dropped the braces of such a block, so in their Lean what the block declared stayed in scope after it: \`const v = 1; { const v = 2; } return v;\` proved \`\\result === 2\` while node returns 1. The check doesn't rest on lsc's renaming it since: declare the names outside the block, or move the block into a function of its own` });
       }
       open(names, inFunction);
       ts.forEachChild(node, child => visitScopes(child, inFunction));

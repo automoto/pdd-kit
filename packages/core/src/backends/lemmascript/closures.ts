@@ -44,14 +44,15 @@
  *
  * What the rule doesn't try is to read the value a binding holds.
  *
- * A name can also mean another binding in lsc's Lean than in TypeScript. `lsc` 0.6.6 drops the braces of a block that
- * stands on its own, so its declarations stay in scope after it: `const v = 1; { const v = 2; } return v;` mirrors as
- * `let v := 1; let v := 2; v`, and `//@ ensures \result === 2` proves while node returns 1. It declares a `for (let i …)`
- * loop's counter in the scope around the loop too, so after the loop the Lean's `i` is the counter where TypeScript's is
- * an outer `i`, the module's included. So the check also refuses (`scope`) a block on its own that declares a name, a
- * `for` counter named like any binding around it, and any declaration that reuses a name of a scope around it inside a
- * function, which is stricter than what was shown wrong: `if`, `while`, `for…of` and closure bodies keep their scope at
- * 0.6.6, but a rule that no name in scope is declared again doesn't rest on that.
+ * A name can also mean another binding in lsc's Lean than in TypeScript, and has. lsc releases before 0.6.15 dropped the
+ * braces of a block that stands on its own, so its declarations stayed in scope after it: `const v = 1; { const v = 2; }
+ * return v;` mirrored as `let v := 1; let v := 2; v`, and `//@ ensures \result === 2` proved while node returns 1. An
+ * earlier lsc also declared a `for (let i …)` loop's counter in the scope around the loop, so after the loop the Lean's
+ * `i` was the counter where TypeScript's is an outer `i`, the module's included. The pinned lsc renames the inner binding
+ * in both (`v_2`, `i_2`). The check still refuses (`scope`) a block on its own that declares a name, a `for` counter
+ * named like any binding around it, and any declaration that reuses a name of a scope around it inside a function, which
+ * is stricter than what was shown wrong: a rule that no name in scope is declared again doesn't rest on lsc's renaming,
+ * nor on its keeping `if`, `while`, `for…of` and closure bodies apart.
  *
  * Module-scope state is the same mistake one level up. `lsc` 0.6.6 translates a module-scope binding it can read as a
  * Lean `def` that never changes (an array, a `Map`, a `Set`, a function held in a `let`) and leaves the rest out (a

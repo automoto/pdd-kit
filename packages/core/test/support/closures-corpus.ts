@@ -179,15 +179,15 @@ export const externMember = (call: string) => lines("import * as m from \"mathli
 /** An `//@ extern` that no function declaration carries, so it states nothing lsc reads. */
 export const externStray = lines("//@ extern roundHalfEven", "import roundHalfEven from \"round-half-even\";", "export function f(x: number): number { return roundHalfEven(x); }");
 
-/** A name lsc 0.6.6 may tie to another binding than TypeScript does, each with the line the check refuses and a pattern its reason matches. */
+/** A name lsc's Lean may tie to another binding than TypeScript does, each with the line the check refuses and a pattern its reason matches. */
 export const scopeRefused: Record<string, [string, number, RegExp]> = {
-    "a block on its own that hides a local": [lines("export function f(): number {", "  const v = 1;", "  {", "    const v = 2;", "  }", "  return v;", "}"), 3, /^a block on its own, `\{ \}`, declares `v`\. lsc 0\.6\.6 drops the braces of such a block/],
+    "a block on its own that hides a local": [lines("export function f(): number {", "  const v = 1;", "  {", "    const v = 2;", "  }", "  return v;", "}"), 3, /^a block on its own, `\{ \}`, declares `v`\. lsc releases before 0\.6\.15 dropped the braces of such a block/],
     "a block on its own that hides a module binding": [lines("const w = 1;", "export function f(k: number): number {", "  {", "    const w = 2;", "    k = k + w;", "  }", "  return w;", "}"), 3, /^a block on its own, `\{ \}`, declares `w`/],
     "a block on its own with a new name": [lines("export function f(k: number): number {", "  {", "    const w = 2;", "    k = k + w;", "  }", "  return k;", "}"), 2, /^a block on its own, `\{ \}`, declares `w`/],
     "a block on its own in a loop": [lines("export function f(k: number): number {", "  let v = 1;", "  for (let i = 0; i < k; i++) {", "    {", "      const w = i;", "      v = v + w;", "    }", "  }", "  return v;", "}"), 4, /^a block on its own, `\{ \}`, declares `w`/],
     "an if body that declares a name again": [lines("export function f(k: number): number {", "  let v = 1;", "  if (k > 0) {", "    let v = 2;", "    v = v + 1;", "  }", "  return v;", "}"), 4, /^`v`, declared on line 4, hides the `v` declared on line 2\./],
     "a for body that declares a name again": [lines("export function f(k: number): number {", "  let v = 1;", "  for (let i = 0; i < k; i++) {", "    const v = i;", "    k = k + v;", "  }", "  return v;", "}"), 4, /^`v`, declared on line 4, hides the `v` declared on line 2\./],
-    "a for counter that hides a local": [lines("export function f(k: number): number {", "  let i = 1;", "  for (let i = 0; i < k; i++) {", "    k = k + 1;", "  }", "  return i;", "}"), 3, /^`i`, the counter of the `for` on line 3, has the name of the `i` declared on line 2\. lsc 0\.6\.6 declares a `for` loop's counter in the scope around the loop/],
+    "a for counter that hides a local": [lines("export function f(k: number): number {", "  let i = 1;", "  for (let i = 0; i < k; i++) {", "    k = k + 1;", "  }", "  return i;", "}"), 3, /^`i`, the counter of the `for` on line 3, has the name of the `i` declared on line 2\. An earlier lsc declared a `for` loop's counter in the scope around the loop/],
     "a for counter named like a module binding": [lines("const i = 10;", "export function f(k: number): number {", "  let t = 0;", "  for (let i = 0; i < k; i++) {", "    t = t + 1;", "  }", "  return i + t - t;", "}"), 4, /^`i`, the counter of the `for` on line 4, has the name of the `i` declared on line 1\./],
     "a catch clause that hides a local": [lines("export function f(k: number): number {", "  const e = 1;", "  try {", "    k = k + 1;", "  } catch (e) {", "    k = 0;", "  }", "  return e + k;", "}"), 5, /^`e`, declared on line 5, hides the `e` declared on line 2\./],
     "a closure parameter that hides a capture": [lines("export function f(k: number): number {", "  const v = 1;", "  const g = (v: number): number => v + 1;", "  return g(k) + v;", "}"), 3, /^`v`, declared on line 3, hides the `v` declared on line 2\./],
@@ -195,7 +195,7 @@ export const scopeRefused: Record<string, [string, number, RegExp]> = {
     "a nested function's parameter that hides a local": [lines("export function f(k: number): number {", "  const v = 1;", "  function g(v: number): number { return v * 2; }", "  return g(k) + v;", "}"), 3, /^`v`, declared on line 3, hides the `v` declared on line 2\./],
     "a switch case's block": [lines("export function f(s: string): number {", "  switch (s) {", "    case \"a\": {", "      const w = 2;", "      return w;", "    }", "    default:", "      return 0;", "  }", "}"), 3, /^a block on its own, `\{ \}`, declares `w`/],
 };
-/** Scopes lsc 0.6.6 keeps as TypeScript does, or names no other binding shares. */
+/** Scopes lsc keeps as TypeScript does, or names no other binding shares. */
 export const scopeAccepted: Record<string, string> = {
     "an if body that declares a new name": lines("export function f(k: number): number {", "  let v = 1;", "  if (k > 0) {", "    const w = 2;", "    v = v + w;", "  }", "  return v;", "}"),
     "a block on its own that declares nothing": lines("export function f(k: number): number {", "  {", "    k = k + 1;", "  }", "  return k;", "}"),
