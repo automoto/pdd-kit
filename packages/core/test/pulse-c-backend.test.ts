@@ -178,9 +178,10 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
     await writeFile(join(pal, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
     await assert.rejects(resolveBackend(unit("Inc", clean), {}, undefined, signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal ${palPin.version} isn't installed in `) && /this session is offline/.test(error.message), "a checkout at another commit is not the pinned PAL");
-    // Where the pinned F* has a build, the install is pdd-setup's; elsewhere it stops before any command runs.
-    if (Object.hasOwn(fstarBuilds, platformOf())) assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
-    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message.includes(`it needs F* ${fstarPin.version}, which has no build for this platform, ${platformOf()}`));
+    // pulse-c installs on linux-x64 with glibc, where the pinned F* has a build and Clang comes from apt. There the install
+    // is pdd-setup's; anywhere else, macOS and Windows among them, it stops before any command runs, naming the toolchain.
+    if (platformOf() === "linux-x64") assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message === `pal ${palPin.version} isn't installed: it needs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt), which has no build for this platform, ${platformOf()}, so nothing was installed. pdd-kit installs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) on linux-x64 with glibc: check this unit on one of those platforms.`);
     assert.deepEqual(palTool.env?.("/tools/pal"), { PDD_KIT_PAL_HOME: "/tools/pal" }, "and it installs where the commands then look");
     const none = await pulseC.supports({ name: "Header", language: "c", source: "h.h", files: ["h.h"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined, "a unit with no C needs no PAL");

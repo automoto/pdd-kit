@@ -47,7 +47,7 @@ const families: { family: string; ci: Command; setup: Command; stop: string }[] 
     family: "pulse-c",
     ci: pulseC.ci.install[0]!.run,
     setup: pulseC.setup.install[0]!,
-    stop: "F* 2026.10.25 has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, win32-x64",
+    stop: "pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc",
   },
   {
     family: "pulse-csharp",
@@ -129,6 +129,17 @@ for (const { family, ci, setup, stop } of families) {
   });
 }
 
+test("pulse-c's first install step stops on Windows, where PAL's Clang 23 has no apt to come from, before it downloads anything, naming the machines pulse-c installs on", { skip: posix ? false : "an sh test" }, () => {
+  for (const command of [pulseC.ci.install[0]!.run, pulseC.setup.install[0]!]) {
+    for (const system of ["MINGW64_NT-10.0-26100-x86_64", "MINGW64_NT-10.0-26100-ARM64-x86_64"]) {
+      const ran = runAs(command, system);
+      assert.equal(ran.status, 1, ran.stderr);
+      assert.equal(ran.stderr.trim(), `pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) has no build for this machine (${system}), so nothing was installed: pdd-kit installs it on linux-x64 with glibc`);
+      assert.equal(ran.fetched, "", `${system}: nothing was fetched`);
+    }
+  }
+});
+
 test("a pin that gains a musl build installs it with no other change where the pin names its file: F*'s archive and rustup-init; a Verus digest alone names no bundle, so none is guessed", { skip: posix ? false : "an sh test" }, () => {
   const musl = "a".repeat(64);
   // Verus names a bundle by its platform, and pdd-kit doesn't know what it would name a musl one: the glibc one's name is
@@ -183,7 +194,7 @@ test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop 
     await assert.rejects(pinnedToolHome(verusTool, AbortSignal.timeout(60_000)), (error: unknown) => error instanceof ToolInstallStop
       && error.message === `verus ${verusRelease.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this unit on one of those platforms.`);
     const stops: [PinnedTool, string][] = [
-      [palTool, `pal ${palTool.version} isn't installed: it needs F* 2026.10.25, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs F* 2026.10.25 on linux-x64 with glibc, win32-x64: check this unit on one of those platforms.`],
+      [palTool, `pal ${palTool.version} isn't installed: it needs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt), which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) on linux-x64 with glibc: check this unit on one of those platforms.`],
       [palcsTool, `pal-csharp ${palcsTool.version} isn't installed: it needs pal-csharp's Z3 5.3.0, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pal-csharp's Z3 5.3.0 on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64: check this unit on one of those platforms.`],
     ];
     for (const [tool, message] of stops) assert.throws(() => tool.install(home), (error: unknown) => error instanceof ToolInstallStop && error.message === message);

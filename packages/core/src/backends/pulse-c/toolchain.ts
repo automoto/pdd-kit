@@ -89,13 +89,15 @@ export const fstarBuilds: Readonly<Record<string, FStarBuild>> = {
  * release's Windows archive and checksums (`windows`), unpacked by Windows' own tar.exe, as Git Bash has no unzip; its
  * `krml` gets the `.exe` Windows runs it by, and nothing is linked, since a Windows program needs the files beside it:
  * its `bin` goes on PATH. A machine `builds` has no archive for, such as a Linux whose C library is musl, installs
- * nothing: it stops before anything is downloaded, naming the platforms there are builds for.
+ * nothing: it stops before anything is downloaded, naming the platforms there are builds for. `before` are lines it runs
+ * first, such as the guard of the backend F* is installed for (see system.ts's buildGuardLine).
  * krmllib's hash is Node's (scripts/sha256-tree.mjs): Git Bash's sha256sum writes `<sha256> *./<path>`, which hashes
  * differently from the Linux lines the pin was taken over.
  */
-export const fstarInstallCommand = (builds: Readonly<Record<string, FStarBuild>> = fstarBuilds): Command => ({
+export const fstarInstallCommand = (builds: Readonly<Record<string, FStarBuild>> = fstarBuilds, before: readonly string[] = []): Command => ({
     argv: ["sh", "-c", [
         "set -eu",
+        ...before,
         systemLineOf(""),
         `case "$system" in`,
         ...patternsOf(Object.keys(builds)).map(([platform, patterns]) => {

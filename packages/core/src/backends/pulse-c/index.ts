@@ -13,6 +13,7 @@ import { pulseCTerms } from "./terms.ts";
 import { pulseCTools } from "./tools.ts";
 import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksums, karamelPin } from "./toolchain.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
@@ -176,8 +177,22 @@ export const pulseCLayout = {
     crosscheck: "<library>/<Module>/crosscheck, beside the rewrite, for a unit PAL can't annotate; otherwise <library>'s own C tests",
 } as const satisfies ProjectLayout;
 
-/** Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. */
-const fstarInstall = fstarInstallCommand();
+/**
+ * The platforms pulse-c installs on: those the pinned F* has a build for (`fstarBuilds`) where PAL's Clang install
+ * works, that is a Linux, where {@link llvmInstall} installs Clang from apt.
+ */
+const pulseCPlatforms = Object.keys(fstarBuilds).filter(platform => platform.startsWith("linux-"));
+
+/** pulse-c's toolchain, as its refusal names it. */
+const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang ${palLlvmMajor} from apt)`;
+
+/**
+ * Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and
+ * holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. It's pulse-c's first install, so on a machine pulse-c doesn't
+ * install on (see pulseCPlatforms), such as Windows, where F* has a build but Clang has no apt, it stops first, before
+ * anything is downloaded.
+ */
+const fstarInstall = fstarInstallCommand(fstarBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -568,8 +583,9 @@ export const palTool: PinnedTool = {
     version: palPin.version,
     installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
     install: () => {
-        // PAL is built to run with the pinned F*: where F* has no build, it stops before it downloads anything.
-        requireBuild({ tool: "pal", version: palPin.version }, `F* ${fstarPin.version}`, Object.keys(fstarBuilds));
+        // PAL is built to run with the pinned F* and links Clang from apt: where pulse-c doesn't install, it stops before it
+        // downloads anything.
+        requireBuild({ tool: "pal", version: palPin.version }, pulseCToolchain, pulseCPlatforms);
         requirePinnedRustup("pal", palPin.version, "cargo");
         return [fstarInstall, llvmInstall, rustup, palInstall];
     },
