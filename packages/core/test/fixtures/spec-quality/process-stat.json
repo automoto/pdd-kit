@@ -1,0 +1,904 @@
+{
+ "reports": {
+  "spec": {
+   "schema": "pdd-kit/mutation-report/v2",
+   "kind": "spec",
+   "root": "<root>",
+   "files": [
+    {
+     "path": "packages/core/src/process-stat-rules.ts",
+     "sha256": "908afa3b077e6c1c8d2324033002f90e0f5696f7206061fd03b239af0a3bb09a"
+    }
+   ],
+   "inputs": [
+    {
+     "path": "packages/core/src/process-stat-rules.test.ts",
+     "sha256": "8fe5e817e71b38929a2f1968b890ba2757fccf12919ae079cdc7eec7216f0a40"
+    }
+   ],
+   "check": "sh check.sh",
+   "seed": "pdd-kit",
+   "available": 106,
+   "generated": 30,
+   "killed": 30,
+   "timed_out": 0,
+   "unviable": 0,
+   "partial": false,
+   "planned": 30,
+   "cached": 0,
+   "jobs": 2,
+   "mutants": [
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@133:37",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 133,
+     "before": "    //@ invariant parenEnd(stat, n) === parenEnd(stat, stat.length)",
+     "after": "    //@ invariant parenEnd(stat, n) !== parenEnd(stat, stat.length)",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@151:37",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 151,
+     "before": "    //@ invariant spaceEnd(text, k) === spaceEnd(text, i)",
+     "after": "    //@ invariant spaceEnd(text, k) !== spaceEnd(text, i)",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@152:31",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 152,
+     "before": "    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k <= text.length && isStatSpace(text.slice(k, k + 1)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@152:76",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 152,
+     "before": "    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k - 1)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@152:78.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 152,
+     "before": "    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 2)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@153:31",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 153,
+     "before": "    //@ decreases text.length - k",
+     "after": "    //@ decreases text.length + k",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@165:18",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 165,
+     "before": "  //@ requires i <= text.length",
+     "after": "  //@ requires i < text.length",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@170:21",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 170,
+     "before": "    //@ invariant i <= k && k <= text.length",
+     "after": "    //@ invariant i < k && k <= text.length",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@170:31",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 170,
+     "before": "    //@ invariant i <= k && k <= text.length",
+     "after": "    //@ invariant i <= k && k < text.length",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@172:31",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 172,
+     "before": "    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k <= text.length && !isStatSpace(text.slice(k, k + 1)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@172:79.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 172,
+     "before": "    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 2)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@172:79.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 172,
+     "before": "    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))",
+     "after": "    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 0)))",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@188:27",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 188,
+     "before": "  //@ requires i < j && j <= text.length",
+     "after": "  //@ requires i < j && j < text.length",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@189:41.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 189,
+     "before": "  //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === digitsValue(text, i, j)",
+     "after": "  //@ ensures (allDigits(text, i, j) && 2 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === digitsValue(text, i, j)",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:negation@190:15",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "negation",
+     "line": 190,
+     "before": "  //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0",
+     "after": "  //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@190:39",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 190,
+     "before": "  //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0",
+     "after": "  //@ ensures !(allDigits(text, i, j) || 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@190:101.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 190,
+     "before": "  //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0",
+     "after": "  //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483646) ==> \\result === 0",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@194:21",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 194,
+     "before": "    //@ invariant i <= k && k <= j",
+     "after": "    //@ invariant i < k && k <= j",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@196:43",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 196,
+     "before": "    //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)",
+     "after": "    //@ invariant digitsValue(text, i, k) < 2147483647 ==> value === digitsValue(text, i, k)",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@196:46.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 196,
+     "before": "    //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)",
+     "after": "    //@ invariant digitsValue(text, i, k) <= 2147483646 ==> value === digitsValue(text, i, k)",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@197:45.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 197,
+     "before": "    //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647",
+     "after": "    //@ invariant digitsValue(text, i, k) > 2147483646 ==> value > 2147483647",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@197:68.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 197,
+     "before": "    //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647",
+     "after": "    //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483648",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@198:21",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 198,
+     "before": "    //@ invariant 0 <= value && value <= 21474836479",
+     "after": "    //@ invariant 0 < value && value <= 21474836479",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@198:39",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 198,
+     "before": "    //@ invariant 0 <= value && value <= 21474836479",
+     "after": "    //@ invariant 0 <= value && value < 21474836479",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@248:25.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 248,
+     "before": "//@ ensures \\result === 7",
+     "after": "//@ ensures \\result === 8",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@260:21",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 260,
+     "before": "//@ ensures \\result === 2147483647",
+     "after": "//@ ensures \\result !== 2147483647",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@260:25.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 260,
+     "before": "//@ ensures \\result === 2147483647",
+     "after": "//@ ensures \\result === 2147483646",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@284:21",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 284,
+     "before": "//@ ensures \\result === 0",
+     "after": "//@ ensures \\result !== 0",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@290:25",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 290,
+     "before": "//@ ensures \\result === 0",
+     "after": "//@ ensures \\result === 1",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@296:25",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 296,
+     "before": "//@ ensures \\result === 0",
+     "after": "//@ ensures \\result === 1",
+     "outcome": "killed"
+    }
+   ],
+   "started": "2026-12-09T22:12:13.217Z",
+   "finished": "2026-12-09T22:32:55.282Z"
+  },
+  "code": {
+   "schema": "pdd-kit/mutation-report/v2",
+   "kind": "code",
+   "root": "<root>",
+   "files": [
+    {
+     "path": "packages/core/src/process-stat-rules.ts",
+     "sha256": "908afa3b077e6c1c8d2324033002f90e0f5696f7206061fd03b239af0a3bb09a"
+    }
+   ],
+   "inputs": [
+    {
+     "path": "packages/core/src/process-stat-rules.test.ts",
+     "sha256": "8fe5e817e71b38929a2f1968b890ba2757fccf12919ae079cdc7eec7216f0a40"
+    },
+    {
+     "path": "packages/core/src/process-stat-rules.proof.lean",
+     "sha256": "c86a435f702ee420a3aa6ea15aa17f1017bd047dc92c1ecd3252e70387f53fcb"
+    },
+    {
+     "path": "packages/core/src/process-stat-rules.spec.lean",
+     "sha256": "da62eee6123dc2979f9d25197fcd45328346ff0a7938de0223a2dbe33fa95108"
+    },
+    {
+     "path": "packages/core/test/process-stat-rules-domain.test.ts",
+     "sha256": "0de4c8b4ad83fc774280e651d7caf15905d2ffe5d9b442c52a8c35e7ddde9d67"
+    }
+   ],
+   "check": "sh check.sh",
+   "seed": "pdd-kit",
+   "available": 189,
+   "generated": 60,
+   "killed": 60,
+   "timed_out": 0,
+   "unviable": 0,
+   "partial": false,
+   "planned": 60,
+   "cached": 0,
+   "jobs": 2,
+   "mutants": [
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@24:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 24,
+     "before": "    c === \"\\n\" ||",
+     "after": "    c !== \"\\n\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@24:16",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 24,
+     "before": "    c === \"\\n\" ||",
+     "after": "    c === \"\\n\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@27:16",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 27,
+     "before": "    c === \"\\r\" ||",
+     "after": "    c === \"\\r\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@28:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 28,
+     "before": "    c === \"\\u00a0\" ||",
+     "after": "    c === \"\\u00a0\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@29:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 29,
+     "before": "    c === \"\\u1680\" ||",
+     "after": "    c === \"\\u1680\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@30:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 30,
+     "before": "    c === \"\\u2000\" ||",
+     "after": "    c !== \"\\u2000\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@31:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 31,
+     "before": "    c === \"\\u2001\" ||",
+     "after": "    c !== \"\\u2001\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@31:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 31,
+     "before": "    c === \"\\u2001\" ||",
+     "after": "    c === \"\\u2001\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@32:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 32,
+     "before": "    c === \"\\u2002\" ||",
+     "after": "    c === \"\\u2002\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@33:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 33,
+     "before": "    c === \"\\u2003\" ||",
+     "after": "    c === \"\\u2003\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@35:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 35,
+     "before": "    c === \"\\u2005\" ||",
+     "after": "    c !== \"\\u2005\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@37:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 37,
+     "before": "    c === \"\\u2007\" ||",
+     "after": "    c !== \"\\u2007\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@37:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 37,
+     "before": "    c === \"\\u2007\" ||",
+     "after": "    c === \"\\u2007\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@39:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 39,
+     "before": "    c === \"\\u2009\" ||",
+     "after": "    c === \"\\u2009\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@40:20",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 40,
+     "before": "    c === \"\\u200a\" ||",
+     "after": "    c === \"\\u200a\" &&",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@45:7",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 45,
+     "before": "    c === \"\\u3000\" ||",
+     "after": "    c !== \"\\u3000\" ||",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@57:22.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 57,
+     "before": "  if (stat.slice(n - 1, n) === \")\") return n;",
+     "after": "  if (stat.slice(n - 2, n) === \")\") return n;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@58:27",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 58,
+     "before": "  return parenEnd(stat, n - 1);",
+     "after": "  return parenEnd(stat, n + 1);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@67:9",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 67,
+     "before": "  if (i >= text.length) return i;",
+     "after": "  if (i > text.length) return i;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@68:37.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 68,
+     "before": "  if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 1);",
+     "after": "  if (isStatSpace(text.slice(i, i + 2))) return spaceEnd(text, i + 1);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@68:37.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 68,
+     "before": "  if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 1);",
+     "after": "  if (isStatSpace(text.slice(i, i + 0))) return spaceEnd(text, i + 1);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@68:68.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 68,
+     "before": "  if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 1);",
+     "after": "  if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 0);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@79:35",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 79,
+     "before": "  if (isStatSpace(text.slice(i, i + 1))) return i;",
+     "after": "  if (isStatSpace(text.slice(i, i - 1))) return i;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@80:26",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 80,
+     "before": "  return wordEnd(text, i + 1);",
+     "after": "  return wordEnd(text, i - 1);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@80:28.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 80,
+     "before": "  return wordEnd(text, i + 1);",
+     "after": "  return wordEnd(text, i + 0);",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@89:9",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 89,
+     "before": "  if (j <= i) return true;",
+     "after": "  if (j < i) return true;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:boolean@89:22",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "boolean",
+     "line": 89,
+     "before": "  if (j <= i) return true;",
+     "after": "  if (j <= i) return false;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@101:35.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 101,
+     "before": "  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "after": "  return digitsValue(text, i, j - 2) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@101:40.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 101,
+     "before": "  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "after": "  return digitsValue(text, i, j - 1) * 9 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@101:43",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 101,
+     "before": "  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "after": "  return digitsValue(text, i, j - 1) * 10 - \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@101:79",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 101,
+     "before": "  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));",
+     "after": "  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j + 1, j));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@114:39",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 114,
+     "before": "  if (stateEnd >= stat.length) return 0;",
+     "after": "  if (stateEnd >= stat.length) return 1;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@119:18",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 119,
+     "before": "  if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd)) return 0;",
+     "after": "  if (groupStart > groupEnd || !allDigits(stat, groupStart, groupEnd)) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:negation@119:33",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "negation",
+     "line": 119,
+     "before": "  if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd)) return 0;",
+     "after": "  if (groupStart >= groupEnd || allDigits(stat, groupStart, groupEnd)) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@119:80",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 119,
+     "before": "  if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd)) return 0;",
+     "after": "  if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd)) return 1;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@121:28.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 121,
+     "before": "  if (value < 1 || value > 2147483647) return 0;",
+     "after": "  if (value < 1 || value > 2147483646) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@121:47",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 121,
+     "before": "  if (value < 1 || value > 2147483647) return 0;",
+     "after": "  if (value < 1 || value > 2147483647) return 1;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@131:12",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 131,
+     "before": "  while (n > 0 && stat.slice(n - 1, n) !== \")\") {",
+     "after": "  while (n >= 0 && stat.slice(n - 1, n) !== \")\") {",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@131:14",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 131,
+     "before": "  while (n > 0 && stat.slice(n - 1, n) !== \")\") {",
+     "after": "  while (n > 1 && stat.slice(n - 1, n) !== \")\") {",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@131:32",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 131,
+     "before": "  while (n > 0 && stat.slice(n - 1, n) !== \")\") {",
+     "after": "  while (n > 0 && stat.slice(n + 1, n) !== \")\") {",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@131:34.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 131,
+     "before": "  while (n > 0 && stat.slice(n - 1, n) !== \")\") {",
+     "after": "  while (n > 0 && stat.slice(n - 0, n) !== \")\") {",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@148:16",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 148,
+     "before": "  let more = k < text.length && isStatSpace(text.slice(k, k + 1));",
+     "after": "  let more = k <= text.length && isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@154:11",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 154,
+     "before": "    k = k + 1;",
+     "after": "    k = k - 1;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@155:28",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 155,
+     "before": "    more = k < text.length && isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length || isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@155:61.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 155,
+     "before": "    more = k < text.length && isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length && isStatSpace(text.slice(k, k + 0));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:negation@168:33",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "negation",
+     "line": 168,
+     "before": "  let more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "  let more = k < text.length && isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@168:62",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 168,
+     "before": "  let more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "  let more = k < text.length && !isStatSpace(text.slice(k, k - 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@175:14",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 175,
+     "before": "    more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k <= text.length && !isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:logical@175:28",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "logical",
+     "line": 175,
+     "before": "    more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length || !isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:negation@175:31",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "negation",
+     "line": 175,
+     "before": "    more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length && isStatSpace(text.slice(k, k + 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:arithmetic@175:60",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "arithmetic",
+     "line": 175,
+     "before": "    more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length && !isStatSpace(text.slice(k, k - 1));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@175:62.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 175,
+     "before": "    more = k < text.length && !isStatSpace(text.slice(k, k + 1));",
+     "after": "    more = k < text.length && !isStatSpace(text.slice(k, k + 0));",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@193:58.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 193,
+     "before": "  while (k < j && \"0123456789\".indexOf(text.slice(k, k + 1)) >= 0) {",
+     "after": "  while (k < j && \"0123456789\".indexOf(text.slice(k, k + 0)) >= 0) {",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@201:46.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 201,
+     "before": "    if (value <= 2147483647) value = value * 10 + digit;",
+     "after": "    if (value <= 2147483647) value = value * 9 + digit;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@204:9",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 204,
+     "before": "  if (k < j || value > 2147483647) return 0;",
+     "after": "  if (k <= j || value > 2147483647) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@204:24.1",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 204,
+     "before": "  if (k < j || value > 2147483647) return 0;",
+     "after": "  if (k < j || value > 2147483648) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@204:24.2",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 204,
+     "before": "  if (k < j || value > 2147483647) return 0;",
+     "after": "  if (k < j || value > 2147483646) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@215:16",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 215,
+     "before": "  if (stateEnd >= stat.length) return 0;",
+     "after": "  if (stateEnd > stat.length) return 0;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:constant@215:39",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "constant",
+     "line": 215,
+     "before": "  if (stateEnd >= stat.length) return 0;",
+     "after": "  if (stateEnd >= stat.length) return 1;",
+     "outcome": "killed"
+    },
+    {
+     "id": "packages/core/src/process-stat-rules.ts:relational@217:17",
+     "file": "packages/core/src/process-stat-rules.ts",
+     "operator": "relational",
+     "line": 217,
+     "before": "  if (parentEnd >= stat.length) return 0;",
+     "after": "  if (parentEnd > stat.length) return 0;",
+     "outcome": "killed"
+    }
+   ],
+   "started": "2026-12-09T22:33:08.819Z",
+   "finished": "2026-12-09T23:07:40.727Z"
+  }
+ },
+ "files": {
+  "packages/core/src/process-stat-rules.proof.lean": "import «process-stat-rules.def»\nimport «process-stat-rules.spec»\n\nset_option velvet.semantics.termination \"total\"\n\nopen ProcessStatRules\n\nprove_correct isStatSpace by\n  velvet_vcgen [isStatSpace] with finish\n\nprove_correct parenEnd by\n  velvet_vcgen [parenEnd] with finish\n\nprove_correct spaceEnd by\n  velvet_vcgen [spaceEnd] with finish\n\nprove_correct wordEnd by\n  velvet_vcgen [wordEnd] with finish\n\nprove_correct allDigits by\n  velvet_vcgen [allDigits] with finish\n\nprove_correct digitsValue by\n  velvet_vcgen [digitsValue] with finish\n\nprove_correct statGroupOf by\n  velvet_vcgen [statGroupOf] with finish\n\nprove_correct lastParenEnd by\n  velvet_vcgen [lastParenEnd] with (expose_names; try finish)\n  · rw [← invariant_2]\n    refine (parenEnd_here stat n ?_).symm\n    intro hc; apply h_done_with; simp [hc.1, hc.2]\n  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop\n    rw [parenEnd_skip stat n h_loop.1 h_loop.2]; exact invariant_2\n\nprove_correct skipSpace by\n  velvet_vcgen [skipSpace] with (expose_names; try finish)\n  · rw [invariant_4] at h_done_with\n    rw [← invariant_3]; exact (spaceEnd_here text k h_done_with).symm\n  · rw [invariant_4] at h_loop\n    rw [spaceEnd_skip text k h_loop.1 h_loop.2]; exact invariant_3\n\nprove_correct skipWord by\n  velvet_vcgen [skipWord] with (expose_names; try finish)\n  · rw [invariant_4] at h_done_with\n    rw [← invariant_3]\n    refine (wordEnd_here text k ?_).symm\n    intro hc; apply h_done_with; exact ⟨hc.1, by simp [hc.2]⟩\n  · rw [invariant_4] at h_loop\n    rw [wordEnd_skip text k h_loop.1 (by simpa using h_loop.2)]; exact invariant_3\n\nprove_correct groupFromDigits by\n  velvet_vcgen [groupFromDigits] with (expose_names; try finish)\n  all_goals (try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at *)\n  all_goals (try rw [digitsValue_self] at *)\n  all_goals (try rw [digitsValue_succ text i k invariant_1] at *)\n  all_goals (try rw [allDigits_succ text i k invariant_1])\n  all_goals (try exact allDigits_self text i)\n  all_goals (try omega)\n  all_goals (try simp_all)\n  case ensures_1 =>\n    intro hall h1 h2\n    by_cases hk : k < j\n    · exact absurd (allDigits_at text i j k hall invariant_1 hk) (not_le.mpr (h_done_with hk))\n    · have hkj : k = j := by omega\n      subst hkj\n      have := invariant_4 h2\n      omega\n  case invariant_4 =>\n    intro h\n    have hnn := digitsValue_nonneg text i k invariant_1 invariant_3\n    by_cases hdk : Pure.digitsValue text i k ≤ 2147483647\n    · exact invariant_4 hdk\n    · have := invariant_5 (by omega); omega\n  case invariant_5 =>\n    intro h\n    by_cases hdk : Pure.digitsValue text i k ≤ 2147483647\n    · have := invariant_4 hdk; subst this; exact h\n    · have := invariant_5 (by omega); omega\n  case invariant_7 =>\n    have := digit_le_nine _ h_loop.2\n    omega\n  case invariant_4 =>\n    intro h\n    have hnn := digitsValue_nonneg text i k invariant_1 invariant_3\n    have hd : 0 ≤ JSString.indexOf \"0123456789\" (JSString.slice text ↑k (↑k + 1)) := h_loop.2\n    by_cases hdk : Pure.digitsValue text i k ≤ 2147483647\n    · have := invariant_4 hdk; omega\n    · omega\n\nprove_correct statGroupId by\n  velvet_vcgen [statGroupId] with (expose_names; try finish)\n  all_goals subst_vars\n  all_goals (try (repeat (first | exact parenEnd_le _ _ | apply spaceEnd_le | apply wordEnd_le)))\n  all_goals\n    rw [Pure.statGroupOf]\n    dsimp only\n    set c := Pure.parenEnd stat stat.length with hc\n    set a1 := Pure.spaceEnd stat c with ha1\n    set a2 := Pure.wordEnd stat a1 with ha2\n    set a3 := Pure.spaceEnd stat a2 with ha3\n    set a4 := Pure.wordEnd stat a3 with ha4\n    set a5 := Pure.spaceEnd stat a4 with ha5\n    set a6 := Pure.wordEnd stat a5 with ha6\n    set d := Pure.allDigits stat a5 a6 with hd\n    set v := Pure.digitsValue stat a5 a6 with hv\n    clear_value c a1 a2 a3 a4 a5 a6 d v\n    clear hc ha1 ha2 ha3 ha4 ha5 ha6 hd hv\n    split_ifs <;> first\n      | omega\n      | (rename_i h3\n         apply ensures_2\n         rintro ⟨hd1, -, -⟩\n         rcases h3 with h3 | h3\n         · omega\n         · exact h3 hd1)\n      | (rename_i h3 h4\n         simp only [not_or, Bool.not_eq_true, not_le, not_lt, ge_iff_le, gt_iff_lt] at h3 h4\n         exact ensures_1_7 (by simpa using h3.2) (by omega) (by omega))\n\nprove_correct spotPlainLine by\n  velvet_vcgen [spotPlainLine] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotNameWithParenthesis by\n  velvet_vcgen [spotNameWithParenthesis] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotTabSeparator by\n  velvet_vcgen [spotTabSeparator] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotLeadingZeros by\n  velvet_vcgen [spotLeadingZeros] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotDigitsThenLetter by\n  velvet_vcgen [spotDigitsThenLetter] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits]\n\nprove_correct spotLargestGroup by\n  velvet_vcgen [spotLargestGroup] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotWrappingGroup by\n  velvet_vcgen [spotWrappingGroup] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotZeroGroup by\n  velvet_vcgen [spotZeroGroup] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]\n\nprove_correct spotSignedGroup by\n  velvet_vcgen [spotSignedGroup] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits]\n\nprove_correct spotShortLine by\n  velvet_vcgen [spotShortLine] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd]\n\nprove_correct spotEmptyGroup by\n  velvet_vcgen [spotEmptyGroup] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits]\n\nprove_correct spotNoParenthesis by\n  velvet_vcgen [spotNoParenthesis] with (expose_names; try finish)\n  rw [ensures_1]\n  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd]\n",
+  "packages/core/src/process-stat-rules.spec.lean": "import «process-stat-rules.types»\n\n/-!\nLemmas for the proofs of `process-stat-rules.ts`: one step of each recursive specification (`Pure.parenEnd`,\n`Pure.spaceEnd`, `Pure.wordEnd`, `Pure.allDigits`, `Pure.digitsValue`), the bounds the runtime loops need, and the\nfacts about `JSString.indexOf` on the digits.\n-/\n\nnamespace ProcessStatRules\n\ntheorem parenEnd_le (s : String) (n : Nat) : Pure.parenEnd s n ≤ n := by\n  induction n with\n  | zero => rw [Pure.parenEnd]; simp\n  | succ m ih =>\n    rw [Pure.parenEnd]\n    simp only [Nat.add_sub_cancel]\n    split_ifs <;> omega\n\ntheorem parenEnd_skip (s : String) (n : Nat) (hn : 0 < n) (h : JSString.slice s (↑n - 1) ↑n ≠ \")\") :\n    Pure.parenEnd s (n - 1) = Pure.parenEnd s n := by\n  conv_rhs => rw [Pure.parenEnd]\n  simp [show n ≠ 0 by omega, h]\n\ntheorem parenEnd_here (s : String) (n : Nat) (h : ¬(0 < n ∧ JSString.slice s (↑n - 1) ↑n ≠ \")\")) :\n    Pure.parenEnd s n = n := by\n  rw [Pure.parenEnd]\n  by_cases hn : n = 0\n  · simp [hn]\n  · have hs : JSString.slice s (↑n - 1) ↑n = \")\" := by\n      by_contra hc; exact h ⟨by omega, hc⟩\n    simp [hn, hs]\n\ntheorem spaceEnd_le (s : String) (i : Nat) (h : i ≤ s.length) : Pure.spaceEnd s i ≤ s.length := by\n  rw [Pure.spaceEnd]\n  split_ifs with h1 h2\n  · omega\n  · exact spaceEnd_le s (i + 1) (by omega)\n  · omega\ntermination_by s.length - i\n\ntheorem wordEnd_le (s : String) (i : Nat) (h : i ≤ s.length) : Pure.wordEnd s i ≤ s.length := by\n  rw [Pure.wordEnd]\n  split_ifs with h1 h2\n  · omega\n  · omega\n  · exact wordEnd_le s (i + 1) (by omega)\ntermination_by s.length - i\n\ntheorem spaceEnd_skip (s : String) (i : Nat) (hi : i < s.length)\n    (h : Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = true) :\n    Pure.spaceEnd s (i + 1) = Pure.spaceEnd s i := by\n  conv_rhs => rw [Pure.spaceEnd]\n  simp [show ¬ (i ≥ s.length) by omega, h]\n\ntheorem spaceEnd_here (s : String) (i : Nat)\n    (h : ¬(i < s.length ∧ Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = true)) :\n    Pure.spaceEnd s i = i := by\n  rw [Pure.spaceEnd]\n  by_cases hl : i ≥ s.length\n  · simp [hl]\n  · have hs : Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = false := by\n      by_contra hc; exact h ⟨by omega, by simpa using hc⟩\n    simp [hl, hs]\n\ntheorem wordEnd_skip (s : String) (i : Nat) (hi : i < s.length)\n    (h : Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = false) :\n    Pure.wordEnd s (i + 1) = Pure.wordEnd s i := by\n  conv_rhs => rw [Pure.wordEnd]\n  simp [show ¬ (i ≥ s.length) by omega, h]\n\ntheorem wordEnd_here (s : String) (i : Nat)\n    (h : ¬(i < s.length ∧ Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = false)) :\n    Pure.wordEnd s i = i := by\n  rw [Pure.wordEnd]\n  by_cases hl : i ≥ s.length\n  · simp [hl]\n  · have hs : Pure.isStatSpace (JSString.slice s ↑i (↑i + 1)) = true := by\n      by_contra hc; exact h ⟨by omega, by simpa using hc⟩\n    simp [hl, hs]\n\ntheorem allDigits_self (s : String) (i : Nat) : Pure.allDigits s i i = true := by\n  rw [Pure.allDigits]; simp\n\ntheorem digitsValue_self (s : String) (i : Nat) : Pure.digitsValue s i i = 0 := by\n  rw [Pure.digitsValue]; simp\n\ntheorem allDigits_succ (s : String) (i k : Nat) (hk : i ≤ k) :\n    Pure.allDigits s i (k + 1) =\n      (decide (0 ≤ JSString.indexOf \"0123456789\" (JSString.slice s ↑k (↑k + 1))) && Pure.allDigits s i k) := by\n  rw [Pure.allDigits]\n  have h1 : ¬ (k + 1 ≤ i) := by omega\n  have h2 : ((↑(k + 1) : Int) - 1) = ↑k := by omega\n  simp only [h1, ↓reduceIte, Nat.add_sub_cancel, Nat.cast_add, Nat.cast_one]\n  rw [show ((↑k : Int) + 1 - 1) = ↑k by omega]\n  by_cases hd : JSString.indexOf \"0123456789\" (JSString.slice s ↑k (↑k + 1)) < 0\n  · simp [hd]\n  · simp [hd]; omega\n\ntheorem digitsValue_succ (s : String) (i k : Nat) (hk : i ≤ k) :\n    Pure.digitsValue s i (k + 1) =\n      Pure.digitsValue s i k * 10 + JSString.indexOf \"0123456789\" (JSString.slice s ↑k (↑k + 1)) := by\n  rw [Pure.digitsValue]\n  have h1 : ¬ (k + 1 ≤ i) := by omega\n  simp only [h1, ↓reduceIte, Nat.add_sub_cancel, Nat.cast_add, Nat.cast_one]\n  rw [show ((↑k : Int) + 1 - 1) = ↑k by omega]\n\n/-- Every character of an all-digits range is a digit. -/\ntheorem allDigits_at (s : String) (i j k : Nat) (h : Pure.allDigits s i j = true) (hik : i ≤ k) (hkj : k < j) :\n    0 ≤ JSString.indexOf \"0123456789\" (JSString.slice s ↑k (↑k + 1)) := by\n  induction j with\n  | zero => omega\n  | succ m ih =>\n    have hm : i ≤ m := by omega\n    rw [allDigits_succ s i m hm] at h\n    simp only [Bool.and_eq_true, decide_eq_true_eq] at h\n    by_cases hkm : k = m\n    · subst hkm; exact h.1\n    · exact ih h.2 (by omega)\n\ntheorem digitsValue_nonneg (s : String) (i j : Nat) (hij : i ≤ j) (h : Pure.allDigits s i j = true) :\n    0 ≤ Pure.digitsValue s i j := by\n  induction j with\n  | zero =>\n    have : i = 0 := by omega\n    subst this; rw [digitsValue_self]\n  | succ m ih =>\n    by_cases him : i = m + 1\n    · subst him; rw [digitsValue_self]\n    · have hm : i ≤ m := by omega\n      rw [allDigits_succ s i m hm] at h\n      simp only [Bool.and_eq_true, decide_eq_true_eq] at h\n      rw [digitsValue_succ s i m hm]\n      have := ih hm h.2\n      omega\n\n/-- A digit's index in `\"0123456789\"` is at most 9. -/\ntheorem digit_le_nine (c : String) (h : 0 ≤ JSString.indexOf \"0123456789\" c) :\n    JSString.indexOf \"0123456789\" c ≤ 9 := by\n  have hne : JSString.indexOf \"0123456789\" c ≠ -1 := by omega\n  have := (JSString.indexOf_lt_length \"0123456789\" c hne).2\n  have hl : (\"0123456789\" : String).length = 10 := by decide\n  rw [hl] at this\n  omega\n\nend ProcessStatRules\n",
+  "packages/core/src/process-stat-rules.test.ts": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\n\nimport {\n  spotDigitsThenLetter,\n  spotEmptyGroup,\n  spotLargestGroup,\n  spotLeadingZeros,\n  spotNameWithParenthesis,\n  spotNoParenthesis,\n  spotPlainLine,\n  spotShortLine,\n  spotSignedGroup,\n  spotTabSeparator,\n  spotWrappingGroup,\n  spotZeroGroup,\n} from \"./process-stat-rules.ts\";\n\n// The spot functions sit in process-stat-rules.ts, beside the helper statGroupId's contract names: lsc 0.6.6 writes an\n// imported function's contract into this module with that helper unqualified and without its module, so it can't build\n// here. Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.\n\n// pdd_refute: group_counted_after_first_parenthesis\n//@ skip\n//@ ensures \\result === 10\nexport function refuteNameWithParenthesis(): number {\n  return spotNameWithParenthesis();\n}\n\n// pdd_refute: tab_not_a_separator\n//@ skip\n//@ ensures \\result === 0\nexport function refuteTabSeparator(): number {\n  return spotTabSeparator();\n}\n\n// pdd_refute: wrapping_group_accepted\n//@ skip\n//@ ensures \\result === 2147483648\nexport function refuteWrappingGroup(): number {\n  return spotWrappingGroup();\n}\n\n// pdd_refute: parent_taken_as_group\n//@ skip\n//@ ensures \\result === 1\nexport function refuteShortLine(): number {\n  return spotShortLine();\n}\n\n// pdd_refute: signed_group_read_as_its_digits\n//@ skip\n//@ ensures \\result === 5\nexport function refuteSignedGroup(): number {\n  return spotSignedGroup();\n}\n\n// pdd_refute: digits_then_letter_read_as_its_digits\n//@ skip\n//@ ensures \\result === 5\nexport function refuteDigitsThenLetter(): number {\n  return spotDigitsThenLetter();\n}\n\n// pdd_refute: largest_group_refused\n//@ skip\n//@ ensures \\result === 0\nexport function refuteLargestGroup(): number {\n  return spotLargestGroup();\n}\n\ntest(\"spotPlainLine\", () => assert.equal(spotPlainLine(), 5));\ntest(\"spotNameWithParenthesis\", () => assert.equal(spotNameWithParenthesis(), 99));\ntest(\"spotTabSeparator\", () => assert.equal(spotTabSeparator(), 6));\ntest(\"spotLeadingZeros\", () => assert.equal(spotLeadingZeros(), 7));\ntest(\"spotDigitsThenLetter\", () => assert.equal(spotDigitsThenLetter(), 0));\ntest(\"spotLargestGroup\", () => assert.equal(spotLargestGroup(), 2147483647));\ntest(\"spotWrappingGroup\", () => assert.equal(spotWrappingGroup(), 0));\ntest(\"spotZeroGroup\", () => assert.equal(spotZeroGroup(), 0));\ntest(\"spotSignedGroup\", () => assert.equal(spotSignedGroup(), 0));\ntest(\"spotShortLine\", () => assert.equal(spotShortLine(), 0));\ntest(\"spotEmptyGroup\", () => assert.equal(spotEmptyGroup(), 0));\ntest(\"spotNoParenthesis\", () => assert.equal(spotNoParenthesis(), 0));\n",
+  "packages/core/src/process-stat-rules.ts": "/**\n * How pdd-kit finds its own process group in the text of Linux's `/proc/self/stat`, kept apart from reading the file so\n * that it is proved with LemmaScript.\n *\n * The text reads `pid (comm) state ppid pgrp …`. `comm`, the program's name, can hold spaces and parentheses, so the\n * fields are counted after the last `)`: the group is the third run of characters other than white space after it. The\n * pure functions below are the specification, and run only in this file's proofs and tests; `statGroupId` is the reader\n * pdd-kit runs, a set of loops.\n *\n * The proof covers the whole answer `statGroupId` gives for a text, not the fields it skips: it doesn't check that the\n * state or the parent is well formed. It counts Unicode characters where Node counts UTF-16 code units, so an index\n * means something else in each and only the answer carries over. A text with an unpaired surrogate has no value in the\n * proof, and is checked in Node only, by `test/process-stat-rules-domain.test.ts`.\n */\n\n/** Whether `c` is one of the 25 characters JavaScript's `\\s` and `trimStart` count as white space. */\n//@ pure\nexport function isStatSpace(c: string): boolean {\n  // Note: a call is the function itself, which the scans' proofs rely on.\n  //@ ensures \\result === isStatSpace(c)\n  return (\n    c === \" \" ||\n    c === \"\\t\" ||\n    c === \"\\n\" ||\n    c === \"\\u000b\" ||\n    c === \"\\u000c\" ||\n    c === \"\\r\" ||\n    c === \"\\u00a0\" ||\n    c === \"\\u1680\" ||\n    c === \"\\u2000\" ||\n    c === \"\\u2001\" ||\n    c === \"\\u2002\" ||\n    c === \"\\u2003\" ||\n    c === \"\\u2004\" ||\n    c === \"\\u2005\" ||\n    c === \"\\u2006\" ||\n    c === \"\\u2007\" ||\n    c === \"\\u2008\" ||\n    c === \"\\u2009\" ||\n    c === \"\\u200a\" ||\n    c === \"\\u2028\" ||\n    c === \"\\u2029\" ||\n    c === \"\\u202f\" ||\n    c === \"\\u205f\" ||\n    c === \"\\u3000\" ||\n    c === \"\\ufeff\"\n  );\n}\n\n/** One past the index of the last `)` among the first `n` characters of `stat`, or 0 when they hold none. */\n//@ pure\nexport function parenEnd(stat: string, n: number): number {\n  //@ type \\result nat\n  //@ type n nat\n  //@ decreases n\n  if (n === 0) return 0;\n  if (stat.slice(n - 1, n) === \")\") return n;\n  return parenEnd(stat, n - 1);\n}\n\n/** The first index from `i` whose character isn't white space, or the length of `text` when there is none. */\n//@ pure\nexport function spaceEnd(text: string, i: number): number {\n  //@ type \\result nat\n  //@ type i nat\n  //@ decreases text.length - i\n  if (i >= text.length) return i;\n  if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 1);\n  return i;\n}\n\n/** The first index from `i` whose character is white space, or the length of `text` when there is none. */\n//@ pure\nexport function wordEnd(text: string, i: number): number {\n  //@ type \\result nat\n  //@ type i nat\n  //@ decreases text.length - i\n  if (i >= text.length) return i;\n  if (isStatSpace(text.slice(i, i + 1))) return i;\n  return wordEnd(text, i + 1);\n}\n\n/** Whether every character of `text` from index `i` up to `j` is an ASCII digit. */\n//@ pure\nexport function allDigits(text: string, i: number, j: number): boolean {\n  //@ type i nat\n  //@ type j nat\n  //@ decreases j\n  if (j <= i) return true;\n  if (\"0123456789\".indexOf(text.slice(j - 1, j)) < 0) return false;\n  return allDigits(text, i, j - 1);\n}\n\n/** The number the ASCII digits of `text` from index `i` up to `j` spell. */\n//@ pure\nexport function digitsValue(text: string, i: number, j: number): number {\n  //@ type i nat\n  //@ type j nat\n  //@ decreases j\n  if (j <= i) return 0;\n  return digitsValue(text, i, j - 1) * 10 + \"0123456789\".indexOf(text.slice(j - 1, j));\n}\n\n/**\n * The process group `stat` names: the third run of characters other than white space after the last `)`, when the\n * text goes on after the run before it, the run is ASCII digits, and they spell a number from 1 to 2147483647, the\n * largest signed 32-bit PID. 0 when there is none.\n */\n//@ pure\nexport function statGroupOf(stat: string): number {\n  const close = parenEnd(stat, stat.length);\n  if (close === 0) return 0;\n  const stateEnd = wordEnd(stat, spaceEnd(stat, close));\n  if (stateEnd >= stat.length) return 0;\n  const parentEnd = wordEnd(stat, spaceEnd(stat, stateEnd));\n  if (parentEnd >= stat.length) return 0;\n  const groupStart = spaceEnd(stat, parentEnd);\n  const groupEnd = wordEnd(stat, groupStart);\n  if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd)) return 0;\n  const value = digitsValue(stat, groupStart, groupEnd);\n  if (value < 1 || value > 2147483647) return 0;\n  return value;\n}\n\n/** One past the index of the last `)` in `stat`, or 0 when it holds none. */\nfunction lastParenEnd(stat: string): number {\n  //@ type \\result nat\n  //@ type n nat\n  //@ ensures \\result === parenEnd(stat, stat.length)\n  let n = stat.length;\n  while (n > 0 && stat.slice(n - 1, n) !== \")\") {\n    //@ invariant n <= stat.length\n    //@ invariant parenEnd(stat, n) === parenEnd(stat, stat.length)\n    //@ decreases n\n    n = n - 1;\n  }\n  return n;\n}\n\n/** The first index from `i` whose character isn't white space, or the length of `text`. */\nfunction skipSpace(text: string, i: number): number {\n  //@ type \\result nat\n  //@ type i nat\n  //@ type k nat\n  //@ requires i <= text.length\n  //@ ensures \\result === spaceEnd(text, i)\n  let k = i;\n  let more = k < text.length && isStatSpace(text.slice(k, k + 1));\n  while (more) {\n    //@ invariant i <= k && k <= text.length\n    //@ invariant spaceEnd(text, k) === spaceEnd(text, i)\n    //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))\n    //@ decreases text.length - k\n    k = k + 1;\n    more = k < text.length && isStatSpace(text.slice(k, k + 1));\n  }\n  return k;\n}\n\n/** The first index from `i` whose character is white space, or the length of `text`. */\nfunction skipWord(text: string, i: number): number {\n  //@ type \\result nat\n  //@ type i nat\n  //@ type k nat\n  //@ requires i <= text.length\n  //@ ensures \\result === wordEnd(text, i)\n  let k = i;\n  let more = k < text.length && !isStatSpace(text.slice(k, k + 1));\n  while (more) {\n    //@ invariant i <= k && k <= text.length\n    //@ invariant wordEnd(text, k) === wordEnd(text, i)\n    //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))\n    //@ decreases text.length - k\n    k = k + 1;\n    more = k < text.length && !isStatSpace(text.slice(k, k + 1));\n  }\n  return k;\n}\n\n/**\n * The number the characters of `text` from `i` up to `j` spell, when they are ASCII digits and spell a number from 1\n * to 2147483647, and 0 otherwise. The running value stops growing once it passes 2147483647, so it stays a safe integer.\n */\nfunction groupFromDigits(text: string, i: number, j: number): number {\n  //@ type i nat\n  //@ type j nat\n  //@ type k nat\n  //@ requires i < j && j <= text.length\n  //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === digitsValue(text, i, j)\n  //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \\result === 0\n  let value = 0;\n  let k = i;\n  while (k < j && \"0123456789\".indexOf(text.slice(k, k + 1)) >= 0) {\n    //@ invariant i <= k && k <= j\n    //@ invariant allDigits(text, i, k)\n    //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)\n    //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647\n    //@ invariant 0 <= value && value <= 21474836479\n    //@ decreases j - k\n    const digit = \"0123456789\".indexOf(text.slice(k, k + 1));\n    if (value <= 2147483647) value = value * 10 + digit;\n    k = k + 1;\n  }\n  if (k < j || value > 2147483647) return 0;\n  return value;\n}\n\n/** The process group the text of `/proc/self/stat` names, from 1 to 2147483647, or 0 when it names none. */\nexport function statGroupId(stat: string): number {\n  // The stat reader takes the third field after the last closing parenthesis and returns 0 unless it is ASCII digits that spell a number from 1 to 2147483647\n  //@ ensures \\result === statGroupOf(stat)\n  const close = lastParenEnd(stat);\n  if (close === 0) return 0;\n  const stateEnd = skipWord(stat, skipSpace(stat, close));\n  if (stateEnd >= stat.length) return 0;\n  const parentEnd = skipWord(stat, skipSpace(stat, stateEnd));\n  if (parentEnd >= stat.length) return 0;\n  const groupStart = skipSpace(stat, parentEnd);\n  const groupEnd = skipWord(stat, groupStart);\n  if (groupStart >= groupEnd) return 0;\n  return groupFromDigits(stat, groupStart, groupEnd);\n}\n\n// The spot functions: exact answers, each proved from the contracts above alone, and each run by\n// process-stat-rules.test.ts. They sit here, beside the helper statGroupId's contract names: lsc 0.6.6 writes an\n// imported function's contract into another module with that helper unqualified and without its module, so a spot in\n// process-stat-rules.test.ts can't build.\n\n// pdd_spot: the group is the fifth field of an ordinary stat line.\n//@ ensures \\result === 5\nexport function spotPlainLine(): number {\n  return statGroupId(\"7 (sh) S 1 5 5 0\");\n}\n\n// pdd_spot: a program name holding a space and a closing parenthesis doesn't shift the fields.\n//@ ensures \\result === 99\nexport function spotNameWithParenthesis(): number {\n  return statGroupId(\"42 (a) b) S 10 99 99 0\");\n}\n\n// pdd_spot: a tab separates fields as a space does.\n//@ ensures \\result === 6\nexport function spotTabSeparator(): number {\n  return statGroupId(\"4 (x)\\tS\\t1\\t6\\t0\");\n}\n\n// pdd_spot: leading zeros spell the same number.\n//@ ensures \\result === 7\nexport function spotLeadingZeros(): number {\n  return statGroupId(\"4 (x) S 1 007 0\");\n}\n\n// pdd_spot: a group field that starts with digits but holds a letter names no group.\n//@ ensures \\result === 0\nexport function spotDigitsThenLetter(): number {\n  return statGroupId(\"4 (x) S 1 5x 0\");\n}\n\n// pdd_spot: 2147483647, the largest signed 32-bit PID, is a group.\n//@ ensures \\result === 2147483647\nexport function spotLargestGroup(): number {\n  return statGroupId(\"4 (x) S 1 2147483647 0\");\n}\n\n// pdd_spot: 2147483648, which wraps to a negative pid_t, names no group.\n//@ ensures \\result === 0\nexport function spotWrappingGroup(): number {\n  return statGroupId(\"4 (x) S 1 2147483648 0\");\n}\n\n// pdd_spot: group 0 names no group.\n//@ ensures \\result === 0\nexport function spotZeroGroup(): number {\n  return statGroupId(\"4 (x) S 1 0 0\");\n}\n\n// pdd_spot: a signed group names no group.\n//@ ensures \\result === 0\nexport function spotSignedGroup(): number {\n  return statGroupId(\"4 (x) S 1 -5 0\");\n}\n\n// pdd_spot: a line that ends before the group names no group.\n//@ ensures \\result === 0\nexport function spotShortLine(): number {\n  return statGroupId(\"4 (x) S 1\");\n}\n\n// pdd_spot: a line that ends in white space after the parent names no group.\n//@ ensures \\result === 0\nexport function spotEmptyGroup(): number {\n  return statGroupId(\"4 (x) S 1 \");\n}\n\n// pdd_spot: a line with no closing parenthesis names no group.\n//@ ensures \\result === 0\nexport function spotNoParenthesis(): number {\n  return statGroupId(\"4 x S 1 5 5\");\n}\n",
+  "packages/core/test/process-stat-rules-domain.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\n\nimport { isStatSpace, statGroupId, statGroupOf } from \"../src/process-stat-rules.ts\";\n\n// The proofs of process-stat-rules.ts read a string as Unicode characters, and Node reads it as UTF-16 code units, so\n// an index means something else in each. Every character the reader looks for is one code unit: `)`, the ASCII digits\n// and the 25 white space characters below, and no half of a surrogate pair is one of them. So an astral character, two\n// code units in Node and one character in the proof, is in both readings part of a run that isn't all digits, and the\n// group both find is the same. No number comes in, and the running value stays at most 21474836479, a safe integer. Lean\n// has no character for an unpaired surrogate, so lines that hold one are checked here against the reading\n// parseLinuxStatPgrp made before the reader was proved.\n\n/** The reading parseLinuxStatPgrp made before the reader was proved, with 0 for no group. */\nfunction splitReading(stat: string): number {\n  const close = stat.lastIndexOf(\")\");\n  if (close < 0) return 0;\n  const token = stat.slice(close + 1).trimStart().split(/\\s+/, 3)[2];\n  if (!token || !/^\\d+$/.test(token)) return 0;\n  const pgrp = Number(token);\n  return Number.isInteger(pgrp) && pgrp >= 1 && pgrp <= 0x7fffffff ? pgrp : 0;\n}\n\nconst units = Array.from({ length: 0x10000 }, (_, unit) => String.fromCharCode(unit));\nconst spaces = units.filter(unit => /\\s/.test(unit));\nconst astral = [\"\\u{1F600}\", \"\\u{10000}\", \"\\u{10FFFF}\", \"\\u{1D7CE}\"];\nconst lone = [\"\\uD800\", \"\\uDBFF\", \"\\uDC00\", \"\\uDFFF\", \"\\uDC00\\uD800\"];\nconst pieces = [\")\", \"(\", \"0\", \"1\", \"9\", \"00\", \"007\", \"2147483647\", \"2147483648\", \"4294967296\", \"99999999999999999999\", \"-1\", \"+1\", \"a\", \"S\", \"é\", \"\\u0085\", ...astral, ...lone, ...spaces];\nconst wellFormed = [...pieces.filter(piece => !lone.includes(piece)), ...astral];\nconst words = [\"S\", \"R\", \"1\", \"0\", \"10\", \"007\", \"2147483647\", \"2147483648\", \"99\", \"x\", \"1)\", \"(2\", \"3 4\", \"\", ...astral, ...lone];\n\n/** A deterministic sequence of whole numbers below n, so a failure names a line that reproduces. */\nfunction sequence(seed: number): (n: number) => number {\n  let state = seed;\n  return n => {\n    state = (state * 1103515245 + 12345) % 2147483648;\n    return state % n;\n  };\n}\n\n/** The line with each astral character written as the one code unit \"x\", where Node's and the proof's indexes agree. */\nconst oneUnitEach = (stat: string) => stat.replace(/[\\u{10000}-\\u{10FFFF}]/gu, \"x\");\n\ntest(\"the reader's white space is the 25 code units JavaScript's \\\\s, trimStart and split read as white space\", () => {\n  assert.equal(spaces.length, 25);\n  for (const unit of units) {\n    assert.equal(isStatSpace(unit), /\\s/.test(unit), `U+${unit.charCodeAt(0).toString(16)}`);\n    assert.equal(isStatSpace(unit), `${unit}x`.trimStart() === \"x\", `U+${unit.charCodeAt(0).toString(16)}`);\n  }\n  for (let point = 0x10000; point <= 0x10ffff; point++) {\n    if (/\\s/u.test(String.fromCodePoint(point))) assert.fail(`U+${point.toString(16)} is white space`);\n  }\n});\n\ntest(\"statGroupId reads named lines as the earlier reading did: U+0085, white space beyond ASCII, astral characters in each field, and the decimal boundaries\", () => {\n  assert.equal(isStatSpace(\"\\u0085\"), false);\n  const lines: [string, number][] = [\n    [\"4 (x) S 1\\u00855 0\", 0],\n    [\"4 (x) S\\u0085 1 5 0\", 5],\n    [\"4 (x)\\u00a0S\\u20281\\u30005\\ufeff0\", 5],\n    [\"4 (\\u{1F600}) S 1 5 0\", 5],\n    [\"4 (x) \\u{1F600} 1 5 0\", 5],\n    [\"4 (x) S\\u{1F600} 1 5 0\", 5],\n    [\"4 (x) S 1\\u{1F600} 5 0\", 5],\n    [\"4 (x) S 1 5\\u{1F600} 0\", 0],\n    [\"4 (x) S 1 \\u{1F600}5 0\", 0],\n    [\"4 (x) S 1 1 0\", 1],\n    [\"4 (x) S 1 0 0\", 0],\n    [\"4 (x) S 1 2147483647 0\", 2147483647],\n    [\"4 (x) S 1 2147483648 0\", 0],\n    [\"4 (x) S 1 02147483647 0\", 2147483647],\n    [\"4 (x) S 1 00000000000000000000001 0\", 1],\n    [\"4 (x) S 1 4294967295 0\", 0],\n    [\"4 (x) S 1 4294967296 0\", 0],\n    [\"4 (x) S 1 9007199254740993 0\", 0],\n    [\"4 (x) S 1 1e3 0\", 0],\n    [\"4 (x) S 1 0x10 0\", 0],\n    [\"4 (x) S 1 +1 0\", 0],\n    [\"4 (x) S 1 1.0 0\", 0],\n    [\"4 (x) S 1 5x 0\", 0],\n    [\"4 (x) S 1 \\uff15 0\", 0],\n    [\"4 (x) S 1 \\u0663 0\", 0],\n  ];\n  for (const [stat, group] of lines) {\n    assert.equal(statGroupId(stat), group, JSON.stringify(stat));\n    assert.equal(splitReading(stat), group, JSON.stringify(stat));\n    assert.equal(statGroupOf(stat), group, JSON.stringify(stat));\n  }\n});\n\ntest(\"statGroupId reads the group as the earlier reading did, on random lines with astral characters, lone surrogates and every white space\", () => {\n  const next = sequence(7);\n  for (let at = 0; at < 100_000; at++) {\n    let stat = \"\";\n    for (let length = next(12); length > 0; length--) stat += pieces[next(pieces.length)];\n    const group = statGroupId(stat);\n    assert.equal(group, splitReading(stat), JSON.stringify(stat));\n    assert.equal(statGroupOf(stat), group, JSON.stringify(stat));\n  }\n});\n\ntest(\"statGroupId reads the group as the earlier reading did, on stat-shaped lines\", () => {\n  const next = sequence(11);\n  const gap = () => {\n    let text = \"\";\n    for (let count = 1 + next(3); count > 0; count--) text += spaces[next(spaces.length)];\n    return text;\n  };\n  let found = 0;\n  for (let at = 0; at < 100_000; at++) {\n    let name = \"\";\n    for (let count = next(4); count > 0; count--) name += pieces[next(pieces.length)];\n    const pick = () => words[next(words.length)];\n    const stat = `${next(100)} (${name})${next(2) ? gap() : \"\"}${pick()}${gap()}${pick()}${gap()}${pick()}${next(2) ? gap() + pick() : \"\"}`;\n    const group = statGroupId(stat);\n    assert.equal(group, splitReading(stat), JSON.stringify(stat));\n    assert.equal(statGroupOf(stat), group, JSON.stringify(stat));\n    if (group !== 0) found++;\n  }\n  assert.ok(found > 1000);\n});\n\ntest(\"an astral character counts as one character other than white space, as it does in the proof\", () => {\n  const next = sequence(13);\n  for (let at = 0; at < 20_000; at++) {\n    let stat = \"\";\n    for (let length = next(12); length > 0; length--) stat += wellFormed[next(wellFormed.length)];\n    assert.equal(statGroupId(stat), statGroupId(oneUnitEach(stat)), JSON.stringify(stat));\n  }\n  assert.equal(statGroupId(\"42 (\\u{1F600}) S 10 99 0\"), 99);\n  assert.equal(statGroupId(\"42 (n) S 10 99\\u{1F600} 0\"), 0);\n});\n\ntest(\"statGroupId reads million-character lines in a loop, not by recursion\", () => {\n  assert.equal(statGroupId(`1 (x) S 2 3 ${\"x\".repeat(1_000_000)}`), 3);\n  assert.equal(statGroupId(`1 (x)${\" \".repeat(1_000_000)}S 2 3`), 3);\n  assert.equal(statGroupId(\")\".repeat(1_000_000)), 0);\n  assert.equal(statGroupId(`1 (x) S 2 ${\"0\".repeat(1_000_000)}7 0`), 7);\n  assert.equal(statGroupId(`1 (x) S 2 ${\"9\".repeat(1_000_000)} 0`), 0);\n});\n"
+ },
+ "commits": {
+  "packages/core/src/process-stat-rules.proof.lean": "654695b4e765e03cf955cf297e951d823227c154",
+  "packages/core/src/process-stat-rules.spec.lean": "654695b4e765e03cf955cf297e951d823227c154",
+  "packages/core/src/process-stat-rules.test.ts": "654695b4e765e03cf955cf297e951d823227c154",
+  "packages/core/src/process-stat-rules.ts": "654695b4e765e03cf955cf297e951d823227c154",
+  "packages/core/test/process-stat-rules-domain.test.ts": "654695b4e765e03cf955cf297e951d823227c154"
+ }
+}
