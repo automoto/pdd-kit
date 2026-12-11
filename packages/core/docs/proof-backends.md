@@ -256,7 +256,7 @@ To run each gate on your machine, use these commands:
 
 - Each function that `lsc` reads needs a proved `.spec` theorem.
 - `//@ skip` fails, except on whole refuted-SPOT functions in test files that nothing imports. An incomplete `//@ verify` fails.
-- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. `mutate` runs the same check after the check passes for each mutant.
+- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. `mutate` runs the same check after the check passes for each mutant, after its clause check: each unit file's `//@` clauses, read with the pinned `lsc` as CI's clause check reads them, must stay inside the faithful subset.
 - `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
 - Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment.
 

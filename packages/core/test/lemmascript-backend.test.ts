@@ -1,4 +1,4 @@
-import { pinnedTools, temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
@@ -1495,12 +1495,13 @@ test("the report's Lake package and the build's lake_package agree, from any fol
 });
 
 // A refuted SPOT is skipped (//@ skip), so the check's line never proves it: a contract weakened until the answer it
-// rules out follows would pass. The check's step checks each one with its skip off, as the trust account does.
+// rules out follows would pass. The check's step checks each one with its skip off, as the trust account does. The unit
+// file here holds no //@ clause, so the clause check the step runs first reads nothing.
 test("LemmaScript's check step checks the refuted SPOTs of the unit's files and the .test.ts beside each, runs nothing without one, and exits 125 when one can't be checked", async () => {
     const root = temporary("pdd-kit-lemmascript-step-");
     await mkdir(join(root, "src"));
     await writeFile(join(root, "package.json"), "{}\n");
-    await writeFile(join(root, "src", "clamp.ts"), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    await writeFile(join(root, "src", "clamp.ts"), "export function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
     const step = ls.commands.checkStep!(unit())!;
     const env = { PATH: "" };
     assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "no test file: nothing to check");
@@ -1513,6 +1514,20 @@ test("LemmaScript's check step checks the refuted SPOTs of the unit's files and 
     const unchecked = await step.run(root, env, AbortSignal.timeout(60_000));
     assert.equal(unchecked.exitCode, 125, unchecked.output);
     assert.match(unchecked.output, /^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m);
+});
+
+// The step reads each unit file's //@ clauses with the pinned lsc before any refuted SPOT: one it can't read, as with no
+// pinned lsc in the tools folder, can't be judged, so the step exits 125 and runs no refuted SPOT.
+test("LemmaScript's check step reads the unit's //@ clauses first, and exits 125 naming the file when the pinned lsc can't read them", async () => {
+    const root = temporary("pdd-kit-lemmascript-clauses-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "package.json"), "{}\n");
+    await writeFile(join(root, "src", "clamp.ts"), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    const step = ls.commands.checkStep!(unit())!;
+    assert.match(step.describe, /^the \/\/@ clauses of each unit file, read with the pinned lsc as CI's clause check reads them, which the faithful subset must admit; then each refuted SPOT/);
+    const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
+    assert.equal(unread.exitCode, 125, unread.output);
+    assert.match(unread.output, /^PROBLEM {4}src\/clamp\.ts {2}can't have its \/\/@ clauses checked against the faithful subset: lsc info failed: /m);
 });
 
 test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {
@@ -2641,6 +2656,41 @@ test("real LemmaScript: a unit whose files name their Lean modules with //@ lean
             assert.equal(ran.code, 0, `${step.name}: ${ran.out}`);
             if (step.run.argv.join(" ").includes("trust-gate.mjs")) assert.match(ran.out, /^proved {5}inc {2}src\/pddnamed\.ts /m, "the CI gate finds the unit by its renamed .def.lean");
         }
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// Lean reads an element past an array's end as the type's default, so a contract whose bound before a read is loosened
+// can still prove: mutate's check line passes such a spec mutant. Its step's clause check, which reads the clauses as
+// CI's clause check does, refuses the read, so the mutant is killed there, while the untouched unit passes it.
+test("real LemmaScript: mutate's check step kills a spec mutant that loosens the bound before a clause's element read at the clause check, though Lean still proves it, and passes the untouched unit", { skip: real, timeout: 1_800_000 }, async () => {
+    const elementAt = (bound: string) => [`//@ requires 0 <= i && i ${bound} s.length`, "//@ ensures \\result === s[i]", "export function elementAt(s: number[], i: number): number {", "  return s[i]!;", "}", ""].join("\n");
+    const cwd = await fixture(["pddat.types", "pddat.def", "pddat.proof"], {
+        "pddat.ts": elementAt("<"),
+        "pddat.proof.lean": "import «pddat.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct elementAt by\n  velvet_vcgen [elementAt] with (expose_names; try finish)\n  all_goals (simp_all [Pure.elementAt])\n",
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const pddat = unit({ name: "pddat", source: "src/pddat.ts::elementAt", files: ["src/pddat.ts"] });
+        const line = () => {
+            const command = ls.commands.check(pddat);
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const step = ls.commands.checkStep!(pddat)!;
+        const stepEnv = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+        const untouched = await line();
+        assert.equal(untouched.code, 0, untouched.out);
+        assert.deepEqual(await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000)), { exitCode: 0, output: "" }, "the untouched unit's clauses are inside the faithful subset");
+
+        await writeFile(join(cwd, "src", "pddat.ts"), elementAt("<="));
+        const loosened = await line();
+        assert.equal(loosened.code, 0, `Lean still proves the loosened contract, so the line passes the mutant: ${loosened.out}`);
+        const killed = await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000));
+        assert.equal(killed.exitCode, 1, killed.output);
+        assert.match(killed.output, /^UNFAITHFUL src\/pddat\.ts:2 {2}`elementAt`'s ensures `s\[i\]` reads an element where nothing before it in the clause, the requires or the clause's group shows the index is in range/m);
+        assert.doesNotMatch(killed.output, /REFUTED|refuted/, "no refuted SPOT runs after the clause check refused the mutant");
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

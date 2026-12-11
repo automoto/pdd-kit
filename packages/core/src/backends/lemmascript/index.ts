@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
@@ -10,6 +11,7 @@ import { posixSh } from "../sh.ts";
 import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
+import { faithfulClauseProblemsIn } from "./faithful.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
@@ -376,6 +378,42 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
 }
 
 /**
+ * The step of LemmaScript's check that pdd-kit runs after its line: the clause check, then the refuted SPOTs
+ * (refutedSpotsStep). The clause check reads the `//@` clauses of each unit file, the files a spec mutant changes, as
+ * CI's clause check reads them (faithfulClauseProblemsIn: the pinned lsc's typed IR, run in the file's folder), and the
+ * faithful subset must admit every read. Lean reads an element read past an array's end as the type's default, so a
+ * spec mutant that loosens the bound before a read can still prove and pass the line; the clause check refuses it, and
+ * the step exits 1, as a check that judged the mutant does, before any refuted SPOT runs. A file whose clauses can't be
+ * read exits 125, as a check that can't test what it was given does. A run the signal stops ends the step with it.
+ */
+function checkStep(unit: Pick<Unit, "source" | "files">): CheckStep {
+  const files = unitFiles(unit);
+  const spots = refutedSpotsStep(unit);
+  return {
+    describe: `the //@ clauses of each unit file, read with the pinned lsc as CI's clause check reads them, which the faithful subset must admit; then ${spots.describe}`,
+    run: async (root, env, signal, onLeftRunning) => {
+      const lines: string[] = [];
+      let refused = false;
+      let unread = false;
+      for (const file of [...new Set(files.map(file => resolve(root, file)))]) {
+        const problems = await faithfulClauseProblemsIn(file, dirname(file), undefined, signal);
+        signal.throwIfAborted();
+        const shown = pathFrom(root, file);
+        for (const problem of problems) {
+          if (problem.unread) unread = true;
+          else refused = true;
+          lines.push(problem.unread ? `PROBLEM    ${shown}  ${problem.detail}` : `UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.detail}`);
+        }
+      }
+      const output = lines.map(line => `${line}\n`).join("");
+      if (refused || unread) return { exitCode: refused ? 1 : 125, output };
+      const checked = await spots.run(root, env, signal, onLeftRunning);
+      return { exitCode: checked.exitCode, output: `${output}${checked.output}` };
+    },
+  };
+}
+
+/**
  * The step of LemmaScript's check that pdd-kit runs after its line, in the project at `root`: each refuted SPOT of the
  * test files the line built (each unit file, and the `.test.ts` beside it), with its `//@ skip` off, which Lean must not
  * prove, checked as the trust account checks it (refuteSpots). Every refuted SPOT Lean doesn't prove passes; one it
@@ -522,7 +560,7 @@ export const lemmascript = {
   ensureTool: (_cwd, signal) => pinnedLsc(signal),
   setup: { pins, layout: lemmascriptLayout, install: [lscInstall, elan, toolchain, checkouts], ready },
   translators: [lsc],
-  commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => refutedSpotsStep(unit), prove: unit => generateAndBuild(unit, true) },
+  commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => checkStep(unit), prove: unit => generateAndBuild(unit, true) },
   ci: {
     install: [
       { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },
