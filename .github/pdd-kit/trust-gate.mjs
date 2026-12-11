@@ -10206,8 +10206,428 @@ const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha25
 return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
 })();
 
+// shell-line-rules.ts
+const module_shell_line_rules = (() => {
+/**
+ * The decisions shell-lines.ts's `sh` makes, on plain values, proved with LemmaScript: what its POSIX shell reader does
+ * with each character of a command, where it refuses a line continuation, where a value may land and when one that
+ * starts with `-` is refused, when a word ends a command's options, how long a parameter expansion is, how `sh.path`
+ * writes a path, and which words `shellQuote` leaves as they are. shell-lines.ts keeps the reader's frames, the
+ * template and the quoting by the proved `shQuote` of shell-words.ts, and asks these rules.
+ */
+/** Whether `c` is a character a shell reads as itself in a word: an ASCII letter or digit, or one of `_@%+=:,./-`. */
+//@ pure
+function isPlainChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isPlainChar(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-".indexOf(c) >= 0;
+}
+/**
+ * What a POSIX shell reads from the argument `word`, from index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), and a
+ * plain character is itself. `state` is 0 outside quotes, 1 inside single quotes and 2 after a backslash; `acc` is what
+ * was read before `i`. It fails (`ok` false) for anything else, which a shell might expand, split or read as syntax, and
+ * for a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readArgumentFrom(word, i, state, acc) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readArgumentFrom(word, i + 1, 0, acc);
+        return readArgumentFrom(word, i + 1, 1, acc + c);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readArgumentFrom(word, i + 1, 0, acc + c);
+    }
+    if (c === "'")
+        return readArgumentFrom(word, i + 1, 1, acc);
+    if (c === "\\")
+        return readArgumentFrom(word, i + 1, 2, acc);
+    if (isPlainChar(c))
+        return readArgumentFrom(word, i + 1, 0, acc + c);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of the argument `word`. */
+//@ pure
+function readArgument(word) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readArgument(word)
+    return readArgumentFrom(word, 0, 0, "");
+}
+/** The inside of `text`'s first `n` characters as `shQuote` writes them: each `'` as `'\''`, as in shell-words.ts. */
+//@ pure
+function quotedBody(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return quotedBody(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** Whether `shellQuote` leaves `word` as it is: it is not empty, and every character of it is plain. */
+function isPlainWord(word) {
+    //@ type i nat
+    // A word goes unquoted only when it is not empty and every character of it is a letter, a digit or one of _@%+=:,./-
+    //@ ensures \result <==> (word.length > 0 && forall(k: nat, k < word.length ==> isPlainChar(word.slice(k, k + 1))))
+    let plain = word.length > 0;
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant plain <==> (word.length > 0 && forall(k: nat, k < i ==> isPlainChar(word.slice(k, k + 1))))
+        //@ decreases word.length - i
+        if (!isPlainChar(word.slice(i, i + 1)))
+            plain = false;
+        i = i + 1;
+    }
+    return plain;
+}
+/**
+ * `shellQuote`'s word for `word`: `word` itself when it is plain, else `quoted`, the proved `shQuote(word)`, which
+ * shell-words.ts proves is `'`, `quotedBody(word, word.length)` and `'`.
+ */
+function shellQuoteWord(word, quoted) {
+    //@ requires quoted === "'" + quotedBody(word, word.length) + "'"
+    // Every word shellQuote writes is one sh argument that the shell reads back as exactly that word
+    //@ ensures readArgument(\result).ok && readArgument(\result).text === word
+    // Note: which of the two it writes.
+    //@ ensures \result === (word.length > 0 && forall(k: nat, k < word.length ==> isPlainChar(word.slice(k, k + 1))) ? word : quoted)
+    if (isPlainWord(word))
+        return word;
+    return quoted;
+}
+/**
+ * What the shell reader does with the character `c` of a command, `next` the character after it ("" at the end) and
+ * `started` whether a word has started:
+ * - "single-quote", "double-quote", "escape", "backtick" or "expansion" (`$`) start or continue a word;
+ * - "comment" for a `#` that starts a word, "word-end" for a blank, "command-end" for a newline, `;`, `&` or `|`;
+ * - "subshell" and "subshell-end" for `(` and `)`;
+ * - "here-document" for `<<`, which sh refuses;
+ * - "redirection" for `<` or `>`, and "redirection-pair" when `&`, `>` or `|` follows and joins it;
+ * - "glob" for `*`, `?`, `[` and `~`, which can expand the word to other names;
+ * - "literal" for every other character, which is part of the word as it is.
+ */
+function commandAction(c, next, started) {
+    // The reader gives each character a POSIX shell reads as syntax in a command its action, and reads every other character as part of a word
+    //@ ensures \result === (c === "'" ? "single-quote" : c === "\"" ? "double-quote" : c === "\\" ? "escape" : c === "`" ? "backtick" : c === "$" ? "expansion" : c === "#" && !started ? "comment" : c === " " || c === "\t" ? "word-end" : c === "\n" || c === ";" || c === "&" || c === "|" ? "command-end" : c === "(" ? "subshell" : c === ")" ? "subshell-end" : c === "<" && next === "<" ? "here-document" : (c === "<" || c === ">") && (next === "&" || next === ">" || next === "|") ? "redirection-pair" : c === "<" || c === ">" ? "redirection" : c === "*" || c === "?" || c === "[" || c === "~" ? "glob" : "literal")
+    if (c === "'")
+        return "single-quote";
+    if (c === "\"")
+        return "double-quote";
+    if (c === "\\")
+        return "escape";
+    if (c === "`")
+        return "backtick";
+    if (c === "$")
+        return "expansion";
+    if (c === "#" && !started)
+        return "comment";
+    if (c === " " || c === "\t")
+        return "word-end";
+    if (c === "\n" || c === ";" || c === "&" || c === "|")
+        return "command-end";
+    if (c === "(")
+        return "subshell";
+    if (c === ")")
+        return "subshell-end";
+    if (c === "<" && next === "<")
+        return "here-document";
+    if ((c === "<" || c === ">") && (next === "&" || next === ">" || next === "|"))
+        return "redirection-pair";
+    if (c === "<" || c === ">")
+        return "redirection";
+    if (c === "*" || c === "?" || c === "[" || c === "~")
+        return "glob";
+    return "literal";
+}
+/**
+ * Whether the reader refuses a line continuation at `c`, `next` the character after it ("" at the end), where the frame
+ * it reads in is `frame`: "single", "comment" or "escape", or any other.
+ */
+function continuationRefused(c, next, frame) {
+    // A backslash before a newline is refused wherever the shell removes it, everywhere but inside single quotes, in a comment or right after another backslash
+    //@ ensures \result <==> (c === "\\" && next === "\n" && frame !== "single" && frame !== "comment" && frame !== "escape")
+    return c === "\\" && next === "\n" && frame !== "single" && frame !== "comment" && frame !== "escape";
+}
+/**
+ * Where a value `sh` inserts lands: "word" where the shell reads a word, "not-a-word" anywhere else, and "option" for a
+ * value that starts with `-` (`dash`) where it would start a word. `wordFrame` is whether the reader is in a command,
+ * `afterLoneDollar` whether a lone `$` comes right before it, `literal` how many literal characters the word holds since
+ * its last expansion, `optionsEnded` whether a `--` word ended the command's options, and `redirect` whether the word is
+ * a redirection's operand.
+ */
+function insertionVerdict(wordFrame, afterLoneDollar, dash, literal, optionsEnded, redirect) {
+    // A value lands only where the shell reads a word, never right after a lone $, and one that starts with - only after a literal character or a -- that ended the options
+    //@ ensures \result === "not-a-word" <==> (!wordFrame || afterLoneDollar)
+    //@ ensures \result === "option" <==> (wordFrame && !afterLoneDollar && dash && literal === 0 && !(optionsEnded && !redirect))
+    //@ ensures \result === "word" || \result === "not-a-word" || \result === "option"
+    if (!wordFrame || afterLoneDollar)
+        return "not-a-word";
+    if (dash && literal === 0 && !(optionsEnded && !redirect))
+        return "option";
+    return "word";
+}
+/**
+ * Whether a command's options have ended once its word `word` ends: `quoted` is whether any of the word was quoted,
+ * `redirect` whether it is a redirection's operand, and `optionsEnded` whether they had ended before it.
+ */
+function optionsEndAfter(word, quoted, redirect, optionsEnded) {
+    // A word ends a command's options only when it is an unquoted -- that is not a redirection's operand, and options that ended stay ended
+    //@ ensures \result <==> (optionsEnded || (!redirect && !quoted && word === "--"))
+    if (redirect)
+        return optionsEnded;
+    return optionsEnded || (word === "--" && !quoted);
+}
+/** Whether `c` starts a parameter's name: an ASCII letter or `_`. */
+//@ pure
+function isNameStart(c) {
+    // Note: the call is the function itself, which the proofs rely on.
+    //@ ensures \result === isNameStart(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".indexOf(c) >= 0;
+}
+/** Whether `c` goes on in a parameter's name: an ASCII letter, a digit or `_`. */
+//@ pure
+function isNameChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isNameChar(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** Whether `c` is a special parameter or a positional one: a digit, or one of `@*#?$!-`. */
+//@ pure
+function isSpecialParameter(c) {
+    // Note: the call is the function itself, which the proofs rely on.
+    //@ ensures \result === isSpecialParameter(c)
+    return c !== "" && "0123456789@*#?$!-".indexOf(c) >= 0;
+}
+/** Where the name that runs from `j` in `text` ends: the first index from `j` on that holds no name character. */
+//@ pure
+function nameEnd(text, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return j;
+    if (!isNameChar(text.slice(j, j + 1)))
+        return j;
+    return nameEnd(text, j + 1);
+}
+/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
+function parameterLength(text, i) {
+    //@ type i nat
+    //@ type j nat
+    // A parameter expansion takes its $, then a name's letters, digits and underscores, or one special or positional character, and nothing more
+    //@ ensures \result === (isNameStart(text.slice(i + 1, i + 2)) ? nameEnd(text, i + 2) - i : isSpecialParameter(text.slice(i + 1, i + 2)) ? 2 : 1)
+    const first = text.slice(i + 1, i + 2);
+    if (isNameStart(first)) {
+        let j = i + 2;
+        // The test is isNameChar's, written out: lsc reads a call in a loop's condition as a method's.
+        while (j < text.length && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(text.slice(j, j + 1)) >= 0) {
+            //@ invariant i + 2 <= j
+            //@ invariant nameEnd(text, j) === nameEnd(text, i + 2)
+            //@ decreases text.length - j
+            j = j + 1;
+        }
+        return j - i;
+    }
+    if (isSpecialParameter(first))
+        return 2;
+    return 1;
+}
+/** The operand `sh.path` writes for `path`: `./` before a path that starts with `-`, and the path itself otherwise. */
+function pathOperand(path) {
+    // A path sh.path writes never starts with -: one that does gets ./ before it, and any other stays as it is
+    //@ ensures \result.slice(0, 1) !== "-"
+    //@ ensures \result === (path.slice(0, 1) === "-" ? "./" + path : path)
+    if (path.slice(0, 1) === "-")
+        return "./" + path;
+    return path;
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. shell-line-rules.test.ts runs them in Node, and its
+// refuted spots claim a wrong answer from a spot's proved contract.
+// pdd_spot: a plain word goes unquoted.
+//@ ensures \result === "Z_9@%+=:,./-"
+function spotPlainWordStays() {
+    return shellQuoteWord("Z_9@%+=:,./-", "'Z_9@%+=:,./-'");
+}
+// pdd_spot: a word with a space is quoted.
+//@ ensures \result === "'a b'"
+function spotSpaceQuoted() {
+    return shellQuoteWord("a b", "'a b'");
+}
+// pdd_spot: the empty word is quoted.
+//@ ensures \result === "''"
+function spotEmptyQuoted() {
+    return shellQuoteWord("", "''");
+}
+// pdd_spot: a word with a quote reads back through the shell.
+//@ ensures \result === "it's"
+function spotQuoteReadsBack() {
+    const word = shellQuoteWord("it's", "'it'\\''s'");
+    const read = readArgument(word);
+    return read.text;
+}
+// pdd_spot: a $ is not plain.
+//@ ensures \result === false
+function spotDollarNotPlain() {
+    return isPlainWord("$x");
+}
+// pdd_spot: a shell reads an unquoted $ as an expansion, not as the word.
+//@ ensures \result === false
+function spotDollarExpands() {
+    return readArgument("$x").ok;
+}
+// pdd_spot: a ~ is not plain.
+//@ ensures \result === false
+function spotTildeNotPlain() {
+    return isPlainWord("~");
+}
+// pdd_spot: a quote starts a quoted part of a word.
+//@ ensures \result === "single-quote"
+function spotSingleQuote() {
+    return commandAction("'", "a", false);
+}
+// pdd_spot: a # where a word starts begins a comment.
+//@ ensures \result === "comment"
+function spotHashStartsComment() {
+    return commandAction("#", "c", false);
+}
+// pdd_spot: a # inside a word is part of it.
+//@ ensures \result === "literal"
+function spotHashInWord() {
+    return commandAction("#", "c", true);
+}
+// pdd_spot: a ; ends the command.
+//@ ensures \result === "command-end"
+function spotSemicolonEndsCommand() {
+    return commandAction(";", " ", true);
+}
+// pdd_spot: << is a here-document.
+//@ ensures \result === "here-document"
+function spotHereDocument() {
+    return commandAction("<", "<", false);
+}
+// pdd_spot: >& is one redirection operator.
+//@ ensures \result === "redirection-pair"
+function spotRedirectionPair() {
+    return commandAction(">", "&", true);
+}
+// pdd_spot: > alone is a redirection.
+//@ ensures \result === "redirection"
+function spotRedirection() {
+    return commandAction(">", "", true);
+}
+// pdd_spot: a ~ can expand the word.
+//@ ensures \result === "glob"
+function spotTildeGlob() {
+    return commandAction("~", "/", false);
+}
+// pdd_spot: a line continuation inside double quotes is refused.
+//@ ensures \result === true
+function spotContinuationInDouble() {
+    return continuationRefused("\\", "\n", "double");
+}
+// pdd_spot: inside single quotes a backslash and a newline are text.
+//@ ensures \result === false
+function spotContinuationInSingle() {
+    return continuationRefused("\\", "\n", "single");
+}
+// pdd_spot: a value lands where a word starts.
+//@ ensures \result === "word"
+function spotValueInWord() {
+    return insertionVerdict(true, false, false, 0, false, false);
+}
+// pdd_spot: a value inside quotes is not a word.
+//@ ensures \result === "not-a-word"
+function spotValueInQuotes() {
+    return insertionVerdict(false, false, false, 3, true, false);
+}
+// pdd_spot: a value right after a lone $ is not a word.
+//@ ensures \result === "not-a-word"
+function spotValueAfterLoneDollar() {
+    return insertionVerdict(true, true, false, 0, false, false);
+}
+// pdd_spot: a value that starts with - where a word starts is refused.
+//@ ensures \result === "option"
+function spotDashStartsWord() {
+    return insertionVerdict(true, false, true, 0, false, false);
+}
+// pdd_spot: after a --, a - value is a word.
+//@ ensures \result === "word"
+function spotDashAfterOptionsEnd() {
+    return insertionVerdict(true, false, true, 0, true, false);
+}
+// pdd_spot: a - value as a redirection's operand is still refused.
+//@ ensures \result === "option"
+function spotDashAsRedirectionOperand() {
+    return insertionVerdict(true, false, true, 0, true, true);
+}
+// pdd_spot: after a literal character, a - value is inside the word.
+//@ ensures \result === "word"
+function spotDashAfterLiteral() {
+    return insertionVerdict(true, false, true, 1, false, false);
+}
+// pdd_spot: an unquoted -- ends the options.
+//@ ensures \result === true
+function spotDoubleDashEnds() {
+    return optionsEndAfter("--", false, false, false);
+}
+// pdd_spot: a quoted -- ends nothing.
+//@ ensures \result === false
+function spotQuotedDoubleDash() {
+    return optionsEndAfter("--", true, false, false);
+}
+// pdd_spot: a -- that is a redirection's operand ends nothing.
+//@ ensures \result === false
+function spotRedirectionDoubleDash() {
+    return optionsEndAfter("--", false, true, false);
+}
+// pdd_spot: options that ended stay ended.
+//@ ensures \result === true
+function spotOptionsStayEnded() {
+    return optionsEndAfter("x", true, true, true);
+}
+// pdd_spot: $name takes the $ and its name.
+//@ ensures \result === 5
+function spotNameParameter() {
+    return parameterLength("$name rest", 0);
+}
+// pdd_spot: $1x takes the $ and one digit.
+//@ ensures \result === 2
+function spotPositionalParameter() {
+    return parameterLength("$1x", 0);
+}
+// pdd_spot: a $ before a space counts one.
+//@ ensures \result === 1
+function spotLoneDollar() {
+    return parameterLength("$ x", 0);
+}
+// pdd_spot: ${ counts one: the brace opens an expansion the reader reads on.
+//@ ensures \result === 1
+function spotBraceParameter() {
+    return parameterLength("${x}", 0);
+}
+// pdd_spot: a path that starts with - gets ./ before it.
+//@ ensures \result === "./-rf"
+function spotDashPath() {
+    return pathOperand("-rf");
+}
+// pdd_spot: another path stays as it is.
+//@ ensures \result === "/a b"
+function spotPlainPath() {
+    return pathOperand("/a b");
+}
+return { isPlainChar, readArgumentFrom, readArgument, quotedBody, isPlainWord, shellQuoteWord, commandAction, continuationRefused, insertionVerdict, optionsEndAfter, isNameStart, isNameChar, isSpecialParameter, nameEnd, parameterLength, pathOperand, spotPlainWordStays, spotSpaceQuoted, spotEmptyQuoted, spotQuoteReadsBack, spotDollarNotPlain, spotDollarExpands, spotTildeNotPlain, spotSingleQuote, spotHashStartsComment, spotHashInWord, spotSemicolonEndsCommand, spotHereDocument, spotRedirectionPair, spotRedirection, spotTildeGlob, spotContinuationInDouble, spotContinuationInSingle, spotValueInWord, spotValueInQuotes, spotValueAfterLoneDollar, spotDashStartsWord, spotDashAfterOptionsEnd, spotDashAsRedirectionOperand, spotDashAfterLiteral, spotDoubleDashEnds, spotQuotedDoubleDash, spotRedirectionDoubleDash, spotOptionsStayEnded, spotNameParameter, spotPositionalParameter, spotLoneDollar, spotBraceParameter, spotDashPath, spotPlainPath };
+})();
+
 // shell-lines.ts
 const module_shell_lines = (() => {
+const { commandAction, continuationRefused, insertionVerdict, optionsEndAfter, parameterLength, pathOperand, shellQuoteWord } = module_shell_line_rules;
 const { shQuote } = module_shell_words;
 /**
  * Shell lines built from a template, where every value is one sh word with its exact characters. `sh` quotes each
@@ -10215,15 +10635,12 @@ const { shQuote } = module_shell_words;
  * `sh`, `sh.raw` or `sh.path` built is inserted as it is, never quoted twice.
  *
  * `sh` reads the template as a POSIX shell does, as far as quoting goes, so a value only ever lands where the shell reads
- * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document.
+ * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document. What the
+ * reader does with each character, where a value may land, the `--` rule and how `sh.path` and `shellQuote` write a
+ * word are the proved rules of shell-line-rules.ts; the reader's frames and the template stay here.
  */
 const shellTextBrand = Symbol("shell text");
 const shellArgumentBrand = Symbol("shell argument");
-/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
-function parameterLength(text, i) {
-    const name = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(text.slice(i + 1));
-    return 1 + (name?.[0].length ?? 0);
-}
 /** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
 class ShellReader {
     frames = [this.command(false)];
@@ -10246,11 +10663,8 @@ class ShellReader {
     endWord(frame) {
         if (!frame.started)
             return;
-        if (frame.redirect)
-            frame.redirect = false;
-        else if (frame.word === "--" && !frame.quoted)
-            frame.optionsEnded = true;
-        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0 });
+        frame.optionsEnded = optionsEndAfter(frame.word, frame.quoted, frame.redirect, frame.optionsEnded);
+        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0, redirect: false });
     }
     endCommand(frame) {
         this.endWord(frame);
@@ -10279,10 +10693,11 @@ class ShellReader {
     /** Checks that a word inserted at `at`, as `insertion` says, lands where the shell reads a word. */
     check(insertion, at) {
         const frame = this.wordFrame();
-        if (!frame || this.afterLoneDollar === at) {
+        const verdict = insertionVerdict(frame !== undefined, this.afterLoneDollar === at, insertion.dash, frame?.literal ?? 0, frame?.optionsEnded ?? false, frame?.redirect ?? false);
+        if (verdict === "not-a-word") {
             throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or right after a lone $: ${JSON.stringify(insertion.shown)}`);
         }
-        if (insertion.dash && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
+        if (verdict === "option") {
             throw new Error(`The value ${JSON.stringify(insertion.shown)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
         }
     }
@@ -10301,7 +10716,7 @@ class ShellReader {
             const frame = this.current;
             // The shell removes a backslash before a newline before it reads words, outside single quotes and comments, so
             // `$` or `<` before one joins what follows it: sh doesn't build them.
-            if (c === "\\" && text[i + 1] === "\n" && frame.kind !== "single" && frame.kind !== "comment" && frame.kind !== "escape") {
+            if (continuationRefused(c, text[i + 1] ?? "", frame.kind)) {
                 throw new Error("sh doesn't build line continuations: the shell removes a backslash before a newline before it reads words, so what follows joins what came before. Write the line whole, or end it and start another.");
             }
             switch (frame.kind) {
@@ -10377,55 +10792,57 @@ class ShellReader {
     /** Reads one character, or one operator or expansion, at `text[i]` in a command frame; returns how many it read. */
     readCommand(frame, text, i) {
         const c = text[i];
-        const next = text[i + 1];
-        if (c === "'" || c === "\"") {
-            Object.assign(frame, { started: true, quoted: true });
-            this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
-        }
-        else if (c === "\\") {
-            // A backslash makes the character after it literal.
-            Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
-            this.frames.push({ kind: "escape" });
-        }
-        else if (c === "`") {
-            Object.assign(frame, { started: true, literal: 0 });
-            this.frames.push({ kind: "backtick" });
-        }
-        else if (c === "$") {
-            Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
-            return this.expansion(text, i);
-        }
-        else if (c === "#" && !frame.started) {
-            this.frames.push({ kind: "comment" });
-        }
-        else if (c === " " || c === "\t") {
-            this.endWord(frame);
-        }
-        else if (c === "\n" || c === ";" || c === "&" || c === "|") {
-            this.endCommand(frame);
-        }
-        else if (c === "(") {
-            this.endCommand(frame);
-            this.frames.push(this.command(true));
-        }
-        else if (c === ")") {
-            this.endCommand(frame);
-            if (frame.nested)
-                this.frames.pop();
-        }
-        else if (c === "<" && next === "<") {
-            throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
-        }
-        else if (c === "<" || c === ">") {
-            // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
-            this.endWord(frame);
-            frame.redirect = true;
-            if (next === "&" || next === ">" || next === "|")
-                return 2;
-        }
-        else {
-            // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
-            Object.assign(frame, { started: true, word: frame.word + c, literal: "*?[~".includes(c) ? 0 : frame.literal + 1 });
+        const action = commandAction(c, text[i + 1] ?? "", frame.started);
+        switch (action) {
+            case "single-quote":
+            case "double-quote":
+                Object.assign(frame, { started: true, quoted: true });
+                this.frames.push({ kind: action === "single-quote" ? "single" : "double", owner: frame });
+                break;
+            case "escape":
+                // A backslash makes the character after it literal.
+                Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
+                this.frames.push({ kind: "escape" });
+                break;
+            case "backtick":
+                Object.assign(frame, { started: true, literal: 0 });
+                this.frames.push({ kind: "backtick" });
+                break;
+            case "expansion":
+                Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
+                return this.expansion(text, i);
+            case "comment":
+                this.frames.push({ kind: "comment" });
+                break;
+            case "word-end":
+                this.endWord(frame);
+                break;
+            case "command-end":
+                this.endCommand(frame);
+                break;
+            case "subshell":
+                this.endCommand(frame);
+                this.frames.push(this.command(true));
+                break;
+            case "subshell-end":
+                this.endCommand(frame);
+                if (frame.nested)
+                    this.frames.pop();
+                break;
+            case "here-document":
+                throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
+            case "redirection":
+            case "redirection-pair":
+                // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
+                this.endWord(frame);
+                frame.redirect = true;
+                return action === "redirection-pair" ? 2 : 1;
+            case "glob":
+                // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
+                Object.assign(frame, { started: true, word: frame.word + c, literal: 0 });
+                break;
+            default:
+                Object.assign(frame, { started: true, word: frame.word + c, literal: frame.literal + 1 });
         }
         return 1;
     }
@@ -10474,12 +10891,11 @@ function sh(strings, ...values) {
 /** Shell syntax inserted as it is. It takes a literal only, which the shell-lines class guard checks at each call. */
 sh.raw = (literal) => checked(literal, []);
 /** A path as an operand, quoted. A relative path that starts with `-` gets `./` before it, so no program reads it as an option. */
-sh.path = (path) => shellText(shQuote(path.startsWith("-") ? `./${path}` : path), [{ at: 0, shown: path, dash: false }]);
+sh.path = (path) => shellText(shQuote(pathOperand(path)), [{ at: 0, shown: path, dash: false }]);
 /** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
 sh.arg = (value) => Object.freeze({ [shellArgumentBrand]: true, value });
-const plainWord = /^[\w@%+=:,./-]+$/;
 /** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
-const shellQuote = (word) => plainWord.test(word) ? word : shQuote(word);
+const shellQuote = (word) => shellQuoteWord(word, shQuote(word));
 return { sh, shellQuote };
 })();
 

@@ -337,6 +337,11 @@ lean_lib SessionRules where
   srcDir := "src"
   roots := #[`«session-rules.types», `«session-rules.def», `«session-rules.proof», `«session-rules.test.types», `«session-rules.test.def», `«session-rules.test.proof»]
 
+-- src/shell-line-rules.ts and its tests
+lean_lib ShellLineRules where
+  srcDir := "src"
+  roots := #[`«shell-line-rules.types», `«shell-line-rules.def», `«shell-line-rules.spec», `«shell-line-rules.proof», `«shell-line-rules.test.def»]
+
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
