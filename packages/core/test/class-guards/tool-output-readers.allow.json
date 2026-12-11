@@ -358,6 +358,13 @@
   },
   {
     "rule": "TR-3",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "settled",
+    "count": 1,
+    "reason": "reads the standard output of targetAccount's cargo verus run, which runs with LC_ALL=C; the account carries it to settled so that a run set aside for a renamed copy's records nothing in the ledger, and this rule can't follow it across the call"
+  },
+  {
+    "rule": "TR-3",
     "file": "packages/core/src/backends/verus/justify.ts",
     "symbol": "justify",
     "count": 1,

@@ -138,7 +138,8 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
         const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env }, onLeftRunning });
         return {
           exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error },
-          ...result.stdout_truncated ? { stdout_truncated: true as const } : {}, ...result.stderr_truncated ? { stderr_truncated: true as const } : {},
+          // Output a process the command started still held open when reading stopped is cut short too.
+          ...result.stdout_truncated || result.stdout_open ? { stdout_truncated: true as const } : {}, ...result.stderr_truncated || result.stderr_open ? { stderr_truncated: true as const } : {},
         };
       };
       const packages = await cargoPackages(folder, run, false);

@@ -7,8 +7,12 @@ export type DiagnosticSpan = { file: string; lineStart: number; columnStart: num
  */
 export type CargoDiagnostic = { packageId: string; target: { name: string; kind: string[] }; level: string; message: string; spans: DiagnosticSpan[] };
 
-/** What Verus's `--output-json` says of one crate it verified: the functions it lists, by their full names, and its results. */
-export type VerusDocument = { functions: string[]; verified: number; errors: number; virError: boolean };
+/**
+ * What Verus's `--output-json` says of one crate it verified: the functions it lists, by their full names, and its
+ * results, with whether it verified the entire crate (`is-verifying-entire-crate`, false under a `--verify-*` flag) and
+ * whether it succeeded (`success`, which Verus writes only for an entire crate).
+ */
+export type VerusDocument = { functions: string[]; verified: number; errors: number; virError: boolean; entire: boolean; success: boolean };
 
 /** A run read whole: its diagnostics, its Verus documents, and each line it holds that can't be read as either. */
 export type VerusRun = { records: { diagnostics: CargoDiagnostic[]; documents: VerusDocument[] }; unread: string[] };
@@ -41,7 +45,8 @@ function documentOf(value: unknown): VerusDocument | undefined {
   if (!isObject(value) || !isObject(value["func-details"]) || !isObject(value["verification-results"])) return undefined;
   const results = value["verification-results"];
   if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean") return undefined;
-  return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+  if (typeof results["is-verifying-entire-crate"] !== "boolean" || (results.success !== undefined && typeof results.success !== "boolean")) return undefined;
+  return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"], entire: results["is-verifying-entire-crate"], success: results.success === true };
 }
 
 /**
@@ -53,9 +58,9 @@ function documentOf(value: unknown): VerusDocument | undefined {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-export function readVerusRun(stdout: string): VerusRun {
+export function readVerusRun(stdout: string, quiet: ReadonlySet<string> = quietReasons): VerusRun {
   const diagnostics: CargoDiagnostic[] = [];
   const documents: VerusDocument[] = [];
   const unread: string[] = [];
@@ -91,7 +96,7 @@ export function readVerusRun(stdout: string): VerusRun {
       unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
       continue;
     }
-    if (quietReasons.has(record.reason)) continue;
+    if (quiet.has(record.reason)) continue;
     if (record.reason !== "compiler-message") {
       unread.push(`a cargo record of reason "${record.reason}"`);
       continue;
@@ -101,4 +106,31 @@ export function readVerusRun(stdout: string): VerusRun {
     else diagnostics.push(diagnostic);
   }
   return { records: { diagnostics, documents }, unread };
+}
+
+/**
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
+ */
+export function readVerusDocuments(stdout: string): { records: VerusDocument[]; unread: string[] } {
+  const read = readVerusRun(stdout, new Set());
+  return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+}
+
+/**
+ * The atoms the pinned Verus's VIR printer stopped on, from a run's standard error read whole: each is its sise
+ * serializer's panic, Rust's `thread '…' panicked at …/sise-0.8.0/src/serializer.rs:146:9:` line (the pinned sise's
+ * `assert!(crate::check_atom(atom), "invalid atom {:?}", atom)`), and then, on the next line, `invalid atom "<atom>"`,
+ * the atom as Rust's Debug writes a string. Any other line, `invalid atom` without that panic before it among them,
+ * is none.
+ */
+export function readPrinterStops(stderr: string): string[] {
+  const lines = stderr.split(/\r?\n/);
+  return lines.flatMap((line, at) => {
+    if (!/^thread '[^']*'(?: \(\d+\))? panicked at .*[\\/]sise-0\.8\.0[\\/]src[\\/]serializer\.rs:146:9:$/.test(line)) return [];
+    const atom = /^invalid atom "((?:[^"\\]|\\.)*)"$/.exec(lines[at + 1] ?? "");
+    return atom === null ? [] : [atom[1]!];
+  });
 }

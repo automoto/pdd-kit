@@ -23,7 +23,7 @@ import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "account"];
+export const verusGateModules = ["../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;

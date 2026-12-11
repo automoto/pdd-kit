@@ -24,7 +24,7 @@ import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
-import { readVerusRun } from "../src/readers/verus-run.ts";
+import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
@@ -139,8 +139,23 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     const ran = await refuteRuns(workspace, entry, items, run, workspace);
     assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
     assert.deepEqual(ran.lines, []);
-    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: its output was more than the runner keeps, so it wasn't read whole$/m);
+    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
     assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+});
+
+// A plain run's standard output holds Verus's documents and plain lines alone: a cargo record there, of any reason, isn't
+// what the reader knows it to hold.
+test("a plain Verus run's output read for its documents leaves each cargo record in it unread, a build-finished one too", () => {
+    assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
+});
+
+// The pinned Verus's VIR printer stops on an atom it can't print with its sise serializer's panic: the panic's line at
+// sise 0.8.0's serializer.rs:146:9, then `invalid atom "<atom>"`, as a run on `pub fn café()` prints it.
+test("the atoms Verus's VIR printer stopped on are read only from its serializer's panic, never from the words alone", () => {
+    const panic = "thread 'rustc' (3843340) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sise-0.8.0/src/serializer.rs:146:9:";
+    assert.deepEqual(readPrinterStops(["   Compiling probe v0.1.0", panic, 'invalid atom "probe::café"', "note: run with `RUST_BACKTRACE=1`", ""].join("\n")), ["probe::café"]);
+    assert.deepEqual(readPrinterStops(['error: invalid atom "probe::café"', 'invalid atom "probe::café"'].join("\n")), []);
+    assert.deepEqual(readPrinterStops([panic.replace("serializer.rs:146:9", "parser.rs:147:9"), 'invalid atom "probe::café"'].join("\n")), []);
 });
 
 // A refuted test is compiled only in the targets whose crate holds its file, so a run elsewhere only finds it absent: each
@@ -180,7 +195,7 @@ test("a refuted test's run whose output the runner cut short judges nothing, wha
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
-    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" });
+    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
 
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
@@ -912,7 +927,7 @@ test("a --no-cheating run counts only when it ran to its end: exit 0, or the com
     assert.match(cutShort(result(101, refusal, true))!, /stopped at its deadline/);
     assert.match(cutShort(result(101, refusal))!, /without the compiler's count/, "deferred diagnostics may not have been printed");
     assert.match(cutShort(result(101, refusal + closing(2)))!, /without the compiler's count/);
-    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /more than the runner keeps/, "a count read from part of the output says nothing");
+    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /the runner cut its output short/, "a count read from part of the output says nothing");
     assert.match(cutShort({ ...result(null), error: "spawn cargo ENOENT" })!, /couldn't be run: spawn cargo ENOENT/);
 });
 
@@ -1065,7 +1080,7 @@ test("a trusted folder with a program in it that leads into the project or the t
         const account = await trustAccount(crate, undefined, (argv, options) => { ran.push(argv.join(" ")); return spawnCommand(argv, options); }, verusRelease);
         assert.deepEqual(ran, [], "nothing ran");
         assert.match(account.lines[0]!, /^VERUS: the verus on PATH, \S+crate\/verus, is in a folder of the project or the temporary folder, where the account never runs a program, so no VIR log was read\. Take \S+cargo-home\/bin off PATH, and install Verus /);
-        assert.equal(account.lines.at(-1), "trust account: NOT JUSTIFIED (no VIR log was read)");
+        assert.match(account.lines.at(-1) ?? "", /^trust account: \d+ problem\(s\): read the lines above$/);
     } finally {
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete process.env[key];

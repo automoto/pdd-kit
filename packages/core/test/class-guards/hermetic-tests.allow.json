@@ -198,7 +198,7 @@
   {
     "rule": "HT-3",
     "file": "packages/core/test/verus-trust-gate.test.ts",
-    "symbol": "tool",
+    "symbol": "inEnvironment",
     "count": 1,
     "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },

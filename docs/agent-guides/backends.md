@@ -145,7 +145,7 @@ A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layou
 
 ### Verus trust account
 
-[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
+[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines. Without a trust list, the account ends with the trust ledger's verdict: `trust account: justified` only when the run of every library and binary target shows each crate it builds verified whole, and nothing is refused, unread or incomplete. Verus's own results (`--output-json`) are that evidence: one document for each crate of the target's package the run builds, each of the entire crate and a success with no error. Otherwise the account prints `UNPROVED` for each target with no such run, and ends `trust account: <n> problem(s): read the lines above`.
 
 <details>
 <summary>Build-versus-Verus parity (<code>expand.ts</code>)</summary>

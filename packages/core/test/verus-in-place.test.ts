@@ -9,7 +9,8 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
+import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, type RunCommand } from "../src/backends/verus/account.ts";
+import { justifiedLine } from "../src/trust/ledger.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { itemHeads } from "../src/backends/verus/expand-rules.ts";
 import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
@@ -1204,7 +1205,7 @@ test("real Verus: a first --no-cheating run that leaves only part of its log, or
         return result;
     };
     const account = await trustAccount(dir, undefined, cut, verusRelease);
-    assert.notEqual(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.notEqual(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
     assert.match(account.lines.join("\n"), /^UNCHECKED RESOLUTION v8_r3_resolution_clean --lib: .*its log isn't the crate's, so it may have been cut short or checked other code than Verus verified: it holds \d+ forms, and the crate's \d+/m);
     // A run stopped after its whole log is written, before the diagnostics Verus defers past it, is cut short too.
     const stopped: RunCommand = async (argv, options) => {
@@ -1212,7 +1213,7 @@ test("real Verus: a first --no-cheating run that leaves only part of its log, or
         return argv.includes("--no-cheating") ? { ...result, exit_code: null } : result;
     };
     const killed = await trustAccount(dir, undefined, stopped, verusRelease);
-    assert.notEqual(killed.lines.at(-1), trustJustified, killed.lines.join("\n"));
+    assert.notEqual(killed.lines.at(-1), justifiedLine, killed.lines.join("\n"));
     assert.match(killed.lines.join("\n"), /^UNCHECKED RESOLUTION v8_r3_resolution_clean --lib: .*it was stopped by a signal before it ran to its end/m);
 });
 
@@ -1406,7 +1407,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
         "x1g_fp_type_alias", "x1g_fp_trait_bound", "x1g_fp_struct_referencing_const", "x1g_fp_existing_verus_untrusted_struct"]) {
         const dir = await realProbe(t, name, shared);
         const account = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-        assert.equal(account.lines.at(-1), trustJustified, `${name}\n${account.lines.join("\n")}`);
+        assert.equal(account.lines.at(-1), justifiedLine, `${name}\n${account.lines.join("\n")}`);
         if (name === "v8_r3_resolution_clean") assert.match(account.lines.join("\n"), /--no-verify --no-cheating .*\(in [^)]*\): 0 assume or admit written in the crate, beside the [1-9]\d* assume\(has_resolved\(…\)\) the log reads as Verus's own resolution inference$/m, "Verus's own resolution assumes are checked, and pass");
         // --no-cheating refuses an opaque spec of a library type before it checks a function, so the check runs on a copy
         // with each such spec #[verus::trusted], which holds nothing a function could be nested in.
@@ -1423,7 +1424,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     await writeFile(join(parent, "outside_dep", "Cargo.toml"), "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
     await writeFile(join(parent, "outside_dep", "src", "lib.rs"), "pub fn seven() -> u64 { 7 }\n");
     const outside = await trustAccount(await realProbe(t, "x1g_fp_path_dependency_outside_root", join(parent, "project")), undefined, spawnCommand, verusRelease);
-    assert.equal(outside.lines.at(-1), trustJustified, outside.lines.join("\n"));
+    assert.equal(outside.lines.at(-1), justifiedLine, outside.lines.join("\n"));
     assert.match(outside.lines.join("\n"), /\(in a copy with each opaque external_type_specification #\[verus::trusted\]\): 0 assume or admit written in the crate/);
     // A crate opened through a linked folder, as a temporary folder on macOS is: each copy is of the folders cargo names,
     // with their links followed, and every place in it is found the same way.
@@ -1432,7 +1433,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     await realProbe(t, "v8_r4_type_spec_resolution", join(linked, "real"));
     await symlink(join(linked, "real"), join(linked, "link"));
     const viaLink = await trustAccount(join(linked, "link", "probe"), undefined, spawnCommand, verusRelease);
-    assert.equal(viaLink.lines.at(-1), trustJustified, viaLink.lines.join("\n"));
+    assert.equal(viaLink.lines.at(-1), justifiedLine, viaLink.lines.join("\n"));
     assert.match(viaLink.lines.join("\n"), /\(in a copy with each opaque external_type_specification #\[verus::trusted\]\): 0 assume or admit written in the crate/);
     // Verus refuses a call from verified code into code it ignores: the ground for leaving such code out of the account.
     // If a future Verus took the call, this fails, and the "ignored" classification must be looked at again.
@@ -1458,7 +1459,7 @@ test("real Verus: each rule of the last review is what fails its probe, since th
         await writeFile(join(dir, "src", file), edit(await readFile(join(dir, "src", file), "utf8")));
         return (await trustAccount(dir, undefined, spawnCommand, verusRelease)).lines.join("\n");
     };
-    const passes = (lines: string, name: string) => assert.equal(lines.split("\n").at(-1), trustJustified, `${name}\n${lines}`);
+    const passes = (lines: string, name: string) => assert.equal(lines.split("\n").at(-1), justifiedLine, `${name}\n${lines}`);
     // B1: the build-only module with no trait impl in it.
     passes(await account("bo1_type_alias_drop_and_source", text => text.replace(/ {4}impl Drop for SneakyAlias \{[^]*?\n {4}\}\n {4}impl crate::Source for SneakyAlias \{[^]*?\n {4}\}\n/, "")), "bo1 without its impls");
     passes(await account("bo3_decoy_nested_struct_drop", text => text.replace(/ {4}impl Drop for Bomb \{[^]*?\n {4}\}\n/, "")), "bo3 without its impl");
@@ -1533,21 +1534,21 @@ test("real Verus: the impl table: each row's impl, by where it comes from, where
         const about = `${row.id}${row.decidedIn === undefined ? "" : ` (decided in the pinned Verus's ${row.decidedIn}, at ${verusRelease.commit})`}\n${first.text}`;
         if (row.shows !== undefined) assert.match(first.text, row.shows, about);
         if (row.verdict === "verified" || row.verdict === "compiler-trusted" || row.verdict === "not trust") {
-            assert.equal(first.verdict, trustJustified, about);
+            assert.equal(first.verdict, justifiedLine, about);
             if (row.fixes !== undefined) {
                 const stray = await account(commented(lib, row.fixes[0]!.place));
                 assert.match(stray.text, /^STRAY {6}src\/lib\.rs:\d+ {2}"\/\/ TRUSTED: the table's probe says so\." sits on nothing/m, `${row.id}: a TRUSTED line where none is needed is stray\n${stray.text}`);
                 if (row.shows !== undefined) assert.match(stray.text, row.shows, `${row.id}: a comment changes nothing else the account says of the impl\n${stray.text}`);
             }
         } else {
-            assert.notEqual(first.verdict, trustJustified, about);
+            assert.notEqual(first.verdict, justifiedLine, about);
             if (row.verdict === "trust") {
                 const fixed = await account(commentedAll(lib, row.fixes!));
-                assert.equal(fixed.verdict, trustJustified, `${row.id}: with its TRUSTED lines\n${fixed.text}`);
+                assert.equal(fixed.verdict, justifiedLine, `${row.id}: with its TRUSTED lines\n${fixed.text}`);
             }
             if (row.misplaced !== undefined) {
                 const wrong = await account(commented(lib, row.misplaced.place, row.misplaced.tags));
-                assert.notEqual(wrong.verdict, trustJustified, `${row.id}: TRUSTED lines at another item's place cover nothing here\n${wrong.text}`);
+                assert.notEqual(wrong.verdict, justifiedLine, `${row.id}: TRUSTED lines at another item's place cover nothing here\n${wrong.text}`);
                 assert.match(wrong.text, /^STRAY {6}/m, `${row.id}: and the one naming the impl that isn't there is stray\n${wrong.text}`);
             }
         }
@@ -1572,7 +1573,7 @@ test("real Verus: a new crate scaffold makes, with its spec module as scaffold w
     assert.match(lib, /verus! \{\n\n\} \/\/ verus!/, lib);
     await writeFile(root, lib.replace(/verus! \{\n\n\} \/\/ verus!/, "verus! {\n\npub fn double(x: u8) -> (r: u16)\n    ensures r == 2 * x,\n{\n    (x as u16) * 2\n}\n\n} // verus!"));
     const account = await trustAccount(crate, undefined, spawnCommand, verusRelease);
-    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
 });
 
 /**
@@ -1613,7 +1614,7 @@ test("real Verus: a proof-oriented test is a #[test] in the crate's own tests th
         "    /// pdd_refute: the contract doesn't allow five.", "    #[cfg(pdd_refute = \"inc_three_is_five\")]", "    #[test]", "    fn refute_inc_three_is_five() {", "        let r = inc(3);", "        runtime_assert(r == 5);", "    }", "", "    } // verus!", "}", "",
     ].join("\n"));
     const account = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
     assert.match(account.lines.join("\n"), /^refuted {4}inc_three_is_five {2}\(Verus rejects it, as it must\)/m);
     const tests = await execFileAsync("cargo", ["test", "-q"], { cwd: dir, env: { ...process.env, CARGO_TARGET_DIR: join(dir, "..", "plain-target") } });
     assert.match(`${tests.stdout}${tests.stderr}`, /test result: ok\. 1 passed/);
@@ -1637,7 +1638,7 @@ test("real Verus: a refuted test whose function has a non-ASCII name is refuted 
         "    /// pdd_refute: the contract doesn't allow five.", "    #[cfg(pdd_refute = \"inc_three_is_five\")]", "    #[test]", "    fn réfute_inc_three_is_five() {", "        let r = inc(3);", "        runtime_assert(r == 5);", "    }", "", "    } // verus!", "}", "",
     ].join("\n"));
     const account = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
     assert.match(account.lines.join("\n"), /^refuted {4}inc_three_is_five {2}\(Verus rejects it, as it must\)/m);
 
     await writeFile(join(dir, "src", "lib.rs"), (await readFile(join(dir, "src", "lib.rs"), "utf8")).replace("runtime_assert(r == 5)", "runtime_assert(r == 4)"));
@@ -1656,7 +1657,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), everydayVerus);
     const everyday = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.equal(everyday.lines.at(-1), trustJustified, everyday.lines.join("\n"));
+    assert.equal(everyday.lines.at(-1), justifiedLine, everyday.lines.join("\n"));
     // Compared with a trust list, as the earlier layout keeps one, the derives' methods need no line either.
     const list = join(dir, "trusted.txt");
     await writeFile(list, "# nothing is trusted here\n");
@@ -1688,7 +1689,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     // Verus writes its log only once its mode check passes, so the use check can't read that the import names a spec
     // function: it says so, and the account fails either way.
     assert.match(shadow.lines.join("\n"), /^COMPILED ONLY FOR THE VERIFIER base_probe: use crate::ghosts::compute;.*Verus's log, which says what is ghost, couldn't be read\)$/m);
-    assert.notEqual(shadow.lines.at(-1), trustJustified, shadow.lines.join("\n"));
+    assert.notEqual(shadow.lines.at(-1), justifiedLine, shadow.lines.join("\n"));
     const refused = await execFileAsync("cargo", ["verus", "verify", "--fwd-verus-args-to", "roots"], { cwd: dir }).then(() => "", (error: { stdout: string; stderr: string }) => `${error.stdout}${error.stderr}`);
     assert.match(refused, /cannot call function `base_probe::ghosts::compute` with mode spec/, "Verus's mode check refuses the call the ghost import would take over, so the gate, which verifies first, fails");
 
@@ -1703,7 +1704,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
         "verus! {", "pub fn inc(x: u64) -> (r: u64) requires small(x), ensures r == x + 1, { x + 1 }", "} // verus!", "",
     ].join("\n"));
     const imported = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.equal(imported.lines.at(-1), trustJustified, imported.lines.join("\n"));
+    assert.equal(imported.lines.at(-1), justifiedLine, imported.lines.join("\n"));
 });
 
 test("real Verus: a crate whose files open with doc comments for themselves (`//!`, `/*!`), in its root, a module file and an inline module, passes the account, since the copy the account builds still compiles", { skip: realVerus, timeout: 1_800_000 }, async t => {
@@ -1712,7 +1713,7 @@ test("real Verus: a crate whose files open with doc comments for themselves (`//
     process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
     t.after(() => { process.env.PATH = saved; });
     const account = await trustAccount(await realProbe(t, "inner_doc_comments"), undefined, spawnCommand, verusRelease);
-    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
 });
 
 test("real Verus: a crate with a non-ASCII function name and a non-ASCII char literal passes the account, since the copy with ASCII stand-ins renames the name and keeps the literal", { skip: realVerus, timeout: 1_800_000 }, async t => {
@@ -1724,7 +1725,18 @@ test("real Verus: a crate with a non-ASCII function name and a non-ASCII char li
     const text = account.lines.join("\n");
     assert.match(text, /its sources have 1 non-ASCII identifier\(s\) \(café\)/, "the char literal 'é' is no identifier");
     assert.doesNotMatch(text, /character literal may only contain one codepoint/);
-    assert.equal(account.lines.at(-1), trustJustified, text);
+    assert.equal(account.lines.at(-1), justifiedLine, text);
+});
+
+test("real Verus: a crate whose function name is spelled decomposed, as rustc's NFC spelling of it isn't, passes the account from the copy with an ASCII stand-in", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-non-ascii-decomposed");
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const account = await trustAccount(await realProbe(t, "non_ascii_decomposed"), undefined, spawnCommand, verusRelease);
+    const text = account.lines.join("\n");
+    assert.match(text, /its sources have 1 non-ASCII identifier\(s\) \(nai\u0308ve\)/, text);
+    assert.equal(account.lines.at(-1), justifiedLine, text);
 });
 
 test("real Verus: a crate whose own build uses another Rust than Verus's gets a note naming both and pinning Verus's, and its expansions are compared with Verus's own Rust, so another compiler's derives are no difference", { skip: realVerus, timeout: 1_800_000 }, async t => {
@@ -1748,7 +1760,7 @@ test("real Verus: a crate whose own build uses another Rust than Verus's gets a 
     const text = account.lines.join("\n");
     assert.ok(account.lines.includes(`note: the shipped binary is built by rustc ${release(other)} while proofs were checked with ${checked}; pin ${checked} in rust-toolchain.toml to make them the same`), text);
     assert.doesNotMatch(text, /^COMPILED (?:ONLY FOR THE VERIFIER|OUT UNDER THE VERIFIER)/m, "the derives another Rust writes are no difference");
-    assert.equal(account.lines.at(-1), trustJustified, text);
+    assert.equal(account.lines.at(-1), justifiedLine, text);
 });
 
 test("real Verus: router glue the pinned Verus can't compile, a build-only module under its TRUSTED comment, with a binary that holds no verified code, passes; the same module implementing a trait for the crate's type fails", { skip: realVerus, timeout: 1_800_000 }, async t => {
@@ -1776,7 +1788,7 @@ test("real Verus: router glue the pinned Verus can't compile, a build-only modul
     // Verus runs on the binary too, so it imports vstd for the verifier, as a binary crate's main.rs does.
     await writeFile(join(dir, "src", "main.rs"), ["#[cfg(verus_keep_ghost)]", "#[allow(unused_imports)]", "use ::vstd::prelude::*;", "", "#[cfg(not(verus_keep_ghost))]", "fn main() { base_probe::routes::routes(); }", "", "#[cfg(verus_keep_ghost)]", "fn main() {}", ""].join("\n"));
     const glue = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.equal(glue.lines.at(-1), trustJustified, glue.lines.join("\n"));
+    assert.equal(glue.lines.at(-1), justifiedLine, glue.lines.join("\n"));
     assert.match(glue.lines.join("\n"), /^justified {2}unverified build-only code: mod routes, which only the build compiles {2}src\/lib\.rs:\d+ {2}\/\/ TRUSTED: compiled only for the build/m);
     assert.match(glue.lines.join("\n"), /^unverified glue {2}base_probe --bin base_probe {2}the crate base_probe holds no code Verus verifies/m, "the binary, whose main differs between the builds, holds nothing verified");
 
@@ -1829,7 +1841,7 @@ test("real Verus: an attribute the build alone applies passes only as a listed a
         return { ...result, text: result.lines.join("\n") };
     };
     const passes = await account(lib(listed, "#[cfg_attr(not(verus_keep_ghost), component)]"));
-    assert.equal(passes.lines.at(-1), trustJustified, passes.text);
+    assert.equal(passes.lines.at(-1), justifiedLine, passes.text);
     assert.match(passes.text, /^justified {2}the build applies #\[component\] to Badge, which Verus doesn't see/m);
     assert.match(passes.text, /on a copy without the build-only attributes the TRUSTED comments name \(#\[component\] on Badge\), .*: the same items/);
 
@@ -1898,7 +1910,7 @@ test("real Verus: a crate with an opaque external_type_specification and a trans
     ].join("\n"));
     const passes = await trustAccount(dir, undefined, spawnCommand, verusRelease);
     const passText = passes.lines.join("\n");
-    assert.equal(passes.lines.at(-1), trustJustified, passText);
+    assert.equal(passes.lines.at(-1), justifiedLine, passText);
     assert.match(passText, /\(in a copy with each opaque external_type_specification #\[verus::trusted\]\): 0 assume or admit written in the crate/);
 
     await writeFile(join(dir, "src", "lib.rs"), [
@@ -1948,7 +1960,7 @@ test("real Verus: pdd_refute checks --lib first and stops on the first rejecting
     };
     const account = await trustAccount(dir, undefined, counted, verusRelease);
     const text = account.lines.join("\n");
-    assert.equal(account.lines.at(-1), trustJustified, text);
+    assert.equal(account.lines.at(-1), justifiedLine, text);
     assert.match(text, /verus_integration::check_inc/, text);
     assert.match(text, /^refuted {4}inc_is_five {2}\(Verus rejects it, as it must\)/m);
     assert.equal(refuteRuns, 1, "stopped after --lib --profile test rejected inc_is_five instead of also running verus_integration");
