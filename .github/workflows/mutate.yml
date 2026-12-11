@@ -4,7 +4,7 @@ name: mutate
 #   gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript -f files="packages/core/src/shell-words.ts" \
 #     -f inputs="packages/core/src/shell-words.test.ts" -f kinds="spec code"
 # Each kind runs on its own runner, and each run uploads its JSON report as an artifact, for spec-quality to read:
-#   gh run download RUN_ID -n mutate-spec
+#   gh run download RUN_ID -p 'mutate-spec-*'
 # A pull request that changes this workflow, or the script that installs a backend's tools, runs it on a small unit with
 # a few mutants, so the workflow is tested before anyone dispatches it.
 on:
@@ -36,19 +36,42 @@ on:
         description: The most mutants a run tests (mutate's --max), or empty for the kind's default
         type: string
         default: ""
+      shards:
+        description: How many runners share each kind's mutants (mutate's --shard), a whole number from 1 to 64
+        type: string
+        default: "1"
 
 permissions:
   contents: read
 
 jobs:
+  # The runners each kind's mutants are shared among: 1 to `shards`. A pull request runs two, so sharding is tested too.
+  shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+      count: ${{ steps.list.outputs.count }}
+    steps:
+      - id: list
+        env:
+          SHARDS: ${{ github.event_name == 'pull_request' && '2' || inputs.shards }}
+        run: |
+          case "$SHARDS" in ''|*[!0-9]*|0*) echo "shards is a whole number from 1 to 64, not '$SHARDS'." >&2; exit 1 ;; esac
+          [ "$SHARDS" -le 64 ] || { echo "shards is a whole number from 1 to 64, not $SHARDS." >&2; exit 1; }
+          echo "count=$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "list=[$(seq -s, 1 "$SHARDS")]" >> "$GITHUB_OUTPUT"
+
   mutate:
-    name: mutate ${{ matrix.kind }}
+    name: mutate ${{ matrix.kind }} ${{ matrix.shard }}/${{ needs.shards.outputs.count }}
+    needs: shards
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         kind: [spec, code]
+        shard: ${{ fromJSON(needs.shards.outputs.list) }}
     defaults:
       run:
         shell: bash
@@ -59,6 +82,8 @@ jobs:
       KINDS: ${{ github.event_name == 'pull_request' && 'spec code' || inputs.kinds }}
       MAX: ${{ github.event_name == 'pull_request' && '2' || inputs.max }}
       KIND: ${{ matrix.kind }}
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ needs.shards.outputs.count }}
     steps:
       - name: Choose whether this kind runs
         id: kind
@@ -142,6 +167,7 @@ jobs:
           args=(--kind "$KIND" --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/mutate-$KIND.json")
           for input in "${inputs[@]}"; do args+=(--input "$input"); done
           [ -z "$MAX" ] || args+=(--max "$MAX")
+          [ "$SHARDS" = 1 ] || args+=(--shard "$SHARD/$SHARDS")
           node bin/pdd-kit.mjs tool "$BACKEND" mutate "${args[@]}" "${files[@]}" | tee "$RUNNER_TEMP/mutate-$KIND.txt"
           { echo "### mutate $KIND"; echo; echo '```'; cat "$RUNNER_TEMP/mutate-$KIND.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -149,7 +175,7 @@ jobs:
         if: always() && steps.kind.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutate-${{ matrix.kind }}
+          name: mutate-${{ matrix.kind }}-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/mutate-${{ matrix.kind }}.json
             ${{ runner.temp }}/mutate-${{ matrix.kind }}.txt

@@ -8,6 +8,7 @@ import { Check, Errors } from "typebox/value";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantOrder, mutantsOf, runMutants, type MutantLanguage } from "./mutants.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
+import { printedPath } from "./printed-path.ts";
 import { pathFrom, shownPath } from "./repository-paths.ts";
 import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns as requiredRunsOf, scoredMutants, settledStatus, standing, stopReason } from "./score-rules.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
@@ -119,6 +120,8 @@ export const mutationReportSchema = Type.Object({
     planned: count,
     /** Why a partial run stopped: at its first survivor, at the end of its --sample, or when its --budget ran out. */
     stopped: Type.Optional(Type.Union([Type.Literal("survivor"), Type.Literal("sample"), Type.Literal("budget")])),
+    /** The part of a run this one is, when mutate ran with --shard k/n: the mutants at places k, k + n… of the run's seed order. */
+    shard: Type.Optional(Type.Object({ index: Type.Integer({ minimum: 1 }), of: Type.Integer({ minimum: 1 }) })),
     /** Outcomes an iteration run reused from an earlier run of the byte-identical mutant, project, inputs, check and toolchain. */
     cached: count,
     /** How many mutants ran side by side. */
@@ -135,6 +138,58 @@ export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, stri
     sample: stopReason("sample"),
     budget: stopReason("budget"),
 };
+
+/**
+ * How many of the parts 1 to `of` aren't in `indices`, and the first few of them, found from the given parts alone, so
+ * a report that claims a huge part count costs no more than the parts it names.
+ */
+function missingParts(indices: readonly number[], of: number): { count: number; first: number[] } {
+    const present = [...new Set(indices.filter(index => index >= 1 && index <= of))].sort((a, b) => a - b);
+    const first: number[] = [];
+    let next = 1;
+    for (const index of [...present, of + 1]) {
+        for (let gap = next; gap < index && first.length < 10; gap++) first.push(gap);
+        next = index + 1;
+    }
+    return { count: of - present.length, first };
+}
+
+/**
+ * What makes a set of `mutate --shard` reports of one kind less than whole runs, one sentence each; empty when every run
+ * they split is complete. Reports are parts of one run when they agree on how many parts there are, the seed, the files
+ * and what the check reads; each such run needs every part from 1 to its count exactly once, each part the size an equal
+ * split of their total gives it, as one --max over the whole run makes. A missing part could hold the only survivors.
+ */
+export function shardedRunProblems(reports: readonly { report: MutationReport; path: string }[]): string[] {
+    const runs = new Map<string, { report: MutationReport; path: string }[]>();
+    for (const each of reports) {
+        const { shard } = each.report;
+        if (shard === undefined) continue;
+        const run = JSON.stringify([shard.of, each.report.seed, each.report.available, each.report.check, each.report.files, each.report.inputs]);
+        runs.set(run, [...runs.get(run) ?? [], each]);
+    }
+    const problems: string[] = [];
+    for (const parts of runs.values()) {
+        const of = parts[0]!.report.shard!.of;
+        const named = parts.map(part => `${printedPath(part.path)} (${part.report.shard!.index}/${of})`).join(", ");
+        const indices = parts.map(part => part.report.shard!.index);
+        const outside = indices.filter(index => index < 1 || index > of);
+        const twice = indices.filter((index, at) => indices.indexOf(index) !== at);
+        const missing = missingParts(indices, of);
+        if (outside.length || twice.length || missing.count) {
+            problems.push(`the reports ${named} are parts of one run split ${of} ways (mutate --shard k/${of}), but ${[
+                missing.count ? `part${missing.count === 1 ? "" : "s"} ${missing.first.join(", ")}${missing.count > missing.first.length ? ` and ${missing.count - missing.first.length} more` : ""} ${missing.count === 1 ? "is" : "are"} missing` : "",
+                twice.length ? `part${twice.length === 1 ? "" : "s"} ${[...new Set(twice)].join(", ")} ${twice.length === 1 ? "is" : "are"} given twice` : "",
+                outside.length ? `part${outside.length === 1 ? "" : "s"} ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} between 1 and ${of}` : "",
+            ].filter(Boolean).join(", and ")}: give every part, from 1 to ${of}, once`);
+            continue;
+        }
+        const total = parts.reduce((sum, part) => sum + part.report.planned, 0);
+        const uneven = parts.filter(part => part.report.planned !== Math.floor((total + of - part.report.shard!.index) / of));
+        if (uneven.length) problems.push(`the reports ${named} split runs of different sizes: ${uneven.map(part => `${printedPath(part.path)} chose ${part.report.planned} mutant${part.report.planned === 1 ? "" : "s"}`).join(", ")}, not the even share of ${total}; run every part with the same --max`);
+    }
+    return problems;
+}
 
 /**
  * Why a mutation report isn't a full run the gate can judge, and what to do; undefined when it is one. A full run checked
@@ -464,13 +519,22 @@ function mutationObligations(ledger: TrustLedger, source: (file: string) => stri
         files.push({ file, text, language });
     }
     const all = runMutants(files, report.kind);
-    if (report.planned > all.length || (report.planned === 0 && all.length > 0)) {
-        lines.push(ledger.refusal(`${path} says its run chose ${report.planned} mutants, but its files give ${all.length}: a run chooses every site, or --max of them, and never none`));
+    const { shard } = report;
+    if (shard !== undefined && shard.index > shard.of) {
+        lines.push(ledger.refusal(`${path} says it is part ${shard.index} of ${shard.of} of a split run, and a run split ${shard.of} ways has no part ${shard.index}`));
+        return { lines, built: false };
+    }
+    // A part of a split run holds the places k, k + n… of the run's seed order, so its files give it at most this many,
+    // and only a part after the first can hold none: the first part holds the run's first mutant.
+    const capacity = shard === undefined ? all.length : Math.floor((all.length + shard.of - shard.index) / shard.of);
+    if (report.planned > capacity || (report.planned === 0 && all.length > 0 && (shard === undefined || shard.index === 1))) {
+        lines.push(ledger.refusal(`${path} says its run chose ${report.planned} mutants, but its files give ${shard === undefined ? all.length : `${capacity} to part ${shard.index} of ${shard.of}`}: a run chooses every site, or --max of them, and never none`));
         return { lines, built: false };
     }
     for (const { file } of files) ledger.source(source(file));
     const hashes = new Map(report.files.map(file => [file.path, file.sha256]));
-    const chosen = mutantOrder(all, report.seed).slice(0, report.planned).map(index => all[index]!);
+    const order = mutantOrder(all, report.seed);
+    const chosen = (shard === undefined ? order : order.filter((_, place) => place % shard.of === shard.index - 1)).slice(0, report.planned).map(index => all[index]!);
     for (const mutant of chosen) {
         const unknown = ledger.obligation(source(mutant.file), "mutant", ledgerKey(path, `${mutant.file}:${mutant.id}#${hashes.get(mutant.file)!.slice(0, 12)}`), `${mutant.file}:${mutant.line}`);
         if (unknown !== undefined) lines.push(unknown);
@@ -593,6 +657,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 refuse(`${unit.name}: no ${kind} mutation run (pdd-kit tool <backend> mutate --kind ${kind}).`);
                 continue;
             }
+            for (const problem of shardedRunProblems(ofKind)) refuse(`${unit.name}: ${kind} mutation: ${problem}.`);
             /**
              * Each distinct mutant by key: survived if any run saw it survive, with the claim made for it; unviable while no
              * run has judged it, since one run's check may read what another's couldn't.
