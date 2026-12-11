@@ -6,6 +6,7 @@
  */
 
 import { readPosixLine, symbolClass as classOf } from "./nm-line.ts";
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /** One symbol of an object, by its C name, and its class as GNU `nm -P` letters an ELF object's (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
@@ -73,7 +74,7 @@ function posixLines(listing: string): { entries: [symbol: string, type: string, 
   for (const line of listing.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const read = readPosixLine(line);
-    if (!read.ok) unread.push(line.trim());
+    if (!read.ok) unread.push(printedText(line.trim()));
     else entries.push([read.name, read.letter, read.value || undefined]);
   }
   return { entries, unread };
@@ -110,7 +111,7 @@ export function coffSymbols(listing: string, prefix: string): SymbolListing {
       const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0]! : [];
       read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
       if (!read) {
-        unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+        unread.push(`${printedText(symbol)} ${printedText(type)}, a weak external whose default ${defaults.length ? `is ${printedText(defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and "))}` : "nm doesn't list"}`);
         continue;
       }
     }
@@ -151,13 +152,13 @@ export function machOSymbols(listing: string, prefix: string): SymbolListing {
   for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
     const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
     if (parsed === null) {
-      unread.push(line.trim());
+      unread.push(printedText(line.trim()));
       continue;
     }
     const [, address, where, described, symbol] = parsed as unknown as [string, string | undefined, string, string, string];
     // A symbol the object needs from another one has no address, and every other one has its own.
     if ((address === undefined) !== (where === "undefined")) {
-      unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+      unread.push(`${printedText(symbol)} in (${printedText(where)}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
       continue;
     }
     const notes = described.match(/\[[^\]]*\]/g) ?? [];
@@ -170,7 +171,7 @@ export function machOSymbols(listing: string, prefix: string): SymbolListing {
       : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
       : undefined;
     if (type === undefined) {
-      unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+      unread.push(`${printedText(symbol)} in (${printedText(where)}) as "${printedText(described.trim())}"`);
       continue;
     }
     const name = cName(symbol, prefix);

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 
 import { ruleNames, unescapeName } from "./depfile-names.ts";
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /** A dependency file read whole: the files its rule names, and each line it holds that can't be read as Make rules. */
 export type Depfile = { records: string[]; unread: string[] };
@@ -23,18 +24,18 @@ export function readDepfile(dependencies: string, cwd: string): Depfile {
   const unread: string[] = [];
   const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
   const rules = lines.filter(line => separator.test(line));
-  unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
-  unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+  unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${printedText(line.trim())}" isn't a rule`));
+  unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${printedText(line.trim())}" names no target`));
   const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
   if (first === undefined) unread.push("it holds no rule");
-  unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+  unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${printedText(rule.trim())}"`));
   const files: string[] = [];
   const named = ruleNames(first ?? "");
   // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
   if (first !== undefined && !named.names.length) unread.push("its first rule names no prerequisite");
   if (named.dangling) unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
   for (const name of named.names) {
-    if (/\$(?!\$)/.test(name.replace(/\$\$/g, ""))) unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+    if (/\$(?!\$)/.test(name.replace(/\$\$/g, ""))) unread.push(`"${printedText(name)}" holds a $ that isn't Make's $$ escape`);
     else files.push(resolve(cwd, unescapeName(name)));
   }
   return { records: files, unread };

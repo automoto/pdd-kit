@@ -1,4 +1,5 @@
 import { functionVerdict, nodeVerdict, readPlaces, rootVerdict, type PrintedPlace } from "./clang-ast-rules.ts";
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /**
  * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
@@ -66,7 +67,7 @@ export function readClangAst(json: string): ClangAst {
   try {
     root = JSON.parse(json) as Json;
   } catch (error) {
-    return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    return { records: [], unread: [`it isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
   }
   const rooted = rootVerdict(isObject(root) && root.kind === "TranslationUnitDecl", isObject(root) && Array.isArray(root.inner));
   if (rooted === "not-a-translation-unit") return { records: [], unread: ["it isn't a translation unit's AST"] };
@@ -88,7 +89,7 @@ export function readClangAst(json: string): ClangAst {
     }
     const verdict = node ? nodeVerdict(isObject(value), isObject(value) && value.inner !== undefined, isObject(value) && Array.isArray(value.inner)) : "read";
     if (verdict === "not-a-node") {
-      unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+      unread.push(`a node of its tree is ${printedText(String(JSON.stringify(value)?.slice(0, 80)))}, not a declaration, statement or attribute`);
       continue;
     }
     if (!isObject(value)) continue;
@@ -100,7 +101,7 @@ export function readClangAst(json: string): ClangAst {
       });
     }
     if (node && value.kind === "FunctionDecl") functions.push(value);
-    if (verdict === "children-not-listed") unread.push(`a ${String(value.kind)} node's children aren't a list`);
+    if (verdict === "children-not-listed") unread.push(`a ${printedText(String(value.kind))} node's children aren't a list`);
     const children = Object.entries(value);
     for (let index = children.length - 1; index >= 0; index--) stack.push({ value: children[index]![1], node: children[index]![0] === "inner" && Array.isArray(children[index]![1]) });
   }
@@ -120,9 +121,9 @@ export function readClangAst(json: string): ClangAst {
     const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
     const verdict = functionVerdict(node.isImplicit === true, id !== undefined, name !== undefined, node.previousDecl !== undefined, earlier !== undefined, start !== undefined);
     if (verdict === "left-out") continue;
-    if (verdict === "no-id-or-name") { unread.push(`${shown} has no id or name`); continue; }
-    if (verdict === "bad-earlier") { unread.push(`${name!} names its earlier declaration in no way clang does`); continue; }
-    if (verdict === "no-start") { unread.push(`${name!} (${id!}) starts at no place in a file`); continue; }
+    if (verdict === "no-id-or-name") { unread.push(`${printedText(shown)} has no id or name`); continue; }
+    if (verdict === "bad-earlier") { unread.push(`${printedText(name!)} names its earlier declaration in no way clang does`); continue; }
+    if (verdict === "no-start") { unread.push(`${printedText(name!)} (${printedText(id!)}) starts at no place in a file`); continue; }
     // functionVerdict gives "record" only to a declaration with an id, a name and a start: its proved contract.
     const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
     const body = inner.find(child => child.kind === "CompoundStmt");

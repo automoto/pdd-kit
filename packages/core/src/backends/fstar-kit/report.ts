@@ -1,5 +1,6 @@
 import { readFStarOutput, type FStarIssue } from "../../readers/fstar.ts";
 import { describeReport, type IssueFacts } from "../../readers/fstar-rules.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import type { SourceMarker } from "../types.ts";
 import { lex, lineStarts, namesOf } from "./fstar-lexer.ts";
 import { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } from "./fstar-scan-rules.ts";
@@ -34,14 +35,15 @@ export function readFStarMessages(output: string): { messages: FStarMessage[]; e
  */
 export function describeFStarOutput(output: string): string[] {
   const read = readFStarOutput(output);
-  const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: record.module, iface: record.iface }] : []);
+  // F*'s module names, files and texts are its own output, which the report quotes, so each control in them is written as \u{…}.
+  const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: printedText(record.module), iface: record.iface }] : []);
   const issues = read.records.flatMap(record => record.kind === "issue" ? [issueFacts(record.issue)] : []);
   return describeReport(verified, issues, read.unread.length);
 }
 
 /** `issue` as the report's rules take it: a number and a file each with whether F* gave one. */
 const issueFacts = (issue: FStarIssue): IssueFacts => ({
-  level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file ?? "", line: issue.line, text: issue.text,
+  level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file === undefined ? "" : printedPath(issue.file), line: issue.line, text: printedText(issue.text),
 });
 
 /**

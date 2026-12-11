@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
@@ -20,7 +22,7 @@ export function readNulList(output: string | Uint8Array): { records: string[]; u
   const parts = text.split("\0");
   const last = parts.pop()!;
   const unread: string[] = [];
-  if (last !== "") unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+  if (last !== "") unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
   const records: string[] = [];
   for (const [at, part] of parts.entries()) {
     if (part === "") unread.push(`entry ${at + 1} is empty, which git never lists`);

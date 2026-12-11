@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
  * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
@@ -65,7 +67,7 @@ export function readFStarOutput(output: string): { records: FStarRecord[]; unrea
     if (issue !== undefined) records.push({ kind: "issue", issue });
     else if (read.kind === "verified") records.push({ kind: "verified", module: read.name, iface: read.iface });
     else if (read.kind === "errors") records.push({ kind: "errors", count: read.count });
-    else unread.push(line);
+    else unread.push(printedText(line));
   }
   return { records, unread };
 }

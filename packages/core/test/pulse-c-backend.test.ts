@@ -148,6 +148,14 @@ test("the C-path rule: PAL when its survey is empty, extraction quoting the surv
     assert.ok((await lines(palLog)).every(argv => !argv.includes("--palow-permissive") && !argv.includes("--only-function")), "resolution runs only the survey, which runs PAL as a build does");
 });
 
+test("the survey quotes PAL's diagnostics with each C0 or C1 control in their text written as \\u{…} and their file through printedPath", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const counter = await cFile(project, "src/co\u001b[2Junter.c", counterC, { normal: { modules: [], diagnostics: [[2, "block-scope static\u001b[2J storage is not supported\u009b31m"]] } });
+    const extracted = await resolveBackend(unit("Counter", counter), {}, undefined, signal());
+    assert.match(extracted.why, /"src\/co\\u001b\[2Junter\.c":2:1: block-scope static\\u\{1b\}\[2J storage is not supported\\u\{9b\}31m/);
+    assert.doesNotMatch(extracted.why, /[\u0000-\u001f\u0080-\u009f]/);
+});
+
 test("C with a construct Palow can't translate is a Pulse rewrite: the survey sees what PAL 5bff9b42 reports only without --palow-permissive (src/main.rs:384-421)", { skip: skipOnWindows }, async t => {
     const { project, palLog } = await fakes(t);
     // PAL's emit_palow writes an untranslated body as `admit() (* body: … *)`, and src/pass/emit_palow.rs:1471-1492

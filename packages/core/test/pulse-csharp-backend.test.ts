@@ -97,6 +97,15 @@ test("supports() takes C# palcs translates, warnings and all, and refuses what i
     assert.ok(!none.ok && none.fallback === undefined && /names no \.cs file/.test(none.reasons.join()));
 });
 
+test("a palcs diagnostic is quoted with each C0 or C1 control in its id or text written as \\u{…}, and its file through printedPath", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const refused = await csFile(project, "src/S\u001b[2Jvc.cs", "using System.Linq;\n", { diagnostics: [{ severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J can't be translated\u009b31m", line: 1 }] });
+    const fallback = await resolveBackend(unit("Svc", refused), {}, undefined, signal());
+    assert.ok(fallback.backend === null);
+    assert.match(fallback.why, /palcs refuses it: PALCS0622\\u\{7\} "src\/S\\u001b\[2Jvc\.cs":1: general LINQ\\u\{1b\}\[2J can't be translated\\u\{9b\}31m/);
+    assert.doesNotMatch(fallback.why, /[\u0000-\u001f\u0080-\u009f]/);
+});
+
 test("a palcs that isn't built at the pinned commit is installed with pdd-setup's own commands first; one that can't be installed stops resolution instead of sending the unit elsewhere", { skip: skipOnWindows }, async t => {
     const { project, home } = await fakes(t);
     await offlineWithNoTools(t);

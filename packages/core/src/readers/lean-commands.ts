@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
  * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
@@ -75,6 +77,7 @@ export function readLeanCommands(stdout: string): LeanCommands {
     }),
     count: placed.count < 0 ? undefined : at(placed.count).commands as number,
     error: error === undefined ? undefined : { line: error.line as number | undefined, text: error.text as string },
-    unread: placed.unread.map(index => texts[index]!),
+    // A line the reading can't place is Lean's own text, which a refusal quotes, so each control in it is written as \u{…}.
+    unread: placed.unread.map(index => printedText(texts[index]!)),
   };
 }

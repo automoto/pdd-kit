@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { programOnPath } from "../path-program.ts";
 import type { ToolPin, Unit } from "../types.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
 export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8830725f", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
@@ -45,11 +46,12 @@ async function readDiagnostics(out: string): Promise<{ diagnostics: PalDiagnosti
             line: (entry.range?.start?.line ?? -1) + 1,
             column: (entry.range?.start?.character ?? -1) + 1,
             severity: entry.severity ?? 1,
-            message: entry.message ?? "",
+            // PAL's text, which the survey and the runner quote, so each control in it is written as \u{…}.
+            message: printedText(entry.message ?? ""),
         })));
         return { diagnostics, problems: [] };
     } catch (error) {
-        return { diagnostics: [], problems: [`PAL's diagnostics.json isn't JSON in LSP's shape: ${error instanceof Error ? error.message : String(error)}`] };
+        return { diagnostics: [], problems: [`PAL's diagnostics.json isn't JSON in LSP's shape: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
 }
 
@@ -111,7 +113,7 @@ export async function includeFolders(files: readonly string[], signal: AbortSign
 
 /** A diagnostic as one line to quote: where it is and what PAL said. */
 export const diagnosticLine = (diagnostic: PalDiagnostic, cwd: string) =>
-    `${diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file}:${diagnostic.line}:${diagnostic.column}: ${diagnostic.message}`;
+    `${printedPath(diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file)}:${diagnostic.line}:${diagnostic.column}: ${diagnostic.message}`;
 
 /** PAL's errors, the follow-on "(internal, …)" lines dropped when a first-hand error says the same thing first. */
 export const palErrors = (run: PalRun) => {

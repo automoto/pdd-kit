@@ -1,5 +1,6 @@
 import { readTlcConfig, tlcConfigGaps } from "./config.ts";
 import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader, tlcVerdict, uncheckedReasons as uncheckedReasonCodes, type TlcSeen } from "./tlc-outcome-rules.ts";
+import { printedText } from "../../workflows/lib/printed-path.ts";
 
 /** One state of a TLC trace: its number, the action that reached it (`Initial predicate` for the first) with where TLC says that action is, and each variable's value as TLC printed it. */
 export interface TlcStep {
@@ -192,9 +193,10 @@ export function parseTlcOutput(output: string, facts: TlcRunFacts = {}): TlcOutc
   return { kind: "pass", generated: Number(statistics[1]), distinct: Number(statistics[2]), ...depth ? { depth: Number(depth[1]) } : {} };
 }
 
+// Each name, value, action and place is TLC's text, which a person reads, so each control in it is written as \u{…}.
 const stepLine = (step: TlcStep) => {
-  const values = Object.entries(step.variables).map(([name, value]) => `${name} = ${value.replace(/\s*\n\s*/g, " ")}`).join(", ");
-  return `  ${step.index}. ${step.action}${step.location ? ` (${step.location})` : ""}: ${values}`;
+  const values = Object.entries(step.variables).map(([name, value]) => `${printedText(name)} = ${printedText(value.replace(/\s*\n\s*/g, " "))}`).join(", ");
+  return `  ${step.index}. ${printedText(step.action)}${step.location ? ` (${printedText(step.location)})` : ""}: ${values}`;
 };
 
 /** A TLC outcome as lines for a person or an agent to read: the verdict word first, then its states, its trace or its reasons. */
@@ -203,12 +205,12 @@ export function describeTlcOutcome(outcome: TlcOutcome): string {
     case "pass":
       return `PASS: TLC explored all ${outcome.distinct} distinct reachable states (${outcome.generated} generated${outcome.depth === undefined ? "" : `, depth ${outcome.depth}`}) and found no violation. This holds for the configuration's constants and constraints only.`;
     case "counterexample": {
-      const loop = outcome.loop === undefined ? [] : outcome.loop.kind === "stuttering" ? ["  then it stutters forever"] : [`  then ${outcome.loop.action} goes back to state ${outcome.loop.state}, forever`];
-      return [`COUNTEREXAMPLE: ${outcome.violation}, by this trace:`, ...outcome.steps.map(stepLine), ...loop].join("\n");
+      const loop = outcome.loop === undefined ? [] : outcome.loop.kind === "stuttering" ? ["  then it stutters forever"] : [`  then ${printedText(outcome.loop.action)} goes back to state ${outcome.loop.state}, forever`];
+      return [`COUNTEREXAMPLE: ${printedText(outcome.violation)}, by this trace:`, ...outcome.steps.map(stepLine), ...loop].join("\n");
     }
     case "unchecked":
       return ["UNCHECKED, never proved:", ...outcome.reasons.map(reason => `  - ${reason}`)].join("\n");
     case "error":
-      return [`ERROR: TLC couldn't check this: ${outcome.message || "no message"}`, ...outcome.steps.length ? ["  The trace up to the error:", ...outcome.steps.map(stepLine)] : []].join("\n");
+      return [`ERROR: TLC couldn't check this: ${printedText(outcome.message) || "no message"}`, ...outcome.steps.length ? ["  The trace up to the error:", ...outcome.steps.map(stepLine)] : []].join("\n");
   }
 }

@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
  * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
@@ -35,11 +37,11 @@ export function readSourceRanges(text: string): { records: PalcsConstruct[]; unr
   try {
     value = JSON.parse(text);
   } catch (error) {
-    return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    return { records: [], unread: [`source_range_info.json isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
   }
   if (!Array.isArray(value)) return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
   const listed: unknown[] = value;
   const entries = listed.map(entryOf);
-  const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(listed[at]).slice(0, 200)}`);
+  const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${printedText(String(JSON.stringify(listed[at])).slice(0, 200))}`);
   return { records: readRecords(entries), unread };
 }
