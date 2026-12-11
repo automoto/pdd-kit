@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { seeded } from "../../../test/support/seeded.ts";
 import {
   agreeReadings, commentLines, lineBreaks, lineEndFrom, readCText, readComments, readingOf, readMask, spotAtDelimiterClang, spotAtDelimiterGcc, spotBacktickDelimiterClang,
   spotBacktickDelimiterGcc, spotBareSpliceOnly, spotBlanksToTextEnd, spotBlockBeforeHash, spotCrLfOneCharacter,
@@ -102,11 +103,7 @@ test("in Node, the C reading's loops read as its rules do, and agree the twelve 
     "R\"a b(", "R\"$(", ")$\"", "R\"a\\\n(", "#", "%:", "??=", "#define X \\\n", "// c", "\t", "\v", "\f", "??)", "u", "8", "R", "p-", "_",
     "\uD800", "\u{1F600}", "$", "é", "}", "\\u00A9", "\\u00e9", "\\U0001F600", "\\N{X}", "\\u00", "\\u", "\\U", "1", "a", "'a", ".1", "©",
     "# \"foo\" 1©\n", "# \"foo\" $R\"(\n"];
-  let seed = 20261210;
-  const next = (n: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor(seed / 65536) % n;
-  };
+  const next = seeded(20261210);
   for (let round = 0; round < 1500; round++) {
     let text = "";
     for (let count = 1 + next(10); count > 0; count--) text += pieces[next(pieces.length) % pieces.length];
