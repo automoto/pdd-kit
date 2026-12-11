@@ -994,7 +994,11 @@ const rules = {
     }
     if (op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken || op === ts.SyntaxKind.AsteriskToken) {
       if (!is.number(node.left) || !is.number(node.right)) return "does arithmetic on something that isn't a number";
-      if (op === ts.SyntaxKind.MinusToken && !computedAsInt(context, node) && !inRange(context, node, undefined)) return "subtracts from a length or a `//@ type … nat` name where nothing shows the result is at least 0: lsc's Lean can compute it as a natural number, which stops at 0 (`s.length - 3 < 0` is false for \"ab\"), where JavaScript goes below it. Guard it with a comparison first (`if (s.length < 3) …`), or compare without subtracting (`s.length < 3`)";
+      // `e - 0` is `e` in Lean, whether lsc types `e` as a Nat or an Int, as it is in Node: no subtraction stops at 0. The
+      // rule admits only `0` as written, not another spelling of 0 such as 0.0 or 1e-400.
+      const subtrahend = unwrap(ts, node.right);
+      const minusZero = op === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(subtrahend) && subtrahend.getText(context.source) === "0";
+      if (op === ts.SyntaxKind.MinusToken && !minusZero && !computedAsInt(context, node) && !inRange(context, node, undefined)) return "subtracts from a length or a `//@ type … nat` name where nothing shows the result is at least 0: lsc's Lean can compute it as a natural number, which stops at 0 (`s.length - 3 < 0` is false for \"ab\"), where JavaScript goes below it. Guard it with a comparison first (`if (s.length < 3) …`), or compare without subtracting (`s.length < 3`)";
       return { walk: [node.left, node.right] };
     }
     return false;

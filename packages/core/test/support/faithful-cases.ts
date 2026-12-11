@@ -163,8 +163,22 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [[lines("export function f(p: boolean): string {", "  return `${p}`;", "}"), "template"]],
     },
     "arithmetic": {
-        admits: [lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}")],
+        admits: [
+            lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}"),
+            // `e - 0` is `e` in Lean, whether lsc types `e` as a Nat or an Int, and in Node.
+            lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p + q;", "}"),
+        ],
         refuses: [
+            // The rule admits only `0` as written: not 1, not a name that holds 0, not 0 - e, not -0, and not another spelling of
+            // 0 such as 0.0 or 1e-400.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const z = 0;", "  const p = order[0]! - z;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = 0 - order[0]!;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - -0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0.0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1e-400;", "  return p;", "}"), "arithmetic"],
+            // The element `e - 0` subtracts from is still read only where it is shown to be there.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  const p = order[0]! - 0;", "  return p;", "}"), "element-read"],
             // A //@ type line naming a //@ type nat alias makes the name a natural number, as the alias does.
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@ type \\result Index", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(): Index {", "  //@ type \\result Index", "  return 0 - 1;", "}"), "arithmetic"],
@@ -967,10 +981,29 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.map(s => ["spotLen", [s]] as Call).concat([["spotLen", ["abcdef"]], ["spotLen", ["é☃"]], ["spotLen", ["    "]], ["spotLen", ["x"]], ["spotLen", ["--x--"]], ["spotLen", ["\\"]], ["spotLen", ["\""]]]),
     },
+    // `e - 0` on a //@ type nat name, on an integer, negative ones among them, and on the elements of an array a call
+    // returns, integers and natural numbers: e itself, in Lean as in Node.
+    "zero-subtractions": {
+        source: lines(
+            "//@ type nat", "type Offset = number;",
+            "function keyOrder(n: number): number[] {", "  return [n, 0 - n, 2];", "}",
+            "function offsets(n: Offset): Offset[] {", "  return [n, n + 1];", "}",
+            "export function natLess(n: Offset): number {", "  return n - 0;", "}",
+            "export function intLess(x: number): number {", "  return x - 0;", "}",
+            "export function firstTwo(n: number): number {", "  const order = keyOrder(n);", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p * 10 + q;", "}",
+            "export function natFirst(n: Offset): number {", "  const os = offsets(n);", "  if (os.length < 1) return -1;", "  return os[0]! - 0;", "}",
+        ),
+        calls: [
+            ...[0, 1, 5, 123].map(n => ["natLess", [n]] as Call),
+            ...[-7, -1, 0, 1, 7, 9007199254740991].map(x => ["intLess", [x]] as Call),
+            ...[-4, -1, 0, 3, 9, 40].map(n => ["firstTwo", [n]] as Call),
+            ...[0, 2, 8, 1000].map(n => ["natFirst", [n]] as Call),
+        ],
+    },
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
