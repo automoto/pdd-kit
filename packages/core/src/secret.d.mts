@@ -1,6 +1,6 @@
 /** Types for secret.mjs. */
 
-import { inspect } from "node:util";
+import type { inspect } from "node:util";
 
 /** What a credential shows wherever it is printed, logged, serialized or coerced to text. */
 export const shownSecret: "***";

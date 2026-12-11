@@ -86,12 +86,10 @@ static int OperandSize(int code) => code switch
     _ => 0,
 };
 
-foreach (var typeHandle in reader.TypeDefinitions)
+foreach (var type in reader.TypeDefinitions.Select(reader.GetTypeDefinition))
 {
-    var type = reader.GetTypeDefinition(typeHandle);
-    foreach (var methodHandle in type.GetMethods())
+    foreach (var method in type.GetMethods().Select(reader.GetMethodDefinition))
     {
-        var method = reader.GetMethodDefinition(methodHandle);
         if (method.RelativeVirtualAddress == 0 || IsSpecification(method)) continue;
         var il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILReader();
         while (il.RemainingBytes > 0)
