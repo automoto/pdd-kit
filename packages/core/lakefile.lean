@@ -287,6 +287,12 @@ lean_lib TlcConfigRules where
   roots := #[`«tlc-config-rules.types», `«tlc-config-rules.def», `«tlc-config-rules.spec», `«tlc-config-rules.proof»,
     `«tlc-config-rules.test.types», `«tlc-config-rules.test.def», `«tlc-config-rules.test.proof»]
 
+-- src/backends/tla/tlc-outcome-rules.ts and its tests
+lean_lib TlcOutcomeRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tlc-outcome-rules.types», `«tlc-outcome-rules.def», `«tlc-outcome-rules.proof», `«tlc-outcome-rules.test.types»,
+    `«tlc-outcome-rules.test.def», `«tlc-outcome-rules.test.proof»]
+
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"

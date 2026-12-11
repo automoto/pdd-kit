@@ -1,4 +1,5 @@
 import { readTlcConfig, tlcConfigGaps } from "./config.ts";
+import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader, tlcVerdict, uncheckedReasons as uncheckedReasonCodes, type TlcSeen } from "./tlc-outcome-rules.ts";
 
 /** One state of a TLC trace: its number, the action that reached it (`Initial predicate` for the first) with where TLC says that action is, and each variable's value as TLC printed it. */
 export interface TlcStep {
@@ -24,7 +25,6 @@ export type TlcOutcome =
   | { kind: "unchecked"; reasons: string[] }
   | { kind: "error"; message: string; steps: TlcStep[] };
 
-const completed = "Model checking completed. No error has been found.";
 const finalStatistics = /^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.$/;
 const lastStatistics = (lines: readonly string[]) => lines.map(line => finalStatistics.exec(line)).filter(match => match !== null).at(-1);
 const initialViolation = /^Error: Invariant (.+) is violated by the initial state:$/;
@@ -35,7 +35,6 @@ const violations: readonly [RegExp, (match: RegExpExecArray) => string][] = [
   [/^Error: Temporal properties were violated\.$/, () => "temporal properties are violated"],
   [/^Error: Deadlock reached\.$/, () => "a deadlock is reached"],
 ];
-const traceHeaders = ["Error: The behavior up to this point is:", "Error: The following behavior constitutes a counter-example:"];
 const stateHeader = /^State (\d+): (.*)$/;
 const backTo = /^Back to state (\d+): (.*)$/;
 
@@ -73,7 +72,7 @@ function initialStateOf(lines: readonly string[], start: number): TlcStep[] {
 function traceOf(lines: readonly string[]): { steps: TlcStep[]; loop?: TlcLoop } {
   const initial = lines.findIndex(line => initialViolation.test(line));
   if (initial !== -1) return { steps: initialStateOf(lines, initial) };
-  const start = lines.findIndex(line => traceHeaders.includes(line));
+  const start = lines.findIndex(isTraceHeader);
   if (start === -1) return { steps: [] };
   const steps: TlcStep[] = [];
   let loop: TlcLoop | undefined;
@@ -109,7 +108,7 @@ function traceOf(lines: readonly string[]): { steps: TlcStep[]; loop?: TlcLoop }
 function errorMessage(lines: readonly string[]): string {
   const message: string[] = [];
   lines.forEach((line, index) => {
-    if (line.startsWith("Error: ") && !traceHeaders.includes(line)) message.push(line.slice("Error: ".length));
+    if (isErrorLine(line)) message.push(line.slice("Error: ".length));
     if (/^\*\*\* Errors: \d+$/.test(line)) {
       for (let next = index + 1; next < lines.length && !lines[next]!.startsWith("Starting..."); next++) if (lines[next]!.trim()) message.push(lines[next]!.trim());
     }
@@ -131,22 +130,42 @@ export interface TlcRunFacts {
 const symmetryLiveness = "the temporal properties were checked under symmetry, where TLC may miss a liveness violation: check them in a configuration without SYMMETRY";
 const checksNothing = "the configuration names no invariant and no property and deadlock checking is off, so TLC checked nothing";
 
-/** Why a run that found no error still leaves its properties unchecked: TLC stopped before exploring every state, or checked in a way that may miss a violation. */
-function uncheckedReasons(lines: readonly string[], facts: TlcRunFacts): string[] {
-  const reasons: string[] = [];
-  if (facts.timedOut) reasons.push("a timeout stopped TLC before it finished");
-  if (lines.some(line => line.startsWith("Running Random Simulation"))) reasons.push("TLC ran in simulation mode, which samples behaviors up to a depth and never explores the whole state space");
-  if (lines.some(line => line.startsWith("Running depth-first search"))) reasons.push("TLC ran an iterative-deepening search, which stops at its depth bound");
-  if (!lines.includes(completed)) reasons.push(`TLC never printed "${completed}", so it stopped before it explored every reachable state`);
+const errorsBlock = (line: string) => /^\*\*\* Errors: \d+$/.test(line);
+
+/** What the TLC rule reads of a run: what it printed, how it ended, and what its configuration checks. */
+function seenOf(lines: readonly string[], facts: TlcRunFacts): TlcSeen {
   const statistics = lastStatistics(lines);
-  if (statistics === undefined) reasons.push("TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state");
-  else if (Number(statistics[3]) > 0) reasons.push(`TLC stopped with ${statistics[3]} states left on its queue, so those states and every state after them were never explored`);
   const config = facts.config === undefined ? undefined : readTlcConfig(facts.config);
   const gaps = config === undefined ? [] : tlcConfigGaps({ ...config, checkDeadlock: config.checkDeadlock && !facts.options?.includes("-deadlock") });
-  if (gaps.includes("liveness-under-symmetry") || lines.some(line => line.startsWith("Warning: Declaring symmetry during liveness checking is dangerous"))) reasons.push(symmetryLiveness);
-  if (gaps.includes("checks-nothing")) reasons.push(checksNothing);
-  if (facts.exitCode !== undefined && facts.exitCode !== 0 && reasons.length === 0) reasons.push(`TLC exited ${facts.exitCode ?? "by signal"} without naming a violation or an error`);
-  return reasons;
+  return {
+    violation: violations.some(([pattern]) => lines.some(line => pattern.test(line))),
+    error: lines.some(isErrorLine) || lines.some(errorsBlock),
+    completed: lines.some(isCompletionLine),
+    counted: statistics !== undefined,
+    leftOnQueue: statistics === undefined ? 0 : Number(statistics[3]),
+    simulation: lines.some(isSimulationLine),
+    depthFirst: lines.some(isDepthFirstLine),
+    timedOut: facts.timedOut === true,
+    livenessUnderSymmetry: gaps.includes("liveness-under-symmetry") || lines.some(isSymmetryLivenessWarning),
+    checksNothing: gaps.includes("checks-nothing"),
+    failedExit: facts.exitCode !== undefined && facts.exitCode !== 0,
+  };
+}
+
+/** Why a run that found no error still leaves its properties unchecked: TLC stopped before exploring every state, or checked in a way that may miss a violation. */
+function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts): string[] {
+  const said: Record<string, string> = {
+    "timeout": "a timeout stopped TLC before it finished",
+    "simulation": "TLC ran in simulation mode, which samples behaviors up to a depth and never explores the whole state space",
+    "depth-first": "TLC ran an iterative-deepening search, which stops at its depth bound",
+    "not-completed": "TLC never printed \"Model checking completed. No error has been found.\", so it stopped before it explored every reachable state",
+    "not-counted": "TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state",
+    "left-on-queue": `TLC stopped with ${seen.leftOnQueue} states left on its queue, so those states and every state after them were never explored`,
+    "liveness-under-symmetry": symmetryLiveness,
+    "checks-nothing": checksNothing,
+    "failed-exit": `TLC exited ${facts.exitCode ?? "by signal"} without naming a violation or an error`,
+  };
+  return uncheckedReasonCodes(seen).map(code => said[code]!);
 }
 
 /**
@@ -158,16 +177,17 @@ function uncheckedReasons(lines: readonly string[], facts: TlcRunFacts): string[
  */
 export function parseTlcOutput(output: string, facts: TlcRunFacts = {}): TlcOutcome {
   const lines = output.split(/\r?\n/).map(line => line.trimEnd());
-  for (const [pattern, name] of violations) {
-    const match = lines.map(line => pattern.exec(line)).find(found => found !== null);
-    if (match) return { kind: "counterexample", violation: name(match), ...traceOf(lines) };
+  const seen = seenOf(lines, facts);
+  const verdict = tlcVerdict(seen);
+  if (verdict === "counterexample") {
+    for (const [pattern, name] of violations) {
+      const match = lines.map(line => pattern.exec(line)).find(found => found !== null);
+      if (match) return { kind: "counterexample", violation: name(match), ...traceOf(lines) };
+    }
   }
-  if (lines.some(line => line.startsWith("Error: ") && !traceHeaders.includes(line)) || lines.some(line => /^\*\*\* Errors: \d+$/.test(line))) {
-    return { kind: "error", message: errorMessage(lines), steps: traceOf(lines).steps };
-  }
-  const reasons = uncheckedReasons(lines, facts);
+  if (verdict === "error") return { kind: "error", message: errorMessage(lines), steps: traceOf(lines).steps };
   const statistics = lastStatistics(lines);
-  if (reasons.length || statistics === undefined) return { kind: "unchecked", reasons };
+  if (verdict !== "pass" || statistics === undefined) return { kind: "unchecked", reasons: uncheckedReasons(seen, facts) };
   const depth = lines.map(line => /^The depth of the complete state graph search is (\d+)\.$/.exec(line)).filter(match => match !== null).at(-1);
   return { kind: "pass", generated: Number(statistics[1]), distinct: Number(statistics[2]), ...depth ? { depth: Number(depth[1]) } : {} };
 }
