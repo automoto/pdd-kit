@@ -14,7 +14,7 @@ import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
 import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
-import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
+import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
@@ -713,6 +713,71 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
         const account = result.out.split("\n").filter(line => !line.startsWith("{")).join("\n");
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
+    }
+});
+
+// Each way of writing a [Lemma] without [Conditional("PAL")] that the source check before palcs refuses, and one it can't
+// see at all (an alias the project file declares): the trust gate's own reading, the compiler's binding in the Release
+// build, finds each.
+const keptLemmas: { name: string; source: string; csproj?: string; prefix?: string }[] = [
+    { name: "a no-break space before the member", source: "    [Lemma]\u00a0public static void B(int x) {}" },
+    { name: "an em space before the member", source: "    [Lemma]\u2003public static void B(int x) {}" },
+    { name: "a form feed before the member", source: "    [Lemma]\fpublic static void B(int x) {}" },
+    { name: "an attribute after code on its line", source: "    static int F() => 1; [Lemma] public static void B(int x) {}" },
+    { name: "a target", source: "    [method: Lemma] public static void B(int x) {}" },
+    { name: "a qualified name", source: "    [global::PalLang.Lemma] public static void B(int x) {}" },
+    { name: "a Unicode escape in the name", source: "    [Lem\\u006da] public static void B(int x) {}" },
+    { name: "a member with no modifier", source: "    [Lemma] static void B(int x) {}" },
+    { name: "a line break C# reads and awk doesn't", source: "    // a lemma\u2028[Lemma] public static void B(int x) {}" },
+    { name: "a using alias", source: "    [L] public static void B(int x) {}", csproj: "" },
+    { name: "a second [Conditional] on a symbol the build defines", source: "    [Lemma, Conditional(\"PAL\"), Conditional(\"TRACE\")] public static void B(int x) {}" },
+    { name: "an #undef in its file of a symbol the build defines", prefix: "#undef TRACE\n", source: "    [Lemma, Conditional(\"TRACE\")] public static void B(int x) {}" },
+    { name: "an alias the project file declares", source: "    [L] public static void B(int x) {}", csproj: "    <Using Include=\"PalLang.LemmaAttribute\" Alias=\"L\" />" },
+    { name: "a [Conditional] of the right name whose constructor the compiler doesn't take for the conditional", source: "    [Lemma, Conditional(\"PAL\", 1)] public static void B(int x) {}\n}\n\nnamespace System.Diagnostics\n{\n    public sealed class ConditionalAttribute : System.Attribute { public ConditionalAttribute(string symbol, int n) {} }" },
+];
+
+test("real palcs: the trust gate finds a [Lemma] the Release build keeps, however its attribute is written, and none that carries [Conditional(\"PAL\")]", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const root = temporary("pdd-kit-real-palcs-kept-lemma-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const kept = "it is a [Lemma] that the Release build of Unit.csproj keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there";
+    const cases: { name: string; source: string; csproj?: string; prefix?: string }[] = [...keptLemmas, { name: "a lemma with its conditional", source: "    [Lemma, Conditional(\"PAL\")] public static void B(int x) {}" }];
+    for (const [index, kase] of cases.entries()) {
+        const project = join(root, String(index));
+        await mkdir(project, { recursive: true });
+        const usings = kase.csproj === "" ? "using L = PalLang.LemmaAttribute;\n" : "";
+        const source = `${kase.prefix ?? ""}${usings}using System.Diagnostics;\nusing PalLang;\n\npublic static class A\n{\n${kase.source}\n}\n`;
+        await writeFile(join(project, "A.cs"), source);
+        const csproj = probeProject(home, false).replace("  </ItemGroup>", `${kase.csproj ? `${kase.csproj}\n` : ""}  </ItemGroup>`);
+        await writeFile(join(project, "Unit.csproj"), csproj);
+        const build = await releaseBuild([join(project, "A.cs")], project, "Unit.csproj");
+        assert.ok(typeof build !== "string", String(build));
+        const markers = await boundMarkers(home, [join(project, "A.cs")], project, build);
+        assert.ok(Array.isArray(markers), String(markers));
+        const found = markers.filter(marker => marker.kind === "drift" && marker.message === kept).map(marker => marker.name);
+        assert.deepEqual(found, index < keptLemmas.length ? ["A.B(int)"] : [], `${kase.name}:\n${markers.map(marker => JSON.stringify(marker)).join("\n")}`);
+    }
+});
+
+test("real palcs: the trust gate fails on a [Lemma] on a local function or a lambda, which it reads only on a member", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const root = temporary("pdd-kit-real-palcs-local-lemma-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const refused = "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\"PAL\")]";
+    const bodies = [
+        "    public static void M()\n    {\n        [Lemma, Conditional(\"PAL\")] static void B(int x) {}\n        B(1);\n    }",
+        "    public static System.Action<int> F = [Lemma] (int x) => {};",
+    ];
+    for (const [index, body] of bodies.entries()) {
+        const project = join(root, String(index));
+        await mkdir(project, { recursive: true });
+        await writeFile(join(project, "A.cs"), `using System.Diagnostics;\nusing PalLang;\n\npublic static class A\n{\n${body}\n}\n`);
+        await writeFile(join(project, "Unit.csproj"), probeProject(home, false));
+        const build = await releaseBuild([join(project, "A.cs")], project, "Unit.csproj");
+        assert.ok(typeof build !== "string", String(build));
+        const markers = await boundMarkers(home, [join(project, "A.cs")], project, build);
+        assert.ok(Array.isArray(markers), String(markers));
+        assert.equal(markers.filter(marker => marker.kind === "drift" && marker.message === refused).length, 1, `${body}:\n${markers.map(marker => JSON.stringify(marker)).join("\n")}`);
     }
 });
 
