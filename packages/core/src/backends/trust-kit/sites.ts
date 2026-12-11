@@ -18,12 +18,19 @@ export type Language = "typescript" | "c" | "csharp";
 export type LineComment = { line: number; text: string };
 
 /**
- * A source file as the gates read it: its lines, the same lines with comments and the contents of string and character
- * literals blanked (C's preprocessor lines blanked too), with only the comments blanked, its line comments, the lines
- * that hold only attributes, and whether each line (`inBlock[k]` for line k + 1) is one a block of comments holds: a
- * comment-only line or an attribute line.
+ * A source file as the gates read it: its lines, the line end each is written with (`ends[k]` after line k + 1, the
+ * last line's empty), the same lines with comments and the contents of string and character literals blanked (C's
+ * preprocessor lines blanked too), with only the comments blanked, its line comments, the lines that hold only
+ * attributes, and whether each line (`inBlock[k]` for line k + 1) is one a block of comments holds: a comment-only line
+ * or an attribute line.
  */
-export type SourceText = { path: string; language: Language; lines: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
+export type SourceText = { path: string; language: Language; lines: string[]; ends: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
+
+/** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
+export const writtenText = (source: SourceText) => source.lines.map((line, index) => line + source.ends[index]!).join("");
+
+/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
+const isLineBreak = (char: string | undefined, language: Language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
 
 /** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
@@ -36,20 +43,21 @@ export function maskSource(text: string, language: Language): { code: string; un
   const comments: LineComment[] = [];
   const blank = (from: number, to: number, comment = false) => {
     for (let index = from; index < to; index++) {
-      if (out[index] !== "\n") out[index] = " ";
-      if (comment && plain[index] !== "\n") plain[index] = " ";
+      if (isLineBreak(text[index], language)) continue;
+      out[index] = " ";
+      if (comment) plain[index] = " ";
     }
   };
   let line = 1;
   const count = (from: number, to: number) => {
-    for (let index = from; index < to; index++) if (text[index] === "\n") line++;
+    for (let index = from; index < to; index++) if (isLineBreak(text[index], language)) line++;
   };
   let at = 0;
   let lineStart = true;
   while (at < text.length) {
     const char = text[at]!;
     const next = text[at + 1];
-    if (char === "\n") {
+    if (isLineBreak(char, language)) {
       line++;
       at++;
       lineStart = true;
@@ -60,8 +68,8 @@ export function maskSource(text: string, language: Language): { code: string; un
     lineStart = false;
     let end: number;
     if (char === "/" && next === "/") {
-      end = text.indexOf("\n", at);
-      if (end < 0) end = text.length;
+      end = at;
+      while (end < text.length && !isLineBreak(text[end], language)) end++;
       comments.push({ line, text: text.slice(at, end) });
       blank(at, end, true);
     } else if (char === "/" && next === "*") {
@@ -158,19 +166,26 @@ function attributeOnlyLines(code: string): Set<number> {
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {
   // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
-  const normalize = (written: string) => written.replace(/\r\n?/g, "\n");
+  // C# also ends one at U+0085, U+2028 and U+2029, inside a string or a comment alike, so they become line feeds too.
+  // TypeScript ends a line and a line comment at U+2028 and U+2029 but keeps them in a string, so the masking reads
+  // them, keeps them in both masked texts, and the lines split at them.
+  const normalize = (written: string) => written.replace(language === "csharp" ? /\r\n?|[\u0085\u2028\u2029]/g : /\r\n?/g, "\n");
   const normalized = normalize(text);
+  const lineBreak = language === "typescript" ? /[\n\u2028\u2029]/ : "\n";
   // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
   // where the text has it, so they split into the same lines.
   const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
   const code = language === "c" ? normalize(masked.code) : masked.code;
   const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
   const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
-  const lines = normalized.split("\n");
-  const codeLines = code.split("\n");
+  // The lines as written, each with its own line end kept beside it, so a copy of the file is the file byte for byte.
+  const parts = text.split(language === "typescript" ? /(\r\n|\r|\n|\u2028|\u2029)/ : language === "csharp" ? /(\r\n|\r|\n|\u0085|\u2028|\u2029)/ : /(\r\n|\r|\n)/);
+  const lines = parts.filter((_, index) => index % 2 === 0);
+  const ends = [...parts.filter((_, index) => index % 2 === 1), ""];
+  const codeLines = code.split(lineBreak);
   const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set<number>();
   const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
-  return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
+  return { path, language, lines, ends, code: codeLines, uncommented: uncommented.split(lineBreak), comments, attributeOnly, inBlock };
 }
 
 export const isTrusted = (comment: LineComment) => isTrustedText(comment.text);

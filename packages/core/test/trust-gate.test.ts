@@ -21,7 +21,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
 import { trustGate } from "../src/backends/trust-kit/main.ts";
-import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
+import { matchTrusted, readSourceText, writtenText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
@@ -163,6 +163,35 @@ test("a lone carriage return ends a line, as C, C# and TypeScript end it, so wha
     assert.deepEqual(source.lines, ["// TRUSTED: a reason", "_pal_admit();", "int f(int x);"], language);
     assert.deepEqual(source.code.slice(1), ["_pal_admit();", "int f(int x);"], language);
     assert.deepEqual(source.comments, [{ line: 1, text: "// TRUSTED: a reason" }], language);
+  }
+});
+
+test("TypeScript ends a line at U+2028 and U+2029, and C# at those and U+0085, as their tools count lines, so a TRUSTED comment on the next line is the next site's", () => {
+  const ends: [string, "typescript" | "csharp"][] = [["\u2028", "typescript"], ["\u2029", "typescript"], ["\u2028", "csharp"], ["\u2029", "csharp"], ["\u0085", "csharp"]];
+  for (const [end, language] of ends) {
+    // `escape();` is on line 2 and `real();` on line 4 to lsc and palcs. Read as one line, the comment before `end` would run
+    // on over `escape();`, credit it with line 3's TRUSTED comment, and leave `real();` past the last line.
+    const source = readSourceText("/r/a", `// note${end}escape();\n// TRUSTED: for real\nreal();`, language);
+    const where = JSON.stringify([end, language]);
+    assert.deepEqual(source.lines, ["// note", "escape();", "// TRUSTED: for real", "real();"], where);
+    assert.deepEqual(source.comments, [{ line: 1, text: "// note" }, { line: 3, text: "// TRUSTED: for real" }], where);
+    const account = matchTrusted([{ label: "escape", source, anchors: [2] }, { label: "real", source, anchors: [4] }], [source], () => true, "/r");
+    assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), ["MISSING|escape|a:2", "justified|real|a:4"], where);
+  }
+  // C reads none of them as a line's end, and TypeScript keeps them in a string, so no comment starts after one there.
+  assert.deepEqual(readSourceText("/r/a.c", "// note\u2028escape();", "c").comments, [{ line: 1, text: "// note\u2028escape();" }]);
+  assert.deepEqual(readSourceText("/r/a.ts", "const s = \"a\u2028// TRUSTED: forged\";", "typescript").comments, []);
+});
+
+test("a source keeps each line's own line end, so joined back it is the file it was read from, byte for byte, in every language", () => {
+  const text = "// a\r\nb\rc\nd\u2028e\u2029f\u0085g\r\n\n\"h\u2028i\"\r\r\nend";
+  for (const language of ["c", "csharp", "typescript"] as const) {
+    const source = readSourceText("/r/a", text, language);
+    assert.equal(writtenText(source), text, language);
+    assert.equal(source.ends.length, source.lines.length, language);
+    assert.equal(source.ends.at(-1), "", language);
+    assert.equal(source.code.length, source.lines.length, language);
+    assert.equal(source.uncommented.length, source.lines.length, language);
   }
 });
 
@@ -2385,6 +2414,22 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ lean-module target"), "typescript"), new Set([10]), typescript!), { problem: "line 18 holds `//@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states" });
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ skip"), "typescript"), new Set([10, 18]), typescript!), { problem: "line 18 holds a refuted SPOT's `//@ skip` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states" });
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), undefined), { problem: "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read" });
+});
+
+test("LemmaScript: the refuted-SPOT check's copy keeps each line end as written, so a string holding U+2028 or U+2029 and a file with \\r\\n read as the test file does", { skip: needsTypeScript }, async t => {
+  // TypeScript ends a line at U+2028 and U+2029 but keeps them in a string; written back as \n, each would end the string.
+  const text = [
+    "// pdd_spot: the separators", "//@ ensures \\result === 2", "export function spotSeparators(): number {", "  return \"a\u2028b\u2029c\".split(\"b\").length;", "}", "",
+    "// pdd_refute: one_piece", "//@ skip", "//@ ensures \\result === 1", "export function refuteSeparators(): number {", "  return spotSeparators();", "}", "",
+  ].join("\r\n");
+  const root = await project(t, { "src/separators.test.ts": text });
+  const source = readSourceText(join(root, "src/separators.test.ts"), text, "typescript");
+  assert.deepEqual(source.lines.slice(3, 6), ["  return \"a", "b", "c\".split(\"b\").length;"], "the string's separators end lines, as TypeScript counts them");
+  const copy = refuteCopy(source, new Set([10]), typescript!);
+  assert.ok("text" in copy, JSON.stringify(copy));
+  assert.equal(copy.text, text.replace("//@ skip", "//  skip"), "every other byte is the test file's");
+  const parsed = typescript!.createSourceFile("copy.ts", copy.text, typescript!.ScriptTarget.Latest, true) as unknown as { parseDiagnostics: unknown[] };
+  assert.deepEqual(parsed.parseDiagnostics, []);
 });
 
 test("LemmaScript: an import of a file the gate checks only under another name isn't credited with its proof, since each name reads its own imports from where it puts the file", { skip: needsTypeScript || (process.platform === "win32" && "a link to a file needs privileges on Windows") }, async t => {

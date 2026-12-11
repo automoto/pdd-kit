@@ -113,6 +113,8 @@ node --test --test-force-exit packages/core/test/trust-gate.test.ts packages/cor
 
 Commit both files. The tests fail when a committed body differs from what the compiler writes from the code.
 
+The LemmaScript, Pulse for C and Pulse for C# gates read a source in `trust-kit/sites.ts`, and count its lines as each language's own tools do. A line ends at `\n`, `\r\n` or a lone `\r`. TypeScript also ends a line, and a `//` comment, at U+2028 and U+2029, but a TypeScript string can hold either and continues past it. C# also ends a line, and a `//` comment, at U+0085, U+2028 and U+2029. A source keeps each line's own line end (`ends`), so `writtenText` gives back the file byte for byte, as the LemmaScript gate's copies of a test file need.
+
 This repository's CI also runs PDD Kit's proofs of itself, with its own copy of the gate in `.github/pdd-kit/`: `trust-gate.mjs` and `PddKitAudit.lean`. After the commands above, write that copy again from the repository root, and commit it:
 
 ```bash
