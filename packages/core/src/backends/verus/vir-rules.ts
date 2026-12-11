@@ -404,7 +404,7 @@ export function readVirForm(text: string, start: number): VirFormScan {
   //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
   //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
   //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
-  // The VIR reader refuses a form where it stops reading it: at a ) that closes no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+  // The VIR reader refuses a form where it stops reading: at a ) closing no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
   //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
   //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
   //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
