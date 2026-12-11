@@ -676,6 +676,12 @@ export function spotSaturatedNeedsLocator(): Place {
   return endRecordAt(hexOf("504b050600000000ffffffff00000000000000000000"), hexNumber("0"), hexNumber("0"));
 }
 
+// pdd_spot: a directory start left to ZIP64 with no locator is refused, even where start and size would end at the end record.
+//@ ensures !\result.ok
+export function spotSaturatedStartRefused(): Place {
+  return endRecordAt(hexOf("504b0506000000000000000000000000ffffffff0000"), hexNumber("0"), hexNumber("ffffffff"));
+}
+
 // pdd_spot: a ZIP64 locator before the end record names the ZIP64 end record, which ends where the locator starts.
 //@ ensures \result.ok
 //@ ensures \result.zip64
@@ -800,6 +806,12 @@ export function spotZip64BlockShortRefused(): Central {
 //@ ensures !\result.ok
 export function spotZip64BlockByteShortRefused(): Central {
   return centralEntries(hexOf("504b01023f031400000008000000000000000000ffffffff0900000001000b000000000000000000000000000000610100070007000000000000"), hexNumber("1"));
+}
+
+// pdd_spot: a ZIP64 block in the header's comment, past its extra field, is no ZIP64 block.
+//@ ensures !\result.ok
+export function spotZip64BlockInCommentRefused(): Central {
+  return centralEntries(hexOf("504b01023f031400000008000000000000000000ffffffff09000000010000000c0000000000000000000000000061010008000700000000000000"), hexNumber("1"));
 }
 
 // pdd_spot: a header that leaves a value to ZIP64 with no ZIP64 block is refused.

@@ -371,6 +371,11 @@ method spotSaturatedNeedsLocator  returns (res : Place)
   do
     return Pure.spotSaturatedNeedsLocator
 
+method spotSaturatedStartRefused  returns (res : Place)
+  ensures ensures_1: (¬(res.ok) : Prop)
+  do
+    return Pure.spotSaturatedStartRefused
+
 method spotZip64Locator  returns (res : Place)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (res.zip64 : Prop)
@@ -505,13 +510,21 @@ method spotZip64BlockByteShortRefused  returns (res : Central)
     let _t36 ← centralEntries _t37 _t38
     return _t36
 
-method spotZip64BlockMissingRefused  returns (res : Central)
+method spotZip64BlockInCommentRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t40 ← hexOf "504b01023f031400000008000000000000000000ffffffff0900000001000000000000000000000000000000000061"
+    let _t40 ← hexOf "504b01023f031400000008000000000000000000ffffffff09000000010000000c0000000000000000000000000061010008000700000000000000"
     let _t41 ← hexNumber "1"
     let _t39 ← centralEntries _t40 _t41
     return _t39
+
+method spotZip64BlockMissingRefused  returns (res : Central)
+  ensures ensures_1: (¬(res.ok) : Prop)
+  do
+    let _t43 ← hexOf "504b01023f031400000008000000000000000000ffffffff0900000001000000000000000000000000000000000061"
+    let _t44 ← hexNumber "1"
+    let _t42 ← centralEntries _t43 _t44
+    return _t42
 
 method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_1: (res.ok : Prop)
@@ -519,31 +532,31 @@ method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_3: (res.data[0]! = 35 : Prop)
   ensures ensures_4: (res.data[1]! = 74 : Prop)
   do
-    let _t43 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
-    let _t44 ← hexNumber "50"
-    let _t42 ← entrySpans #[0, 40] #[5, 6] _t43 _t44
-    return _t42
+    let _t46 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
+    let _t47 ← hexNumber "50"
+    let _t45 ← entrySpans #[0, 40] #[5, 6] _t46 _t47
+    return _t45
 
 method spotEntriesOverlapRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t46 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
-    let _t47 ← hexNumber "50"
-    let _t45 ← entrySpans #[0, 39] #[5, 6] _t46 _t47
-    return _t45
+    let _t49 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
+    let _t50 ← hexNumber "50"
+    let _t48 ← entrySpans #[0, 39] #[5, 6] _t49 _t50
+    return _t48
 
 method spotEntryIntoDirectoryRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t49 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
-    let _t50 ← hexNumber "4f"
-    let _t48 ← entrySpans #[0, 40] #[5, 6] _t49 _t50
-    return _t48
+    let _t52 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200"
+    let _t53 ← hexNumber "4f"
+    let _t51 ← entrySpans #[0, 40] #[5, 6] _t52 _t53
+    return _t51
 
 method spotLocalSignatureRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t52 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03051400000000000000000000000000000000000000000002000200"
-    let _t53 ← hexNumber "50"
-    let _t51 ← entrySpans #[0, 40] #[5, 6] _t52 _t53
-    return _t51
+    let _t55 ← hexOf "504b03041400000000000000000000000000000000000000000005000000504b03051400000000000000000000000000000000000000000002000200"
+    let _t56 ← hexNumber "50"
+    let _t54 ← entrySpans #[0, 40] #[5, 6] _t55 _t56
+    return _t54

@@ -19,10 +19,12 @@ import {
   spotNoEndRecord,
   spotOneHeader,
   spotSaturatedNeedsLocator,
+  spotSaturatedStartRefused,
   spotSecondDiskRefused,
   spotUnsaturatedLocator,
   spotZip64AgreesWithEnd,
   spotZip64BlockByteShortRefused,
+  spotZip64BlockInCommentRefused,
   spotZip64BlockMissingRefused,
   spotZip64BlockShortRefused,
   spotZip64DisagreesRefused,
@@ -85,6 +87,13 @@ export function refuteSecondDiskRead(): Place {
 //@ ensures \result.ok
 export function refuteSaturatedWithoutLocatorRead(): Place {
   return spotSaturatedNeedsLocator();
+}
+
+// pdd_refute: saturated_start_without_locator_read
+//@ skip
+//@ ensures \result.ok
+export function refuteSaturatedStartWithoutLocatorRead(): Place {
+  return spotSaturatedStartRefused();
 }
 
 // pdd_refute: locator_at_end_record
@@ -206,6 +215,13 @@ export function refuteZip64ByteShortBlockRead(): Central {
   return spotZip64BlockByteShortRefused();
 }
 
+// pdd_refute: zip64_block_in_comment_read
+//@ skip
+//@ ensures \result.ok
+export function refuteZip64BlockInCommentRead(): Central {
+  return spotZip64BlockInCommentRefused();
+}
+
 // pdd_refute: zip64_missing_block_read
 //@ skip
 //@ ensures \result.ok
@@ -248,6 +264,7 @@ test("spotCommentEndsFile", () => { const place = spotCommentEndsFile(); assert.
 test("spotCommentPastFileRefused", () => assert.equal(spotCommentPastFileRefused().ok, false));
 test("spotSecondDiskRefused", () => assert.equal(spotSecondDiskRefused().ok, false));
 test("spotSaturatedNeedsLocator", () => assert.equal(spotSaturatedNeedsLocator().ok, false));
+test("spotSaturatedStartRefused", () => assert.equal(spotSaturatedStartRefused().ok, false));
 test("spotZip64Locator", () => { const place = spotZip64Locator(); assert.deepEqual({ ok: place.ok, zip64: place.zip64, recordAt: place.recordAt, locatorAt: place.locatorAt }, { ok: true, zip64: true, recordAt: 100, locatorAt: 156 }); });
 test("spotUnsaturatedLocator", () => { const place = spotUnsaturatedLocator(); assert.deepEqual({ ok: place.ok, zip64: place.zip64, count: place.count, recordAt: place.recordAt }, { ok: true, zip64: true, count: 2, recordAt: 100 }); });
 test("spotLocatorSecondDiskRefused", () => assert.equal(spotLocatorSecondDiskRefused().ok, false));
@@ -265,6 +282,7 @@ test("spotHeaderSignatureRefused", () => assert.equal(spotHeaderSignatureRefused
 test("spotZip64Header", () => assert.deepEqual(spotZip64Header(), { ok: true, methods: [8], compressed: [7], locals: [9], names: [46], nameLengths: [1] } satisfies Central));
 test("spotZip64BlockShortRefused", () => assert.equal(spotZip64BlockShortRefused().ok, false));
 test("spotZip64BlockByteShortRefused", () => assert.equal(spotZip64BlockByteShortRefused().ok, false));
+test("spotZip64BlockInCommentRefused", () => assert.equal(spotZip64BlockInCommentRefused().ok, false));
 test("spotZip64BlockMissingRefused", () => assert.equal(spotZip64BlockMissingRefused().ok, false));
 test("spotEntriesBackToBack", () => assert.deepEqual(spotEntriesBackToBack(), { ok: true, data: [35, 74] } satisfies Spans));
 test("spotEntriesOverlapRefused", () => assert.deepEqual(spotEntriesOverlapRefused(), { ok: false, data: [] } satisfies Spans));

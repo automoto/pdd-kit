@@ -270,6 +270,10 @@ prove_correct spotSaturatedNeedsLocator by
   velvet_vcgen [spotSaturatedNeedsLocator] with (expose_names; try finish)
   all_goals decide +kernel
 
+prove_correct spotSaturatedStartRefused by
+  velvet_vcgen [spotSaturatedStartRefused] with (expose_names; try finish)
+  all_goals decide +kernel
+
 prove_correct spotZip64Locator by
   velvet_vcgen [spotZip64Locator] with (expose_names; try finish)
   all_goals decide +kernel
@@ -372,6 +376,14 @@ prove_correct spotZip64BlockShortRefused by
 
 prove_correct spotZip64BlockByteShortRefused by
   velvet_vcgen [spotZip64BlockByteShortRefused] with (expose_names; try finish)
+  all_goals
+    subst ensures_1
+    subst ensures_1_1
+    rw [ensures_1_2]
+    decide +kernel
+
+prove_correct spotZip64BlockInCommentRefused by
+  velvet_vcgen [spotZip64BlockInCommentRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
     subst ensures_1_1

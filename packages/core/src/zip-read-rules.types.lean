@@ -318,6 +318,9 @@ def spotSecondDiskRefused  : Place :=
 def spotSaturatedNeedsLocator  : Place :=
   endRecordAt (hexOf "504b050600000000ffffffff00000000000000000000") (hexNumber "0") (hexNumber "0")
 
+def spotSaturatedStartRefused  : Place :=
+  endRecordAt (hexOf "504b0506000000000000000000000000ffffffff0000") (hexNumber "0") (hexNumber "ffffffff")
+
 def spotZip64Locator  : Place :=
   endRecordAt (hexOf "504b060700000000640000000000000001000000504b050600000000ffffffffffffffffffffffff0000") (hexNumber "14") (hexNumber "9c")
 
