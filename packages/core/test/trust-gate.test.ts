@@ -2745,6 +2745,30 @@ test("the advice to retire an earlier trust-check.mjs keeps CRATE when a crate f
   assert.ok(out.includes("change your CI's Verus step from `node .github/pdd-kit/trust-check.mjs --crate CRATE` to `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` and check that it passes;"), out);
 });
 
+test("the advice to retire an earlier trust-check.mjs, and what writing the gate says, print a crate's folder and the gate's own quoted, with a control in either escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+  const verusCrate = "[package]\nname = \"c\"\n\n[package.metadata.verus]\nverify = true\n";
+  const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": retiredCheck(), "crates/ring\u001b[2Jing/Cargo.toml": verusCrate });
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "add", "-A"]);
+  const check = await writeGate(dir, "verus", "--check");
+  assert.match(check.out, /--crate "'crates\/ring\\u001b\[2Jing'"/);
+  assert.doesNotMatch(check.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  // The gate written into a folder named with a bell: what writing it and checking it say names that folder quoted.
+  const ringing = join(dir, "gate\u0007s");
+  const writeAt = async () => {
+    const out: string[] = [];
+    const code = await runTool("verus", "trust-gate", ["--dir", ringing], { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(60_000));
+    return { code, out: out.join("") };
+  };
+  const written = await writeAt();
+  assert.equal(written.code, 0, written.out);
+  assert.match(written.out, /gate\\u0007s/);
+  assert.doesNotMatch(written.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  const current = await writeAt();
+  assert.match(current.out, /gate\\u0007s\/trust-gate\.mjs" is the current trust gate for verus\./);
+  assert.doesNotMatch(current.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
 test("a trust-check.mjs pdd-kit didn't write is the project's own: writing the gate leaves it, doesn't name it, and doesn't add Verus for it", async t => {
   for (const text of ["// our own release check\nconsole.log(1);\n", retiredCheck().replace("process.exitCode = await checkTrust", "process.exitCode = await ourCheck"), `// a note\n${retiredCheck()}`]) {
     const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": text });

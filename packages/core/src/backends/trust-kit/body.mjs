@@ -719,15 +719,34 @@ function spotBackslashParentOnPosix() {
 return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -775,9 +794,9 @@ function pathFrom(root, path) {
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
@@ -6328,6 +6347,7 @@ const module_trust_ledger = (() => {
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
@@ -6417,7 +6437,7 @@ class TrustLedger {
                 lines.push(strayLine(fact));
         const holds = justified(facts);
         if (against !== undefined)
-            lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
         else
             lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };

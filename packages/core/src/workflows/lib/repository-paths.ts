@@ -2,12 +2,13 @@
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { fromRelative } from "../../path-rules.ts";
+import { printedPath } from "./printed-path.ts";
 
 /**
  * A file's real path as its file system stores it, from realPathAsStored: one spelling per file, so two of them are
@@ -74,6 +75,6 @@ export function pathFrom(root: string, path: string): LexicalPath {
 
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-export const shownPath = (root: string, path: string): RepoPath | LexicalPath => repositoryPath(root, path) ?? pathFrom(root, path);
+export const shownPath = (root: string, path: string): string => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));

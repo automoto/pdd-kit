@@ -1131,7 +1131,27 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     // the shell on its standard input, which hands it over byte for byte on Windows too.
     const parsed = spawnSync("sh", ["-c", 'IFS= read -r word; eval "set -- $word"; [ "$#" = 1 ] && printf %s "$1"'], { input: word!, encoding: "utf8" });
     assert.equal(parsed.stdout, await realpath(spaced), parsed.stderr);
+    if (process.platform !== "win32") {
+        // In a folder named with a bell, and with a trust list named with an ESC sequence, the whole refusal prints each
+        // name quoted with its control escaped: the folder, the command that sets it up, and the comparison's line.
+        const ringing = join(dirname(crate), "ring\u0007ing");
+        await cp(crate, ringing, { recursive: true });
+        const controlled = await tool(env, "trust", ["--crate", ringing, "--expect", join(ringing, "trusted\u001b[2J.txt")]);
+        assert.equal(controlled.code, 1, controlled.out);
+        assert.match(controlled.out, /NOT SET UP "[^"]*ring\\u0007ing": package increment .* Run pdd-kit tool verus scaffold --crate "[^"]*ring\\u0007ing[^"]*", which sets it up/);
+        assert.match(controlled.out, /\ntrust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"\n?$/);
+        assert.doesNotMatch(controlled.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    }
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo verus")), [], "Verus never ran");
+});
+
+test("an account of a crate in a folder whose name holds a control character prints that folder quoted, in each command it ran too", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    const ringing = join(dirname(crate), "ring\u0007ing");
+    await cp(crate, ringing, { recursive: true });
+    const run = await tool(env, "trust", ["--crate", ringing]);
+    assert.match(run.out, /^\$ cargo verus verify --target-dir "[^"]*ring\\u0007ing[^"]*" /m, run.out);
+    assert.doesNotMatch(run.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
 
 test("trust-gate.mjs verus --help or -h alone prints how to call it on stdout and exits 0; with anything else it is a mistake that exits 2, never a pass; neither runs anything", async t => {

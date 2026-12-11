@@ -11,6 +11,7 @@ import { ts } from "ts-morph";
 import { verusGateBody } from "../src/backends/trust-kit/file.ts";
 import { refuseRedeclared } from "./gate-scopes.ts";
 import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
+import { printedPath } from "../src/workflows/lib/printed-path.ts";
 
 /**
  * Writes src/backends/verus/trust-gate-body.mjs, the Verus part of the trust-gate.mjs a project commits, from the code
@@ -23,7 +24,7 @@ import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "account"];
+export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;
@@ -61,7 +62,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
     const file = `${name}.js`;
     const source = ts.createSourceFile(file, emitted.get(file)!.replace(/\r\n/g, "\n"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
     const refuse = (node: ts.Node, why: string): never => {
-      throw new Error(`${file} ${why}, which trust-gate.mjs can't carry: ${node.getText().split("\n")[0]}`);
+      throw new Error(`${printedPath(file)} ${why}, which trust-gate.mjs can't carry: ${node.getText().split("\n")[0]}`);
     };
     const own = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && /^(module|node)_|^verusGateModule$/.test(node.text)) refuse(node, `names ${node.text}, which is one of the gate's own names`);
@@ -88,7 +89,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
         const from = (statement.moduleSpecifier as ts.StringLiteral).text;
         const named = statement.importClause?.namedBindings;
         if (!statement.importClause || statement.importClause.name || !named || !ts.isNamedImports(named)) {
-          throw new Error(`${file} imports something trust-gate.mjs can't carry: ${statement.getText()} (only imports by name)`);
+          throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (only imports by name)`);
         }
         const bindings = named.elements.map(element => element.propertyName ? `${element.propertyName.text}: ${element.name.text}` : element.name.text).join(", ");
         let target: string;
@@ -97,10 +98,10 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
           target = nodeVariable(from);
         } else {
           const supplier = /^\.\.?\//.test(from) ? posix.normalize(posix.join(posix.dirname(file), from)) : undefined;
-          if (supplier === undefined || !expected.includes(supplier)) throw new Error(`${file} imports something trust-gate.mjs can't carry: ${statement.getText()} (not a Node module or another of the gate's modules)`);
-          if (expected.indexOf(supplier) > expected.indexOf(file)) throw new Error(`${file} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} comes after it in verusGateModules, so its exports wouldn't be there yet)`);
+          if (supplier === undefined || !expected.includes(supplier)) throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (not a Node module or another of the gate's modules)`);
+          if (expected.indexOf(supplier) > expected.indexOf(file)) throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} comes after it in verusGateModules, so its exports wouldn't be there yet)`);
           const missing = named.elements.map(element => (element.propertyName ?? element.name).text).filter(binding => !exportsOf.get(supplier)!.includes(binding));
-          if (missing.length) throw new Error(`${file} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} exports no ${missing.join(", ")})`);
+          if (missing.length) throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} exports no ${missing.join(", ")})`);
           target = moduleVariable(supplier.replace(/\.js$/, ""));
         }
         // An ES module's imports are bound before any of its code runs, wherever the import is written, so the gate binds
@@ -177,5 +178,5 @@ export async function emittedVerusGateBody(): Promise<string> {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await writeFile(verusGateBody, await emittedVerusGateBody());
-  console.log(`Wrote ${fileURLToPath(verusGateBody)}.`);
+  console.log(`Wrote ${printedPath(fileURLToPath(verusGateBody))}.`);
 }

@@ -16,6 +16,7 @@ import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One source file, read once: its text, its code with comments and literals masked, its comments, where `verus!` is,
@@ -452,7 +453,7 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
       const line = itemLine(source, lineOf(source.code, place.at));
       if (!trustedBetween(source, blockTop(source, line), line).length) continue;
       const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
-      if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
+      if (file.guarded || place.guarded) guardedSites.set(key, `${printedPath(source.path)}:${line}`);
       else listed.set(key, (listed.get(key) ?? 0) + 1);
     }
   }
@@ -578,7 +579,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
   const add = (site: Omit<Site, "top">) => {
     if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item)) sites.push({ ...site, top: blockTop(site.source, site.line) });
   };
-  const where = (source: Source, line: number) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+  const where = (source: Source, line: number) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
   for (const item of items) {
     if (item.ignored) continue;
     // A trait impl Verus lists is placed by the impl the build compiles (account.ts), never by a name.
@@ -595,12 +596,12 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (item.assumption) {
       missing++;
       if (source !== undefined) for (const comment of trustedBetween(source, blockTop(source, item.line), item.line)) claimedByAssumptions.add(comment);
-      refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+      refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
       continue;
     }
     if (source === undefined) {
       missing++;
-      refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+      refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
       continue;
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -635,8 +636,8 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     const source = byPath.get(script);
     if (source === undefined) {
       missing++;
-      refuse(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
-    } else add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+      refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
+    } else add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
   }
   let elsewhere = 0;
   const mine = (site: Site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));

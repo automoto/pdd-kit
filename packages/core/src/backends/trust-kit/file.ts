@@ -12,6 +12,7 @@ import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
 import { trustGateUsages } from "./main.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** The backends the one committed trust gate serves, in the order its usage lists them. */
 export const gateBackends = ["lemmascript", "pulse-c", "pulse-csharp", "verus"] as const;
@@ -286,16 +287,16 @@ async function gateHandles(folder: string): Promise<ContainedWrites> {
 function retiredAdvice(folder: string, servesVerus: boolean): string {
   const retired = join(folder, retiredVerusCheck);
   const crates = verusCrates(folder);
-  const call = (crate: string) => `\`node ${trustGateFolder}/${trustGateFile} verus --crate ${shellQuote(crate)}\``;
-  const named = crates.length === 1 ? shellQuote(crates[0]!) : "CRATE";
+  const call = (crate: string) => `\`node ${trustGateFolder}/${trustGateFile} verus --crate ${printedPath(shellQuote(crate))}\``;
+  const named = crates.length === 1 ? printedPath(shellQuote(crates[0]!)) : "CRATE";
   const each = crates.length > 1 ? ` for each of its crates, here ${crates.slice(0, -1).map(call).join(", ")} and ${call(crates.at(-1)!)},` : "";
   const steps = [
     ...servesVerus ? [] : ["add Verus to the gate with `pdd-kit tool verus trust-gate`"],
     `change your CI's Verus step from \`node ${trustGateFolder}/${retiredVerusCheck} --crate ${named}\` to \`node ${trustGateFolder}/${trustGateFile} verus --crate ${named}\`${each} and check that it passes`,
     "move any checks of your own from it into your CI",
-    `remove it with \`git rm ${shellQuote(retired)}\``,
+    `remove it with \`git rm ${printedPath(shellQuote(retired))}\``,
   ];
-  return `${retired} looks like the trust check an earlier pdd-kit wrote for Verus. pdd-kit doesn't remove it, since it may hold checks of your own. To retire it: ${steps.join("; ")}. While it is there, the trust gate's --check fails.`;
+  return `${printedPath(retired)} looks like the trust check an earlier pdd-kit wrote for Verus. pdd-kit doesn't remove it, since it may hold checks of your own. To retire it: ${steps.join("; ")}. While it is there, the trust gate's --check fails.`;
 }
 
 /**
@@ -321,19 +322,19 @@ function verusCrates(folder: string): string[] {
 /** What to do about a trust gate that doesn't stand current for `backend`, said to the person or agent reading. */
 export function trustGateAdvice(folder: string, backend: GateBackend, gate: GateState): string {
   const path = join(folder, trustGateFile);
-  if (gate.state === "linked") return `${gate.link} is a symbolic link. pdd-kit never writes or checks the trust gate through a link, since a link in a repository can point anywhere: replace it with a real ${gate.folder ? "folder" : "file"}, then run this again.`;
+  if (gate.state === "linked") return `${printedPath(gate.link)} is a symbolic link. pdd-kit never writes or checks the trust gate through a link, since a link in a repository can point anywhere: replace it with a real ${gate.folder ? "folder" : "file"}, then run this again.`;
   const fix = `write it again with \`pdd-kit tool ${backend} trust-gate\` and commit it`;
   const removes = gate.retired ? ` ${retiredAdvice(folder, gate.wanted.has("verus"))}` : "";
   if (gate.state === "missing") {
     const what = gate.file === trustGateFile ? "the trust gate the backend's CI step runs" : `which the LemmaScript gate reads beside ${trustGateFile}`;
-    return `${join(folder, gate.file)}, ${what}, doesn't exist: write it with \`pdd-kit tool ${backend} trust-gate\` and commit it.${removes}`;
+    return `${printedPath(join(folder, gate.file))}, ${what}, doesn't exist: write it with \`pdd-kit tool ${backend} trust-gate\` and commit it.${removes}`;
   }
   if (gate.state === "unserved") {
     const missing = [...gate.wanted].filter(entry => !gate.served.has(entry));
-    return `${path} serves ${[...gate.served].join(", ") || "no backend pdd-kit knows"}, not ${missing.join(" or ")}, so ${missing.length === 1 ? "that backend's" : "their"} CI step fails: ${fix}, which adds ${missing.join(" and ")}.${removes}`;
+    return `${printedPath(path)} serves ${[...gate.served].join(", ") || "no backend pdd-kit knows"}, not ${missing.join(" or ")}, so ${missing.length === 1 ? "that backend's" : "their"} CI step fails: ${fix}, which adds ${missing.join(" and ")}.${removes}`;
   }
-  if (gate.state === "leftover") return `${path} is current. ${retiredAdvice(folder, gate.wanted.has("verus"))}`;
-  return `${path} isn't the trust gate this pdd-kit writes, so CI may decide otherwise than prove: ${fix}.${removes}`;
+  if (gate.state === "leftover") return `${printedPath(path)} is current. ${retiredAdvice(folder, gate.wanted.has("verus"))}`;
+  return `${printedPath(path)} isn't the trust gate this pdd-kit writes, so CI may decide otherwise than prove: ${fix}.${removes}`;
 }
 
 /**
@@ -366,9 +367,9 @@ async function writeThrough(handles: ContainedWrites, folder: string, backend: G
   const gate = await stateThrough(handles, folder, backend);
   const path = join(folder, trustGateFile);
   const serving = [...gate.wanted].join(", ");
-  if (gate.state === "current") return { text: `${path} is the current trust gate for ${serving}.`, exitCode: 0 };
+  if (gate.state === "current") return { text: `${printedPath(path)} is the current trust gate for ${serving}.`, exitCode: 0 };
   if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
-  if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
+  if (gate.state === "leftover") return { text: `${printedPath(path)} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
   const files = await committed(gate.wanted);
   // Each file is replaced whole through the handles, making the folders on the way: no link committed there, or swapped in
   // while this writes, is followed, and a reader sees the old file or the new one, never part of either.
@@ -376,7 +377,7 @@ async function writeThrough(handles: ContainedWrites, folder: string, backend: G
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {
     text: [
-      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => join(folder, name)).join(" and ")} for ${serving}.`,
+      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => printedPath(join(folder, name))).join(" and ")} for ${serving}.`,
       ...gate.retired ? [retiredAdvice(folder, gate.wanted.has("verus"))] : [],
       `Commit ${files.size > 1 ? "them" : "it"}${ciFolder}: each backend's CI step runs \`node ${trustGateFolder}/${trustGateFile} <backend> …\`, and \`pdd-kit tool <backend> trust\` decides alike.`,
     ].join("\n"),

@@ -68,3 +68,24 @@ test("a file in a folder whose name starts with two dots is in the repository, b
   assert.equal(pathFrom(root, join(root, "..cache", "a.c")), "..cache/a.c");
   assert.equal(pathFrom(root, join(scratch, "elsewhere.c")), join(scratch, "elsewhere.c"), "outside, the path as given");
 });
+
+test("an account prints a path with a control character in it quoted, with each control escaped, so a name can't drive the terminal and no two paths print alike", async t => {
+  const scratch = temporary("pdd-kit-shown-path-controls-");
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const root = join(scratch, "repo");
+  await mkdir(root, { recursive: true });
+  // Not on disk, so these are shown as written from the repository.
+  assert.equal(shownPath(root, join(root, "a\u001b[2Jb.c")), '"a\\u001b[2Jb.c"');
+  assert.equal(shownPath(root, join(root, "bell\u0007\nnext.c")), '"bell\\u0007\\nnext.c"');
+  assert.equal(shownPath(root, join(root, "del\u007f csi\u009b.c")), '"del\\u007f csi\\u009b.c"');
+  // A name that starts with a double quote is quoted too, so it can't print as another name's quoted form.
+  assert.equal(shownPath(root, join(root, '"quoted".c')), '"\\"quoted\\".c"');
+  assert.equal(shownPath(root, join(root, "src", "plain name é.c")), "src/plain name é.c", "a name with no control character prints as it is");
+  if (process.platform !== "win32") {
+    // On POSIX a backslash is part of a name, so a name can spell another's quoted form, and still prints apart from it.
+    assert.equal(shownPath(root, join(root, '"a\\u001b[2Jb.c"')), '"\\"a\\\\u001b[2Jb.c\\""');
+    // A real file, named by its repository path.
+    await writeFile(join(root, "real\u001b]0;title\u0007.c"), "");
+    assert.equal(shownPath(root, join(root, "real\u001b]0;title\u0007.c")), '"real\\u001b]0;title\\u0007.c"');
+  }
+});

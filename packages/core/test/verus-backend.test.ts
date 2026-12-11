@@ -26,6 +26,7 @@ import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
+import { TrustLedger } from "../src/trust/ledger.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
@@ -1861,4 +1862,102 @@ test("the account builds in the target folder of the crate's workspace, as cargo
     assert.equal(resolve(metadataOf(join(workspace, "kernel")).target_directory!), join(workspace, "relative-target"), "where cargo itself puts it, run in the crate");
     delete process.env.CARGO_TARGET_DIR;
     assert.equal(placed(join(workspace, "kernel"), {}), join(workspace, "kernel", "target"), "with no workspace in cargo's report, the crate's own target");
+});
+
+test("the Verus account prints a source file whose name holds a control character quoted, with the control escaped, in each line that names it", () => {
+    const item = (file: string): TrustItem => ({ id: "external_body", path: "app::io::read_input" as VirPathText, file, line: 3, assumption: false, ignored: false, detail: "" });
+    const clearing = item("src/io\u001b[2J.rs");
+    assert.equal(describeTrustItems([clearing])[0]!.trimEnd(), "trusted    external_body  app::io::read_input  \"src/io\\u001b[2J.rs\":3");
+    const compared = compareTrust([clearing, { ...item("src/bell\u0007.rs"), path: "app::io::write_output" as VirPathText }], "external_body app::io::read_input\n", "trusted\u009b.txt");
+    assert.deepEqual(compared, {
+        header: "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
+        differences: ["NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3"],
+    });
+    // The account's last line, compared with the list, names the list's file the same way, whether it holds or not.
+    const differs = new TrustLedger();
+    differs.source("src/io.rs");
+    differs.refusal(compared.differences[0]!);
+    assert.equal(differs.verdict("trusted\u009b.txt").lines.at(-1), "trust account: DIFFERS from \"trusted\\u009b.txt\"");
+    const matches = new TrustLedger();
+    matches.source("src/io.rs");
+    matches.nothingToCheck("src/io.rs");
+    assert.equal(matches.verdict("trusted\u009b.txt").lines.at(-1), "trust account: matches \"trusted\\u009b.txt\"");
+});
+
+test("an account that stops before it reads a VIR log prints the trust list it was given quoted, with the control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-account-controls-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    await mkdir(join(crate, "src"), { recursive: true });
+    await writeFile(join(crate, "Cargo.toml"), '[package]\nname = "probe"\nversion = "0.1.0"\n');
+    await writeFile(join(crate, "src", "lib.rs"), "");
+    // No verus anywhere the account looks: on PATH, in Cargo's home, or in pdd-kit's tools folder.
+    const saved = { PATH: process.env.PATH, CARGO_HOME: process.env.CARGO_HOME, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
+    Object.assign(process.env, { PATH: ["/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") });
+    try {
+        const account = await trustAccount(crate, join(crate, "trusted\u001b[2J.txt"), spawnCommand, verusRelease);
+        assert.equal(account.matches, false);
+        assert.match(account.lines.at(-1)!, /^trust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"$/);
+        assert.doesNotMatch(account.lines.join("\n"), /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    } finally {
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) Reflect.deleteProperty(process.env, key);
+            else Object.assign(process.env, { [key]: value });
+        }
+    }
+});
+
+test("an account that refuses the verus on PATH in a folder whose name holds a control character or a parenthesis says to take that folder off PATH, quoted with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-refused-verus-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // A verus in the project, reached through a link on PATH from a folder whose name holds a bell and a closing parenthesis.
+    const crate = join(dir, "crate");
+    await mkdir(crate, { recursive: true });
+    await writeFile(join(crate, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    const bin = join(dir, "ring\u0007ing) bin");
+    await mkdir(bin);
+    await symlink(join(crate, "verus"), join(bin, "verus"));
+    const environment = buildEnvironment(crate, verusRelease.version, { PATH: [bin, "/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") }, "linux");
+    const refused = missingVerus(environment, verusRelease, "linux");
+    assert.ok(refused !== undefined);
+    assert.match(refused.why, /^the verus on PATH, \S*crate\/verus, is in a folder of the project or the temporary folder/);
+    assert.match(refused.fix, /^Take "\/\S*\/ring\\u0007ing\) bin" off PATH, and install Verus /);
+    assert.doesNotMatch(`${refused.why}\n${refused.fix}`, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("the account's environment refusals print each path and each variable's value quoted, with a control in it escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = realpathSync(temporary("pdd-kit-env-controls-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    // A verus in a folder of the project named with a bell, first on PATH, and variables whose values hold one.
+    const bin = join(crate, "ring\u0007ing");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await mkdir(join(crate, "cargo\u0007home"));
+    const environment = buildEnvironment(crate, verusRelease.version, {
+        PATH: [bin, "/usr/bin", "/bin"].join(delimiter),
+        PDD_KIT_TOOLS_HOME: join(dir, "tools"),
+        CARGO_HOME: join(crate, "cargo\u0007home"),
+        RUSTC: "/opt/ru\u001b[2Jstc",
+        VERUS_Z3_PATH: "/opt/z\u00073",
+    }, "linux");
+    const said = environment.problems.join("\n");
+    assert.match(said, /BUILD ENV PATH: verus is "[^"]*ring\\u0007ing\/verus", in a folder of the project or the temporary folder, .* take "[^"]*ring\\u0007ing" off PATH/);
+    assert.match(said, /BUILD ENV CARGO_HOME="[^"]*cargo\\u0007home" is a folder of the project/);
+    assert.match(said, /BUILD ENV RUSTC="\/opt\/ru\\u001b\[2Jstc": cargo runs it in place of rustc/);
+    assert.match(said, /BUILD ENV VERUS_Z3_PATH="\/opt\/z\\u00073" isn't the Z3 of the Verus on PATH/);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("a build configuration the account refuses is named by its file quoted, with a control in the file's folder escaped", async () => {
+    // Cargo writes the file each key comes from after a #; a folder of the project can be named with a bell or an ESC.
+    const origin = "/work/ring\u0007ing/.cargo/config.toml";
+    const run: RunCommand = async argv => argv.includes("json")
+        ? { exit_code: 0, stdout: JSON.stringify({ build: { "rustc-wrapper": "/opt/wrap", rustflags: ["-C", "linker=/opt/ld"] } }), stderr: "", timed_out: false }
+        : { exit_code: 0, stdout: `build.rustc-wrapper = "/opt/wrap" # ${origin}\nbuild.rustflags = [\n    "-C", # /work/esc\u001b[2J/.cargo/config.toml\n    "linker=/opt/ld", # /work/esc\u001b[2J/.cargo/config.toml\n]\n`, stderr: "", timed_out: false };
+    const read = await buildConfigProblems("/work/ring\u0007ing", run, { untrusted: [], trusted: ["/usr/bin"] }, { PATH: "/usr/bin" });
+    const said = read.problems.join("\n");
+    assert.match(said, /BUILD CONFIG build\.rustc-wrapper \("\/work\/ring\\u0007ing\/\.cargo\/config\.toml"\) = "\/opt\/wrap"/, said);
+    assert.match(said, /BUILD CONFIG build\.rustflags \("\/work\/esc\\u001b\[2J\/\.cargo\/config\.toml"\)/, said);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });

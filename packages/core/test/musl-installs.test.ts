@@ -223,7 +223,7 @@ test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop 
       [palcsTool, `pal-csharp ${palcsTool.version} isn't installed: it needs pal-csharp's Z3 5.3.0, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pal-csharp's Z3 5.3.0 on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64: check this unit on one of those platforms.`],
     ];
     for (const [tool, message] of stops) assert.throws(() => tool.install(home), (error: unknown) => error instanceof ToolInstallStop && error.message === message);
-    const fix = missingVerus({ env: { PATH: "" }, problems: [] }, verusRelease)!.fix;
+    const fix = missingVerus({ env: { PATH: "" }, refused: [] }, verusRelease)!.fix;
     assert.equal(fix, `Verus ${verusRelease.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this crate on one of those platforms.`);
     // And each family's first step, as it is, with nothing in it standing in for the machine.
     for (const { ci, stop } of families) {

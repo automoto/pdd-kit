@@ -1,4 +1,5 @@
 import { fieldsOf, friendlyName, isVstdPath, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
 export type TrustItem = {
@@ -142,7 +143,7 @@ export type TrustScope = { crate?: string; implNames?: ReadonlyMap<string, ImplN
 
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
-  items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
+  items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
@@ -178,10 +179,10 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
   const lines: string[] = [];
   for (const item of items) {
     const key = `${item.id} ${friendlyName(item.path)}`;
-    const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
-    if (item.assumption) lines.push(`NOT LISTED ${key}  ${item.file}:${item.line}  an assumption is never a trusted piece`);
+    const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
+    if (item.assumption) lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
     else if (!item.ignored && !taken.get(`${item.id} ${item.path}`)) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);
   }
   for (const [key, count] of left) if (count > 0) lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key)! > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key)! - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-  return { header: `--- the trusted items compared with ${file}, the plan's trusted pieces`, differences: lines };
+  return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };
 }

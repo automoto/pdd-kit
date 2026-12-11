@@ -9,6 +9,7 @@
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
 import { accountedFor, hasMatch, justified, problemCount, type Ledger, type TrustFact } from "./ledger-rules.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /** The last line of an account that holds, which the prove command and CI read. */
 export const justifiedLine = "trust account: justified";
@@ -103,7 +104,7 @@ export class TrustLedger {
     for (const fact of facts.obligations) if (!hasMatch(fact, facts.evidence)) lines.push(uncoveredLine(fact));
     for (const fact of facts.evidence) if (!hasMatch(fact, facts.obligations)) lines.push(strayLine(fact));
     const holds = justified(facts);
-    if (against !== undefined) lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+    if (against !== undefined) lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
     else lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
     return { lines, justified: holds };
   }
