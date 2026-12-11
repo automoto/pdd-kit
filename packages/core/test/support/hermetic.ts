@@ -89,15 +89,17 @@ process.on("exit", removeFolders);
 // A process a signal stops never runs its exit handlers: Ctrl+C, a test runner that is itself stopped, or a closed
 // terminal would leave the folders. So SIGINT, SIGTERM or SIGHUP removes them first and then stops the process as the
 // signal would have. Where something else also listens for the signal, as the test runner's own process does, that
-// listener decides, and when it ends the process the exit handler removes them. On Windows a signal another process
-// sends ends a process at once, with no handler run.
+// listener decides, and when it ends the process the exit handler removes them; when it doesn't, the next such signal
+// finds this one still listening. On Windows a signal another process sends ends a process at once, with no handler run.
 if (!windows) {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.once(signal, () => {
-      if (process.listenerCount(signal) > 0) return;
+    const stop = (): void => {
+      if (process.listenerCount(signal) > 1) return;
+      process.off(signal, stop);
       removeFolders();
       process.kill(process.pid, signal);
-    });
+    };
+    process.on(signal, stop);
   }
 }
 
