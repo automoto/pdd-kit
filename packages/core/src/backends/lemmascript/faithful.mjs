@@ -1644,9 +1644,11 @@ function methodCall(context, call) {
 // its length one too, and one lsc types as a natural number is never negative, as a length and a name of that type
 // aren't. A sum on the smaller side of a comparison bounds each summand whose partner is never negative. A clause of
 // the group or a requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its
-// body at each number name of the clause a read is in, where the guard and the outer guard hold of that name. A type
-// that names a number type is read as that type, as lsc's `abbrev` does. `decreases` is a measure, read only while the
-// loop runs, and isn't checked.
+// body at each number name of the clause a read is in, where the guard and the outer guard hold of that name. A
+// biconditional `b <==> E` before a read, or in the group, gives E's facts where b's hold and the facts of E's negation
+// where b's negation's hold, when a list of facts says exactly what b's truth is (as `\result.hasRepo`, or a comparison
+// of two `term + constant`s); reading b at the read is then reading E. A type that names a number type is read as that
+// type, as lsc's `abbrev` does. `decreases` is a measure, read only while the loop runs, and isn't checked.
 
 /** An IR expression as `term + constant`, or nothing. */
 function irLinear(e) {
@@ -1719,6 +1721,7 @@ function irFacts(e, truth) {
   if (e.kind !== "binop") return [];
   if (e.op === "&&") return truth ? [...irFacts(e.left, true), ...irFacts(e.right, true)] : [];
   if (e.op === "||") return truth ? [] : [...irFacts(e.left, false), ...irFacts(e.right, false)];
+  if (e.op === "<==>") return truth ? [...iffFacts(e.left, e.right), ...iffFacts(e.right, e.left)] : [];
   if (!["<", "<=", ">", ">=", "===", "!=="].includes(e.op)) return [];
   for (const [side, other] of [[e.left, e.right], [e.right, e.left]]) {
     if (other.kind === "str" && other.value === "" && side.ty?.kind === "string" && irPath(side) !== undefined && (e.op === "===" || e.op === "!==")) {
@@ -1815,6 +1818,58 @@ function irGuard(e) {
 }
 
 /**
+ * The facts saying exactly that an IR condition is `truth`, joined by `&&` when it is true; nothing when no such list
+ * says all of it, as for `!==`, `||`, or a sum on one side.
+ */
+function irExact(e, truth) {
+  if (e?.kind === "unop" && e.op === "!") return irExact(e.expr, !truth);
+  if (truth) return irGuard(e);
+  const atom = irTruth(e, false);
+  if (atom) return atom;
+  if (e?.kind !== "binop" || !["<", "<=", ">", ">="].includes(e.op)) return undefined;
+  const left = irLinear(e.left);
+  const right = irLinear(e.right);
+  return left && right ? comparisonFacts(left, right, e.op, false) : undefined;
+}
+
+/**
+ * What `from <==> to` gives about `to` from `from`: for each truth of `from` that a list of facts says exactly, a
+ * conditional fact that gives `to`'s facts at that truth where those facts hold. `\result.hasRepo <==> p + 1 < words.length`
+ * gives `p + 1 < words.length` where `\result.hasRepo` holds, and `p + 1 >= words.length` where it doesn't.
+ */
+function iffFacts(from, to) {
+  const found = [];
+  for (const truth of [true, false]) {
+    const when = irExact(from, truth);
+    const then = irFacts(to, truth).filter(fact => !fact.when);
+    if (!when?.length || !then.length) continue;
+    found.push({ when, then, free: [...new Set([...when, ...then].flatMap(fact => [...namesOf(fact.a), ...namesOf(fact.b)]))] });
+  }
+  return found;
+}
+
+/**
+ * The facts the conditional facts among `facts` give where `plain` shows their condition holds, read again with what
+ * they give until no more hold.
+ */
+function implied(plain, facts) {
+  const conditionals = facts.filter(fact => fact.when);
+  const found = [];
+  for (let more = conditionals.length > 0; more;) {
+    more = false;
+    const known = [...plain, ...found];
+    const terms = [...new Set(conditionals.flatMap(fact => fact.when.flatMap(when => [when.a, when.b])))].filter(term => term !== "0");
+    const bound = close([...known, ...[...new Set([...known.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => /^(len|n):/.test(term)).map(term => ({ a: "0", b: term, c: 0 }))], terms);
+    for (const fact of conditionals) {
+      if (found.includes(fact.then[0]) || !fact.when.every(when => bound(when.a, when.b) <= when.c)) continue;
+      found.push(...fact.then);
+      more = true;
+    }
+  }
+  return found;
+}
+
+/**
  * What a clause gives the clauses it vouches for: the facts it states outright, and, for `forall(x, guard ==> body)`,
  * a schema that gives the body's facts at any name the guard holds of.
  */
@@ -1837,7 +1892,7 @@ function clauseFacts(clause) {
  * name, where its guard holds of that name, by the plain facts, and the name is a natural number when the schema's is.
  */
 function instances(names, facts) {
-  const plain = facts.filter(fact => !fact.schema);
+  const plain = facts.filter(fact => !fact.schema && !fact.when);
   const schemas = facts.filter(fact => fact.schema);
   if (!schemas.length) return [];
   const found = [];
@@ -2180,7 +2235,9 @@ export function clauseProblems(info, subset, pin) {
     const naturals = [...irFreeNaturals(clause)].map(name => ({ a: "0", b: `v:${name}`, c: 0 }));
     walkClause(clause, undefined, [...facts, ...naturals], (e, parent, facts) => {
       // A read's index may be bounded by a schema of the group or the requires, read at a number name of the clause.
-      const at = [...facts.filter(fact => !fact.schema), ...e.kind === "index" ? instances(names, facts) : []];
+      const schemaFacts = e.kind === "index" ? instances(names, facts) : [];
+      const plain = [...facts, ...schemaFacts].filter(fact => !fact.schema && !fact.when);
+      const at = [...plain, ...implied(plain, [...facts, ...schemaFacts])];
       for (const entry of entries) {
         const verdict = clauseRules[entry.id](e, parent, (a, b) => {
           const terms = [...new Set([a, b])].filter(term => term !== "0");
@@ -2313,7 +2370,7 @@ function walkClause(e, parent, facts, visit) {
     case "conditional": down(e.cond); down(e.then, irFacts(e.cond, true)); down(e.else, irFacts(e.cond, false)); return;
     case "forall": case "exists": {
       // The bound name is a new one: no fact about an outer binding of that name holds of it.
-      const outer = facts.filter(fact => fact.schema ? !fact.free.includes(e.var) : !namesOf(fact.a).includes(e.var) && !namesOf(fact.b).includes(e.var));
+      const outer = facts.filter(fact => fact.schema || fact.when ? !fact.free.includes(e.var) : !namesOf(fact.a).includes(e.var) && !namesOf(fact.b).includes(e.var));
       walkClause(e.body, e, [...outer, ...e.varTy?.kind === "nat" ? [{ a: "0", b: `v:${e.var}`, c: 0 }] : []], visit);
       return;
     }

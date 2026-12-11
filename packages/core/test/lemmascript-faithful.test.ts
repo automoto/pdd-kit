@@ -302,6 +302,26 @@ test("an optional chain's index step in a clause is an element read of the value
     assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
 });
 
+test("a biconditional's facts are about the names it reads: a quantifier that binds one of them again hides them, and one that doesn't keeps them", () => {
+    // lsc names a quantifier's name that shadows another p', so this IR binds p again by hand.
+    const bool = { kind: "bool" };
+    const nat = { kind: "nat" };
+    const str = { kind: "string" };
+    const v = (name: string, ty: object) => ({ kind: "var", name, ty });
+    const xs = v("xs", { kind: "array", elem: str });
+    const plusOne = (e: object) => ({ kind: "binop", op: "+", left: e, right: { kind: "num", value: 1, ty: nat }, ty: nat });
+    const iff = { kind: "binop", op: "<==>", left: v("b", bool), right: { kind: "binop", op: "<", left: plusOne(v("p", nat)), right: { kind: "field", obj: xs, field: "length", ty: nat, isDiscriminant: false }, ty: bool }, ty: bool };
+    const read = { kind: "binop", op: "===", left: { kind: "index", obj: xs, idx: plusOne(v("p", nat)), ty: str }, right: v("y", str), ty: bool };
+    const under = (binder: string) => ({ kind: "forall", var: binder, varTy: nat, body: { kind: "binop", op: "==>", left: { kind: "binop", op: "<", left: v(binder, nat), right: { kind: "num", value: 3, ty: nat }, ty: bool }, right: { kind: "binop", op: "==>", left: v("b", bool), right: read, ty: bool }, ty: bool }, ty: bool });
+    const ensures = (clauses: object[]) => ({ functions: [{ name: "f", requires: [], ensures: clauses, body: [] }] });
+    // (b <==> p + 1 < xs.length) && forall(q, q < 3 ==> (b ==> xs[p + 1] === y)): the parameter p's fact holds inside.
+    assert.deepEqual(clauseProblems(ensures([iff, under("q")]), faithfulSubset, faithfulSubset.lsc), []);
+    // ... and forall(p, ...) reads a new p, which the biconditional says nothing of.
+    assert.deepEqual(clauseProblems(ensures([iff, under("p")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
+    // Without the biconditional, the read is refused either way.
+    assert.deepEqual(clauseProblems(ensures([under("q")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
+});
+
 test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {
     const loop = (stmt: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [stmt] }] });
     const clauses = (lists: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [], ...lists }] });
