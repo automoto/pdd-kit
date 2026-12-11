@@ -43,6 +43,11 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     return named(target).map(path => inRepository(join(workspace.dir, path)));
   };
   const options = new Map<string, object>();
+  // TypeScript resolves an import in the file's own mode, or in the mode its resolution-mode attribute names, and a mode
+  // picks extensions and package conditions; this follows the file each mode leads to, so no mode lsc reads is left out.
+  const compiler = ts as Ts & { ModuleKind: Record<string, number> };
+  const resolveIn = ts.resolveModuleName as (name: string, containing: string, options: object, host: object, cache?: undefined, redirected?: undefined, mode?: number) => { resolvedModule?: { resolvedFileName: string } };
+  const modes = [undefined, compiler.ModuleKind.ESNext, compiler.ModuleKind.CommonJS];
   return (file: string) => {
     const at = resolve(top, file);
     const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
@@ -54,21 +59,22 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     }
     const text = repository.read(file);
     return [...moduleSpecifiers(ts, at, text), ...typeImportSpecifiers(ts, at, text)].flatMap(specifier => {
-      const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
-      return [...resolved === undefined ? [] : [inRepository(resolved)], ...workspaceFiles(specifier)].filter(path => tracked.has(path));
+      const resolved = modes.flatMap(mode => resolveIn(specifier, at, chosen, host, undefined, undefined, mode).resolvedModule?.resolvedFileName ?? []);
+      return [...new Set([...resolved.map(inRepository), ...workspaceFiles(specifier)])].filter(path => tracked.has(path));
     });
   };
 }
 
 /**
- * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc:
- * TypeScript, and so lsc, reads them as it reads an import, but they are types, not import declarations or calls.
+ * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc, and in
+ * JSDoc `@import` tags: TypeScript, and so lsc, reads them as it reads an import, but they are types and comments, not
+ * import declarations or calls.
  */
 function typeImportSpecifiers(ts: Ts, file: string, text: string): string[] {
   const kind = ts.SyntaxKind;
   const found: string[] = [];
-  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; jsDoc?: unknown[] }) => {
-    const literal = node.kind === kind.ImportType ? node.argument?.literal : undefined;
+  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; moduleSpecifier?: { kind: number; text: string }; jsDoc?: unknown[] }) => {
+    const literal = node.kind === kind.ImportType ? node.argument?.literal : node.kind === kind.JSDocImportTag ? node.moduleSpecifier : undefined;
     if (literal !== undefined && (literal.kind === kind.StringLiteral || literal.kind === kind.NoSubstitutionTemplateLiteral)) found.push(literal.text);
     for (const doc of node.jsDoc ?? []) visit(doc as never);
     ts.forEachChild(node as never, visit as never);
