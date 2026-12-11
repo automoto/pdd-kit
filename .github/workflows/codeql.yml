@@ -59,6 +59,11 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
+          # The test fixtures are inputs the tests feed PDD Kit's readers and checks, many of them broken on purpose, such
+          # as a C# file with an unclosed interpolated string. They are never built, run or shipped.
+          config: |
+            paths-ignore:
+              - packages/core/test/fixtures/**
 
       - name: Analyze
         if: steps.sources.outputs.found == 'true'
