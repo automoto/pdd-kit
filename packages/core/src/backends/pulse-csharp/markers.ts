@@ -29,14 +29,26 @@ export const trustMarkers: readonly string[] = [
  * conditional one inside a comment or a literal that runs on over lines fails, since the check can't tell that from
  * text in an inactive region. A line ending at a carriage return before its newline is read without it, as C# reads
  * CRLF. The attributes are the run of lines from one that starts with `[` until the member, an attribute's own lines
- * included however many it spans. It reads bytes, so it runs under LC_ALL=C. C# takes any Unicode space, a form feed
- * and a vertical tab as white space, which the program's patterns don't all read as such, so an attribute that holds a
- * byte outside ASCII, or an attribute or the gap before its member that holds a form feed or a vertical tab, once
- * cleaned, fails too, as one that may hide a `[Lemma]`; the member's own text, from its first character that isn't
- * ASCII white space, may hold any. C# also ends a line at U+0085, U+2028, U+2029 and a lone carriage return, where awk
- * doesn't, so a line that holds one fails. An attribute line ends the run when anything follows its attributes, so no
- * white space after the member's first word keeps the run open, and a run of several lines ends on the line that closes
- * it when anything follows its attributes there.
+ * included however many it spans, and an attribute after a gap of characters outside ASCII read as one of them, one
+ * whose `[` ends the line too; only the attributes count, so neither the member's brackets nor its text open the run or
+ * name the conditional. It reads bytes, so it runs under LC_ALL=C. C# takes any Unicode space, a form feed and a
+ * vertical tab as white space, which the program's patterns don't all read as such, so an attribute that holds a byte
+ * outside ASCII, or an attribute or the gap before its member that holds a form feed or a vertical tab, once cleaned,
+ * fails too, as one that may hide a `[Lemma]`; the member's own text, from its first character that isn't ASCII white
+ * space, may hold any. C# also ends a line at U+0085, U+2028, U+2029 and a lone carriage return, where awk doesn't, so
+ * a line that holds one fails. An attribute line ends the run when anything follows its attributes, so no white space
+ * after the member's first word keeps the run open. So does an attribute that spells a name with a Unicode escape, and
+ * an attribute after code on its line (a `[` after `{`, `}` or `;`, then a name or a target, unless `=` follows its
+ * `]`, as after an initializer's `[k]` or a list pattern), which the run doesn't read. A conditional directive inside
+ * an open bracket, an attribute's or code's, fails, since the check reads both branches as one, and so does a bracket
+ * still open at the end of the file. A run of several lines ends on the line that closes it when anything follows its
+ * attributes there, and `Lemma` is read after a target (`method:`) and any qualifiers (`global::PalLang.`, `P.`), so an
+ * unrelated attribute named `Lemma` needs `[Conditional("PAL")]` too. A `[Lemma]` anywhere else on a line where an
+ * attribute can stand, such as on a lambda, fails too (a `[` after a name other than a keyword such as `return`, after
+ * `!`, a literal or an index's `]` opens an index, such as `xs[Lemma]`, not an attribute), its brackets followed over
+ * lines from wherever they open, a member's line included, with a line inside them that starts with `[` read as part of
+ * them and not as an attribute, its name read as C# compares names: a Unicode escape of an ASCII character read as that
+ * character, and any other character outside ASCII dropped.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
@@ -47,9 +59,66 @@ export const lemmaConditionalAwk = [
   "    c = substr(text, i, 1)",
   "    if (c == \"[\") depth++",
   "    else if (c == \"]\") depth--",
-  "    else if (depth <= 0 && c !~ /[[:space:]]/) break",
+  "    else if (depth <= 0 && c !~ /[[:space:]]/ && substr(text, i) !~ /^[[:space:]\\200-\\377]*\\[[[:space:]\\200-\\377]*([A-Za-z_@\\\\\\200-\\377]|$)/) break",
   "  }",
   "  return substr(text, 1, i - 1)",
+  "}",
+  "function midline(text,   m, p, i, n, depth, c) {",
+  "  while (match(text, /[{};][[:space:]\\200-\\377]*\\[[[:space:]\\200-\\377]*[A-Za-z_@\\\\\\200-\\377]/)) {",
+  "    m = substr(text, RSTART, RLENGTH); p = RSTART + index(m, \"[\") - 1; n = length(text); depth = 0",
+  "    for (i = p; i <= n; i++) {",
+  "      c = substr(text, i, 1)",
+  "      if (c == \"[\") depth++",
+  "      else if (c == \"]\") { depth--; if (depth == 0) break }",
+  "    }",
+  "    if (i > n || substr(text, i + 1) !~ /^[[:space:]]*=/) return 1",
+  "    text = substr(text, i + 1)",
+  "  }",
+  "  return 0",
+  "}",
+  "function named(text,   out, h, v, j) {",
+  "  out = \"\"",
+  "  while (match(text, /\\\\(u[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]|U[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])/)) {",
+  "    out = out substr(text, 1, RSTART - 1); h = substr(text, RSTART + 2, RLENGTH - 2); text = substr(text, RSTART + RLENGTH)",
+  "    v = 0; for (j = 1; j <= length(h); j++) v = v * 16 + index(\"0123456789abcdef\", tolower(substr(h, j, 1))) - 1",
+  "    if (v > 32 && v < 127) out = out sprintf(\"%c\", v)",
+  "  }",
+  "  out = out text; gsub(/[\\200-\\377]/, \"\", out)",
+  "  return out",
+  "}",
+  "function attrpos(k) {",
+  "  if (pc[k] == \"\") return 1",
+  "  if (pc[k] == \"]\") return lc[k]",
+  "  if (pc[k] ~ /[A-Za-z0-9_\\200-\\377]/) return pw[k] ~ /^(return|in|await|is|as|case|when|and|or|not|else|yield|throw|select|where|let|on|equals|by|from|into|with|default)$/",
+  "  if (pc[k] == \">\") return pp[k] == \"=\"",
+  "  return pc[k] != \"!\" && pc[k] != \"\\\"\" && pc[k] != \"\\047\"",
+  "}",
+  "function feed(text, k,   i, n, c, w) {",
+  "  n = length(text)",
+  "  for (i = 1; i <= n; i++) {",
+  "    c = substr(text, i, 1)",
+  "    if (sd[k] > 0 && st[k] != \"\" && wc[k] && (c == \"]\" || c == \",\" || c == \"(\") && named(st[k] c) ~ /^[[,][[:space:]]*([A-Za-z_][A-Za-z_0-9]*[[:space:]]*:[[:space:]]*)?(@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*(::|\\.)[[:space:]]*)*@?Lemma(Attribute)?[[:space:]]*[],(]$/) sp[k] = 1",
+  "    if (c == \"[\") { w = attrpos(k); if (sd[k] == 0) sp[k] = 0; sd[k]++; sc[k, sd[k]] = w; wc[k] = w; st[k] = c }",
+  "    else if (c == \"]\") { if (sd[k] > 0) { lc[k] = sc[k, sd[k]]; if (--sd[k] == 0 && sp[k]) sh[k] = 1 }; st[k] = \"\" }",
+  "    else if (c == \",\") { wc[k] = sd[k] > 0 ? sc[k, sd[k]] : 0; st[k] = c }",
+  "    else if (st[k] != \"\" && c ~ /[[:space:]A-Za-z0-9_:.@\\\\\\200-\\377]/) st[k] = st[k] c",
+  "    else st[k] = \"\"",
+  "    if (c ~ /[A-Za-z0-9_\\200-\\377]/) pw[k] = rw[k] ~ /[A-Za-z0-9_\\200-\\377]/ ? pw[k] c : c",
+  "    if (c !~ /[[:space:]]/) { pp[k] = pc[k]; pc[k] = c }",
+  "    rw[k] = c",
+  "  }",
+  "}",
+  "function clear(k) { sd[k] = 0; st[k] = \"\"; sp[k] = 0; sh[k] = 0 }",
+  "function unclosed() {",
+  "  if (open > 0 || cdepth > 0) { print lastfile \":\" lastline \": a bracket still open at the end of the file, which this check cannot read; close it in the file\"; bad = 1 }",
+  "}",
+  "function code(text) {",
+  "  feed(\" \" text, \"c\")",
+  "  cdepth += count(text, \"\\\\[\") - count(text, \"\\\\]\")",
+  "  if (cdepth <= 0) { if (sh[\"c\"] && refused != FNR) { print FILENAME \":\" FNR \": a [Lemma] outside the attributes of a member, which this check does not read; put it at the start of the line of its member\"; bad = 1 }; clear(\"c\"); cdepth = 0 }",
+  "}",
+  "function escaped(text) {",
+  "  if (text ~ /\\\\[uU][0-9A-Fa-f]/) { print FILENAME \":\" FNR \": an attribute line spells a name with a Unicode escape, which this check does not read; write the name plainly\"; bad = 1 }",
   "}",
   "function hidden(text) {",
   "  if (text ~ /[\\f\\v\\200-\\377]/) {",
@@ -188,37 +257,43 @@ export const lemmaConditionalAwk = [
   "  if (mode == \"verbatim\" || mode == \"raw\") text = text \"\\n\"",
   "  return out",
   "}",
-  "FNR == 1 { block = \"\"; start = 0; open = 0; mode = \"\"; checked = 0 }",
+  "FNR == 1 { if (NR > 1) unclosed(); block = \"\"; start = 0; open = 0; mode = \"\"; checked = 0; clear(\"c\"); pc[\"c\"] = pp[\"c\"] = pw[\"c\"] = rw[\"c\"] = \"\"; lc[\"c\"] = 0; cdepth = 0; refused = 0 }",
   "{",
   "  if ($0 ~ /\\r./ || $0 ~ /\\302\\205|\\342\\200\\250|\\342\\200\\251/) {",
   "    print FILENAME \":\" FNR \": a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline\"; bad = 1",
   "  }",
   "  line = clean($0)",
   "  closed = 0",
+  "  lastfile = FILENAME; lastline = FNR",
+  "  if (line == \"#\" && (open > 0 || cdepth > 0)) { print FILENAME \":\" FNR \": a conditional directive inside an open bracket, which this check does not read across its branches; close the bracket before the directive\"; bad = 1 }",
+  "  if (midline(line)) {",
+  "    print FILENAME \":\" FNR \": an attribute after code on its line, which this check reads only at the start of a line; put it on a line of its own\"; bad = 1; refused = FNR",
+  "  }",
   "}",
   "open > 0 {",
-  "  depth = open; hidden(attributes(line, open)); checked = FNR",
-  "  block = block \" \" line",
-  "  open += count(line, \"\\\\[\") - count(line, \"\\\\]\")",
+  "  depth = open; hidden(attributes(line, open)); escaped(attributes(line, open)); code(substr(line, length(attributes(line, open)) + 1)); checked = FNR",
+  "  block = block \" \" attributes(line, depth)",
+  "  open += count(attributes(line, depth), \"\\\\[\") - count(attributes(line, depth), \"\\\\]\")",
   "  if (open > 0 || length(attributes(line, depth)) == length(line)) next",
   "  closed = 1",
   "}",
-  "!closed && line ~ /^[[:space:]]*$/ { next }",
-  "!closed && line ~ /^[[:space:]\\200-\\377]*\\[/ {",
-  "  hidden(attributes(line, 0)); checked = FNR",
+  "!closed && cdepth == 0 && line ~ /^[[:space:]]*$/ { next }",
+  "!closed && cdepth == 0 && line ~ /^[[:space:]\\200-\\377]*\\[/ {",
+  "  hidden(attributes(line, 0)); escaped(attributes(line, 0)); code(substr(line, length(attributes(line, 0)) + 1)); checked = FNR",
   "  if (block == \"\") start = FNR",
-  "  block = block \" \" line",
-  "  open = count(line, \"\\\\[\") - count(line, \"\\\\]\")",
+  "  block = block \" \" attributes(line, 0)",
+  "  open = count(attributes(line, 0), \"\\\\[\") - count(attributes(line, 0), \"\\\\]\")",
   "  if (open > 0 || length(attributes(line, 0)) == length(line)) next",
   "}",
   "{",
   "  if (block != \"\" && checked != FNR) hidden(attributes(line, 0))",
-  "  if (block ~ /[[,][[:space:]]*(PalLang\\.)?Lemma(Attribute)?[[:space:]]*[],(]/ && block !~ /Conditional(Attribute)?[[:space:]]*\\([[:space:]]*__PAL__[[:space:]]*\\)/) {",
+  "  if (checked != FNR) code(line)",
+  "  if (block ~ /[[,][[:space:]]*([A-Za-z_][A-Za-z_0-9]*[[:space:]]*:[[:space:]]*)?(@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*(::|\\.)[[:space:]]*)*@?Lemma(Attribute)?[[:space:]]*[],(]/ && block !~ /Conditional(Attribute)?[[:space:]]*\\([[:space:]]*__PAL__[[:space:]]*\\)/) {",
   "    print FILENAME \":\" start \": a [Lemma] without [Conditional(\\\"PAL\\\")], so a normal build keeps every call to it\"; bad = 1",
   "  }",
   "  block = \"\"",
   "}",
-  "END { exit bad }",
+  "END { unclosed(); exit bad }",
 ].join("\n");
 
 /**
