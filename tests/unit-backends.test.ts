@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { checkApart, checkShape, checkTogether, committedUnits } from "../.github/scripts/unit-backends.ts";
 import { clampDefinition, clampReport, fakeTools, lemmascriptProject } from "../packages/core/test/support/lemmascript-project.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../packages/core/test/support/native-addon.ts";
 
 test("each committed unit is checked apart: its source, its test, and the units it imports in turn, never an unrelated unit", () => {
@@ -118,4 +120,14 @@ test("a unit no check process is left to check is refused, with why", { skip: ne
   } finally {
     restore();
   }
+});
+
+test("a check process that can't start leaves its units refused, with why, rather than an error nobody hears", async () => {
+  // In a folder that doesn't exist the process can't start: it reports an error, and never exits.
+  const cwd = join(temporary("pdd-kit-unit-backends-"), "missing");
+  const checked = await Promise.all(checkTogether([{ name: "clamp", files: ["src/clamp.ts"] }, { name: "other", files: ["src/other.ts"] }], cwd, { processes: 1, each: 1 }));
+  assert.deepEqual(checked.map(({ output, ok }) => [output.toString(), ok]), [
+    ["clamp: src/clamp.ts\nNo process was left to check it.\n", false],
+    ["other: src/other.ts\nNo process was left to check it.\n", false],
+  ]);
 });

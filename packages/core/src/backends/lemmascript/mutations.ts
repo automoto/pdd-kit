@@ -123,8 +123,11 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
 
 type Project = InstanceType<Morph["Project"]>;
 
-/** The projects of `withSharedLscPrograms`'s work, one per tsconfig.json. */
-const sharedProjects = new AsyncLocalStorage<Map<string, Project>>();
+/**
+ * The projects of `withSharedLscPrograms`'s work: for each lsc installation's ts-morph, one per tsconfig.json, so two
+ * installations' checks never share a program their compilers didn't make.
+ */
+const sharedProjects = new AsyncLocalStorage<WeakMap<Morph, Map<string, Project>>>();
 
 /**
  * Runs `work` with one lsc program per tsconfig.json for every check inside it, where each check would otherwise load
@@ -132,7 +135,7 @@ const sharedProjects = new AsyncLocalStorage<Map<string, Project>>();
  * committed unit. A check of a file its tsconfig.json's project leaves out still loads a program of its own.
  */
 export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
-  return sharedProjects.run(new Map(), work);
+  return sharedProjects.run(new WeakMap(), work);
 }
 
 /**
@@ -144,8 +147,10 @@ export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
  */
 export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
-  const shared = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
-  if (shared !== undefined && tsConfigFilePath !== undefined) {
+  const scope = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
+  if (scope !== undefined && tsConfigFilePath !== undefined) {
+    const shared = scope.get(morph) ?? new Map<string, Project>();
+    scope.set(morph, shared);
     const loaded = shared.get(tsConfigFilePath) ?? new morph.Project({ tsConfigFilePath });
     shared.set(tsConfigFilePath, loaded);
     if ([path, ...also].every(file => loaded.getSourceFile(file) !== undefined)) return loaded.getProgram().compilerObject;

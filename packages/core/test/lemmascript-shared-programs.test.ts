@@ -37,3 +37,27 @@ test("inside withSharedLscPrograms every check of a tsconfig.json's project read
     restore();
   }
 });
+
+test("inside withSharedLscPrograms two lsc installations never share a program, though they read one tsconfig.json", { skip: process.platform === "win32" ? "the fake lsc is a shell script" : false }, async () => {
+  const restore = await fakeTools();
+  try {
+    const root = temporary("pdd-kit-shared-programs-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "NodeNext", noEmit: true }, include: ["src/**/*.ts"] }));
+    await writeFile(join(root, "src/a.ts"), "export const a = 1;\n");
+    const morph = lscMorph(lscHome());
+    if (typeof morph === "string") throw new Error(morph);
+    // A second installation: its own ts-morph, here a Project class of its own.
+    const other = { ...morph, Project: class extends morph.Project {} };
+    const a = join(root, "src/a.ts");
+    await withSharedLscPrograms(async () => {
+      const first = lscProgram(morph, a);
+      const second = lscProgram(other, a);
+      assert.notEqual(second, first, "the second installation reads a program of its own");
+      assert.equal(lscProgram(other, a), second, "which its next check shares");
+      assert.equal(lscProgram(morph, a), first, "as the first's do");
+    });
+  } finally {
+    restore();
+  }
+});

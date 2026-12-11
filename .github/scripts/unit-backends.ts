@@ -126,8 +126,8 @@ export function checkShape(cores: number): { processes: number; each: number } {
  * Checks `units` in `cwd` in `shape.processes` processes, each running `pdd-kit tool backend` in itself on `shape.each`
  * units at once, with one lsc program per tsconfig.json for all of them (`withSharedLscPrograms`): the verdicts of
  * `checkApart`, without loading the whole program again for every check. A process gets its first units once it says
- * it is ready, and its next one each time it answers; a unit whose process ends before it answers is refused, with
- * why. Each unit's result, in the units' order.
+ * it is ready, and its next one each time it answers; a unit whose process ends before it answers, or fails to start or
+ * to be sent to, is refused, with why. Each unit's result, in the units' order.
  */
 export function checkTogether(units: readonly Unit[], cwd: string, shape: { processes: number; each: number }): Promise<Checked>[] {
   const checked = units.map(() => Promise.withResolvers<Checked>());
@@ -138,6 +138,16 @@ export function checkTogether(units: readonly Unit[], cwd: string, shape: { proc
     const child = fork(import.meta.filename, ["--check-units"], { cwd, execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"] });
     running++;
     const pending = new Set<number>();
+    let ended = false;
+    /** The process is done with: what it was given and hasn't answered is refused with `why`, once. */
+    const end = (why: string) => {
+      if (ended) return;
+      ended = true;
+      running--;
+      for (const index of pending) lost(index, why);
+      pending.clear();
+      if (running === 0) while (next < units.length) lost(next++, "No process was left to check it.");
+    };
     const give = () => {
       if (next >= units.length) return false;
       const index = next++;
@@ -146,6 +156,7 @@ export function checkTogether(units: readonly Unit[], cwd: string, shape: { proc
       return true;
     };
     child.on("message", (message: Answer | "ready") => {
+      if (ended) return;
       if (message === "ready") {
         for (let given = 0; given < shape.each && give(); given++);
         if (pending.size === 0) child.disconnect();
@@ -156,12 +167,13 @@ export function checkTogether(units: readonly Unit[], cwd: string, shape: { proc
       checked[index]!.resolve({ output: Buffer.from(output), ok });
       if (!give() && pending.size === 0 && child.connected) child.disconnect();
     });
-    child.on("exit", (code, signal) => {
-      running--;
-      for (const index of pending) lost(index, `The process that checked it ended (${signal ?? `exit ${code}`}) before it answered.`);
-      pending.clear();
-      if (running === 0) while (next < units.length) lost(next++, "No process was left to check it.");
+    // A process that can't start, or can't be sent a unit, reports an error, and may never exit: it is done with, as
+    // one that ends is, and stopped if it runs.
+    child.on("error", error => {
+      end(`The process that checked it failed: ${error.message}`);
+      if (child.exitCode === null && child.signalCode === null) child.kill();
     });
+    child.on("exit", (code, signal) => end(`The process that checked it ended (${signal ?? `exit ${code}`}) before it answered.`));
   }
   if (running === 0) while (next < units.length) lost(next++, "No process was left to check it.");
   return checked.map(entry => entry.promise);
