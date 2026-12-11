@@ -17,6 +17,8 @@
  * What the subset promises holds on a value domain: numbers that are safe integers whose results stay within
  * ±(2^53 - 1), and strings with no character outside the BMP (faithful-subset.json's `domain`). A unit's callers keep its
  * values inside it.
+ * A callee's `//@ ensures` is a fact only because the trust gate refuses a unit with an extracted
+ * function it holds no proof of: the promise is about units whose proofs hold.
  *
  * The `//@` clauses are checked too, as lsc parsed them (`lsc info --typed --bodies`): a clause is a Lean Prop, so an
  * out-of-range element read or a natural-number subtraction in one changes what it says, and Node's reading of the clause
