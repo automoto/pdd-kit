@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -22,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -1812,6 +1813,41 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 777, which lets others write in it/);
         await chmod(join(dir, "state"), 0o700);
     }
+    // On Linux, a POSIX access list's entry for another user shows in the mode's group bits, its mask, so the same rule
+    // refuses it: one that may write in a folder on the way, and one that may reach one of the account's own.
+    if (process.platform === "linux" && spawnSync("setfacl", ["--version"]).status === 0) {
+        const acl = (args: string[]) => execFileSync("setfacl", args, { stdio: "pipe" });
+        acl(["-m", "u:65534:rwx", join(dir, "state")]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 770, which lets others write in it/);
+        acl(["-b", join(dir, "state")]);
+        acl(["-m", "u:65534:rx", mine]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* has mode 750, not 700, so others can reach it/);
+        acl(["-b", mine]);
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
+    // On macOS, an access list doesn't show in the mode, so it is read too: an entry that lets everyone make a folder in
+    // one on the way is refused, and a deny entry, as a home folder has, is no problem.
+    if (process.platform === "darwin") {
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory", join(dir, "state")], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory/);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        execFileSync("/bin/chmod", ["+a", "group:everyone deny delete", join(dir, "state")], { stdio: "pipe" });
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        // One of the account's own, where its builds make files and folders, counts what they would inherit too.
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_file,file_inherit,only_inherit", mine], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_file in what is made inside it/);
+        execFileSync("/bin/chmod", ["-N", mine], { stdio: "pipe" });
+        // A folder the account is to make one in counts what that folder would inherit, before it is made.
+        const fresh = join(dir, "fresh");
+        await mkdir(fresh, { mode: 0o700 });
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory,directory_inherit,only_inherit", fresh], { stdio: "pipe" });
+        process.env.PDD_KIT_TOOLS_HOME = join(fresh, "state", "tools");
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*fresh, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory in what is made inside it/);
+        assert.ok(!existsSync(join(fresh, "state")), "nothing was made in it");
+        process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
     // Another checkout of the project has a folder of its own.
     const other = join(dir, "other");
     await mkdir(join(other, ".git"), { recursive: true });
@@ -1862,6 +1898,48 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.ok(!existsSync(join(project, "packages", "natives", "relative-target")), "nothing is made inside the checkout");
     process.env.CARGO_TARGET_DIR = join("..", "..", "..", "..", "outside-target");
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
+});
+
+test("a system tool the account asks about a folder that doesn't answer in time is stopped, and says so, never waited on", () => {
+  const ran = boundedRun(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {}, 300);
+  assert.equal(ran.status, null);
+  assert.match(ran.stderr, /didn't answer within 0\.3 seconds, so it was stopped$/);
+});
+
+// The account read only the folders that weren't there at its first look again: one there then, gone, and made again by
+// the account itself kept the access list it inherited.
+test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
+    const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
+    t.after(() => {
+        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    delete process.env.CARGO_TARGET_DIR;
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    const project = join(dir, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const target = accountTarget(project, {});
+    const plain = `${target}-plain`;
+    // At the account's second look at the -plain folder, after its first look found it, the folder goes, so the account
+    // makes it again, with what it inherits from the folder above.
+    const real = fs.lstatSync;
+    let looks = 0;
+    t.mock.method(fs, "lstatSync", (path: fs.PathLike, options?: fs.StatSyncOptions) => {
+        // The first look, then the look before the folder would be made: the second is when it goes.
+        if (String(path) === plain && options?.bigint !== true && ++looks === 2) rmSync(plain, { recursive: true });
+        return real(path, options as never);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    assert.equal(accountTarget(project, {}), target);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    // Looked at afresh, it is the user's alone: made private when it was made again.
+    assert.equal(accountTargetProblem(project, {}), undefined);
 });
 
 test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {

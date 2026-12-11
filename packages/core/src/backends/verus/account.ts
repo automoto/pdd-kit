@@ -31,6 +31,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep,
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
+import { macAclProblem, readMacAcl, type MacAclScope } from "../../readers/macos-acl.ts";
 import { toolsHome } from "../tools-home.ts";
 import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
@@ -232,12 +233,45 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
   if (own) {
     if (found.uid !== uid) return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
     if ((mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
-    return undefined;
+    // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
   }
   if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
-  // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+  // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
+  // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
+  // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
   if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-  return undefined;
+  return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
+}
+
+/** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
+export const systemToolTimeoutMs = 10_000;
+
+/**
+ * Runs the system's own program `program` with `args` and the environment `env` alone, stopped once it has run
+ * `timeoutMs`: a tool that doesn't answer by then is a failure that says so, never a wait without end.
+ */
+export function boundedRun(program: string, args: readonly string[], env: Readonly<Record<string, string>>, timeoutMs: number): { status: number | null; stdout: string; stderr: string } {
+  const ran = spawnSync(program, [...args], { encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return { status: null, stdout: "", stderr: `${printedPath(program)} didn't answer within ${timeoutMs / 1000} seconds, so it was stopped` };
+  return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr || ran.error?.message || "" };
+}
+
+/** The refusal when a tool can't say whether the account's build folder `folder` is the user's alone, and why. */
+const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+
+/**
+ * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
+ * its owner change it, or what `scope` says is made inside (see macAclProblem), or nothing when it doesn't: read with
+ * `/bin/ls -led`, and a list that can't be read whole is a refusal.
+ */
+function macAccessListProblem(folder: string, fix: string, scope: MacAclScope): string | undefined {
+  const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
+  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+  const read = readMacAcl(ran.stdout);
+  if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
+  const problem = macAclProblem(read.records[0]!, scope);
+  return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
 }
 
 /** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
@@ -296,7 +330,7 @@ function windowsTool(name: string, args: readonly string[], outside: readonly st
   if ("problem" in found) return { status: null, stdout: "", stderr: found.problem };
   const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
   const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
-  return spawnSync(found.program, [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+  return boundedRun(found.program, args, { ...Object.fromEntries(own), LC_ALL: "C", ...env }, systemToolTimeoutMs);
 }
 
 /** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
@@ -324,15 +358,15 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
   if (folders.length === 0) return undefined;
   const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
   const sid = currentSid(outside);
-  if (typeof sid !== "string") return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami (${sid.problem}), so it can't tell that ${printedPath(folders.at(-1)!)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+  if (typeof sid !== "string") return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1)!);
   for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
     const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
-    if (set.status !== 0) return `ACCOUNT TARGET: ${printedPath(folder)} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+    if (set.status !== 0) return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
   }
   const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
   const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
   if (read.status !== 0 || unread.length) {
-    return `ACCOUNT TARGET: the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
+    return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1)!);
   }
   for (const [index, folder] of folders.entries()) {
     const mine = own(folder);
@@ -348,9 +382,11 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
  * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
  * already there is looked at, its access list included, before anything is made, and one the account is to make a
- * folder in must give a folder made there nothing another user could replace it with; each folder that wasn't there,
- * made by this run or by another since, is made private when it is one of the account's own and read before anything
- * is made in it; and then every folder on the way is read again, at once (see windowsAclProblem).
+ * folder in must give a folder made there nothing another user could replace it with, read again before a folder is
+ * made in one the first look didn't read so; each folder that isn't as the first look found it (not there then, made by
+ * this run, even where one was there before, or put in its place) is made private when it is one of the account's own
+ * and read before anything is made in it; and then every folder on the way is read again, at once (see
+ * windowsAclProblem).
  */
 function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
   const chain: string[] = [];
@@ -366,25 +402,44 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
   const windows = process.platform === "win32";
   // Where Windows' own tools may never be: the checkout and the account's own folders.
   const outside = [...new Set([checkout, realPath(checkout), own])];
-  // On Windows, every folder already there is looked at, its access list included, before anything is made.
-  const there = new Set<string>();
+  // On Windows, every folder already there is looked at, its access list included, before anything is made; each is
+  // kept by what it is (its device and number), so one put in its place since is told from it.
+  const there = new Map<string, string>();
+  const identity = (folder: string) => {
+    const found = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+    return found === undefined ? undefined : `${found.dev}:${found.ino}`;
+  };
+  // The folders whose access lists show that what a folder made in them inherits is safe.
+  const parents = new Set<string>();
   if (windows) {
     for (const folder of chain) {
       const found = lstatSync(folder, { throwIfNoEntry: false });
       if (found === undefined) continue;
       const problem = folderProblem(folder, found, mine(folder));
       if (problem !== undefined) return { problem };
-      there.add(folder);
+      there.set(folder, identity(folder) ?? "");
     }
     // A folder the account is to make one in passes only when what a folder made there inherits is safe.
-    const parents = new Set(chain.filter(folder => !there.has(folder)).map(folder => dirname(folder)));
-    const problem = windowsAclProblem([...there], mine, new Set(), outside, parents);
+    for (const folder of chain) if (!there.has(folder)) parents.add(dirname(folder));
+    const problem = windowsAclProblem([...there.keys()], mine, new Set(), outside, parents);
     if (problem !== undefined) return { problem };
   }
   const made = new Set<string>();
+  // Whether a folder on the way wasn't as the first look found it: not there then, made by this run, or put in its place.
+  let unexpected = false;
   for (const folder of chain) {
     let found = lstatSync(folder, { throwIfNoEntry: false });
     if (found === undefined) {
+      // On Windows, a folder to be made in one whose inheritance the first look didn't read (one that was there then,
+      // and is gone now) waits until that is read.
+      if (windows && !parents.has(dirname(folder))) {
+        const problem = windowsAclProblem([dirname(folder)], mine, new Set(), outside, new Set([dirname(folder)]));
+        if (problem !== undefined) return { problem };
+        parents.add(dirname(folder));
+      }
+      // On macOS, what a folder made here would inherit from the folder above counts before it is made.
+      const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
+      if (inherits !== undefined) return { problem: inherits };
       try {
         mkdirSync(folder, { mode: 0o700 });
         made.add(folder);
@@ -396,12 +451,15 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
     // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
     // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
     // or changed through it.
-    const problem = folderProblem(folder, found, mine(folder)) ?? (windows && !there.has(folder) ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
+    const changed = windows && (!there.has(folder) || made.has(folder) || identity(folder) !== there.get(folder));
+    unexpected ||= changed;
+    const problem = folderProblem(folder, found, mine(folder)) ?? (changed ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
     if (problem !== undefined) return { problem };
   }
-  // Then, when a folder wasn't there at the first look, the whole chain is read again, so a folder that appeared since,
-  // made by this run or not, is read too, and the account goes on only with every folder on the way read at once.
-  if (windows && chain.some(folder => !there.has(folder))) {
+  // Then, when a folder wasn't as the first look found it, the whole chain is read again, so a folder that appeared or
+  // was put in its place since, made by this run or not, is read too, and the account goes on only with every folder on
+  // the way read at once.
+  if (unexpected) {
     const problem = windowsAclProblem(chain, mine, new Set(), outside);
     if (problem !== undefined) return { problem };
   }
