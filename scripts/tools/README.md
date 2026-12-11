@@ -128,7 +128,7 @@ These scripts support every family:
 | `pack-zip.mjs` | Packs a folder into a zip archive that the core's installer reads: entries sorted, fixed times, Unix modes, zstd compression. |
 | `glibc-floor.mjs` | Finds the newest glibc symbol version that a folder's Linux binaries need, including the libraries inside its jars. |
 | `inventory.mjs` | Names the archives a run must produce: each pinned tool at its version, on the platforms its family builds. |
-| `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
+| `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. Which archives are missing or extra, which parts and pinned source archives are wrong, which names `SHA256SUMS` lists, and the tag and commit checks are `packages/core/src/tool-manifest-rules.ts`'s proved rules. |
 | `zip-read.mjs` | Reads the entries of a zip archive or jar. It reads an archive only when each entry's bytes lie in the file, one after another before the central directory, and the end records' counts and offsets agree. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
 | `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. Which modules can be checked next, and which files F\* gave no rule for, are `packages/core/src/fstar-lib-rules.ts`'s proved rules. |

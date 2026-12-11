@@ -425,6 +425,11 @@ lean_lib TlcOutcomeRules where
   roots := #[`«tlc-outcome-rules.types», `«tlc-outcome-rules.def», `«tlc-outcome-rules.proof», `«tlc-outcome-rules.test.types»,
     `«tlc-outcome-rules.test.def», `«tlc-outcome-rules.test.proof»]
 
+-- src/tool-manifest-rules.ts and its tests
+lean_lib ToolManifestRules where
+  srcDir := "src"
+  roots := #[`«tool-manifest-rules.types», `«tool-manifest-rules.def», `«tool-manifest-rules.proof», `«tool-manifest-rules.test.types», `«tool-manifest-rules.test.spec», `«tool-manifest-rules.test.def», `«tool-manifest-rules.test.proof»]
+
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"

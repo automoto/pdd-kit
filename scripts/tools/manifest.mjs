@@ -12,10 +12,15 @@
 // archive for another platform too: the archive is the same file, with the same SHA-256. A .tar.gz, .tar.xz or .tar.zst
 // in the folder is an upstream source archive the release carries unchanged, listed under sources. SHA256SUMS is
 // written first and tools-manifest.json last, so the manifest's presence means the set is complete.
+//
+// Which archives the set lacks or adds against the inventory, which parts of a tool in parts are missing, which pinned
+// source archives it holds under another SHA-256, which archive names SHA256SUMS lists, and whether the tag and commit
+// are well formed, are packages/core/src/tool-manifest-rules.ts's rules, proved with LemmaScript.
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { eachOnce, isCommit, isToolsTag, missingParts, unlisted, wrongSums } from "../../packages/core/src/tool-manifest-rules.ts";
 import { zipEntry } from "./zip-read.mjs";
 
 const [dist, tag, commit, ...rest] = process.argv.slice(2);
@@ -23,7 +28,7 @@ const inventoryAt = rest.indexOf("--inventory");
 const inventory = inventoryAt < 0 ? undefined : JSON.parse(readFileSync(rest[inventoryAt + 1], "utf8"));
 const aliases = rest.filter((_, at) => inventoryAt < 0 || (at !== inventoryAt && at !== inventoryAt + 1));
 for (const entry of inventory?.tools ?? []) for (const [platform, from] of Object.entries(entry.aliases ?? {})) aliases.push(`${entry.tool}@${entry.version}:${platform}=${from}`);
-if (!dist || !/^tools-\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/.test(tag ?? "") || !/^[0-9a-f]{40}$/.test(commit ?? "")) {
+if (!dist || !isToolsTag(tag ?? "") || !isCommit(commit ?? "")) {
   process.stderr.write("usage: node manifest.mjs <dist folder> <tools-YYYY.MM.DD[.n] tag> <40-hex commit> [<tool>:<platform>=<platform>...]\n");
   process.exit(2);
 }
@@ -82,25 +87,29 @@ const sources = readdirSync(dist).filter(name => /\.tar\.(gz|xz|zst)$/.test(name
 // The set is exactly what the inventory names: nothing missing, nothing more.
 if (inventory) {
   const key = (tool, version, platform) => `${tool} ${version} ${platform ?? "(every platform)"}`;
-  const expected = new Set(inventory.tools.flatMap(entry => [
+  const expected = inventory.tools.flatMap(entry => [
     ...(entry.platforms ?? [null]).map(platform => key(entry.tool, entry.version, platform)),
     ...Object.keys(entry.aliases ?? {}).map(platform => key(entry.tool, entry.version, platform)),
-  ]));
-  const found = new Set(tools.map(entry => key(entry.tool, entry.version, entry.platform)));
-  for (const want of expected) if (!found.has(want)) problems.push(`the set has no ${want}, which the inventory names`);
-  for (const have of found) if (!expected.has(have)) problems.push(`the set has ${have}, which the inventory doesn't name`);
-  const wanted = new Map((inventory.sources ?? []).map(source => [source.file, source.sha256]));
-  for (const [file, sum] of wanted) {
-    const have = sources.find(source => source.file === file);
-    if (!have) problems.push(`the set has no ${file}, the source archive the inventory names`);
-    else if (have.sha256 !== sum) problems.push(`${file} has SHA-256 ${have.sha256}, not the pinned ${sum}`);
+  ]);
+  const found = tools.map(entry => key(entry.tool, entry.version, entry.platform));
+  for (const want of unlisted(expected, found)) problems.push(`the set has no ${want}, which the inventory names`);
+  for (const have of unlisted(found, expected)) problems.push(`the set has ${have}, which the inventory doesn't name`);
+  // A source archive named twice in the inventory is pinned by its last entry, as before.
+  const wanted = [...new Map((inventory.sources ?? []).map(source => [source.file, source.sha256]))];
+  const files = sources.map(source => source.file);
+  const absent = unlisted(wanted.map(([file]) => file), files);
+  const wrong = wrongSums(wanted.map(([file]) => file), wanted.map(([, sum]) => sum), files, sources.map(source => source.sha256));
+  for (const [at, [file, sum]] of wanted.entries()) {
+    if (absent.includes(file)) problems.push(`the set has no ${file}, the source archive the inventory names`);
+    else if (wrong.includes(at)) problems.push(`${file} has SHA-256 ${sources.find(source => source.file === file).sha256}, not the pinned ${sum}`);
   }
-  for (const source of sources) if (!wanted.has(source.file)) problems.push(`the set has ${source.file}, a source archive the inventory doesn't name`);
+  for (const file of unlisted(files, wanted.map(([file]) => file))) problems.push(`the set has ${file}, a source archive the inventory doesn't name`);
 }
-// Every part of a tool in parts is in the set.
-for (const entry of tools.filter(entry => entry.parts !== undefined)) {
-  const have = tools.filter(other => other.tool === entry.tool && other.version === entry.version && other.platform === entry.platform).map(other => other.part);
-  for (let n = 1; n <= entry.parts; n++) if (!have.includes(n)) problems.push(`${entry.tool} ${entry.version} ${entry.platform ?? "(any)"}: part ${n} of ${entry.parts} is missing`);
+// Every part of a tool in parts is in the set. A count that is no whole number from 1 up is refused above, as a part
+// number is.
+for (const entry of tools.filter(entry => entry.parts !== undefined && Number.isSafeInteger(entry.parts) && entry.parts >= 1)) {
+  const have = tools.filter(other => other.tool === entry.tool && other.version === entry.version && other.platform === entry.platform).map(other => other.part).filter(Number.isSafeInteger);
+  for (const n of missingParts(have, entry.parts)) problems.push(`${entry.tool} ${entry.version} ${entry.platform ?? "(any)"}: part ${n} of ${entry.parts} is missing`);
 }
 
 if (problems.length) {
@@ -110,7 +119,9 @@ if (problems.length) {
 // Rows in code-point order, the same on every machine and locale, so the manifest is byte-reproducible.
 const rowKey = row => `${row.tool}\0${row.version}\0${row.platform ?? ""}\0${String(row.part ?? 0).padStart(4, "0")}`;
 tools.sort((a, b) => (rowKey(a) < rowKey(b) ? -1 : rowKey(a) > rowKey(b) ? 1 : 0));
-const files = [...new Map([...tools, ...sources].map(entry => [entry.file, entry.sha256])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+// Each archive once, with its SHA-256: an alias's row is the same file, with the same SHA-256, as its platform's row.
+const rows = [...tools, ...sources];
+const files = eachOnce(rows.map(entry => entry.file)).map(file => [file, rows.find(entry => entry.file === file).sha256]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 writeFileSync(join(dist, "SHA256SUMS"), files.map(([file, sum]) => `${sum}  ${file}\n`).join(""));
 writeFileSync(join(dist, "tools-manifest.json"), `${JSON.stringify({ tag, commit, tools, sources }, null, 2)}\n`);
 process.stdout.write(`${files.length} archives, ${tools.length} tool rows\n`);
