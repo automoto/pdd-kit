@@ -197,6 +197,11 @@ lean_lib LedgerRules where
   srcDir := "src/trust"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
 
+-- src/backends/lemmascript/lsc-package-rules.ts and its tests
+lean_lib LscPackageRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«lsc-package-rules.types», `«lsc-package-rules.def», `«lsc-package-rules.spec», `«lsc-package-rules.proof», `«lsc-package-rules.test.types», `«lsc-package-rules.test.def», `«lsc-package-rules.test.proof»]
+
 -- src/workflows/lib/mask-rules.ts and its tests
 lean_lib MaskRules where
   srcDir := "src/workflows/lib"

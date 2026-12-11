@@ -6738,6 +6738,105 @@ const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(
 return { toolsHome };
 })();
 
+// backends/lemmascript/lsc-package-rules.ts
+const module_backends_lemmascript_lsc_package_rules = (() => {
+/**
+ * The decisions lsc-package.ts makes when it reads the lemmascript package pdd-kit installed for itself: whether each
+ * path stays where it belongs, which lsc command the manifest names, and whether the folder is the pinned package, or
+ * the first fact that says it isn't. lsc-package.ts follows the links, reads and parses the manifest, stats the entry,
+ * finds ts-morph from it and hashes the lockfile, in that order, each only once the facts before it hold; those stay
+ * trusted, and it words each refusal.
+ *
+ * Value domain: any strings and booleans, and small whole numbers for the kinds lsc-package.ts reads; the rules compare
+ * strings whole, or test whether one starts with fixed ASCII text, so Lean's characters and Node's UTF-16 code units
+ * give the same answers. test/lsc-package-rules-domain.test.ts holds lscPackage, built on them, to what it decided
+ * before, on any text and on folders laid out each way a fact can go wrong.
+ */
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether a path is below a folder, read from `rel`, its path relative to the folder (what `path.relative` gives), and
+ * whether that is absolute: inside the folder by the folder rule, and never the folder itself.
+ */
+function below(rel, absolute) {
+    // A path is below its folder exactly when its path relative to the folder isn't empty, is relative, and has no first segment of ..
+    //@ ensures \result <==> (rel !== "" && !absolute && rel !== ".." && rel.indexOf("../") !== 0 && rel.indexOf("..\\") !== 0)
+    return rel !== "" && insideFolder(rel, absolute);
+}
+/**
+ * How a manifest's `bin` names the lsc command: 1 when `bin` is a string, the command itself; 2 when it is an object
+ * whose `lsc` is a string; 0 when it names none. `binKind` is 0 for a string, 1 for an object other than null, 2 for
+ * anything else, and `lscIsText` whether `bin.lsc` is a string.
+ */
+function lscCommandFrom(binKind, lscIsText) {
+    // The lsc command is the manifest's bin when that is a string, else its lsc when bin is an object and that is a string, and otherwise there is none
+    //@ ensures binKind === 0 ==> \result === 1
+    //@ ensures binKind === 1 && lscIsText ==> \result === 2
+    //@ ensures binKind !== 0 && !(binKind === 1 && lscIsText) ==> \result === 0
+    if (binKind === 0)
+        return 1;
+    if (binKind === 1 && lscIsText)
+        return 2;
+    return 0;
+}
+/**
+ * Why the folder isn't the pinned lemmascript package, by the first fact that fails, in the order lsc-package.ts reads
+ * them, or 0 when it is: 1 the folder isn't there, 2 node_modules/lemmascript isn't, 3 it leads outside the folder,
+ * 4 its package.json can't be read, 5 it names another package, 6 another version, 7 no lsc command (`command` is
+ * lscCommandFrom's answer), 8 the command isn't there, 9 it isn't a file inside the package, 10 ts-morph can't be found
+ * from it, 11 ts-morph is outside the folder, 12 the lockfile isn't there, 13 it can't be read (`lock` is 0 read, 1
+ * missing, 2 unread), 14 its SHA-256 isn't the pin. A fact past the first that fails is never read, so it decides nothing.
+ */
+function lscRefusal(homeFound, packageFound, packageBelow, manifestRead, nameIsText, name, versionIsText, version, pinnedVersion, command, entryFound, entryBelow, entryFile, morphFound, morphBelow, lock, lockSha256, pinnedLock) {
+    // The lsc pdd-kit runs is the pinned package only when its manifest names lemmascript at the pin and an lsc command, it, its entry and ts-morph stay in the folder, and its lockfile is the pin
+    //@ ensures \result === 0 <==> (homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && morphFound && morphBelow && lock === 0 && lockSha256 === pinnedLock)
+    // A folder that is there but isn't the pinned package is refused by the first fact that fails, in the order they are read, so no other lsc is ever run in its place
+    //@ ensures !homeFound ==> \result === 1
+    //@ ensures homeFound && !packageFound ==> \result === 2
+    //@ ensures homeFound && packageFound && !packageBelow ==> \result === 3
+    //@ ensures homeFound && packageFound && packageBelow && !manifestRead ==> \result === 4
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && !(nameIsText && name === "lemmascript") ==> \result === 5
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && !(versionIsText && version === pinnedVersion) ==> \result === 6
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command === 0 ==> \result === 7
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && !entryFound ==> \result === 8
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && !(entryBelow && entryFile) ==> \result === 9
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && !morphFound ==> \result === 10
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && morphFound && !morphBelow ==> \result === 11
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && morphFound && morphBelow && lock === 1 ==> \result === 12
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && morphFound && morphBelow && lock !== 0 && lock !== 1 ==> \result === 13
+    //@ ensures homeFound && packageFound && packageBelow && manifestRead && nameIsText && name === "lemmascript" && versionIsText && version === pinnedVersion && command !== 0 && entryFound && entryBelow && entryFile && morphFound && morphBelow && lock === 0 && lockSha256 !== pinnedLock ==> \result === 14
+    if (!homeFound)
+        return 1;
+    if (!packageFound)
+        return 2;
+    if (!packageBelow)
+        return 3;
+    if (!manifestRead)
+        return 4;
+    if (!(nameIsText && name === "lemmascript"))
+        return 5;
+    if (!(versionIsText && version === pinnedVersion))
+        return 6;
+    if (command === 0)
+        return 7;
+    if (!entryFound)
+        return 8;
+    if (!(entryBelow && entryFile))
+        return 9;
+    if (!morphFound)
+        return 10;
+    if (!morphBelow)
+        return 11;
+    if (lock === 1)
+        return 12;
+    if (lock !== 0)
+        return 13;
+    if (lockSha256 !== pinnedLock)
+        return 14;
+    return 0;
+}
+return { below, lscCommandFrom, lscRefusal };
+})();
+
 // backends/lemmascript/lsc-package.ts
 const module_backends_lemmascript_lsc_package = (() => {
 /**
@@ -6746,9 +6845,9 @@ const module_backends_lemmascript_lsc_package = (() => {
  * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
  * since the committed trust gate carries it.
  */
-const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { toolsHome } = module_backends_tools_home;
+const { below, lscCommandFrom, lscRefusal } = module_backends_lemmascript_lsc_package_rules;
 const { lscLock, lscPin } = module_backends_lemmascript_pins;
 const { printedPath } = module_workflows_lib_printed_path;
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
@@ -6805,10 +6904,10 @@ const lscLockReader = [
 ].join("\n");
 /** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
 const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${printedPath(folder)}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
-/** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
+/** Whether `path` is below `folder`, both real paths, by the folder rule (lsc-package-rules.ts's `below`): never the folder itself. */
 function inside(folder, path) {
     const rel = relative(folder, path);
-    return rel !== "" && !leavesFolder(rel);
+    return below(rel, isAbsolute(rel));
 }
 /**
  * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
@@ -6825,57 +6924,100 @@ function lscPackage(version, given) {
     // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
     // folder the install lines make, which they spell the same way.
     const folder = resolve(given);
-    const stop = (why) => {
-        throw new Error(lscMissing(version, folder, why));
-    };
-    const real = (path, what) => {
+    const realOf = (path) => {
         try {
             return realPathAsStored(path);
         }
         catch {
-            return stop(`${what} isn't there`);
+            return undefined;
         }
     };
-    const home = real(folder, "the folder");
-    const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
-    if (!inside(home, pkg))
-        stop(`node_modules/lemmascript leads to ${pkg}, outside the folder`);
+    // The facts lsc-package-rules.ts's lscRefusal decides from, each read in order and only once every fact before it
+    // holds; one not read yet stands as holding, so it decides nothing.
+    const facts = {
+        home: true, pkg: true, packageBelow: true, manifestRead: true, nameIsText: true, name: "lemmascript", versionIsText: true, version, command: 1,
+        entry: true, entryBelow: true, entryFile: true, morph: true, morphBelow: true, lock: 0, lockSha256: lscLock.sha256,
+    };
+    const refusal = () => {
+        // lscRefusal reads the command and the lockfile's kind as whole numbers: lscCommandFrom's answer, and 0, 1 or 2.
+        if (!Number.isSafeInteger(facts.command) || !Number.isSafeInteger(facts.lock))
+            throw new Error(`lscPackage read the command as ${facts.command} and the lockfile as ${facts.lock}, not whole numbers`);
+        return lscRefusal(facts.home, facts.pkg, facts.packageBelow, facts.manifestRead, facts.nameIsText, facts.name, facts.versionIsText, facts.version, version, facts.command, facts.entry, facts.entryBelow, facts.entryFile, facts.morph, facts.morphBelow, facts.lock, facts.lockSha256, lscLock.sha256);
+    };
+    /** Whether every fact up to the `step`-th holds. */
+    const holds = (step) => {
+        const found = refusal();
+        return found === 0 || found > step;
+    };
+    const home = realOf(folder);
+    facts.home = home !== undefined;
+    const pkg = holds(1) ? realOf(join(home, "node_modules", "lemmascript")) : undefined;
+    facts.pkg = pkg !== undefined;
+    facts.packageBelow = holds(2) && inside(home, pkg);
     let manifest;
-    try {
-        manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+    if (holds(3)) {
+        try {
+            manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+        }
+        catch {
+            facts.manifestRead = false;
+        }
     }
-    catch {
-        stop("node_modules/lemmascript has no package.json it can read");
+    const name = manifest?.name;
+    const named = manifest?.version;
+    if (holds(4)) {
+        facts.nameIsText = typeof name === "string";
+        facts.name = typeof name === "string" ? name : "";
+        facts.versionIsText = typeof named === "string";
+        facts.version = typeof named === "string" ? named : "";
     }
-    if (manifest?.name !== "lemmascript")
-        stop(`node_modules/lemmascript's package.json names ${JSON.stringify(manifest?.name)}, not lemmascript`);
-    if (manifest?.version !== version)
-        stop(`node_modules/lemmascript is version ${String(manifest?.version)}`);
     const bins = manifest?.bin;
-    const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
-    if (typeof bin !== "string")
-        return stop("its package.json names no lsc command");
-    const entry = real(resolve(pkg, bin), `its lsc command, ${bin},`);
-    if (!inside(pkg, entry) || !statSync(entry).isFile())
-        stop(`its lsc command, ${bin}, isn't a file inside the package`);
-    let morph = "";
-    try {
-        morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+    const binKind = typeof bins === "string" ? 0 : typeof bins === "object" && bins !== null ? 1 : 2;
+    const lsc = binKind === 1 ? bins.lsc : undefined;
+    if (holds(6))
+        facts.command = lscCommandFrom(binKind, typeof lsc === "string");
+    const bin = facts.command === 1 ? bins : lsc;
+    const entry = holds(7) ? realOf(resolve(pkg, bin)) : undefined;
+    facts.entry = entry !== undefined;
+    facts.entryBelow = holds(8) && inside(pkg, entry);
+    facts.entryFile = holds(8) && facts.entryBelow && statSync(entry).isFile();
+    let morph;
+    if (holds(9) && entry !== undefined) {
+        try {
+            morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+        }
+        catch {
+            morph = undefined;
+        }
+        facts.morph = morph !== undefined;
     }
-    catch {
-        stop("lsc's ts-morph can't be found from it");
+    facts.morphBelow = holds(10) && inside(home, morph);
+    const bytes = holds(11) ? readLockfile(join(home, "package-lock.json")) : "missing";
+    if (holds(11)) {
+        facts.lock = bytes === "missing" ? 1 : bytes === "unread" ? 2 : 0;
+        facts.lockSha256 = typeof bytes === "string" ? "" : createHash("sha256").update(bytes).digest("hex");
     }
-    if (!inside(home, morph))
-        stop(`lsc would load ts-morph from ${morph}, outside the folder`);
-    const bytes = readLockfile(join(home, "package-lock.json"));
-    if (bytes === "missing")
-        stop("its package-lock.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins");
-    if (bytes === "unread")
-        stop(`its package-lock.json isn't a file of at most ${lscLockLimit} bytes it can read, so what it pulls in wasn't installed from the lockfile PDD Kit pins`);
-    const lock = createHash("sha256").update(bytes).digest("hex");
-    if (lock !== lscLock.sha256)
-        stop(`its package-lock.json has SHA-256 ${lock}, not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages`);
-    return { entry, dist: dirname(entry), morph };
+    const found = refusal();
+    const why = [
+        "",
+        "the folder isn't there",
+        "node_modules/lemmascript isn't there",
+        `node_modules/lemmascript leads to ${pkg}, outside the folder`,
+        "node_modules/lemmascript has no package.json it can read",
+        `node_modules/lemmascript's package.json names ${JSON.stringify(name)}, not lemmascript`,
+        `node_modules/lemmascript is version ${String(named)}`,
+        "its package.json names no lsc command",
+        `its lsc command, ${bin}, isn't there`,
+        `its lsc command, ${bin}, isn't a file inside the package`,
+        "lsc's ts-morph can't be found from it",
+        `lsc would load ts-morph from ${morph}, outside the folder`,
+        "its package-lock.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins",
+        `its package-lock.json isn't a file of at most ${lscLockLimit} bytes it can read, so what it pulls in wasn't installed from the lockfile PDD Kit pins`,
+        `its package-lock.json has SHA-256 ${facts.lockSha256}, not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages`,
+    ][found];
+    if (found !== 0)
+        throw new Error(lscMissing(version, folder, why));
+    return { entry: entry, dist: dirname(entry), morph: morph };
 }
 /**
  * `lscHome` as a JavaScript expression for `node -e`, for the shell lines of the commands pdd-kit prints: the folder from

@@ -95,7 +95,7 @@ test("a pull request's clause check reads the units the change reaches, on a run
   const helper = units.flatMap(unit => [...edges.get(unit) ?? []]).find(file => !units.includes(file) && file.startsWith("packages/"));
   assert.ok(helper, "some unit imports a file that is no unit");
   assert.ok(clausePlan(tree, edit(helper!)).units!.length > 0, helper);
-  for (const path of ["packages/core/src/backends/lemmascript/faithful.mjs", "packages/core/src/backends/lemmascript/faithful-subset.json", "packages/core/test/lemmascript-faithful.test.ts", "packages/core/test/faithful-pending/slug-rules.ts.json", "packages/core/test/support/hermetic.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/src/backends/lemmascript/lsc-package.ts", "packages/core/src/backends/lemmascript/pins.ts", "tsconfig.json", "package-lock.json", ".github/workflows/test.yml", ".github/scripts/pr-legs.ts"]) {
+  for (const path of ["packages/core/src/backends/lemmascript/faithful.mjs", "packages/core/src/backends/lemmascript/faithful-subset.json", "packages/core/test/lemmascript-faithful.test.ts", "packages/core/test/faithful-pending/slug-rules.ts.json", "packages/core/test/support/hermetic.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/src/backends/lemmascript/lsc-package.ts", "packages/core/src/backends/lemmascript/lsc-package-rules.ts", "packages/core/src/backends/lemmascript/pins.ts", "tsconfig.json", "package-lock.json", ".github/workflows/test.yml", ".github/scripts/pr-legs.ts"]) {
     const plan = clausePlan(tree, edit(path));
     assert.equal(plan.units, undefined, path);
     assert.equal(plan.runners, 6, path);
