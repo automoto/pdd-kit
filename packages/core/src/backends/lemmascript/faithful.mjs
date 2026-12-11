@@ -14,8 +14,22 @@ import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
  * version or commit admits nothing.
  */
 export function faithfulProblems(ts, program, source, subset, pin) {
+  return check(ts, program, source, subset, pin).problems;
+}
+
+/**
+ * The nodes of `source` the subset admits only because a `//@` annotation holds: a `//@ requires`, or a callee's
+ * `//@ ensures`, gives a fact without which the node is refused. Lean proves each annotation before the trust gate
+ * accepts the unit, so the verdict rests on the unit's proofs; each assumption names the annotation it rests on.
+ */
+export function faithfulAssumptions(ts, program, source, subset, pin) {
+  return check(ts, program, source, subset, pin).assumptions;
+}
+
+/** The problems and the assumptions of `source`, in one pass. */
+function check(ts, program, source, subset, pin) {
   const pinned = pinProblem(subset, pin);
-  if (pinned) return [pinned];
+  if (pinned) return { problems: [pinned], assumptions: [] };
   const names = kindNames(ts);
   const entries = new Map();
   for (const entry of subset.entries) {
@@ -28,15 +42,43 @@ export function faithfulProblems(ts, program, source, subset, pin) {
   }
   const context = makeContext(ts, program, source);
   const problems = [];
+  const assumptions = [];
+  const admits = verdict => verdict === undefined || typeof verdict === "object";
+  // The annotations `entry` admits `node` only with, together: none when it admits it without any. Otherwise each is
+  // left out in turn when the node is still admitted without it and the ones left out before, so what remains is enough
+  // together (of two interchangeable bounds, one stays).
+  const restsOn = (entry, node, seen) => {
+    const without = keys => {
+      context.excluded = new Set(keys);
+      try { return admits(rules[entry.id](node, context)); } finally { context.excluded = undefined; }
+    };
+    if (without(seen.keys())) return [];
+    const excluded = [];
+    for (const key of seen.keys()) if (without([...excluded, key])) excluded.push(key);
+    return [...seen].filter(([key]) => !excluded.includes(key)).map(([, from]) => from);
+  };
   const visit = node => {
     const kind = names.get(node.kind);
     const candidates = entries.get(kind) ?? [];
     let walk;
     const reasons = [];
     for (const entry of candidates) {
+      context.seen = new Map();
       const verdict = rules[entry.id](node, context);
+      const seen = context.seen;
+      context.seen = undefined;
       if (verdict === false) continue;
-      if (verdict === undefined || typeof verdict === "object") { walk = verdict?.walk ?? children(ts, node); reasons.length = 0; break; }
+      if (admits(verdict)) {
+        walk = verdict?.walk ?? children(ts, node);
+        reasons.length = 0;
+        const rests = seen.size ? restsOn(entry, node, seen) : [];
+        if (rests.length) {
+          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+          const named = rests.map(from => `the //@ ${from.kind} \`${from.text}\`${from.callee === undefined ? "" : ` of ${from.callee}`}`);
+          assumptions.push({ line, construct: entry.id, annotations: rests.map(from => ({ kind: from.kind, text: from.text, ...from.callee === undefined ? {} : { callee: from.callee } })), detail: `\`${shown(node.getText(source))}\` is faithful if ${named.join(" and ")} ${rests.length === 1 ? "holds" : "hold"}` });
+        }
+        break;
+      }
       reasons.push({ entry, reason: verdict });
     }
     if (walk === undefined) {
@@ -50,7 +92,7 @@ export function faithfulProblems(ts, program, source, subset, pin) {
     for (const child of walk) if (child !== undefined) visit(child);
   };
   for (const statement of source.statements) visit(statement);
-  return problems.sort((a, b) => a.line - b.line);
+  return { problems: problems.sort((a, b) => a.line - b.line), assumptions: assumptions.sort((a, b) => a.line - b.line) };
 }
 
 /** Why `subset` can't vouch for the lsc pinned at `pin`, when it was checked at another version or commit. */
@@ -442,7 +484,7 @@ function factsAt(context, fn, node, query) {
     for (const fact of list) if (!changedBetween(termsOf(fact), from)) facts.push(fact);
   };
   // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
-  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))));
+  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))).map(fact => ({ ...fact, from: { kind: "requires", text } })));
   for (const name of typedNat(context, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // A name a `//@ type nat` alias types is a Lean Nat too: a parameter of the function as callers give it, and a
   // binding whose every value the natural-number checks show is at least 0. A callback's parameter takes whatever
@@ -512,7 +554,9 @@ function factsAt(context, fn, node, query) {
   // other, which may be negative. A fact about one that isn't, or about a sum that adds one, is dropped, and a length is
   // never negative.
   const isLength = term => partsOf(term).every(part => !part.startsWith("len:") || sequencePath(context, fn, part.slice(4)));
-  const kept = facts.filter(fact => isLength(fact.a) && isLength(fact.b));
+  // A fact an annotation gives is left out while the check asks what a node rests on, and otherwise noted as used.
+  const kept = facts.filter(fact => isLength(fact.a) && isLength(fact.b) && !(fact.from && context.excluded?.has(sourceKey(fact.from))));
+  for (const fact of kept) if (fact.from) context.seen?.set(sourceKey(fact.from), fact.from);
   const terms = () => [...new Set([...kept.flatMap(fact => [fact.a, fact.b]), ...query].flatMap(term => [term, ...partsOf(term)]))];
   for (const term of terms()) if (term.startsWith("len:") && isLength(term)) kept.push({ a: "0", b: term, c: 0 });
   // A sum `x + y` is at most and at least what x and y are added, and against another term that adds x (or is x), it
@@ -539,6 +583,9 @@ function factsAt(context, fn, node, query) {
   }
   return close(kept, query);
 }
+
+/** The one key of an annotation a fact comes from: its kind, the callee whose it is, and its text. */
+const sourceKey = from => `${from.kind}\u0000${from.callee ?? ""}\u0000${from.text}`;
 
 /**
  * Whether `path` (`xs`, `p.items`) names a string or an array in `fn`: its first name is one of `fn`'s own parameters
@@ -600,7 +647,7 @@ function calleeFacts(context, call, result) {
         return path === undefined ? undefined : `len:${path}`;
       };
       const [a, b] = [rename(fact.a), rename(fact.b)];
-      if (a !== undefined && b !== undefined) facts.push({ ...fact, a, b });
+      if (a !== undefined && b !== undefined) facts.push({ ...fact, a, b, from: { kind: "ensures", text, callee: call.expression.text } });
     }
   }
   return facts;

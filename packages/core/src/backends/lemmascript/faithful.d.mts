@@ -30,6 +30,22 @@ export interface FaithfulProblem {
   readonly detail: string;
 }
 
+/** A `//@` annotation a faithful verdict rests on: `requires`, or `ensures` with the callee whose it is, and its text. */
+export interface FaithfulAnnotation {
+  readonly kind: string;
+  /** The annotation's text, as written after `//@ <kind>`. */
+  readonly text: string;
+  readonly callee?: string;
+}
+
+/** A node the subset admits only because `//@` annotations hold: its line, the entry, the annotations that together are enough, and why. */
+export interface FaithfulAssumption {
+  readonly line: number;
+  readonly construct: string;
+  readonly annotations: readonly FaithfulAnnotation[];
+  readonly detail: string;
+}
+
 /** The version and commit of an lsc release. */
 export interface LscRelease {
   readonly version: string;
@@ -57,3 +73,6 @@ export function conjunctCount(text: string): number;
 
 /** Why lsc's typed IR (`info`) can't be read, or doesn't hold every clause lsc extract's functions (`extracted`) read; nothing when they agree. */
 export function clauseEvidenceProblems(info: unknown, extracted: unknown): ClauseProblem[];
+
+/** The nodes of `source` the subset admits only because a `//@ requires` or a callee's `//@ ensures` holds, each naming it. */
+export function faithfulAssumptions(ts: unknown, program: unknown, source: unknown, subset: FaithfulSubset, pin: LscRelease): FaithfulAssumption[];
