@@ -91,8 +91,8 @@ export function claimsTooMany(claimed: number, judged: number): boolean {
 }
 
 export function mutantsWanted(minimum: number, available: number, unviable: number): number {
-  // The count bar asks for the kind's minimum number of judged mutants, or every site that can be judged when there are fewer
   //@ requires minimum >= 0
+  // The count bar asks for the kind's minimum number of judged mutants, or every site that can be judged when there are fewer
   //@ ensures available - unviable >= minimum ==> \result === minimum
   //@ ensures available - unviable < minimum && available - unviable >= 0 ==> \result === available - unviable
   //@ ensures available - unviable < 0 ==> \result === 0

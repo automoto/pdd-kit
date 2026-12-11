@@ -232,8 +232,8 @@ export function passes(line: string, test: LineTest, key: string, marks: string)
 
 /** The index of the line that is `[header]` once trimmed, the first one, or -1 when there is none. */
 export function tableStart(lines: string[], header: string): number {
-  // The table rule finds a table at the first line that is its header once trimmed
   //@ type k nat
+  // The table rule finds a table at the first line that is its header once trimmed
   //@ ensures \result === headerFrom(lines, header, 0)
   let k = 0;
   let more = k < lines.length;
@@ -259,10 +259,10 @@ function opensTableNow(line: string): boolean {
 
 /** The index of the first line after `start` that opens a table, or the number of lines. */
 export function tableEnd(lines: string[], start: number): number {
-  // The table rule ends a table at the next line whose first character other than white space is [, or at the end
   //@ type start nat
   //@ type k nat
   //@ requires start < lines.length
+  // The table rule ends a table at the next line whose first character other than white space is [, or at the end
   //@ ensures \result === tableEndFrom(lines, start + 1)
   let k = start + 1;
   let more = k < lines.length;
@@ -303,7 +303,7 @@ export function anyLine(lines: string[], start: number, stop: number, test: Line
 /**
  * What scaffold does to a manifest, from what it holds: whether `[dependencies]` sets vstd, whether
  * `[package.metadata.verus]` sets verify to true or to anything, whether `[lints]` takes the workspace's lints, and
- * whether there is a `[lints.rust]`, it mentions pdd_refute, or it sets unexpected_cfgs.
+ * whether there is a `[lints.rust]`, it already names the cfg refuted tests use, or it sets unexpected_cfgs.
  */
 export function manifestPlan(hasVstd: boolean, verifyTrue: boolean, verifySet: boolean, workspaceLints: boolean, hasRustLints: boolean, mentionsRefute: boolean, setsUnexpectedCfgs: boolean): ManifestPlan {
   // The scaffold rule adds vstd, verify = true and the cfg lint only where each is missing, and only notes a verify or lint setting that is there already
@@ -331,9 +331,9 @@ export function manifestPlan(hasVstd: boolean, verifyTrue: boolean, verifySet: b
  * it unless one is there.
  */
 export function withDeclaration(text: string, header: number, declaration: string): string {
-  // The spec module rule puts the declaration first in a root with no header, and otherwise right after the line its doc comments and inner attributes end on, keeping the text around it
   //@ type header nat
   //@ requires header <= text.length
+  // The spec module rule puts the declaration first in a root with no header, and otherwise right after the line its doc comments and inner attributes end on, keeping the text around it
   //@ ensures header === 0 ==> \result === declaration + "\n" + text
   //@ ensures header !== 0 && text.slice(header).indexOf("\n") < 0 ==> \result === text + "\n" + declaration + "\n"
   //@ ensures header !== 0 && text.slice(header).indexOf("\n") >= 0 && text.slice(header + text.slice(header).indexOf("\n") + 1, header + text.slice(header).indexOf("\n") + 2) === "\n" ==> \result === text.slice(0, header + text.slice(header).indexOf("\n") + 1) + "\n" + declaration + text.slice(header + text.slice(header).indexOf("\n") + 1)
