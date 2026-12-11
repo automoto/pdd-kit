@@ -160,7 +160,9 @@ extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED co
 gate also checks, in one project with it, which proves it there over the types the importing file's Lean gives it, under
 a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
-`import()`s and `require`s of every tracked script.
+`import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
+SPOT and each file's audit is something it must check, and only Lean's own output covers one. A file it can't read, or
+whose `lsc extract` fails, ends in a `SKIPPED` line. Anything left with no evidence ends in an `UNPROVED` line.
 
 ## What lsc's translation means: check it, then write inside it
 

@@ -1647,9 +1647,7 @@ function matchTrusted(sites, sources, owned, root) {
     }
     return { lines, problems };
 }
-/** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
-const verdict = (problems) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";
-return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
+return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
 })();
 
 // backends/verus/platform-rules.ts
@@ -3324,6 +3322,237 @@ async function realPathWithin(folder, path) {
 return { leavesFolder, realPathWithin };
 })();
 
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// trust/ledger.ts
+const module_trust_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        for (const entry of read.unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+        return read.records;
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
+     */
+    verdict(against) {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
 /**
@@ -3565,16 +3794,22 @@ const module_backends_lemmascript_trust = (() => {
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
+ * The account is a ledger's (src/trust/ledger.ts): each file is a source; each function lsc extracts, each refuted SPOT
+ * and Lean's audit of each file's modules is an obligation (`lemmascriptObligations`), whose evidence is Lean's own
+ * output; each finding above is a refusal, and a file that can't be read, or that lsc can't extract, is incomplete. So
+ * only the ledger's verdict says the account holds.
+ *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 const { parseLeanAudit } = module_backends_lean_kit_audit_records;
 const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
 const { legacyRoot } = module_backends_layout;
-const { blockTop, matchTrusted, readSourceText, verdict, writtenText } = module_backends_trust_kit_sites;
+const { blockTop, matchTrusted, readSourceText, writtenText } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { leavesFolder } = module_leaves_folder;
+const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
@@ -4276,6 +4511,32 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/** What one function, refuted SPOT or file's audit is called in the ledger: a name holds no space, so the key reads back whole. */
+const proofKey = (name, file) => `${name} in ${file}`;
+/**
+ * The obligations of each file the account read whole (`extracted`), each named for the file as the account shows it:
+ * a `proof` of each function lsc extracts, a `refuted` of each refuted SPOT, by its function's name, and the file's own
+ * `audit`, Lean's audit of its modules read whole, which every file has, so no file it read goes unchecked. The lines
+ * of a file the account wasn't given come back to print.
+ */
+function lemmascriptObligations(ledger, lines, read) {
+    for (const file of read.files) {
+        const report = read.extracted.get(file);
+        if (report === undefined)
+            continue;
+        const source = read.show(file);
+        const asked = [
+            ...report.functions.map(name => ({ kind: "proof", key: proofKey(name, source) })),
+            ...[...new Set((read.refutes.get(file) ?? []).map(refute => refute.name))].map(name => ({ kind: "refuted", key: proofKey(name, source) })),
+            { kind: "audit", key: source },
+        ];
+        for (const { kind, key } of asked) {
+            const unknown = ledger.obligation(source, kind, key, source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
 /**
  * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
  * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
@@ -4330,8 +4591,10 @@ async function lemmascriptTrust(options) {
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
     const lines = [];
-    let problems = 0;
-    const fail = (line) => { problems++; lines.push(line); };
+    const ledger = new TrustLedger();
+    for (const file of files)
+        ledger.source(show(file));
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
     for (const [first, second] of twice)
         fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
@@ -4527,7 +4790,7 @@ async function lemmascriptTrust(options) {
     for (const file of files) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
-            fail(`PROBLEM    ${show(file)} can't be read`);
+            lines.push(ledger.incomplete(`PROBLEM    ${show(file)} can't be read`));
             continue;
         }
         sources.set(file, readSourceText(file, text, "typescript"));
@@ -4536,7 +4799,7 @@ async function lemmascriptTrust(options) {
         const result = await run([process.execPath, lsc, "extract", file], root, env);
         const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
         if (typeof report === "string") {
-            fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`);
+            lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`));
             continue;
         }
         extracted.set(file, report);
@@ -4709,17 +4972,18 @@ async function lemmascriptTrust(options) {
             }
         }
     }
+    lemmascriptObligations(ledger, lines, { files, extracted, refutes, show });
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
-    lines.push(...trust.lines);
-    problems += trust.problems;
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
     // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
     // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
     // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
     // in the files' order.
     const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
-        const account = { lines: [], problems: 0 };
-        const failed = (line) => { account.problems++; account.lines.push(line); };
+        const account = { lines: [] };
+        const failed = (line) => { account.lines.push(ledger.refusal(line)); };
         const report = extracted.get(file);
         const proof = proofs.get(file);
         if (report === undefined || proof === undefined)
@@ -4735,16 +4999,20 @@ async function lemmascriptTrust(options) {
             failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
         for (const problem of parsed.problems)
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+        if (audit.code === 0 && !parsed.problems.length)
+            ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
         const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file))), "types")}\0${extern.flat}_spec`));
         for (const name of report.functions) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
-            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
+            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) {
+                ledger.evidence("proof", proofKey(name, show(file)), theorem.module);
                 account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+            }
             else
-                failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+                account.lines.push(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
         const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]))];
         for (const constant of parsed.constants) {
@@ -4754,20 +5022,24 @@ async function lemmascriptTrust(options) {
             }
         }
         const refuted = refutes.get(file);
-        if (refuted !== undefined)
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript }))
+        if (refuted !== undefined) {
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript })) {
                 if (result.ok)
+                    ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
+                // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
+                if (result.ok || result.verified)
                     account.lines.push(result.line);
                 else
                     failed(result.line);
+            }
+        }
         return account;
     });
-    for (const account of accounts) {
+    for (const account of accounts)
         lines.push(...account.lines);
-        problems += account.problems;
-    }
-    lines.push(verdict(problems));
-    return { text: lines.join("\n"), ok: problems === 0 };
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
 }
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
 function escapes(constant, externAxioms, externAxiom) {
@@ -5381,11 +5653,11 @@ async function refuteCheck(options) {
             const mine = errors.filter(message => inside(message, at));
             const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
             if (!mine.length)
-                results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+                results.push({ ok: false, verified: true, name: refute.name, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
             else if (other === undefined)
-                results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
+                results.push({ ok: true, name: refute.name, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
             else
-                results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
+                results.push({ ok: false, name: refute.name, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
         });
         return results;
     }
@@ -6252,237 +6524,6 @@ function fstarEnvironmentNotes(env) {
         .map(([name, value]) => `${name}=${value}`);
 }
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
-})();
-
-// trust/ledger-rules.ts
-const module_trust_ledger_rules = (() => {
-/**
- * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
- * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
- * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
- * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
- * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
- */
-/** Whether `among` holds a fact of `fact`'s kind and key. */
-function hasMatch(fact, among) {
-    //@ type k nat
-    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
-    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
-    let found = false;
-    let k = 0;
-    while (k < among.length) {
-        //@ invariant k <= among.length
-        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
-        //@ decreases among.length - k
-        if (among[k].kind === fact.kind && among[k].key === fact.key)
-            found = true;
-        k = k + 1;
-    }
-    return found;
-}
-/** How many of `facts` have no fact of their kind and key in `among`. */
-function unmatchedCount(facts, among) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-    let count = 0;
-    let i = 0;
-    while (i < facts.length) {
-        //@ invariant i <= facts.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-        //@ decreases facts.length - i
-        if (!hasMatch(facts[i], among))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
-function accountedFor(name, obligations, empty) {
-    //@ type k nat
-    //@ type d nat
-    // Note: the rule itself, so a proof that imports this file can apply it.
-    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
-    let found = false;
-    let k = 0;
-    while (k < obligations.length) {
-        //@ invariant k <= obligations.length
-        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
-        //@ decreases obligations.length - k
-        if (obligations[k].source === name)
-            found = true;
-        k = k + 1;
-    }
-    let listed = false;
-    let d = 0;
-    while (d < empty.length) {
-        //@ invariant d <= empty.length
-        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
-        //@ decreases empty.length - d
-        if (empty[d] === name)
-            listed = true;
-        d = d + 1;
-    }
-    return found || listed;
-}
-/** How many of `sources` aren't accounted for. */
-function unaccountedCount(sources, obligations, empty) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-    let count = 0;
-    let i = 0;
-    while (i < sources.length) {
-        //@ invariant i <= sources.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-        //@ decreases sources.length - i
-        if (!accountedFor(sources[i], obligations, empty))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/**
- * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
- * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
- * evidence with no obligation.
- */
-function problemCount(ledger) {
-    // Note: a count, never negative, which the verdict's last line names.
-    //@ ensures \result >= 0
-    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    let missing = 0;
-    if (ledger.sources.length === 0)
-        missing = 1;
-    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
-    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
-    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
-    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
-}
-/** Whether the account is justified: it has no problem at all. */
-function justified(ledger) {
-    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    return problemCount(ledger) === 0;
-}
-return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
-})();
-
-// trust/ledger.ts
-const module_trust_ledger = (() => {
-/**
- * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
- * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
- * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
- * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
- * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
- * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
- * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
- */
-const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
-const { printedPath } = module_workflows_lib_printed_path;
-/** The last line of an account that holds, which the prove command and CI read. */
-const justifiedLine = "trust account: justified";
-/** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
-/** The line for evidence that covers no obligation. */
-const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
-/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
-class TrustLedger {
-    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
-    /**
-     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
-     */
-    source(name) {
-        this.#facts.sources.push(name);
-    }
-    /**
-     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
-     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
-     * account wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
-    }
-    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
-    evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
-    }
-    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
-    refusal(line) {
-        this.#facts.refusals.push(line);
-        return line;
-    }
-    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
-    unread(line) {
-        this.#facts.unread.push(line);
-        return line;
-    }
-    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
-    incomplete(line) {
-        this.#facts.incomplete.push(line);
-        return line;
-    }
-    /**
-     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
-     * and `subject` before the reader's own words, added to `lines` for the account to print.
-     */
-    records(read, subject, lines) {
-        for (const entry of read.unread)
-            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return read.records;
-    }
-    /**
-     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
-     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
-     * wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
-    }
-    /**
-     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
-     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
-     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
-     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
-     */
-    verdict(against) {
-        const facts = this.#facts;
-        const lines = [];
-        if (facts.sources.length === 0)
-            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
-        for (const name of facts.sources)
-            if (!accountedFor(name, facts.obligations, facts.empty))
-                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
-        for (const fact of facts.obligations)
-            if (!hasMatch(fact, facts.evidence))
-                lines.push(uncoveredLine(fact));
-        for (const fact of facts.evidence)
-            if (!hasMatch(fact, facts.obligations))
-                lines.push(strayLine(fact));
-        const holds = justified(facts);
-        if (against !== undefined)
-            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
-        else
-            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
-        return { lines, justified: holds };
-    }
-}
-return { justifiedLine, TrustLedger };
 })();
 
 // readers/clang-ast.ts

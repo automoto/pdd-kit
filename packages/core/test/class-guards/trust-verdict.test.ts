@@ -153,6 +153,7 @@ const verdictText: GuardRule = {
 const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palTrust" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptTrust" },
   // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "trustAccount" },
   // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
@@ -230,6 +231,7 @@ const readerUnread: GuardRule = {
 const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palObligations" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptObligations" },
   // Verus: each library and binary target the account runs Verus on, which must be verified.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
   // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.

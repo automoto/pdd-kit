@@ -267,6 +267,3 @@ export function matchTrusted(sites: readonly Site[], sources: readonly SourceTex
   }
   return { lines, problems };
 }
-
-/** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
-export const verdict = (problems: number) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";
