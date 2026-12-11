@@ -82,7 +82,7 @@ function oldItemHeads(code: string): number[] {
       continue;
     }
     const start = at;
-    let token = word(at);
+    const token = word(at);
     let next = at + token.length;
     if (last === "" || ";{}]".includes(last)) {
       let read = start;
@@ -109,7 +109,6 @@ function oldItemHeads(code: string): number[] {
         if (code[space(after)] === "!") heads.push(start);
       }
       next = Math.max(next, read + current.length);
-      token = current;
     }
     last = code[next - 1] ?? "";
     at = next;

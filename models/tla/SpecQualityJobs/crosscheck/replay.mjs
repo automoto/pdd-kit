@@ -259,7 +259,7 @@ async function pool(items, limit, work) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (at < items.length) {
       const index = at++;
-      await work(items[index], index);
+      await work(items[index]);
     }
   }));
 }

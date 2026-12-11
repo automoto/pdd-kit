@@ -43,7 +43,7 @@ test("the plugin offers the core skills from the checkout", () => {
 });
 
 test("OpenCode 1: the config hook adds the skills folder and pldb, once, and keeps the person's own pldb", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const config: Record<string, any> = { skills: { paths: ["/elsewhere"] }, mcp: { other: { type: "remote", url: "https://example.com/mcp" } } };
   await hooks.config!(config as never);
   await hooks.config!(config as never);
@@ -57,7 +57,7 @@ test("OpenCode 1: the config hook adds the skills folder and pldb, once, and kee
 });
 
 test("OpenCode 1: ast_grep has the core's description and parameters", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const definition = hooks.tool![astGrepTool.name]!;
   assert.equal(definition.description, astGrepTool.description);
   const { $schema: _, ...parameters } = tool.schema.toJSONSchema(tool.schema.object(definition.args), { io: "input" }) as Record<string, unknown>;
@@ -65,7 +65,7 @@ test("OpenCode 1: ast_grep has the core's description and parameters", async () 
 });
 
 test("OpenCode 1: ast_grep finds code in the session's folder", { skip: needsNativeAddon }, async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const definition = hooks.tool![astGrepTool.name]!;
   const result = await definition.execute({ pat: "export function $NAME($$$): $RET { $$$ }", paths: ["."] }, { directory: project, abort: new AbortController().signal } as never);
   assert.equal(typeof result, "object");
@@ -76,7 +76,7 @@ test("OpenCode 1: ast_grep finds code in the session's folder", { skip: needsNat
 });
 
 test("OpenCode 1: the shell gets pdd-kit first on PATH, once", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const output = { env: { PATH: ["/usr/bin", pddKitBinDirectory].join(delimiter) } as Record<string, string> };
   await hooks["shell.env"]!({ cwd: project }, output);
   assert.deepEqual(output.env.PATH!.split(delimiter), [pddKitBinDirectory, "/usr/bin"]);

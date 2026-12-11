@@ -12,9 +12,9 @@ interface EditableConfig {
 /**
  * PDD Kit for OpenCode 1: `ast_grep` as a native tool, the PDD Kit skills, the `pldb` MCP server, and `pdd-kit` first
  * on the shell's PATH. OpenCode 1 loads this file through the package's `main` and calls every function it exports, so it
- * exports only this one.
+ * exports only this one. It reads nothing of the input OpenCode calls it with, so it takes none.
  */
-const pddKit: Plugin = async () => ({
+const pddKit = (async () => ({
   config: async input => {
     const config = input as EditableConfig;
     const skills = skillsDirectory();
@@ -35,6 +35,6 @@ const pddKit: Plugin = async () => ({
       },
     }),
   },
-});
+})) satisfies Plugin;
 
 export default pddKit;
