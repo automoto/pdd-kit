@@ -27,7 +27,7 @@ import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
-import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
+import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader, type PalModule } from "./support/pal-output.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
@@ -330,14 +330,49 @@ test("pulse-c: a body PAL took as an outside function's is _pal_admit however sp
     /^ESCAPE {5}generated Func_dec\.fst:\d+: admit: admit\(\);/m,
     /^ESCAPE {5}generated Cheat_helpers\.fst:13: assume: assume Bad : False/m,
     /^ESCAPE {5}F\* reports 335, Cheat_helpers\.fst:12: Admitting a top-level assumption Cheat_helpers\.Bad/m,
-    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
-    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in {2}inc\.c:2 /m,
+    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
+    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:2 /m,
     /^justified {2}_inline_pulse in id, raw Pulse the proof takes as written {2}inc\.c:10 {2}\/\/ TRUSTED: the postcondition is F\*'s True$/m,
   ]) assert.match(result.text, expected);
   assert.doesNotMatch(result.text, /^\w+ .*Palow_/m, "PAL's own target facts are never a finding");
 
   await rm(join(root, "out", "pal.ir"));
   assert.match((await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root })).text, /^PAL {8}out\/pal\.ir is missing/m, "without PAL's IR, an _inline_pulse can't be read, so the gate fails");
+});
+
+test("pulse-c: a module is PAL's own kind only as PAL writes it: one named for the declaration source_range_info.json places it at, or ArrayFill, which it places nowhere; any other is raw Pulse needing its TRUSTED comment, so an _include_pulse named ArrayFill, or a module placed nowhere, leaves the account unjustified", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  const out = join(root, "out");
+  const pay = { file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] as [number, number] };
+  const helpers = (module: string) => ({ text: `${palHeader(module)}${targetFacts}let helper (x: int) : int = x\n`, messages: targetMessages(module) });
+  /** The account of a run whose PAL wrote `pay`'s module and `listed`, which source_range_info.json places, and `unlisted`, which it places nowhere. */
+  const gate = async (listed: PalModule[], unlisted: Record<string, { text: string; messages: string }>) => {
+    await rm(out, { recursive: true, force: true });
+    await palOut(root, [pay, ...listed]);
+    for (const [file, module] of Object.entries(unlisted)) {
+      await writeFile(join(out, file), module.text);
+      await writeFile(join(out, `${file}.messages`), module.messages);
+    }
+    return palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out }], root });
+  };
+  const only = await gate([], {});
+  assert.equal(only.ok, true, only.text);
+  // PAL writes its own ArrayFill with no declaration behind it, so source_range_info.json places it nowhere.
+  const own = await gate([], { "ArrayFill.fst": helpers("ArrayFill") });
+  assert.equal(own.ok, true, own.text);
+  // An _include_pulse names its module, ArrayFill too, and PAL places it at the block it came from.
+  const named = await gate([{ file: "ArrayFill.fst", ...helpers("ArrayFill"), decl: "ArrayFill", from: "a.c", line: 3 }], {});
+  assert.ok(named.text.split("\n").some(line => line.startsWith("MISSING    module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written  a.c:3  ")), named.text);
+  assert.equal(lastLine(named.text), "trust account: 1 problem(s): read the lines above", named.text);
+  assert.equal(named.ok, false);
+  // A module of no kind PAL writes that it places nowhere: no comment can sit on it.
+  const nowhere = await gate([], { "Helpers.fst": helpers("Helpers") });
+  assert.ok(nowhere.text.split("\n").some(line => line.startsWith("MISSING    module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read  ")), nowhere.text);
+  assert.equal(lastLine(nowhere.text), "trust account: 1 problem(s): read the lines above", nowhere.text);
+  assert.equal(nowhere.ok, false);
 });
 
 test("pulse-c: a TRUSTED comment in a shared header is a stray only when the whole project runs, since one unit's run sees only the outside functions it calls", async t => {
@@ -1561,7 +1596,7 @@ test("pulse-csharp, evidence ablation: each piece of evidence palcs and F* leave
   assert.deepEqual(held, []);
 });
 
-test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken away in turn, and an error, an escape, an error count, a line nothing reads or a line PAL doesn't write, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
+test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken away in turn, and an error, an escape, an error count, a line nothing reads, a line PAL doesn't write or a module of raw Pulse, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
   const root = await project(t, {
     "lib/pal.h": testPalHeader,
     "lib/pal_specs.h": "#include \"pal.h\"\n#include <stdint.h>\n\n// TRUSTED: the platform's doubling is audited\nint32_t ext_double(int32_t x)\n    _requires(x < 100)\n    _ensures(return == x * 2);\n",
@@ -1587,10 +1622,13 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
   assert.equal(justified.ok, true);
 
   /**
-   * One variant: what it does to one file of out/ or spec/, its new text or none to take the file away, the lines it must
-   * cause, and how many problems the account must count, each line's and no other.
+   * One variant: what it does to one file of out/ or spec/, its new text or none to take the file away, and the files it
+   * adds beside them, which PAL's output doesn't hold; the lines it must cause, and how many problems the account must
+   * count, each line's and no other.
    */
-  type Ablation = { name: string; file: string; change: (text: string) => string | undefined; shows: RegExp[]; problems: number; windows?: true };
+  type Ablation = { name: string; file?: string; change?: (text: string) => string | undefined; adds?: Record<string, string>; shows: RegExp[]; problems: number; windows?: true };
+  /** A module of hand-written Pulse that F* verified, beside PAL's target facts and their 335s, as an _include_pulse block of that name makes. */
+  const rawPulse = (module: string) => ({ [`out/${module}.fst`]: `${palHeader(module)}${targetFacts}let helper (x: int) : int = x\n`, [`out/${module}.fst.messages`]: targetMessages(module) });
   const unproved = (name: string, line: number) => new RegExp(`^UNPROVED {3}lib/unit\\.c:${line} ${name} {2}pal-function ${name} at lib/unit\\.c:${line} in run 1: the tools' output holds no evidence for it$`, "m");
   const escape = (module: string, line: number, marker: string, text: string) => new RegExp(`^ESCAPE {5}generated ${module}\\.fst:${line}: ${marker}: ${text}.* {2}\\(an assume or admit is never trusted`, "m");
   const skipped = /^SKIPPED {4}lib\/unit\.c in run 1: no obligation was enumerated from it, and nothing says it holds none$/m;
@@ -1607,6 +1645,12 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
     { name: "the spec header's interface taken away", file: "spec/Func_ext_double.fsti", change: () => undefined, shows: [unstated, stray], problems: 2 },
     { name: "another contract in the spec header's interface", file: "spec/Func_ext_double.fsti", change: text => text.replace("* 2)", "* 3)"), shows: [unstated, stray], problems: 2 },
     { name: "the spec header's source_range_info.json taken away", file: "spec/source_range_info.json", change: () => undefined, shows: [unstated, stray], problems: 2 },
+    // A module PAL doesn't write as its own kind is raw Pulse, which needs its TRUSTED comment where PAL places it: one
+    // an _include_pulse names ArrayFill, which PAL places at its block, and one of no kind PAL writes, placed nowhere.
+    { name: "an _include_pulse named ArrayFill, which source_range_info.json places at its block", file: "out/source_range_info.json", adds: rawPulse("ArrayFill"),
+      change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: object[] }[] }).sourceFiles.map(file => file.uri.endsWith("/unit.c") ? { ...file, modules: [...file.modules, { fstFile: "ArrayFill.fst", declName: "ArrayFill", sourceRange: { start: { line: 8, character: 0 }, end: { line: 8, character: 0 } }, mappings: [] }] } : file) }),
+      shows: [/^MISSING {4}module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written {2}lib\/unit\.c:9 /m], problems: 1 },
+    { name: "a module of no kind PAL writes, which source_range_info.json places nowhere", adds: rawPulse("Helpers"), shows: [/^MISSING {4}module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}/m], problems: 1 },
     // What PAL writes, read by the PAL output rules: an outside function's body, a target fact, a literal's step and a
     // global's fact, each changed until PAL wouldn't write it, or moved where PAL doesn't.
     { name: "the external body's comment changed", windows: true, file: "out/Func_ext_double.fst", change: text => text.replace("(* external: the contract is assumed *)", "(* assumed *)"), shows: [escape("Func_ext_double", 20, "assume", "assume \\(pure False\\);"), stray], problems: 2 },
@@ -1621,7 +1665,7 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
       return [
         // Without its entry, the module is no function's: its assumes are no longer PAL's, and it is raw Pulse to trust.
         { name: `${module}'s entry taken out of source_range_info.json`, file: "out/source_range_info.json", change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: { fstFile: string }[] }[] }).sourceFiles.map(file => ({ ...file, modules: file.modules.filter(entry => entry.fstFile !== `${module}.fst`) })) }),
-          shows: [new RegExp(`^MISSING {4}module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
+          shows: [new RegExp(`^MISSING {4}module ${module}, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
         { name: `${module}.fst taken away`, file: fst, change: () => undefined, shows: [unproved(name, line)], problems: 1 },
         { name: `${module}'s body taken out`, ...name === "inc" ? { windows: true as const } : {}, file: fst, change: text => text.slice(0, text.lastIndexOf("{")), shows: [unproved(name, line)], problems: 1 },
         { name: `an admit written into ${module}.fst`, file: fst, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [escape(module, end, "admit", "let cheat \\(\\) : Lemma False = admit \\(\\)"), unproved(name, line)], problems: 2 },
@@ -1650,15 +1694,17 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
   // Windows, as for Verus's and pulse-csharp's ablations, one variant of each outcome runs: an obligation never
   // enumerated, a refusal through the PAL output rules, a line nothing reads, and a function left unproved.
   for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
-    const path = join(root, ablation.file);
-    const changed = ablation.change(whole[ablation.file]!);
-    if (changed === undefined) await rm(path);
-    else await writeFile(path, changed);
+    const path = ablation.file === undefined ? undefined : join(root, ablation.file);
+    const changed = ablation.file === undefined ? undefined : ablation.change!(whole[ablation.file]!);
+    if (path !== undefined && changed === undefined) await rm(path);
+    else if (path !== undefined) await writeFile(path, changed!);
+    for (const [file, text] of Object.entries(ablation.adds ?? {})) await writeFile(join(root, file), text);
     const result = await account();
     const counted = lastLine(result.text) === `trust account: ${ablation.problems} problem(s): read the lines above`;
     if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
-    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
-    await writeFile(path, whole[ablation.file]!);
+    // The variant takes back what it changed and added, so none sees another's: the project holds what it held at the start.
+    if (path !== undefined) await writeFile(path, whole[ablation.file!]!);
+    for (const file of Object.keys(ablation.adds ?? {})) await rm(join(root, file));
     assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
   }
   assert.deepEqual(held, []);

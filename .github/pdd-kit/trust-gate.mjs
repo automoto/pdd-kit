@@ -19278,10 +19278,11 @@ const module_backends_pulse_c_trust = (() => {
  *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
  *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
  *   file of its run and no header its preprocessor opened;
- * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
- *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
- *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
- *   own TRUSTED comment at, or above, that declaration;
+ * - a module that isn't one of PAL's own kinds as PAL writes them (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`,
+ *   `Let_` or `Funcptr_` and the name of the declaration its source_range_info.json places it at, or `ArrayFill` or
+ *   `TranslationErrors`, which it places nowhere), so `_include_pulse` text, however it got into the translation, even
+ *   in a module named ArrayFill, without its TRUSTED comment at the place PAL's output gives it; and each `_inline_pulse`
+ *   PAL's IR shows in a declaration without its own TRUSTED comment at, or above, that declaration;
  * - and a TRUSTED comment that sits on none of them.
  *
  * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
@@ -19959,12 +19960,15 @@ async function palTrust(options) {
                     fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
                 }
             }
-            const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
+            // PAL's own kinds, as it writes them: a module named for the declaration source_range_info.json places it at, or
+            // ArrayFill or TranslationErrors, which it writes for no declaration and places nowhere. An _include_pulse names its
+            // module, so one named ArrayFill is placed at its block; and a module placed nowhere has no declaration to be named for.
+            const standard = origin === undefined ? palFiles.has(name) : palModule.exec(name)?.[1] === origin.declName;
             if (!standard) {
                 const source = await place(origin);
                 sites.push(source === undefined
-                    ? { label: `module ${printedText(module)}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-                    : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
+                    ? { label: `module ${printedText(module)}, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read`, anchors: [] }
+                    : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in, which the proof takes as written`, source, anchors: [origin.start.line] });
                 continue;
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)

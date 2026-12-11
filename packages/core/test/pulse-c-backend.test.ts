@@ -694,7 +694,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
     {
         name: "_include_pulse behind a macro in a header",
         files: { "helper.h": "#include \"pal.h\"\n#define SMUGGLE_PULSE _include_pulse(SmuggledHelper, let helper_const : int = 0)\n", "a.c": "#include \"pal.h\"\n#include \"helper.h\"\n#include <stdint.h>\nSMUGGLE_PULSE\nint32_t id(int32_t x) _ensures(return == x) {\n    return x;\n}\n" },
-        expect: [/^MISSING {4}module SmuggledHelper, raw Pulse an _include_pulse brings in {2}a\.c:4 /m],
+        expect: [/^MISSING {4}module SmuggledHelper, raw Pulse an _include_pulse brings in, which the proof takes as written {2}a\.c:4 /m],
     },
     {
         name: "an _include_pulse in a header the C never names, which PAL prunes, so no proof reads it", passes: true,
@@ -704,7 +704,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
     {
         name: "an _include_pulse in a second header that the C names",
         files: { "extra.h": "#include \"pal.h\"\n_include_pulse(ExtraHelper, let extra_val : int = 42)\n", "a.c": "#include \"pal.h\"\n#include \"extra.h\"\n#include <stdint.h>\nint32_t id(int32_t x)\n    // TRUSTED: the postcondition names the helper's constant\n    _ensures(_inline_pulse(pure (ExtraHelper.extra_val == 42)))\n{\n    return x;\n}\n" },
-        expect: [/^MISSING {4}module ExtraHelper, raw Pulse an _include_pulse brings in {2}extra\.h:2 /m, /^justified {2}_inline_pulse in id, raw Pulse the proof takes as written {2}a\.c:4 /m],
+        expect: [/^MISSING {4}module ExtraHelper, raw Pulse an _include_pulse brings in, which the proof takes as written {2}extra\.h:2 /m, /^justified {2}_inline_pulse in id, raw Pulse the proof takes as written {2}a\.c:4 /m],
     },
     {
         name: "solver options set from inside a TRUSTED _include_pulse, with which F* proves False",
@@ -744,17 +744,17 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
     {
         name: "an _include_pulse whose lemma a tactic admits", unit: "inc.c",
         files: { "inc.c": "#include \"pal.h\"\n#include <stdint.h>\n\n_include_pulse(Tad_helpers,\n  let lie () : Lemma False = assert False by (FStar.Tactics.V2.tadmit ())\n)\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 7) {\n    _ghost_stmt(lie ());\n    return x + 1;\n}\n" },
-        expect: [/^ESCAPE {5}F\* reports 296, a goal a tactic admitted, Tad_helpers\.fst:\d+: /m, /^ESCAPE {5}generated Tad_helpers\.fst:\d+: tadmit: /m, /^MISSING {4}module Tad_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:4 /m],
+        expect: [/^ESCAPE {5}F\* reports 296, a goal a tactic admitted, Tad_helpers\.fst:\d+: /m, /^ESCAPE {5}generated Tad_helpers\.fst:\d+: tadmit: /m, /^MISSING {4}module Tad_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:4 /m],
     },
     {
         name: "an _include_pulse holding a top-level assume", unit: "inc.c",
         files: { "inc.c": "#include \"pal.h\"\n#include <stdint.h>\n\n_include_pulse(Top_helpers,\n  assume Bad : False\n)\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 1) {\n    return x + 1;\n}\n" },
-        expect: [/^ESCAPE {5}F\* reports 335, Top_helpers\.fst:\d+: Admitting a top-level assumption Top_helpers\.Bad/m, /^ESCAPE {5}generated Top_helpers\.fst:\d+: assume: assume Bad : False/m, /^MISSING {4}module Top_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:4 /m],
+        expect: [/^ESCAPE {5}F\* reports 335, Top_helpers\.fst:\d+: Admitting a top-level assumption Top_helpers\.Bad/m, /^ESCAPE {5}generated Top_helpers\.fst:\d+: assume: assume Bad : False/m, /^MISSING {4}module Top_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:4 /m],
     },
     {
         name: "an _include_pulse with no TRUSTED comment", unit: "inc.c",
         files: { "inc.c": "#include \"pal.h\"\n#include <stdint.h>\n\n_include_pulse(Plain_helpers,\n  let small (x: int) : prop = x < 100\n)\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 1) {\n    return x + 1;\n}\n" },
-        expect: [/^MISSING {4}module Plain_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:4 /m],
+        expect: [/^MISSING {4}module Plain_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:4 /m],
     },
     {
         name: "a _pure outside function with no TRUSTED comment", unit: "inc.c",
