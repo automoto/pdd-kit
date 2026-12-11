@@ -155,6 +155,32 @@ jobs:
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
+      # The tests that read what the pinned lsc carries, its TypeScript compiler, read it here, in pdd-kit's tools folder as
+      # the runner has it (pinnedTools in packages/core/test/support/hermetic.ts): without it they skip, and no runner ran
+      # them. Linux runners only; the proofs job below runs this same step, on Linux too.
+      - &lemmascript-lsc
+        name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
+        if: runner.os == 'Linux'
+        run: |
+          /bin/sh -c 'set -eu
+          path_left="${PATH:-}:"
+          path_kept=
+          while [ -n "$path_left" ]; do
+            path_folder="${path_left%%:*}"
+            path_left="${path_left#*:}"
+            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
+          done
+          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
+          PATH="$path_kept"
+          export PATH
+          unset path_left path_kept path_folder
+          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
+          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
+          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac
+          mkdir -p -- "$lsc_home"
+          cd -- "$lsc_home"
+          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
+
       # This runner's part of the test files the plan chose, by position in the list. On Windows, the install job runs
       # the Windows installer tests, so they're left out here.
       - name: Test
@@ -611,26 +637,7 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
-      - name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
-        run: |
-          /bin/sh -c 'set -eu
-          path_left="${PATH:-}:"
-          path_kept=
-          while [ -n "$path_left" ]; do
-            path_folder="${path_left%%:*}"
-            path_left="${path_left#*:}"
-            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
-          done
-          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
-          PATH="$path_kept"
-          export PATH
-          unset path_left path_kept path_folder
-          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
-          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
-          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac
-          mkdir -p -- "$lsc_home"
-          cd -- "$lsc_home"
-          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
+      - *lemmascript-lsc
 
       - name: 'Install the pinned elan'
         run: |

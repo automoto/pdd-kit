@@ -13,10 +13,9 @@ import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin, lscTsMorph, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
-import { toolsHome } from "../src/backends/install.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Unit } from "../src/backends/types.ts";
-import { temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
 import { clampDefinition, clampReport, fakeLscPackage, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -678,12 +677,12 @@ test("this checkout's ts-morph devDependency is exactly the version the pinned l
     assert.equal(installed.version, lscTsMorph);
     let pinned: string | undefined;
     try {
-        const { morph } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+        const { morph } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
         pinned = (JSON.parse(readFileSync(join(morph, "..", "..", "package.json"), "utf8")) as { version: string }).version;
     } catch {
         pinned = undefined;
     }
-    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${toolsHome()} carries ts-morph ${pinned}`);
+    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${pinnedTools} carries ts-morph ${pinned}`);
 });
 
 test("supports() refuses a unit that changes what a parameter holds, naming the line, and the report prints it", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {

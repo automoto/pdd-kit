@@ -8,9 +8,8 @@ import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
-import { toolsHome } from "../../src/backends/install.ts";
 import type { Run } from "../../src/backends/lemmascript/trust.ts";
-import { temporary } from "./hermetic.ts";
+import { pinnedTools, temporary } from "./hermetic.ts";
 import { fakeLscPackage } from "./lemmascript-project.ts";
 import { programFile } from "./stand-in.ts";
 
@@ -24,7 +23,7 @@ let fakeLsc: string | undefined;
  * TypeScript compiler it carries.
  */
 export async function fakeLscTools(): Promise<string> {
-  const installed = toolsHome();
+  const installed = pinnedTools;
   const tools = temporary("pdd-kit-gate-tools-");
   process.env.PDD_KIT_TOOLS_HOME = tools;
   fakeLsc = await fakeLscPackage(tools, "process.exit(1);");

@@ -2135,7 +2135,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
     "export const directive = \"//@ lean-module\";", "",
   ].join("\n");
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
     "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
     "src/clamp.test.ts": spots,
@@ -2317,7 +2317,7 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
   ].join("\n");
   const proof = (module: string) => `import «${module}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`;
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
     "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
     "src/first.test.ts": spots("firstspots"), "src/first.test.def.lean": "", "src/firstspots.proof.lean": proof("firstspots"),
@@ -2335,7 +2335,8 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     let most = 0;
     const scratch: string[][] = [];
     const run: Run = async (argv, cwd, env) => {
-      if (argv[0] !== "lsc" || argv[1] !== "gen") return await fake(argv, cwd, env);
+      const [program, command] = asLsc(argv);
+      if (program !== "lsc" || command !== "gen") return await fake(argv, cwd, env);
       running++;
       most = Math.max(most, running);
       // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.

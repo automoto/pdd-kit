@@ -10,10 +10,17 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const windows = process.platform === "win32";
+
+/**
+ * pdd-kit's tools folder as this process found it, before support/setup.ts points PDD_KIT_TOOLS_HOME at an empty one
+ * of its own: where a test reads what a pinned tool carries, such as the pinned lsc's TypeScript compiler, and never
+ * installs or writes. CI's Linux test runners install the pinned lsc there, so those tests run instead of skipping.
+ */
+export const pinnedTools = resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools"));
 
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.

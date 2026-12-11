@@ -57,6 +57,7 @@ const knownDifferences: Record<string, string> = {
   "the pulse-c trust account / through a link, with its files named as created": "palTrust keys the files a compiler opened by their paths as given, so lib/quad.c is two files and its function is defined twice, and the spec header's TRUSTED comment is left on nothing.",
   "the pulse-c trust account / as created, with its files named through a link": "palTrust keys the files a compiler opened by their paths as given, so lib/quad.c is two files and its function is defined twice, and the spec header's TRUSTED comment is left on nothing.",
   "the pulse-c trust account / with its files named through alias, a link inside it to lib": "palTrust keys the files a compiler opened by their paths as given, so lib/quad.c is two files and its function is defined twice, and the spec header's TRUSTED comment is left on nothing.",
+  "the LemmaScript trust account, with an import / with its files named through alias, a link inside it to lib": "the gate runs lsc on a file by the path it was given, and the pinned lsc reads a file in its tsconfig.json's project only when that project lists it by that very path (SourceProjects.load), so alias/price.ts and alias/bump.ts each get a project of their own, and the import stays MISSING: fail-closed",
   "mutate / with its files named through alias, a link inside it to lib": "mutate records an --input by its path as written, so an input named through a link inside the project is recorded under the link's name, and a gate that names the file as created doesn't find it.",
 };
 
@@ -164,6 +165,8 @@ const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
 test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false }, async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
+    // One project holds both files, as lsc must read them for the import's contract to be the one bump.ts proves.
+    "tsconfig.json": `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler" }, include: ["lib/**/*.ts"] })}\n`,
     "lakefile.lean": "",
     "lean-toolchain": "leanprover/lean4:v4.34.0\n",
     "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
@@ -175,7 +178,7 @@ test("the LemmaScript trust account proves a function imported from a file it ch
     "lib/price.types.lean": "",
   });
   const answers = {
-    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }] }, "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"], params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] } },
     audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
   };
   const [created] = spellings;
@@ -190,6 +193,8 @@ test("the LemmaScript trust account proves a function imported from a file it ch
   })).text;
   assert.match(await account(created!), /^proved {5}bump {2}imported from lib\/bump\.ts, which this gate checks too$/m);
   await sameForEverySpelling(t, "the LemmaScript trust account, with an import", spellings, account);
+  const throughAlias = spellings.find(spelling => spelling.name === "with its files named through alias, a link inside it to lib")!;
+  assert.match(await account(throughAlias), /^MISSING {4}imported bump, which this gate checks in lib\/bump\.ts, but lsc reads the two in no one project/m);
 });
 
 const posix = { skip: process.platform === "win32" ? "the check is a POSIX shell command" : false };

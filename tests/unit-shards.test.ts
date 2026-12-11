@@ -7,9 +7,9 @@ import { test } from "node:test";
 import { load } from "js-yaml";
 
 import { changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
-import { toolsHome } from "../packages/core/src/backends/install.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
+import { pinnedTools } from "../packages/core/test/support/hermetic.ts";
 
 const files: Record<string, string> = {
   "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
@@ -101,9 +101,9 @@ test("test.yml starts one LemmaScript runner for each place unit-shards.ts is gi
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
-const ts = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+const ts = lscTypeScript({ PATH: join(pinnedTools, "lemmascript", lscPin.version, "node_modules", ".bin") });
 
-test("with the committed timings, test.yml's LemmaScript runners hold each of this tree's generated files exactly once", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("with the committed timings, test.yml's LemmaScript runners hold each of this tree's generated files exactly once", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` : false }, () => {
   const top = join(import.meta.dirname, "..");
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   const repository = { files, read: (path: string) => readFileSync(join(top, path), "utf8") };
@@ -117,7 +117,7 @@ test("with the committed timings, test.yml's LemmaScript runners hold each of th
   assert.equal(new Set(generated).size, generated.length, "no generated file is on two runners");
 });
 
-test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` : false }, () => {
   const tree: Record<string, string> = {
     "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
     "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
@@ -242,7 +242,7 @@ test("a Lean file's header imports are read as the pinned Lean reads them: past 
   for (const unreadable of ["import a\ntheorem t : True := trivial\n  public import b\n", "/-! doc -/\nimport A\n", "import\tA\n", "/- never ends\nimport A\n", "import «a\n", "import α\n"]) assert.equal(leanHeaderImports(unreadable), undefined, unreadable);
 });
 
-test("a changed TypeScript or JavaScript file that declares globally before or after the change, or doesn't parse, proves every unit: lsc reads what it declares with every unit, import or not", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("a changed TypeScript or JavaScript file that declares globally before or after the change, or doesn't parse, proves every unit: lsc reads what it declares with every unit, import or not", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` : false }, () => {
   const cases: [string, boolean][] = [
     ["export const x = 1;\n", false],
     ["export {};\ndeclare namespace N { const a: 1; }\n", false],
@@ -268,7 +268,7 @@ test("a changed TypeScript or JavaScript file that declares globally before or a
   assert.match(provesEverything([changes[0]!])!, /src\/removed\.ts declares globally/);
 });
 
-test("a change to a file a unit names only in an import type, in its code or its JSDoc, touches the unit, as lsc reads that type", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("a change to a file a unit names only in an import type, in its code or its JSDoc, touches the unit, as lsc reads that type", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` : false }, () => {
   const tree: Record<string, string> = {
     "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
     "packages/core/src/shape.ts": `export type Shape = { width: number };\n`,

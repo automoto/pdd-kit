@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
@@ -21,7 +21,6 @@ import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
 import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
-import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
@@ -112,17 +111,17 @@ test("a TypeScript unit lsc takes resolves in place; JavaScript, an lsc refusal,
 /** The TypeScript compiler API and ts-morph the pinned lsc carries, where pdd-kit installed it, or why the tests that need them skip. */
 const lscMorph = (() => {
     try {
-        const { entry, morph } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+        const { entry, morph } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
         return createRequire(entry)(morph) as { Project: new (options: object) => { createSourceFile(name: string, text: string): unknown; getProgram(): { compilerObject: { getSourceFile(name: string): unknown } } }; ts: unknown };
     } catch {
         return undefined;
     }
 })();
-const needsLsc = lscMorph === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so the TypeScript compiler it carries isn't there` : false;
+const needsLsc = lscMorph === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}, so the TypeScript compiler it carries isn't there` : false;
 /** The pinned lsc's builtins table, as union-fields.mjs reads it: the ids it lowers to a pure expression that keeps no reference, and every id. */
 const lscTables = (() => {
     if (lscMorph === undefined) return { pure: [] as string[], builtins: [] as string[] };
-    const { entry, dist } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+    const { entry, dist } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
     const { BUILTINS } = createRequire(entry)(join(dist, "builtins.js")) as { BUILTINS: Record<string, unknown> };
     return { pure: pureBuiltins(BUILTINS), builtins: Object.keys(BUILTINS) };
 })();
