@@ -93,6 +93,7 @@ function makeContext(ts, program, source) {
   const only = (type, mask) => type.flags & ts.TypeFlags.Union ? type.types.every(member => only(member, mask)) : (type.flags & mask) !== 0 && (type.flags & ~mask) === 0;
   const is = {
     number: node => only(typeOf(node), ts.TypeFlags.NumberLike),
+    bigint: node => only(typeOf(node), ts.TypeFlags.BigIntLike),
     string: node => only(typeOf(node), ts.TypeFlags.StringLike),
     boolean: node => only(typeOf(node), ts.TypeFlags.BooleanLike),
     array: node => checker.isArrayType(typeOf(node)),
@@ -111,6 +112,8 @@ function makeContext(ts, program, source) {
     },
   };
   is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);
+  // lsc translates a number and a bigint alike, as a Lean integer.
+  is.integer = node => is.number(node) || is.bigint(node);
   const declarationOf = node => {
     const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
     return symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
@@ -604,6 +607,13 @@ const maxSafe = 2 ** 53 - 1;
 /** Whether `node` is an argument of a call. */
 const isArgument = (ts, node) => ts.isCallExpression(node.parent) && node.parent.arguments.includes(node);
 
+/** Whether `node` is a bigint literal other than 0n, or one negated. */
+const nonZeroBigint = (ts, node) => {
+  node = unwrap(ts, node);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) node = unwrap(ts, node.operand);
+  return ts.isBigIntLiteral(node) && !/^0+n$/.test(node.text);
+};
+
 /** Whether `node`'s value is only tested for truth: it is the operand of `!`, or an `if` or loop's whole condition. */
 const testedOnly = (ts, node) => {
   const parent = node.parent;
@@ -785,6 +795,7 @@ const rules = {
     if (op === ts.SyntaxKind.PlusToken && (is.string(node.left) || is.string(node.right))) {
       return (is.string(node.left) || is.number(node.left)) && (is.string(node.right) || is.number(node.right)) ? { walk: [node.left, node.right] } : "adds a string to something that isn't a string or a number";
     }
+    if (is.bigint(node.left) || is.bigint(node.right)) return false;
     if (op === ts.SyntaxKind.PercentToken) {
       const divisor = unwrap(ts, node.right);
       if (!is.number(node.left) || !ts.isNumericLiteral(divisor) || Number(divisor.text) === 0) return "takes a remainder by something other than a number literal that isn't 0: by 0, JavaScript gives NaN and lsc's Lean the dividend";
@@ -799,6 +810,7 @@ const rules = {
   },
   "comparison": (node, context) => {
     const { ts, is } = context;
+    if (is.bigint(node.left) || is.bigint(node.right)) return false;
     const op = node.operatorToken.kind;
     const equality = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
     const order = op === ts.SyntaxKind.LessThanToken || op === ts.SyntaxKind.LessThanEqualsToken || op === ts.SyntaxKind.GreaterThanToken || op === ts.SyntaxKind.GreaterThanEqualsToken;
@@ -842,6 +854,7 @@ const rules = {
     const { ts } = context;
     if (node.operator === ts.SyntaxKind.ExclamationToken) return context.is.boolean(node.operand) ? undefined : "negates something that isn't a boolean";
     if (node.operator === ts.SyntaxKind.MinusToken) {
+      if (context.is.bigint(node.operand)) return false;
       if (!context.is.number(node.operand)) return "negates something that isn't a number";
       if (isArgument(ts, node)) return "is a negative number as an argument, which lsc writes without its parentheses, so the Lean doesn't build. Bind it to a const first";
       // lsc writes `-` before its operand as it writes it, with no parentheses: `-(a - b)` becomes Lean's `-a - b`.
@@ -852,6 +865,37 @@ const rules = {
       return undefined;
     }
     return "uses an operator the subset doesn't admit";
+  },
+  "bigint-literal": (node, context) => /^(?:0|[1-9][0-9]*)n$/.test(node.getText(context.source)) ? undefined : "isn't a bigint literal written in decimal digits alone",
+  "bigint-arithmetic": (node, context) => {
+    const { ts, is } = context;
+    const op = node.operatorToken.kind;
+    const division = op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken;
+    if (!division && op !== ts.SyntaxKind.PlusToken && op !== ts.SyntaxKind.MinusToken && op !== ts.SyntaxKind.AsteriskToken) return false;
+    if (!is.bigint(node.left) && !is.bigint(node.right)) return false;
+    if (!is.bigint(node.left) || !is.bigint(node.right)) return "does bigint arithmetic with something that isn't a bigint";
+    // lsc writes / and % as Lean's Int.tdiv and Int.tmod, which truncate toward zero as JavaScript does; but by 0n
+    // JavaScript throws a RangeError, where Lean gives 0 or the dividend.
+    if (division && !nonZeroBigint(ts, node.right)) return "divides a bigint by something other than a bigint literal that isn't 0n: by 0n, JavaScript throws a RangeError, and lsc's Lean gives 0 for / and the dividend for %";
+    if (op === ts.SyntaxKind.MinusToken && !computedAsInt(context, node) && !inRange(context, node, undefined)) return "subtracts bigints where nothing makes lsc's Lean compute an integer: it writes a bigint literal as a bare numeral, so `const d = 0n - 3n` is a natural number there, 0, where JavaScript gives -3n. Pass the result to a bigint parameter or return it, or subtract from a bigint parameter";
+    return { walk: [node.left, node.right] };
+  },
+  "bigint-comparison": (node, context) => {
+    const { ts, is } = context;
+    if (!comparisons(ts).has(node.operatorToken.kind)) return false;
+    if (!is.bigint(node.left) && !is.bigint(node.right)) return false;
+    return is.bigint(node.left) && is.bigint(node.right) ? { walk: [node.left, node.right] } : "compares a bigint with something that isn't a bigint";
+  },
+  "bigint-negation": (node, context) => {
+    const { ts } = context;
+    if (node.operator !== ts.SyntaxKind.MinusToken || !context.is.bigint(node.operand)) return false;
+    if (isArgument(ts, node)) return "is a negative bigint as an argument, which lsc writes without its parentheses where a number is one, so the Lean may not build. Bind it to a const first";
+    // lsc writes `-` before its operand's Lean with no parentheses of the operand's own: `-(a - b)` becomes `(-a - b)`,
+    // which Lean reads as `(-a) - b`, and `-(-2n)` becomes `--2`, which opens a comment. A name, a literal, a field, an
+    // element or a call is safe there.
+    const operand = unwrap(ts, node.operand);
+    const atomic = ts.isIdentifier(operand) || ts.isBigIntLiteral(operand) || ts.isPropertyAccessExpression(operand) || ts.isElementAccessExpression(operand) || ts.isNonNullExpression(operand) || ts.isCallExpression(operand);
+    return atomic ? undefined : "negates an expression that isn't a name, a literal, a field, an element or a call: lsc writes the `-` before it without parentheses around it, so `-(a - b)` becomes Lean's `(-a) - b`. Bind the expression to a const first, and negate that";
   },
   "conditional": (node, context) => context.is.boolean(node.condition) ? undefined : "tests a condition that isn't a boolean",
   "parenthesized": () => undefined,
@@ -1008,7 +1052,7 @@ function natField(context, read) {
   return (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).some(range => natLine(text.slice(range.pos, range.end)));
 }
 
-const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PercentToken]);
+const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken]);
 const comparisons = ts => new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
 
 /**
@@ -1023,7 +1067,7 @@ function computedAsInt(context, node) {
   for (;;) {
     const parent = root.parent;
     if (ts.isParenthesizedExpression(parent) || (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken)) { root = parent; continue; }
-    if (ts.isBinaryExpression(parent) && (arithmetic(ts).has(parent.operatorToken.kind) || comparisons(ts).has(parent.operatorToken.kind)) && context.is.number(parent.left) && context.is.number(parent.right)) { root = parent; continue; }
+    if (ts.isBinaryExpression(parent) && (arithmetic(ts).has(parent.operatorToken.kind) || comparisons(ts).has(parent.operatorToken.kind)) && context.is.integer(parent.left) && context.is.integer(parent.right)) { root = parent; continue; }
     break;
   }
   const nat = natNames(context, node);
@@ -1033,7 +1077,7 @@ function computedAsInt(context, node) {
   const parent = root.parent;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
-    return !!fn && ts.isFunctionDeclaration(fn) && context.is.number(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+    return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
   }
   if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
     // The function called, through an import of it when it is one.
@@ -1041,7 +1085,7 @@ function computedAsInt(context, node) {
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
     const callee = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
     const parameter = callee && ts.isFunctionDeclaration(callee) ? callee.parameters[parent.arguments.indexOf(root)] : undefined;
-    return !!parameter && ts.isIdentifier(parameter.name) && context.is.number(parameter.name) && !natAliasOf(context, parameter.type) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
+    return !!parameter && ts.isIdentifier(parameter.name) && context.is.integer(parameter.name) && !natAliasOf(context, parameter.type) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
   }
   return false;
 }
@@ -1061,8 +1105,8 @@ function isIntLeaf(context, node, nat, depth) {
   const { ts } = context;
   node = unwrap(ts, node);
   if (ts.isNonNullExpression(node)) node = unwrap(ts, node.expression);
-  if (!context.is.number(node)) return false;
-  if (ts.isNumericLiteral(node)) return false;
+  if (!context.is.integer(node)) return false;
+  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return false;
   // A field is an integer when lsc's Lean declares it one: a field of a named record type (an interface or a type alias,
   // which lsc writes as a structure with each field's type), or of a parameter. An array's element is one only read from
   // a parameter, which lsc's Lean gives its declared type: a local array has no type written on it, so `[1]` is an array

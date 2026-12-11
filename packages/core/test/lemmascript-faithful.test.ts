@@ -146,8 +146,6 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/plans/scenario-rules.ts": { count: 4, rows: ["LF-C1"] },
     "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/tools/byte-rules.test.ts": { count: 168, rows: ["LF-C6"] },
-    "packages/core/src/tools/byte-rules.ts": { count: 12, rows: ["LF-C6"] },
     "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 27, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/workflows/lib/mask-rules.ts": { count: 75, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C7"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
