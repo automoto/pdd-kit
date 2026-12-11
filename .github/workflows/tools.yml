@@ -12,8 +12,10 @@ name: tools
 # - A pull request builds and smoke-tests only the families its change reaches, as .github/scripts/tools-plan.ts plans
 #   them: each family whose scripts read a changed file, however deep through imports and the paths they name, with
 #   the families that use its zips and the ones whose zips it uses. A change to a file every family reads, or more than
-#   one does, a deleted script, or a path the plan can't follow builds every family. Only a run that builds every family
-#   checksums the set; a pull request's run that builds part of it stops at the smoke tests.
+#   one does, or a path the plan can't follow builds every family; a deleted file builds the families that read it
+#   before the change. When every change is core library code the family scripts reach only through their pin modules,
+#   with no line that may set a pin, the families build on linux-x64 and win32-x64 only. Only a run that builds every
+#   family on every platform checksums the set; a pull request's run that builds part of it stops at the smoke tests.
 #
 # Linux builds run on the oldest hosted Ubuntu they work on, ubuntu-22.04, so what we build runs there too; a family
 # whose upstream input needs a newer glibc (Verus's Z3; F*'s aarch64 release, which PAL's and pal-csharp's arm64 builds
@@ -63,6 +65,7 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       every: ${{ steps.plan.outputs.every }}
+      platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       # A pull request's merge commit and its first parent, main, so the plan can list the files it changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,11 +122,8 @@ jobs:
     with:
       family: fstar
       row: release
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04","any":true},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"}]
-      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['fstar'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['fstar'].smoke) }}
 
   fstar-source:
     needs: [plan, tag]
@@ -135,9 +135,8 @@ jobs:
     with:
       family: fstar
       row: source
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"}]
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['fstar-source'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['fstar-source'].smoke) }}
 
   verus:
     needs: [plan, tag]
@@ -148,10 +147,8 @@ jobs:
       contents: read
     with:
       family: verus
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-24.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['verus'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['verus'].smoke) }}
 
   tla:
     needs: [plan, tag]
@@ -162,11 +159,8 @@ jobs:
       contents: read
     with:
       family: tla
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04","any":true},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"}]
-      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['tla'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['tla'].smoke) }}
 
   lean:
     needs: [plan, tag]
@@ -178,11 +172,8 @@ jobs:
     with:
       family: lean
       compression-level: "9"
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-22.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26","any":true},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"}]
-      smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['lean'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['lean'].smoke) }}
 
   palcs:
     needs: [plan, tag, fstar-source]
@@ -194,10 +185,8 @@ jobs:
     with:
       family: palcs
       uses: fstar
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['palcs'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['palcs'].smoke) }}
 
   pal:
     needs: [plan, tag, fstar, verus]
@@ -209,12 +198,33 @@ jobs:
     with:
       family: pal
       uses: fstar verus
-      platforms: >-
-        [{"platform":"linux-x64","host":"ubuntu-22.04","any":true},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
-         {"platform":"win32-x64","host":"windows-latest"}]
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['pal'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['pal'].smoke) }}
 
-  # The set is checked whole, so only a run that builds every family checksums it.
+  # One check that reports on every run: it passes when the plan passed and every job it planned passed (the tag job
+  # whenever a family builds, checksums whenever every family builds on every platform), and no other job failed or
+  # was cancelled. A planned job skipped because a job before it failed fails it too.
+  result:
+    name: tools
+    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal, checksums]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check that the plan and every job it planned passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS);
+            const planned = needs.plan.result === "success" ? JSON.parse(needs.plan.outputs.jobs) : [];
+            const required = [...planned, ...planned.length ? ["tag"] : [], ...needs.plan.outputs?.every === "true" ? ["checksums"] : []];
+            for (const [name, need] of Object.entries(needs)) console.log(`${name}: ${need.result}${required.includes(name) ? " (planned)" : ""}`);
+            const failed = needs.plan.result !== "success" ? ["plan"] : Object.entries(needs).filter(([name, need]) => required.includes(name) ? need.result !== "success" : !["success", "skipped"].includes(need.result)).map(([name]) => name);
+            if (failed.length) { console.error(`not passed: ${failed.join(", ")}`); process.exit(1); }'
+
+  # The set is checked whole, so only a run that builds every family on every platform checksums it.
   checksums:
     name: checksums
     needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal]

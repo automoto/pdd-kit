@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { load } from "js-yaml";
 
 import type { Repository } from "../.github/scripts/test-plan.ts";
-import { familyInputs, familyJobs, familyPlan, type FamilyPlan } from "../.github/scripts/tools-plan.ts";
+import { changedLinesOf, familyInputs, familyJobs, familyPlan, familyPlatforms, libraryPlatforms, planOutputs, platformTier, runnersOf, type FamilyPlan } from "../.github/scripts/tools-plan.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const root = join(import.meta.dirname, "..");
 const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
 const tree: Repository = { files, read: path => readFileSync(join(root, path), "utf8") };
 
-type Job = { needs?: string | string[]; if?: string; uses?: string; with?: Record<string, string> };
+type Job = { name?: string; needs?: string | string[]; if?: string; uses?: string; with?: Record<string, string>; steps?: { run?: string }[] };
 const workflow = load(readFileSync(join(root, ".github", "workflows", "tools.yml"), "utf8")) as { on: { pull_request: { paths: string[] } }; jobs: Record<string, Job> };
 
 /** The family jobs a plan builds, by name, or "every". */
@@ -42,7 +42,68 @@ test("every family builds for a change to a file every family reads, or more tha
   }
   assert.match((familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }]) as { why: string }).why, /deletes packages\/core\/src\/backends\/tla\/old\.ts/);
   assert.equal(built(familyPlan(tree, [{ path: "scripts/tools/old-helper.txt", deleted: true }])), "every", "a file of scripts/tools' own, gone or not");
-  assert.deepEqual(built(familyPlan(tree, [{ path: "scripts/tools/tla/fixtures/old.txt", deleted: true }])), ["tla"], "a file gone from a family's folder builds that family");
+  assert.deepEqual(built(familyPlan(tree, [{ path: "scripts/tools/tla/fixtures/old.txt", deleted: true }], tree)), ["tla"], "a file gone from a family's folder builds that family");
+});
+
+test("a deleted file builds the families whose scripts read it before the change, none when none did, and every family when the plan can't read the tree before it; a rename is a deletion and an addition", () => {
+  // The tree before the change: this one, with the deleted files in it, read by tla's build or by no one.
+  const before = (extra: Record<string, string>, build = ""): Repository => ({
+    files: [...files, ...Object.keys(extra)],
+    read: path => extra[path] ?? tree.read(path) + (path === "scripts/tools/tla/build.sh" ? build : ""),
+  });
+  const unread = before({ "packages/core/src/backends/tla/old.ts": "export const old = 1;\n" });
+  assert.deepEqual(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }], unread)), [], "no family read it");
+  const read = before({ "packages/core/src/backends/tla/old.ts": "export const old = 1;\n" }, '\nnode "$repo/packages/core/src/backends/tla/old.ts"\n');
+  assert.deepEqual(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }], read)), ["tla"], "tla's build read it");
+  const renamed: Repository = { files: [...files, "packages/core/src/backends/tla/new.ts"], read: path => (path === "packages/core/src/backends/tla/new.ts" ? "export const old = 1;\n" : tree.read(path) + (path === "scripts/tools/lean/build.sh" ? '\nnode "$repo/packages/core/src/backends/tla/new.ts"\n' : "")) };
+  assert.deepEqual(built(familyPlan(renamed, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }, { path: "packages/core/src/backends/tla/new.ts", deleted: false }], read)), ["lean", "tla"], "the families that read the old name, and those that read the new one");
+  assert.equal(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }])), "every", "with no tree before the change, every family");
+  const shared = before({ "packages/core/src/backends/old-shared.ts": "export const old = 1;\n" }, '\nnode "$repo/packages/core/src/backends/old-shared.ts"\n');
+  const sharedToo: Repository = { files: shared.files, read: path => shared.read(path) + (path === "scripts/tools/verus/smoke.sh" ? '\nnode "$repo/packages/core/src/backends/old-shared.ts"\n' : "") };
+  assert.equal(built(familyPlan(tree, [{ path: "packages/core/src/backends/old-shared.ts", deleted: true }], sharedToo)), "every", "a file more than one family read before");
+});
+
+test("a change of only core library code the family scripts reach through their pin modules, with no line that may set a pin, builds on linux-x64 and win32-x64 only; anything else, or any doubt, builds every platform", () => {
+  const tier = (path: string, ...lines: string[]) => platformTier(tree, [{ path, deleted: false }], () => lines);
+  assert.deepEqual(tier("packages/core/src/backends/install.ts", "-  const kept = path;", "+  const kept = realPath(path);"), { narrow: true, why: "every change is core library code the family scripts reach only through their pin modules" });
+  assert.equal(tier("packages/core/src/backends/install.ts", "+  sha256: \"0123\",").narrow, false, "a line that may set a pin");
+  assert.equal(tier("packages/core/src/backends/install.ts", "+  const url = \"https://example.org/x.zip\";").narrow, false);
+  for (const path of ["packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/tla/pins.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/scripts/artifact-install.mjs", "scripts/tools/fstar/lib.sh", "README.md", ".github/workflows/tools.yml"]) {
+    assert.equal(tier(path, "+  const x = 1;").narrow, false, path);
+  }
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: true }], () => []).narrow, false, "a deletion");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], () => undefined).narrow, false, "lines git can't give");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], () => []).narrow, false, "a change that shows no line");
+  assert.equal(platformTier(tree, [], () => []).narrow, false, "no change");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }, { path: "README.md", deleted: false }], () => ["+x"]).narrow, false, "one change that isn't core library code");
+  // Git quotes a path with é in it in a patch header; each path's lines come from a diff of that path alone.
+  const repo = temporary("tools-plan-quoted-");
+  const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.quotePath=true", ...args], { cwd: repo, encoding: "utf8" });
+  run("init", "-q");
+  mkdirSync(join(repo, "packages", "core", "src"), { recursive: true });
+  const quoted = "packages/core/src/\u00e9 x.ts";
+  writeFileSync(join(repo, quoted), "export const a = 1;\n");
+  run("add", "-A");
+  run("commit", "-q", "-m", "base");
+  writeFileSync(join(repo, quoted), "export const a = 1;\nexport const asset = \"https://example.org/x.zip\";\n");
+  run("commit", "-q", "-am", "head");
+  assert.match(run("diff", "HEAD^1", "HEAD"), /^diff --git "a\/packages\/core\/src\/\\303\\251 x\.ts"/m, "git quotes this path in its header");
+  assert.deepEqual(changedLinesOf(quoted, repo), ["+export const asset = \"https://example.org/x.zip\";"]);
+  assert.equal(platformTier(tree, [{ path: quoted, deleted: false }], path => changedLinesOf(path, repo)).narrow, false, "the URL it adds may set a pin");
+  assert.equal(changedLinesOf(quoted, temporary("tools-plan-no-git-")), undefined, "no git, no lines");
+  // Narrowed, each family keeps linux-x64, win32-x64 and the runner that stages its platform-independent tools.
+  const narrowed = runnersOf(true);
+  for (const [name, { platforms, smoke }] of Object.entries(narrowed)) {
+    for (const entry of platforms) assert.ok((libraryPlatforms as readonly string[]).includes(entry.platform) || entry.any === true, `${name} ${entry.platform}`);
+    assert.deepEqual(smoke, [], name);
+    assert.ok(platforms.some(entry => entry.platform === "linux-x64"), name);
+  }
+  assert.deepEqual(narrowed.lean!.platforms.map(entry => entry.platform), ["linux-x64", "darwin-arm64", "win32-x64"], "lean stages its platform-independent tools on darwin-arm64");
+  assert.deepEqual(runnersOf(false), familyPlatforms);
+  // Checksums runs only when every family builds on every platform.
+  const every: FamilyPlan = { every: true, why: "x" };
+  assert.match(planOutputs(every, false), /^every=true$/m);
+  assert.match(planOutputs(every, true), /^every=false$/m);
 });
 
 test("a path a family's script, or a file every family reads, names that the plan can't find or builds at run time, a relative import of no file, or a module loaded by a name it can't resolve, builds every family", () => {
@@ -78,7 +139,7 @@ test("a tag, the nightly run, a run by hand and a merge group build every family
   for (const event of ["push", "schedule", "workflow_dispatch", "merge_group"]) {
     const output = join(scratch, `${event}.txt`);
     execFileSync(process.execPath, [join(root, ".github", "scripts", "tools-plan.ts")], { cwd: root, env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output }, stdio: "ignore" });
-    assert.equal(readFileSync(output, "utf8"), `jobs=${JSON.stringify(Object.keys(familyJobs))}\nevery=true\n`, event);
+    assert.equal(readFileSync(output, "utf8"), `jobs=${JSON.stringify(Object.keys(familyJobs))}\nevery=true\nplatforms=${JSON.stringify(runnersOf(false))}\n`, event);
   }
 });
 
@@ -95,6 +156,35 @@ test("tools.yml runs each family job of the plan's table only when the plan name
   assert.deepEqual([workflow.jobs.checksums!.needs].flat().sort(), ["plan", "tag", ...Object.keys(familyJobs)].sort());
   assert.equal(workflow.jobs.checksums!.if, "needs.plan.outputs.every == 'true'");
   assert.equal(workflow.jobs.tag!.if, "needs.plan.outputs.jobs != '[]'");
+  for (const name of Object.keys(familyJobs)) {
+    assert.equal(workflow.jobs[name]!.with?.platforms, `\${{ toJSON(fromJSON(needs.plan.outputs.platforms)['${name}'].platforms) }}`, name);
+    assert.equal(workflow.jobs[name]!.with?.["smoke-platforms"], `\${{ toJSON(fromJSON(needs.plan.outputs.platforms)['${name}'].smoke) }}`, name);
+  }
+});
+
+test("one tools check reports on every run: it passes when the plan passed and every job it planned passed, and fails when a planned job was skipped by a failure before it", () => {
+  const result = workflow.jobs.result!;
+  assert.equal(result.name, "tools");
+  assert.equal(result.if, "always()");
+  assert.deepEqual([result.needs].flat().sort(), ["plan", "tag", "checksums", ...Object.keys(familyJobs)].sort());
+  const run = result.steps!.at(-1)!.run!;
+  const script = /node -e '([\s\S]*)'\s*$/.exec(run)?.[1];
+  assert.ok(script, run);
+  const passes = (plan: string, jobs: string[], every: boolean, results: Record<string, string>) => {
+    const needs: Record<string, { result: string; outputs?: Record<string, string> }> = { plan: { result: plan, outputs: { jobs: JSON.stringify(jobs), every: String(every) } } };
+    for (const name of ["tag", ...Object.keys(familyJobs), "checksums"]) needs[name] = { result: results[name] ?? "skipped" };
+    return spawnSync(process.execPath, ["-e", script!], { env: { ...process.env, NEEDS: JSON.stringify(needs) }, stdio: "ignore" }).status === 0;
+  };
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "success" }), true, "the planned family and the tag passed, the rest skipped");
+  assert.equal(passes("success", [], false, {}), true, "no family planned");
+  const every = Object.keys(familyJobs);
+  assert.equal(passes("success", every, true, Object.fromEntries([...every, "tag", "checksums"].map(name => [name, "success"]))), true, "every family on every platform, checksummed");
+  assert.equal(passes("success", every, true, Object.fromEntries([...every, "tag"].map(name => [name, "success"]))), false, "checksums skipped on a run that builds everything");
+  assert.equal(passes("success", ["pal", "fstar", "verus"], false, { tag: "success", fstar: "success", verus: "success" }), false, "pal planned but skipped");
+  assert.equal(passes("success", ["tla"], false, { tag: "failure" }), false, "the tag failed, so tla was skipped");
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "cancelled" }), false);
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "success", lean: "failure" }), false, "a job the plan left out failed");
+  assert.equal(passes("failure", [], false, {}), false, "the plan failed");
 });
 
 /** The tools each family's build makes, as scripts/tools/inventory.mjs names them. */

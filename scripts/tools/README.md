@@ -19,8 +19,17 @@ zips, and the families whose zips those use. A change builds every family when i
 
 - A file that every family reads, or that more than one family reads: the workflows, scripts/tools' own scripts, the
   installer, or a shared pin module.
-- A deleted script.
 - A path that the plan can't follow.
+
+A deleted file builds the families whose scripts read it before the change. The plan reads the tree before the change
+to tell, and builds every family when it can't read that tree.
+
+When every change is core library code under `packages/core/src/` that the family scripts reach only by loading their pin
+modules, and no changed line may set a pin, the families build on linux-x64 and win32-x64 only. Each family also keeps
+the runner that stages its platform-independent tools. That excludes a module the family scripts load or name
+themselves, the installer that the smokes install with, and a deletion. Any other change, or any doubt, builds on
+every platform. Only a run that builds every family on every platform checksums the set. The `tools` check passes when
+the plan passed and no job it planned failed.
 
 A family's dependencies are listed in the plan's `familyJobs` table. `tests/tools-plan.test.ts` checks that table
 against `tools.yml` and against the zips that each family's scripts read.
