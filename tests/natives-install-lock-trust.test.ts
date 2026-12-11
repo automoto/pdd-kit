@@ -4,16 +4,19 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 /**
- * The native module makes the install lock's Windows calls through the natives kernel's `JobSystem` trait, whose
- * method contracts the kernel's proofs rely on. Verus checks the kernel, not the native module's implementation of the
- * trait, so each method of that implementation carries a `// TRUSTED:` reason that names the call it makes and assumes
- * exactly the clauses of the method's contract: the `// Note:` text above each of them, or "Assumes no clause." when it
- * has none. This test holds the two files to that.
+ * The native module makes the install lock's and the commands' job calls on Windows through the natives kernel's
+ * `JobSystem` and `CommandJobSystem` traits, whose method contracts the kernel's proofs rely on. Verus checks the kernel,
+ * not the native module's implementations of the traits, so each method of an implementation carries a `// TRUSTED:`
+ * reason that names the call it makes and assumes exactly the clauses of the method's contract: the `// Note:` text
+ * above each of them, or "Assumes no clause." when it has none. This test holds each pair of files to that.
  */
 
 const root = join(import.meta.dirname, "..");
-const kernelFile = join(root, "packages/natives/kernel/src/install_lock.rs");
-const nativeFile = join(root, "packages/natives/src/install_lock.rs");
+/** Each trait the native module implements: its name, the kernel file that declares it, and the native file that implements it. */
+const traits = [
+  { name: "JobSystem", kernel: "packages/natives/kernel/src/install_lock.rs", native: "packages/natives/src/install_lock.rs" },
+  { name: "CommandJobSystem", kernel: "packages/natives/kernel/src/process_job.rs", native: "packages/natives/src/process_job.rs" },
+];
 
 /** One exec method of the trait: its name, the call its doc names first, and the text of each of its clauses' notes. */
 type TraitMethod = { name: string; call: string; notes: string[] };
@@ -31,10 +34,10 @@ function block(text: string, head: RegExp): string[] | undefined {
   return end < 0 ? undefined : lines.slice(start + 1, end);
 }
 
-/** The exec methods of `pub trait JobSystem` in the kernel's source `kernel`. */
-export function traitMethods(kernel: string): TraitMethod[] {
-  const lines = block(kernel, /^pub trait JobSystem \{/);
-  assert.ok(lines, "the kernel has no `pub trait JobSystem`");
+/** The exec methods of `pub trait <name>` in the kernel's source `kernel`. */
+export function traitMethods(kernel: string, name = "JobSystem"): TraitMethod[] {
+  const lines = block(kernel, new RegExp(`^pub trait ${name} \\{`));
+  assert.ok(lines, `the kernel has no \`pub trait ${name}\``);
   const methods: TraitMethod[] = [];
   for (let index = 0; index < lines.length; index++) {
     const head = /^\s*fn ([a-z_][a-z0-9_]*)\(/.exec(lines[index]!);
@@ -54,10 +57,10 @@ export function traitMethods(kernel: string): TraitMethod[] {
   return methods;
 }
 
-/** The methods of `impl JobSystem for` in the native module's source `native`, each with the comment directly above it. */
-export function implMethods(native: string): { name: string; reason: string }[] {
-  const lines = block(native, /^\s*impl JobSystem for \w+ \{/);
-  assert.ok(lines, "the native module has no `impl JobSystem for`");
+/** The methods of `impl <name> for` in the native module's source `native`, each with the comment directly above it. */
+export function implMethods(native: string, name = "JobSystem"): { name: string; reason: string }[] {
+  const lines = block(native, new RegExp(`^\\s*impl ${name} for \\w+ \\{`));
+  assert.ok(lines, `the native module has no \`impl ${name} for\``);
   const methods: { name: string; reason: string }[] = [];
   for (let index = 0; index < lines.length; index++) {
     const head = /^\s*fn ([a-z_][a-z0-9_]*)\(/.exec(lines[index]!);
@@ -70,10 +73,10 @@ export function implMethods(native: string): { name: string; reason: string }[] 
   return methods;
 }
 
-/** What the native module's implementation lacks against the kernel's trait: one line for each problem. */
-export function problems(kernel: string, native: string): string[] {
-  const wanted = traitMethods(kernel);
-  const given = implMethods(native);
+/** What the native module's implementation of trait `name` lacks against the kernel's: one line for each problem. */
+export function problems(kernel: string, native: string, name = "JobSystem"): string[] {
+  const wanted = traitMethods(kernel, name);
+  const given = implMethods(native, name);
   const found: string[] = [];
   for (const method of wanted) {
     const impl = given.find(entry => entry.name === method.name);
@@ -98,18 +101,29 @@ export function problems(kernel: string, native: string): string[] {
   return found;
 }
 
-const kernel = readFileSync(kernelFile, "utf8");
-const native = readFileSync(nativeFile, "utf8");
+const kernel = readFileSync(join(root, traits[0]!.kernel), "utf8");
+const native = readFileSync(join(root, traits[0]!.native), "utf8");
 
-test("each method of the native module's JobSystem names its call and assumes exactly its contract's clauses", () => {
-  const methods = traitMethods(kernel);
-  assert.ok(methods.length >= 10, `the trait has ${methods.length} exec methods`);
-  assert.deepEqual(methods.find(method => method.name === "open_job"), {
+for (const trait of traits) {
+  test(`each method of the native module's ${trait.name} names its call and assumes exactly its contract's clauses`, () => {
+    const methods = traitMethods(readFileSync(join(root, trait.kernel), "utf8"), trait.name);
+    assert.ok(methods.length >= 7, `the trait has ${methods.length} exec methods`);
+    assert.deepEqual(problems(readFileSync(join(root, trait.kernel), "utf8"), readFileSync(join(root, trait.native), "utf8"), trait.name), []);
+  });
+}
+
+test("the traits' methods are read with their calls and clauses", () => {
+  assert.deepEqual(traitMethods(kernel).find(method => method.name === "open_job"), {
     name: "open_job",
     call: "OpenJobObjectW",
     notes: ["Windows answers ERROR_FILE_NOT_FOUND only when no job has the name."],
   });
-  assert.deepEqual(problems(kernel, native), []);
+  const commands = readFileSync(join(root, traits[1]!.kernel), "utf8");
+  assert.deepEqual(traitMethods(commands, "CommandJobSystem").find(method => method.name === "assign"), {
+    name: "assign",
+    call: "AssignProcessToJobObject",
+    notes: ["Once it succeeded, the job holds the process.", "Putting a process in a job changes no job's limits."],
+  });
 });
 
 test("a method the trait gains without an implementation is reported", () => {
@@ -131,4 +145,13 @@ test("a TRUSTED reason that drops, adds or names another call is reported", () =
   assert.deepEqual(problems(clause, native), [`active: its TRUSTED reason assumes "", not the contract's clauses "a job counts only its live processes."`]);
   const other = native.replace("// TRUSTED: CloseHandle of a handle", "// TRUSTED: DuplicateHandle of a handle");
   assert.deepEqual(problems(kernel, other), ["close: its TRUSTED reason doesn't name CloseHandle"]);
+});
+
+test("a gap in the commands' job trait is reported too", () => {
+  const commands = readFileSync(join(root, traits[1]!.kernel), "utf8");
+  const native = readFileSync(join(root, traits[1]!.native), "utf8");
+  const gained = commands.replace("    /// CloseHandle of `handle`", "    /// GetQueuedCompletionStatus of `job`'s port.\n    fn wait_any(&mut self, job: usize);\n\n    /// CloseHandle of `handle`");
+  assert.deepEqual(problems(gained, native, "CommandJobSystem"), ["wait_any: the trait has it, and the native module's implementation doesn't"]);
+  const dropped = native.replace("Assumes: Once it\n        // succeeded, the job holds the process. Putting a process in a job changes no job's limits.", "Assumes: Once it\n        // succeeded, the job holds the process.");
+  assert.deepEqual(problems(commands, dropped, "CommandJobSystem"), [`assign: its TRUSTED reason assumes "Once it succeeded, the job holds the process.", not the contract's clauses "Once it succeeded, the job holds the process. Putting a process in a job changes no job's limits."`]);
 });
