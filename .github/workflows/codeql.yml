@@ -27,29 +27,52 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
+      # `sources` are a language's code; `changes`, its code and the files that set how it builds. A pathspec's * matches
+      # across folders, so each reaches every package and crate.
       matrix:
         include:
           - language: actions
             sources: ".github/workflows/*.yml .github/workflows/*.yaml"
+            changes: ".github/workflows/*.yml .github/workflows/*.yaml .github/actions/* action.yml action.yaml */action.yml */action.yaml"
           - language: csharp
             sources: "*.cs"
+            changes: "*.cs *.csproj *.sln *.props *.targets"
           - language: javascript-typescript
             sources: "*.js *.jsx *.mjs *.cjs *.ts *.tsx *.mts *.cts"
+            changes: "*.js *.jsx *.mjs *.cjs *.ts *.tsx *.mts *.cts"
           - language: rust
             sources: "*.rs"
+            changes: "*.rs Cargo.toml Cargo.lock */Cargo.toml */Cargo.lock"
     steps:
+      # A pull request's merge commit and its first parent, the base it merges into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
-      # CodeQL fails a language it finds no code for, so a language analyzes once its first file lands.
+      # CodeQL fails a language it finds no code for, so a language analyzes once its first file lands. A pull request
+      # analyzes only the languages whose files it changes, and every language when it changes this workflow; a push to
+      # main, the merge queue, the weekly run and a manual run analyze every language, so main's alerts stay whole. A
+      # language a pull request doesn't touch still passes its job, so its required check reports. When git can't list
+      # the files the job fails; when it can't read what a pull request changed, the language is analyzed.
       - name: Check for ${{ matrix.language }} code
         id: sources
         env:
+          LANGUAGE: ${{ matrix.language }}
           PATTERNS: ${{ matrix.sources }}
+          CHANGES: ${{ matrix.changes }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -f
-          if [ -n "$(git ls-files -- $PATTERNS)" ]; then found=true; else found=false; fi
+          files="$(git ls-files -- $PATTERNS)" || { echo "::error::git couldn't list the $LANGUAGE files"; exit 1; }
+          if [ -z "$files" ]; then found=false
+          elif [ "$EVENT" != pull_request ]; then found=true
+          elif changed="$(git diff --name-only HEAD^1 HEAD -- $CHANGES .github/workflows/codeql.yml)"; then
+            if [ -n "$changed" ]; then found=true; else found=false; echo "This pull request changes no $LANGUAGE file, so CodeQL doesn't analyze $LANGUAGE on it."; fi
+          else
+            found=true
+            echo "git couldn't read what the pull request changed, so CodeQL analyzes $LANGUAGE."
+          fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
       - name: Initialize CodeQL
