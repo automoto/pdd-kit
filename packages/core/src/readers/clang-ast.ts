@@ -1,3 +1,5 @@
+import { functionVerdict, nodeVerdict, readPlaces, rootVerdict, type PrintedPlace } from "./clang-ast-rules.ts";
+
 /**
  * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
  * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
@@ -6,6 +8,10 @@
  * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
  * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
  * holds two: where its text is spelled and where the macro was expanded.
+ *
+ * Which file and line each place is in, whether the root and each node can be read, and whether a function declaration
+ * is a record, left out or unread are the proved rules of clang-ast-rules.ts; JSON.parse, the walk, the shape checks and
+ * the words of each unread line stay here.
  */
 
 /** A place in a file as clang names it: the file as clang opened it, the 1-based line, and the byte offset in the file. */
@@ -62,17 +68,17 @@ export function readClangAst(json: string): ClangAst {
   } catch (error) {
     return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
   }
-  if (!isObject(root) || root.kind !== "TranslationUnitDecl") return { records: [], unread: ["it isn't a translation unit's AST"] };
+  const rooted = rootVerdict(isObject(root) && root.kind === "TranslationUnitDecl", isObject(root) && Array.isArray(root.inner));
+  if (rooted === "not-a-translation-unit") return { records: [], unread: ["it isn't a translation unit's AST"] };
   // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
-  if (!Array.isArray(root.inner)) return { records: [], unread: ["its translation unit holds no list of declarations"] };
+  if (rooted === "no-declarations") return { records: [], unread: ["its translation unit holds no list of declarations"] };
 
-  // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
-  // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
-  const places = new Map<JsonObject, AstPlace | undefined>();
+  // Every place, in the order clang printed it, to be read from the file and line of the places before it. A declaration
+  // is a node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+  const placeObjects: JsonObject[] = [];
+  const printed: PrintedPlace[] = [];
   const functions: JsonObject[] = [];
   const unread: string[] = [];
-  let file: string | undefined;
-  let line: number | undefined;
   const stack: { value: Json; node: boolean }[] = [{ value: root, node: true }];
   while (stack.length) {
     const { value, node } = stack.pop()!;
@@ -80,36 +86,48 @@ export function readClangAst(json: string): ClangAst {
       for (let index = value.length - 1; index >= 0; index--) stack.push({ value: value[index]!, node });
       continue;
     }
-    if (node && !isObject(value)) {
+    const verdict = node ? nodeVerdict(isObject(value), isObject(value) && value.inner !== undefined, isObject(value) && Array.isArray(value.inner)) : "read";
+    if (verdict === "not-a-node") {
       unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
       continue;
     }
     if (!isObject(value)) continue;
     if (isPlace(value)) {
-      if (typeof value.file === "string") file = value.file;
-      if (typeof value.line === "number") line = value.line;
-      places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset as number });
+      placeObjects.push(value);
+      printed.push({
+        fileGiven: typeof value.file === "string", file: typeof value.file === "string" ? value.file : "",
+        lineGiven: typeof value.line === "number", line: typeof value.line === "number" ? value.line : 0, offset: value.offset as number,
+      });
     }
     if (node && value.kind === "FunctionDecl") functions.push(value);
-    if (node && value.inner !== undefined && !Array.isArray(value.inner)) unread.push(`a ${String(value.kind)} node's children aren't a list`);
+    if (verdict === "children-not-listed") unread.push(`a ${String(value.kind)} node's children aren't a list`);
     const children = Object.entries(value);
     for (let index = children.length - 1; index >= 0; index--) stack.push({ value: children[index]![1], node: children[index]![0] === "inner" && Array.isArray(children[index]![1]) });
   }
 
+  const read = readPlaces(printed);
+  const places = new Map<JsonObject, AstPlace | undefined>(placeObjects.map((object, k) => {
+    const place = read[k]!;
+    return [object, place.known ? { file: place.file, line: place.line, offset: place.offset } : undefined];
+  }));
+
   const records: AstFunction[] = [];
   for (const node of functions) {
-    if (node.isImplicit === true) continue;
-    const id = node.id;
-    const name = node.name;
-    const shown = typeof name === "string" ? name : "a function";
-    if (typeof id !== "string" || typeof name !== "string") { unread.push(`${shown} has no id or name`); continue; }
-    if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") { unread.push(`${name} names its earlier declaration in no way clang does`); continue; }
+    const id = typeof node.id === "string" ? node.id : undefined;
+    const name = typeof node.name === "string" ? node.name : undefined;
+    const earlier = typeof node.previousDecl === "string" ? node.previousDecl : undefined;
+    const shown = name ?? "a function";
     const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
-    if (start === undefined) { unread.push(`${name} (${id}) starts at no place in a file`); continue; }
+    const verdict = functionVerdict(node.isImplicit === true, id !== undefined, name !== undefined, node.previousDecl !== undefined, earlier !== undefined, start !== undefined);
+    if (verdict === "left-out") continue;
+    if (verdict === "no-id-or-name") { unread.push(`${shown} has no id or name`); continue; }
+    if (verdict === "bad-earlier") { unread.push(`${name!} names its earlier declaration in no way clang does`); continue; }
+    if (verdict === "no-start") { unread.push(`${name!} (${id!}) starts at no place in a file`); continue; }
+    // functionVerdict gives "record" only to a declaration with an id, a name and a start: its proved contract.
     const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
     const body = inner.find(child => child.kind === "CompoundStmt");
     records.push({
-      id, name, previous: node.previousDecl, start,
+      id: id!, name: name!, previous: earlier, start: start!,
       type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
       static: node.storageClass === "static",
       body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },

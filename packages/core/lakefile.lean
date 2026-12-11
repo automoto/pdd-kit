@@ -56,6 +56,11 @@ lean_lib CLexRules where
   srcDir := "src/workflows/lib"
   roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
 
+-- src/readers/clang-ast-rules.ts and its tests
+lean_lib ClangAstRules where
+  srcDir := "src/readers"
+  roots := #[`«clang-ast-rules.types», `«clang-ast-rules.def», `«clang-ast-rules.spec», `«clang-ast-rules.proof», `«clang-ast-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"

@@ -9097,17 +9097,297 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanMarks, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/clang-ast-rules.ts
+const module_readers_clang_ast_rules = (() => {
+/**
+ * The decisions readers/clang-ast.ts makes while it reads clang's JSON AST, on plain values, proved with LemmaScript:
+ * which file and line each place clang printed is in, whether the tree's root and each node of it can be read, and
+ * whether a function declaration becomes a record, is left out, or is unread. JSON.parse, the walk of the tree, the
+ * shape checks of a place and a node, and the words of each unread line stay in clang-ast.ts.
+ */
+/** Whether any of the first `n` places printed a file. */
+//@ pure
+function fileBefore(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return false;
+    if (places[n - 1].fileGiven)
+        return true;
+    return fileBefore(places, n - 1);
+}
+/** The file the last of the first `n` places that printed one printed, or "" when none did. */
+//@ pure
+function lastFile(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return "";
+    if (places[n - 1].fileGiven)
+        return places[n - 1].file;
+    return lastFile(places, n - 1);
+}
+/** Whether any of the first `n` places printed a line. */
+//@ pure
+function lineBefore(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return false;
+    if (places[n - 1].lineGiven)
+        return true;
+    return lineBefore(places, n - 1);
+}
+/** The line the last of the first `n` places that printed one printed, or 0 when none did. */
+//@ pure
+function lastLine(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return 0;
+    if (places[n - 1].lineGiven)
+        return places[n - 1].line;
+    return lastLine(places, n - 1);
+}
+/**
+ * The places clang printed, `places`, in the order it printed them, each read from those before it: clang prints a
+ * place's file only when it differs from the place before it, and its line only when the file or the line does.
+ */
+function readPlaces(places) {
+    //@ type i nat
+    // Each place clang printed is in the file and on the line printed last at or before it, and one before any file or line is in no file
+    //@ ensures \result.length === places.length
+    //@ ensures forall(k: nat, k < places.length ==> \result[k].known === (fileBefore(places, k + 1) && lineBefore(places, k + 1)) && \result[k].offset === places[k].offset)
+    //@ ensures forall(k: nat, k < places.length ==> \result[k].file === lastFile(places, k + 1) && \result[k].line === lastLine(places, k + 1))
+    const read = [];
+    let file = "";
+    let fileKnown = false;
+    let line = 0;
+    let lineKnown = false;
+    let i = 0;
+    while (i < places.length) {
+        //@ invariant i <= places.length
+        //@ invariant read.length === i
+        //@ invariant fileKnown === fileBefore(places, i) && file === lastFile(places, i)
+        //@ invariant lineKnown === lineBefore(places, i) && line === lastLine(places, i)
+        //@ invariant forall(k: nat, k < i ==> read[k].known === (fileBefore(places, k + 1) && lineBefore(places, k + 1)) && read[k].offset === places[k].offset)
+        //@ invariant forall(k: nat, k < i ==> read[k].file === lastFile(places, k + 1) && read[k].line === lastLine(places, k + 1))
+        //@ decreases places.length - i
+        const place = places[i];
+        if (place.fileGiven) {
+            file = place.file;
+            fileKnown = true;
+        }
+        if (place.lineGiven) {
+            line = place.line;
+            lineKnown = true;
+        }
+        read.push({ known: fileKnown && lineKnown, file: file, line: line, offset: place.offset });
+        i = i + 1;
+    }
+    return read;
+}
+/**
+ * Whether the tree can be read at all: "not-a-translation-unit" when its root isn't a translation unit's
+ * (`translationUnit`), "no-declarations" when the translation unit doesn't list its declarations (`listed`), which clang
+ * prints even when there are none, so a tree without the list is cut short, and "read" otherwise.
+ */
+function rootVerdict(translationUnit, listed) {
+    // A tree is read only when its root is a translation unit that lists its declarations
+    //@ ensures \result === "read" <==> (translationUnit && listed)
+    //@ ensures \result === (!translationUnit ? "not-a-translation-unit" : !listed ? "no-declarations" : "read")
+    if (!translationUnit)
+        return "not-a-translation-unit";
+    if (!listed)
+        return "no-declarations";
+    return "read";
+}
+/**
+ * What becomes of a node of the tree: "not-a-node" when it isn't an object (`object`), "children-not-listed" when it
+ * has children (`childrenGiven`) that aren't a list (`childrenListed`), both unread, and "read" otherwise.
+ */
+function nodeVerdict(object, childrenGiven, childrenListed) {
+    // A node of the tree is read only when it is an object whose children, when it has any, are a list, and is unread otherwise
+    //@ ensures \result === "read" <==> (object && (!childrenGiven || childrenListed))
+    //@ ensures \result === (!object ? "not-a-node" : childrenGiven && !childrenListed ? "children-not-listed" : "read")
+    if (!object)
+        return "not-a-node";
+    if (childrenGiven && !childrenListed)
+        return "children-not-listed";
+    return "read";
+}
+/**
+ * What becomes of a function declaration: "left-out" for one clang made up itself (`implicit`), a builtin it declares;
+ * "record" for one with an id (`idText`), a name (`nameText`), an earlier declaration (`earlierGiven`) named as clang
+ * names one (`earlierText`) when it has one, and a start in a file (`started`); and otherwise the first reason it is
+ * unread: "no-id-or-name", "bad-earlier" or "no-start".
+ */
+function functionVerdict(implicit, idText, nameText, earlierGiven, earlierText, started) {
+    // A function clang made up is left out, and any other is a record exactly when it has an id, a name, an earlier declaration as clang names one, and a start, and is unread otherwise
+    //@ ensures \result === "left-out" <==> implicit
+    //@ ensures \result === "record" <==> (!implicit && idText && nameText && (!earlierGiven || earlierText) && started)
+    // Note: the exact verdict, with the first unread reason that holds.
+    //@ ensures \result === (implicit ? "left-out" : !(idText && nameText) ? "no-id-or-name" : earlierGiven && !earlierText ? "bad-earlier" : !started ? "no-start" : "record")
+    if (implicit)
+        return "left-out";
+    if (!idText || !nameText)
+        return "no-id-or-name";
+    if (earlierGiven && !earlierText)
+        return "bad-earlier";
+    if (!started)
+        return "no-start";
+    return "record";
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. clang-ast-rules.test.ts runs them in Node, and its
+// refuted spots claim a wrong answer from a spot's proved contract.
+/** Four places as clang prints them: a file and a line, then neither, then a line alone, then a file alone. */
+//@ pure
+function samplePlaces() {
+    // Note: the call is the function itself, which the spot functions rely on.
+    //@ ensures \result === samplePlaces()
+    return [
+        { fileGiven: true, file: "a.c", lineGiven: true, line: 3, offset: 10 },
+        { fileGiven: false, file: "", lineGiven: false, line: 0, offset: 20 },
+        { fileGiven: false, file: "", lineGiven: true, line: 5, offset: 30 },
+        { fileGiven: true, file: "b.h", lineGiven: false, line: 0, offset: 40 },
+    ];
+}
+// pdd_spot: the first place is on the line it printed.
+//@ ensures \result === 3
+function spotFirstLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[0].line;
+}
+// pdd_spot: a place that prints nothing keeps its own offset.
+//@ ensures \result === 20
+function spotSecondOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[1].offset;
+}
+// pdd_spot: a place that prints a line alone keeps its own offset.
+//@ ensures \result === 30
+function spotThirdOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[2].offset;
+}
+// pdd_spot: a place that prints no file is in the file printed before it.
+//@ ensures \result === "a.c"
+function spotCarriedFile() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return "";
+    return read[1].file;
+}
+// pdd_spot: a place that prints a line alone keeps the file and takes the line.
+//@ ensures \result === 5
+function spotCarriedLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[2].line;
+}
+// pdd_spot: a place that prints a new file alone keeps the line printed before it.
+//@ ensures \result === 5
+function spotNewFileKeepsLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[3].line;
+}
+// pdd_spot: a place keeps its own offset.
+//@ ensures \result === 40
+function spotOwnOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[3].offset;
+}
+// pdd_spot: a place before any file is in no file.
+//@ ensures \result === false
+function spotNoFileYet() {
+    const read = readPlaces([{ fileGiven: false, file: "", lineGiven: true, line: 1, offset: 0 }]);
+    if (read.length !== 1)
+        return true;
+    return read[0].known;
+}
+// pdd_spot: a translation unit that lists its declarations is read.
+//@ ensures \result === "read"
+function spotRootRead() {
+    return rootVerdict(true, true);
+}
+// pdd_spot: a root that isn't a translation unit is unread.
+//@ ensures \result === "not-a-translation-unit"
+function spotRootNotTranslationUnit() {
+    return rootVerdict(false, true);
+}
+// pdd_spot: a translation unit with no list of declarations is cut short.
+//@ ensures \result === "no-declarations"
+function spotRootCutShort() {
+    return rootVerdict(true, false);
+}
+// pdd_spot: an object node with no children is read.
+//@ ensures \result === "read"
+function spotNodeRead() {
+    return nodeVerdict(true, false, false);
+}
+// pdd_spot: a node that isn't an object is unread.
+//@ ensures \result === "not-a-node"
+function spotNodeNotObject() {
+    return nodeVerdict(false, false, false);
+}
+// pdd_spot: a node whose children aren't a list is unread.
+//@ ensures \result === "children-not-listed"
+function spotNodeChildrenNotListed() {
+    return nodeVerdict(true, true, false);
+}
+// pdd_spot: a function with an id, a name, an earlier declaration and a start is a record.
+//@ ensures \result === "record"
+function spotFunctionRecord() {
+    return functionVerdict(false, true, true, true, true, true);
+}
+// pdd_spot: a first declaration with no earlier one is a record.
+//@ ensures \result === "record"
+function spotFirstDeclaration() {
+    return functionVerdict(false, true, true, false, false, true);
+}
+// pdd_spot: a builtin clang declares itself is left out, whatever else it lacks.
+//@ ensures \result === "left-out"
+function spotImplicitLeftOut() {
+    return functionVerdict(true, false, false, true, false, false);
+}
+// pdd_spot: a function with no name is unread.
+//@ ensures \result === "no-id-or-name"
+function spotNoName() {
+    return functionVerdict(false, true, false, false, false, true);
+}
+// pdd_spot: an earlier declaration named in no way clang does is unread.
+//@ ensures \result === "bad-earlier"
+function spotBadEarlier() {
+    return functionVerdict(false, true, true, true, false, true);
+}
+// pdd_spot: a function with an earlier declaration but no start in a file is unread for its start.
+//@ ensures \result === "no-start"
+function spotEarlierNoStart() {
+    return functionVerdict(false, true, true, true, true, false);
+}
+// pdd_spot: a function that starts at no place in a file is unread.
+//@ ensures \result === "no-start"
+function spotNoStart() {
+    return functionVerdict(false, true, true, false, false, false);
+}
+return { fileBefore, lastFile, lineBefore, lastLine, readPlaces, rootVerdict, nodeVerdict, functionVerdict, samplePlaces, spotFirstLine, spotSecondOffset, spotThirdOffset, spotCarriedFile, spotCarriedLine, spotNewFileKeepsLine, spotOwnOffset, spotNoFileYet, spotRootRead, spotRootNotTranslationUnit, spotRootCutShort, spotNodeRead, spotNodeNotObject, spotNodeChildrenNotListed, spotFunctionRecord, spotFirstDeclaration, spotImplicitLeftOut, spotNoName, spotBadEarlier, spotEarlierNoStart, spotNoStart };
+})();
+
 // readers/clang-ast.ts
 const module_readers_clang_ast = (() => {
-/**
- * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
- * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
- * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
- *
- * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
- * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
- * holds two: where its text is spelled and where the macro was expanded.
- */
+const { functionVerdict, nodeVerdict, readPlaces, rootVerdict } = module_readers_clang_ast_rules;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
 const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
@@ -9131,18 +9411,18 @@ function readClangAst(json) {
     catch (error) {
         return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
     }
-    if (!isObject(root) || root.kind !== "TranslationUnitDecl")
+    const rooted = rootVerdict(isObject(root) && root.kind === "TranslationUnitDecl", isObject(root) && Array.isArray(root.inner));
+    if (rooted === "not-a-translation-unit")
         return { records: [], unread: ["it isn't a translation unit's AST"] };
     // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
-    if (!Array.isArray(root.inner))
+    if (rooted === "no-declarations")
         return { records: [], unread: ["its translation unit holds no list of declarations"] };
-    // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
-    // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
-    const places = new Map();
+    // Every place, in the order clang printed it, to be read from the file and line of the places before it. A declaration
+    // is a node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+    const placeObjects = [];
+    const printed = [];
     const functions = [];
     const unread = [];
-    let file;
-    let line;
     const stack = [{ value: root, node: true }];
     while (stack.length) {
         const { value, node } = stack.pop();
@@ -9151,51 +9431,60 @@ function readClangAst(json) {
                 stack.push({ value: value[index], node });
             continue;
         }
-        if (node && !isObject(value)) {
+        const verdict = node ? nodeVerdict(isObject(value), isObject(value) && value.inner !== undefined, isObject(value) && Array.isArray(value.inner)) : "read";
+        if (verdict === "not-a-node") {
             unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
             continue;
         }
         if (!isObject(value))
             continue;
         if (isPlace(value)) {
-            if (typeof value.file === "string")
-                file = value.file;
-            if (typeof value.line === "number")
-                line = value.line;
-            places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset });
+            placeObjects.push(value);
+            printed.push({
+                fileGiven: typeof value.file === "string", file: typeof value.file === "string" ? value.file : "",
+                lineGiven: typeof value.line === "number", line: typeof value.line === "number" ? value.line : 0, offset: value.offset,
+            });
         }
         if (node && value.kind === "FunctionDecl")
             functions.push(value);
-        if (node && value.inner !== undefined && !Array.isArray(value.inner))
+        if (verdict === "children-not-listed")
             unread.push(`a ${String(value.kind)} node's children aren't a list`);
         const children = Object.entries(value);
         for (let index = children.length - 1; index >= 0; index--)
             stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
     }
+    const read = readPlaces(printed);
+    const places = new Map(placeObjects.map((object, k) => {
+        const place = read[k];
+        return [object, place.known ? { file: place.file, line: place.line, offset: place.offset } : undefined];
+    }));
     const records = [];
     for (const node of functions) {
-        if (node.isImplicit === true)
+        const id = typeof node.id === "string" ? node.id : undefined;
+        const name = typeof node.name === "string" ? node.name : undefined;
+        const earlier = typeof node.previousDecl === "string" ? node.previousDecl : undefined;
+        const shown = name ?? "a function";
+        const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
+        const verdict = functionVerdict(node.isImplicit === true, id !== undefined, name !== undefined, node.previousDecl !== undefined, earlier !== undefined, start !== undefined);
+        if (verdict === "left-out")
             continue;
-        const id = node.id;
-        const name = node.name;
-        const shown = typeof name === "string" ? name : "a function";
-        if (typeof id !== "string" || typeof name !== "string") {
+        if (verdict === "no-id-or-name") {
             unread.push(`${shown} has no id or name`);
             continue;
         }
-        if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
+        if (verdict === "bad-earlier") {
             unread.push(`${name} names its earlier declaration in no way clang does`);
             continue;
         }
-        const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
-        if (start === undefined) {
+        if (verdict === "no-start") {
             unread.push(`${name} (${id}) starts at no place in a file`);
             continue;
         }
+        // functionVerdict gives "record" only to a declaration with an id, a name and a start: its proved contract.
         const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
         const body = inner.find(child => child.kind === "CompoundStmt");
         records.push({
-            id, name, previous: node.previousDecl, start,
+            id: id, name: name, previous: earlier, start: start,
             type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
             static: node.storageClass === "static",
             body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },
