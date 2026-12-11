@@ -8,7 +8,7 @@ Proof-Driven Development Kit. It adds formal verification to the coding [agent](
 
 ## Agent
 
-A coding agent that you work with in a terminal, such as Claude Code or Codex. The [README](../../README.md) lists the agents that PDD Kit works in.
+A coding agent that you work with in a terminal, such as Claude Code or Codex. [Supported agents](../../README.md#supported-agents) lists the agents that PDD Kit works in.
 
 ## Integration
 

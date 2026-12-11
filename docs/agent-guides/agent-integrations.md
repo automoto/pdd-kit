@@ -269,9 +269,9 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    </details>
 8. Add the docs:
-   - The agent's row in "What setup does for each agent" in [`README.md`](../../README.md) and in [`docs/getting-started/installation.md`](../getting-started/installation.md#what-setup-does-for-each-agent).
+   - The agent's row in [Supported agents](../../README.md#supported-agents) in `README.md` and in [What setup does for each agent](../getting-started/installation.md#what-setup-does-for-each-agent).
    - The agent's `id` in the `--agents` names in both files' option tables.
-   - The agent's name in the README's agent line under the title, and in its "How PDD Kit plugs into your agent" diagram.
+   - The agent's name in the README's "How PDD Kit plugs into your agent" diagram.
    - The agent's name in installation.md's "Before you begin" and "Notes for each agent".
    - The agent's row in "Check your agent's integration" in [`docs/reference/verifying-your-install.md`](../reference/verifying-your-install.md#check-your-agents-integration).
    - A user guide, `apps/<agent>/README.md`, with the same sections as the other guides.

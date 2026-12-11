@@ -205,7 +205,7 @@ After the service loads the plugin, the list includes `pdd-kit-manual`, `pdd-pla
 After the integration checks pass, start your agent in your project folder, for example with `claude` or `copilot`. Then ask for these two things:
 
 1. **A structural search.** For example: "Use ast_grep to list every function in src/." The answer lists the functions, with their files and line numbers. With Kiro CLI, give the full path of the folder, because Kiro starts the tool in its own folder. If the agent reports that the native module is missing, see [Check the `ast_grep` native module](#check-the-ast_grep-native-module).
-1. **A proof** of a function in your project. Name the function and the behavior, for example: "Prove that src/cache.rs::insert keeps the capacity bound." The agent loads the `pdd-kit-manual` skill. It then says which path it takes: a [plan](glossary.md#plan), or inline work for a small function.
+1. **A verification request.** Ask in plain words, for example: "Verify my codebase." The agent loads the `pdd-kit-manual` skill, reads your code and tests, and says which path it takes: a [plan](glossary.md#plan), or inline work for one small function.
 
 <details>
 <summary>What happens after you ask for a proof</summary>
@@ -217,7 +217,7 @@ All of this happens in the agent's chat:
 1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the [spec](glossary.md#spec).
 1. **Report.** The agent reports each claim as [proved](glossary.md#proved), [tested](glossary.md#tested) or [trusted](glossary.md#trusted). A claim is proved only when the [proof tool](glossary.md#proof-tool) ran and passed.
 
-For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Try it](../../README.md#try-it).
+For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Demos](../getting-started/demos.md).
 
 Before your first proof, note these points:
 
@@ -239,4 +239,4 @@ These words appear in the report:
 
 ## Next steps
 
-If a check fails, see [Troubleshooting](../getting-started/installation.md#troubleshooting) in the installation guide, or the guide for your agent.
+If a check fails, see [Troubleshooting](../getting-started/troubleshooting.md), or the guide for your agent.

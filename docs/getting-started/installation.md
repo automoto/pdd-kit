@@ -58,7 +58,7 @@ PDD Kit is installed in /Users/you/.pdd-kit/app; the pdd-kit command is /Users/y
 To remove PDD Kit, run: pdd-kit uninstall
 ```
 
-Do the steps in the `What's left` list. Usually, you restart each agent. Then run the check command from your agent's row. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills. For more checks, see [Verify your install](../reference/verifying-your-install.md). To ask for a first proof, see [Try it](../../README.md#try-it).
+Do the steps in the `What's left` list. Usually, you restart each agent. Then run the check command from your agent's row. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills. For more checks, see [Verify your install](../reference/verifying-your-install.md). To ask for a first proof, see [Demos](demos.md).
 
 ### Choose options
 
@@ -137,7 +137,7 @@ The installer stops, and installs nothing, in these cases:
 - `~/.pdd-kit` is a link, not a folder.
 - A download fails, or a build does not match its SHA-256 or its provenance.
 - No release is built for your machine, such as FreeBSD, or the release has no build for your machine. The installer names the machines that have a build. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md).
-- The native module of the release does not load on your machine. The installer shows the load error. See [Troubleshooting](#troubleshooting).
+- The native module of the release does not load on your machine. The installer shows the load error. See [Troubleshooting](troubleshooting.md).
 
 </details>
 
@@ -252,20 +252,9 @@ Uninstall takes these options:
 
 ## Troubleshooting
 
-| Problem | Fix |
-| --- | --- |
-| Node.js is missing or too old. | Install Node.js 24.20 or later. Check it with `node --version`, then run the installer again. |
-| The installer cannot look up or download the release. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](#install-with-your-github-sign-in). |
-| The installer or setup says `PDD Kit can't load its native module for PLATFORM`. | The `Load errors` line gives the error codes of the native module of the release, which does not load. Run the installer again, with the same options as before. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. Remove any private path or secret from them first. To confirm a fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
-| The installer says `No release of PDD Kit is built for this machine`, or that a release `has no build for this machine`. | No release has a build for your machine. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md). That build needs Rust and a C compiler. |
-| A checkout install warns that `ast_grep` is unavailable. | The native module of the checkout did not build. Install Rust and a C compiler, as [Contributing](../../CONTRIBUTING.md#prepare-a-checkout) says. Then run the installer again. |
-| `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
-| `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the line that the installer printed. Then open a new terminal. On Windows, open a new terminal. |
-| A setup row says `not found: no … in an absolute PATH folder` for an agent that you use. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
-| A setup row says that the agent has a `pdd-kit` integration from another source. | Remove it with the command in the row. Then run `pdd-kit setup` again. |
-| An MCP integration reports that `pdd-kit` is not on `PATH`. | Start the agent from a shell where `pdd-kit --version` works. |
+For common installer, `PATH`, native module and agent setup errors, see [Troubleshooting](troubleshooting.md).
 
 ## Next steps
 
 - To check each part of the install, see [Verify your install](../reference/verifying-your-install.md).
-- To try PDD Kit, ask your agent for a proof in your own words. See [Try it](../../README.md#try-it) in the README.
+- To try PDD Kit, ask your agent for a proof in your own words. See [Demos](demos.md).

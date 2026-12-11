@@ -6,8 +6,8 @@ This page is for people who use Proof-Driven Development Kit (PDD Kit) and need 
 
 Choose the channel for your need:
 
-- **A problem with the installer:** first see [Troubleshooting](docs/getting-started/installation.md#troubleshooting) in the installation guide. If it does not help, open a bug issue with the installer command and its full output.
-- **A bug, a usage question, or a request for a feature or a coding agent:** open a [GitHub issue](https://github.com/githubnext/pdd-kit/issues). You need a GitHub account. Search the existing issues first. The [README](README.md) lists the agents that PDD Kit works in.
+- **A problem with the installer:** first see [Troubleshooting](docs/getting-started/troubleshooting.md). If it does not help, open a bug issue with the installer command and its full output.
+- **A bug, a usage question, or a request for a feature or a coding agent:** open a [GitHub issue](https://github.com/githubnext/pdd-kit/issues). You need a GitHub account. Search the existing issues first. [Supported agents](README.md#supported-agents) lists the agents that PDD Kit works in.
 - **A security vulnerability:** report it privately by email, as [SECURITY.md](SECURITY.md) describes. Do not open a public issue, discussion or pull request.
 
 ## What to include in a bug report

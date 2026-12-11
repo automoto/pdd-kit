@@ -1,46 +1,47 @@
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp" />
-    <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/hero-light.webp" />
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.gif" />
-    <img src=".github/assets/hero-light.gif" alt="An animation in an app window titled src/cache.rs, floating on a soft pastel background. A promise types out: insert never grows the cache past its capacity. Beside it is a grid of squares, one for each input. Tests check 6 inputs and turn those squares green. Then the proof sweeps across the whole grid, turning the squares green, and catches one in red: len() = capacity + 1. Your agent fixes the code, the red square turns green, and the proof reads proved for every input." width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-light.png" />
+    <img src=".github/assets/hero-light.png" alt="PDD Kit: Proof infrastructure to make agent code trustable." width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <strong>Building trust in the code that your agents wrote</strong>
+  <em>PDD Kit is <a href="https://github.com/githubnext/pdd-kit/actions/workflows/test.yml">built with PDD Kit</a>.</em>
 </p>
 
 <p align="center">
-  Atomic · Pi · Claude Code · Codex · Copilot CLI · Gemini CLI · OpenCode · Droid · Amp · Kiro CLI
+  <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
-<p align="center">
-  <a href="#install">Install</a> · <a href="#try-it">Try it</a> · <a href="#fix-common-problems">Fix common problems</a> · <a href="#how-it-works">How it works</a> · <a href="docs/reference/glossary.md">Glossary</a>
-</p>
+Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent of your choice. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and ships that verified code while reporting what is [proven, tested, and trusted](#ship-it-and-report-honestly).
 
-# PDD Kit
+## What is formal verification?
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent you already use. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and reports what is [proved, tested and trusted](#ship-it-and-report-honestly).
+Formal verification is a methodology that lets you mathematically prove that every case you defined is correct.
 
-**It plugs into your agent.** One installer adds PDD Kit to each agent it finds. Every agent gets the same [skills](docs/reference/glossary.md#skill), the [`pdd-kit` command](docs/reference/glossary.md#pdd-kit-command) and the [`ast_grep`](docs/reference/glossary.md#ast_grep) code-search tool. You work in your agent, with no separate app.
+### Why should I care?
+
+Your coding agent writes code faster than anyone can review it, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
+
+PDD Kit lets you write correct code with the agent you already use. If this sounds like something you'd like, **[Try it now&nbsp;→](#install)**.
 
 ## What it does
 
 ### Plan a spec with you
 
-Ask in plain words: "Prove that `src/cache.rs::insert` keeps the capacity bound." PDD Kit reads the code, tests and history. It asks you only what they do not settle. Then it writes the spec on your code, or in a [model](docs/reference/glossary.md#model), with SPOTs: small concrete behaviors that the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec before you approve the plan.
+Ask PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it writes the [spec](docs/reference/glossary.md#spec) on your code, or in a [model](docs/reference/glossary.md#model), with [SPOTs](docs/reference/glossary.md#spot): small concrete examples the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec for inconsistencies before you approve the plan.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Prove that src/cache.rs::insert keeps the capacity bound. pdd-plan replies: The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: spec, contracts and SPOTs, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads the code, tests and history, and asks only what they don't settle." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks you when it needs more context." width="600" />
   </picture>
 </p>
 
 ### Prove the code
 
-PDD Kit proves the code [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts it. Verus proves Rust, LemmaScript proves TypeScript, and Pulse proves C and C#. TLA+ checks a model of each protocol and state machine, and tests tie the model to your code. Other code, such as Python, stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, but no proof covers it.
+PDD Kit proves code in [supported languages](#supported-languages) directly [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts it. For protocols and state machines, it checks a [model](docs/reference/glossary.md#model) and ties it to your code with tests. Everything else stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, and the report says no proof covers it.
 
 <p align="center">
   <picture>
@@ -62,25 +63,38 @@ Once the proof passes, two adversaries, separate agents on other model families,
 
 ### Ship it, and report honestly
 
-`pdd-ship` adds the proof to your build and CI, so a change that breaks the proof fails CI. The report marks each claim with one of these words:
+Proofs run in Continuous Integration (CI)
 
-| Mark | What it means for you |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
+    <img src=".github/assets/feature-ci-light.webp" alt="A passing GitHub Actions workflow run for githubnext/pdd-kit test.yml on main at commit c3a2835. Four passing checks are listed with green checkmarks: proofs (Verus) for packages/natives/kernel with trust account: justified in 12m 40s, proofs (LemmaScript) across 24 runners with trust account: justified in 13m 56s, proofs (TLA+) for models/tla with no error has been found in 9m 10s, and test (ubuntu-latest) across 8 runners in 5m 53s. Footer reads GitHub Actions, Verus, LemmaScript and TLA+, All checks passed. Caption: Proofs run in GitHub Actions on every commit. A change that breaks a proof or drops a TRUSTED reason fails CI before it merges." width="600" />
+  </picture>
+</p>
+
+PDD Kit never claims more than it has proven. For any code it ships, it returns one of four labels:
+
+| Label | What it means for you |
 | --- | --- |
-| **Proved** | The proof tool ran and passed. The claim holds for every input that the spec covers. |
-| **Tested** | Tests passed for the inputs that they check. Other inputs are not checked. |
-| **Trusted** | Assumed without a proof, such as a library or the operating system. A `// TRUSTED:` comment above it in your code gives the reason. If the reason is wrong, a claim that relies on it can be wrong. |
-| **Not promised** | Outside the report, such as speed, or behavior that nobody wrote down. |
+| **Proven** | The proof checker ran and passed. The claim holds for every input the spec covers. |
+| **Tested** | Tests ran and passed for the inputs they check. Other inputs are not checked. |
+| **Trusted** | Assumed without a proof, such as a library or the operating system, with a `// TRUSTED:` reason in your code. |
+| **Not applicable** | Outside what a proof checks, such as runtime speed or behavior nobody specified. |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="An example report for src/cache.rs in three groups. Proved for every input: cache::insert keeps len() ≤ capacity, and cache::evict removes the oldest entry. Tested, or trusted with a reason: eviction order under concurrent inserts is tested; the hash function and the allocator are trusted, std, not modeled. Not promised: how fast it runs, and anything nobody wrote down. Caption: Proved means the proof checker ran and passed. Every other claim is marked tested or trusted, with its reason." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="An example report for src/cache.rs in three groups. Proven for every input: cache::insert keeps len() ≤ capacity, and cache::evict removes the oldest entry. Tested, or trusted with a reason: eviction order under concurrent inserts is tested; the hash function and the allocator are trusted, std, not modeled. Not applicable: how fast it runs, and anything nobody specified. Caption: Proven means the proof checker ran and passed. Every other claim is marked tested, trusted with its reason, or not applicable." width="600" />
   </picture>
 </p>
 
-## Install
+## Getting started
 
-The installer adds PDD Kit to each agent it finds. It installs for your user only, without `sudo`. It needs Node.js 24.20 or later. To check your version, run `node --version`.
+Install PDD Kit once, then ask your coding agent to verify your code.
+
+### Install
+
+Requires Node.js 24.20 or later (`node --version`). The installer installs for your user only, without `sudo`, and adds PDD Kit to every [supported agent](#supported-agents) it finds.
 
 On macOS and Linux, run:
 
@@ -94,26 +108,12 @@ On Windows, run in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-The installer prints each step, then one row for each agent, such as `installed`, `not found`, or `failed` and why. With `--agents claude` on Linux, the output ends like this:
+Restart your agent if the installer asks. Prebuilt releases include the [native module](docs/reference/glossary.md#native-module) for macOS, Linux and Windows on x64 and arm64, so you need no compiler.
 
-```text
-Agent        Result     Check
-Claude Code  installed  claude plugin details pdd-kit@pdd-kit
+<details>
+<summary>Installer options, GitHub sign-in, update and uninstall</summary>
 
-What's left:
-  Claude Code: Restart Claude Code.
-
-ast_grep: PDD Kit's native module loads.
-
-PDD Kit is installed in /home/you/.pdd-kit/app; the pdd-kit command is /home/you/.local/bin/pdd-kit.
-To remove PDD Kit, run: pdd-kit uninstall
-```
-
-Do what the `What's left` lines say. Then run the command in each agent's `Check` column. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills and the `pdd-kit` and `pldb` MCP servers. To check inside any agent, start it in a project and ask `Use ast_grep to list every function in FOLDER.` Replace `FOLDER` with the full path of a folder in the project. The answer lists each function with its file and line.
-
-For the checks of each agent, see [Verify your install](docs/reference/verifying-your-install.md). For every step and option, see [Install PDD Kit](docs/getting-started/installation.md).
-
-The installer takes the following options:
+The installer takes these options:
 
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
@@ -135,13 +135,6 @@ On Windows, put them after the script block:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
 ```
 
-The installer installs the latest stable release. While PDD Kit has no stable release, it installs the newest prerelease and tells you. Each release has a build for macOS, Linux and Windows, on x64 and arm64. The build includes the [native module](docs/reference/glossary.md#native-module) that `ast_grep` uses, so you need no compiler.
-
-On other machines, the installer stops and installs nothing. To build PDD Kit there from source, see [CONTRIBUTING.md](CONTRIBUTING.md). To learn what the installer changes, see [What the installer changes](docs/getting-started/installation.md#what-the-installer-changes).
-
-<details>
-<summary>Install with your GitHub sign-in</summary>
-
 When a download needs your GitHub sign-in, run the installer through the signed-in [GitHub CLI](https://cli.github.com). On macOS and Linux, run:
 
 ```bash
@@ -154,14 +147,38 @@ On Windows, run in PowerShell:
 & ([scriptblock]::Create((gh api repos/githubnext/pdd-kit/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String)))
 ```
 
-Pass options as before, for example `| bash -s -- --minimal`.
+- **Update:** run the installer again. In a checkout, run `git pull`, then run the installer from the checkout.
+- **Uninstall:** run `pdd-kit uninstall`. It lists what it removes and keeps, asks you to type `yes`, and keeps your plans.
+- **Full guide:** see [Install PDD Kit](docs/getting-started/installation.md), [Verify your install](docs/reference/verifying-your-install.md) and [Troubleshooting](docs/getting-started/troubleshooting.md).
 
 </details>
 
-<details>
-<summary>What setup does for each agent</summary>
+### Run your first proof
 
-[Setup](docs/reference/glossary.md#setup) uses each agent's own commands. It never replaces a `pdd-kit` [integration](docs/reference/glossary.md#integration) from another source. In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout.
+Start your coding agent in your project folder, then ask:
+
+```text
+Verify my codebase.
+```
+
+Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a [plan](docs/reference/glossary.md#plan) in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
+
+For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
+
+## Supported languages
+
+PDD Kit proves these languages [in place](docs/reference/glossary.md#in-place), directly in the code you already have:
+
+| Language | Proof tool |
+| --- | --- |
+| **Rust** | Verus |
+| **TypeScript** | LemmaScript |
+| **C** | Pulse |
+| **C#** | Pulse |
+
+Other languages, such as Python or Go, are covered by a TLA+ [model](docs/reference/glossary.md#model) checked against your code for protocols and state machines, or stay a [trusted](docs/reference/glossary.md#trusted) boundary that tests check. For how PDD Kit selects a backend and pins each tool, see [Proof backends](packages/core/docs/proof-backends.md).
+
+## Supported agents
 
 | Agent | What setup does | Check | Guide |
 | --- | --- | --- | --- |
@@ -176,77 +193,7 @@ Pass options as before, for example `| bash -s -- --minimal`.
 | **OpenCode** | Adds the PDD Kit plugin to the `plugin` list in `~/.config/opencode/opencode.json`. | That `plugin` list | [README](apps/opencode-plugin/README.md) |
 | **Amp** | Links the PDD Kit plugin into `~/.config/amp/plugins/pdd-kit`, and adds the `pldb` MCP server unless Amp already has one. | `amp plugins list` | [README](apps/amp-plugin/README.md) |
 
-</details>
-
-To add PDD Kit to an agent that you install later, run `pdd-kit setup` again.
-
-### Update
-
-Run the installer again. Setup then updates each agent's integration. In a checkout, run `git pull`, and then run the installer from the checkout.
-
-### Uninstall
-
-To remove PDD Kit from each agent and from your machine, run:
-
-```bash
-pdd-kit uninstall
-```
-
-Uninstall lists what it removes and keeps, and asks you to type `yes`. It keeps your plans. For its options, see [Uninstall](docs/getting-started/installation.md#uninstall).
-
-## Try it
-
-Start your agent in your project's folder, for example `cd my-project`, then `claude`. Then ask for what you want proved, in your own words:
-
-```text
-Prove that src/cache.rs::insert keeps the capacity bound.
-Plan lib/parser.c::parse, and keep its error behavior.
-Which proof backend would take src/queue.ts, and why?
-```
-
-The agent loads the `pdd-kit-manual` skill, which picks one of two paths and tells you which:
-
-- **Several [units](docs/reference/glossary.md#unit), or intent that is not clear:** PDD Kit writes a plan. It proves the plan after you approve it.
-- **One small, pure function:** PDD Kit does the work inline and replies in the chat. It calls a result proved only if a check that it ran passed.
-
-### What you see
-
-On the plan path, you see these steps in your agent:
-
-1. **Questions.** The agent reads your code, tests and history. In the chat, it asks only what they do not settle, with choices.
-1. **The spec.** It writes the spec and SPOTs in your project, most often on your own code and tests. Two reviewers check them.
-1. **The plan.** It writes the plan in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Then it asks you to review the plan. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
-1. **The proof.** The first time a proof backend is needed, PDD Kit installs its proof tool in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and the adversaries try to break the proof.
-1. **CI.** `pdd-ship` edits your build and CI files to run the proof, with no separate question. It pushes nothing unless you ask. To skip this step, ask for a proof only.
-1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proved, tested and trusted, with each command that it ran and the exit code. Only a pass is a proof.
-
-The agent sets the first line of `decisions.md` in the plan folder, and your reply does not change it. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
-
-### Commands
-
-You can also run the `pdd-kit` command yourself:
-
-| Command | What it does |
-| --- | --- |
-| `pdd-kit setup` | Adds PDD Kit to each agent on this machine, or updates it. It takes `--agents LIST` and `--dry-run`, as the installer does. |
-| `pdd-kit uninstall` | Removes PDD Kit from each agent and from this machine. |
-| `pdd-kit tool …` | Runs a proof backend's tools and checks plans. `pdd-kit tool backend src/parser.rs::parse` names the backend for that function, and why. |
-| `pdd-kit mcp` | Serves `ast_grep` to an agent over the Model Context Protocol (MCP). |
-| `pdd-kit help` | Prints the usage, or with `COMMAND`, the help of one command. |
-
-## Fix common problems
-
-The following table shows what to do when the installer or setup prints a problem:
-
-| The output says | Do this |
-| --- | --- |
-| `PDD Kit can't load its native module for PLATFORM` | The `Load errors` line gives the error codes of the [native module](docs/reference/glossary.md#native-module) of the release, which does not load. Run the installer again. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. Remove any private path or secret from them first. For other errors, see [Structural source search](packages/core/docs/ast-grep.md). |
-| `No release of PDD Kit is built for this machine`, or a release `has no build for this machine` | No release has a build for your machine. To build PDD Kit from source, see [CONTRIBUTING.md](CONTRIBUTING.md). That build needs Rust and a C compiler. |
-| `… is not on PATH, and agents need pdd-kit there` | Run the command that the installer prints after this line, then open a new terminal. |
-| `not found: no claude in an absolute PATH folder`, or another agent | Install the agent, or put its command on your `PATH`. Then run `pdd-kit setup`. |
-| `failed:` and a reason, in an agent's row | Fix what the reason says, then run `pdd-kit setup` again. |
-
-For other problems, see [Troubleshooting](docs/getting-started/installation.md#troubleshooting). To ask for help, see [Support](SUPPORT.md).
+In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. [Setup](docs/reference/glossary.md#setup) uses each agent's own commands and never replaces a `pdd-kit` [integration](docs/reference/glossary.md#integration) from another source. For full per-agent checks, see [Verify your install](docs/reference/verifying-your-install.md).
 
 ## How it works
 
@@ -261,7 +208,7 @@ flowchart LR
     plan -- "you approve the plan" --> prove["pdd-prove<br/>proof, 2 adversaries"]
     prove -- "break found" --> prove
     prove --> ship["pdd-ship<br/>build and CI gate"]
-    inline --> report["Report<br/>proved · tested · trusted"]
+    inline --> report["Report<br/>proven · tested<br/>trusted · not applicable"]
     ship --> report
 ```
 
@@ -368,11 +315,11 @@ Each integration brings these parts with it. Where an agent's plugin cannot hold
 
 </details>
 
-The [repository map](docs/agent-guides/project-and-development.md) shows where each part lives.
+More docs: [Demos](docs/getting-started/demos.md) · [Install guide](docs/getting-started/installation.md) · [Troubleshooting](docs/getting-started/troubleshooting.md) · [Glossary](docs/reference/glossary.md) · [Repository map](docs/agent-guides/project-and-development.md).
 
 ## Get help
 
-To report a bug, ask a question or suggest a feature, see [SUPPORT.md](SUPPORT.md).
+For common installer and setup errors, see [Troubleshooting](docs/getting-started/troubleshooting.md). To report a bug, ask a question or suggest a feature, see [SUPPORT.md](SUPPORT.md).
 
 ## Security
 
