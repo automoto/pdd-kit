@@ -10,57 +10,101 @@ prove_correct isBlank by
 prove_correct nameSpan by
   velvet_vcgen [nameSpan] with finish [Pure.nameSpan]
 
-set_option maxHeartbeats 0 in
+open Lean Elab Tactic Meta in
+/-- Each goal whose tag the table names, tried with `grind`, then with its branches split, holding only the loop invariants
+the table names for it: with all nineteen in scope `grind` searches for seconds a goal. Goals neither closes, and those
+the table doesn't name, stay, with every hypothesis. -/
+elab "grind_by_tag" : tactic => do
+  let always := ["invariant_1", "invariant_2", "invariant_3", "invariant_8", "invariant_18", "invariant_19"]
+  let table : List (String × List String) := [
+    ("invariant_4", ["invariant_4", "invariant_6"]), ("invariant_5", ["invariant_5"]), ("invariant_6", []), ("invariant_7", []),
+    ("invariant_9", ["invariant_9"]), ("invariant_12", ["invariant_9", "invariant_12"]),
+    ("invariant_13", ["invariant_9", "invariant_12", "invariant_13", "invariant_15"]), ("invariant_14", ["invariant_14", "invariant_16"]),
+    ("invariant_15", ["invariant_9", "invariant_12", "invariant_15"]), ("invariant_16", ["invariant_12", "invariant_14", "invariant_16"]),
+    ("invariant_17", ["invariant_9", "invariant_14", "invariant_17"]), ("invariant_18", []), ("invariant_19", ["invariant_9"]),
+    ("ensures_1", []), ("ensures_2", ["invariant_4"]), ("ensures_3", ["invariant_5"]), ("ensures_4", []), ("ensures_5", []),
+    ("ensures_6", ["invariant_9", "invariant_12"]), ("ensures_7", ["invariant_10", "invariant_12"]),
+    ("ensures_9", ["invariant_14", "invariant_17"]),
+    ("ensures_10", ["invariant_12", "invariant_15"]), ("ensures_11", ["invariant_12", "invariant_14", "invariant_16"])]
+  let mut rest : List MVarId := []
+  for g in (← getGoals) do
+    match table.lookup (← g.getTag).toString with
+    | none => rest := rest ++ [g]
+    | some extra =>
+      let keep := always ++ extra
+      let lctx := (← g.getDecl).lctx
+      let drop := lctx.foldl (init := #[]) fun acc d =>
+        if d.userName.toString.startsWith "invariant_" && !keep.contains d.userName.toString then acc.push d.fvarId else acc
+      -- Clearing assigns `g`, and an attempt that leaves goals open keeps what it assigned, so each attempt starts from
+      -- the state with `small` alone, and a goal neither closes goes back to the state before the clearing.
+      let before ← saveState
+      let small ← g.tryClearMany drop
+      let cleared ← saveState
+      let closed ← [← `(tactic| grind (splits := 12)), ← `(tactic| (intros; split_ifs <;> (try omega) <;> grind))].anyM fun t => do
+        cleared.restore
+        setGoals [small]
+        try
+          evalTactic t
+          pure (← getGoals).isEmpty
+        catch _ => pure false
+      unless closed do
+        before.restore
+        rest := rest ++ [g]
+  setGoals rest
+
+set_option maxHeartbeats 4000000 in
 prove_correct ruleNames by
   velvet_vcgen [ruleNames]
   all_goals (try (expose_names; simp only [DepfileNames.push_get!, Array.size_push, Pure.isBlank, decide_eq_true_eq,
-    Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true, Bool.default_bool, Bool.or_eq_false_iff,
-    Bool.and_eq_false_iff, Bool.not_eq_false', decide_eq_false_iff_not, Bool.not_false] at *))
+    Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, Bool.default_bool, Bool.or_eq_false_iff,
+    Bool.and_eq_false_iff, decide_eq_false_iff_not, Bool.not_false] at *))
   all_goals (try (first | omega | (intros; omega) | (simp; done)))
   all_goals (try (have inv7' := DepfileNames.escaped_at _ _ _ _ invariant_7))
   all_goals (try (simp only [invariant_3] at *))
-  all_goals (try (grind (splits := 12)))
-  all_goals (try (intros; split_ifs <;> (try omega) <;> grind))
-  case invariant_17 =>
-    intro _ p hp
-    by_cases h0 : 0 < spans.size
-    · rw [if_pos h0] at hp
-      obtain ⟨h9a, h9b, -⟩ := invariant_9 0 (by omega)
-      have hpi : p < i := by omega
-      rw [if_pos hpi]
-      exact invariant_17 (by omega) p hp
-    · rw [if_neg h0, if_pos (by omega), ensures_1_1] at hp
-      have hs := invariant_18 if_cond.2
-      have hpi : p < i := by omega
-      rw [if_pos hpi]
-      exact invariant_14 if_cond.2 (by omega) p hp
-  case invariant_12 =>
-    intro hin
-    obtain ⟨h1, h2⟩ := invariant_12 hin
-    refine ⟨h1, fun p hp1 hp2 => ?_⟩
-    by_cases hpi : p < i
-    · simp only [if_pos hpi]
-      exact h2 p hp1 hpi
-    · have hpe : p = i := by omega
-      simp only [hpi, if_false, hpe, if_true, lt_irrefl]
-      rw [ensures_1] at if_cond
-      simp only [hin, and_true] at if_cond
-      simp only [Bool.not_eq_true]
-      exact ⟨fun ⟨hb, he⟩ => if_cond (Or.inl ⟨hb, he⟩), fun ⟨hl, hbs, he⟩ => if_cond (Or.inr ⟨⟨hl, hbs⟩, he⟩)⟩
+  grind_by_tag
+  -- The names, spans and escapes a branch leaves as they were: every index a name's span covers, or a gap between two
+  -- names, is before the index, where the escapes pushed are the ones before.
+  all_goals first
+    | (intro k hk p hp1 hp2
+       obtain ⟨-, h9b, -⟩ := invariant_9 k hk
+       have hpi : p < i := by omega
+       simp only [ite_eq_left hpi]
+       exact invariant_10 k hk p hp1 hp2)
+    | (intro k hk
+       obtain ⟨h1, h2⟩ := invariant_11 k hk
+       refine ⟨h1, fun p hp1 hp2 => ?_⟩
+       obtain ⟨h9a, h9b, -⟩ := invariant_9 (k + 1) hk
+       have hpi : p < i := by omega
+       simp only [ite_eq_left hpi]
+       exact h2 p hp1 hp2)
+    -- A name ends: its span is the one pushed, from its start to the index.
+    | (intro k hk p hp1 hp2
+       by_cases hk0 : k < spans.size
+       · rw [ite_eq_left hk0] at hp1 hp2
+         obtain ⟨-, h9b, -⟩ := invariant_9 k (by omega)
+         have hpi : p < i := by omega
+         simp only [ite_eq_left hpi]
+         exact invariant_10 k (by omega) p hp1 hp2
+       · rw [ite_eq_right hk0, ite_eq_left (show k = spans.size by omega), ensures_1_1] at hp1
+         rw [ite_eq_right hk0, ite_eq_left (show k = spans.size by omega), ensures_2] at hp2
+         have hpi : p < i := by omega
+         simp only [ite_eq_left hpi]
+         exact (invariant_12 if_cond.2).2 p hp1 hpi)
+    | skip
   case invariant_11 =>
     intro k hk
     by_cases hk1 : k + 1 < spans.size
     · have hk0 : k < spans.size := by omega
-      simp only [if_pos hk0, if_pos hk1]
+      simp only [ite_eq_left hk0, ite_eq_left hk1]
       obtain ⟨h1, h2⟩ := invariant_11 k (by omega)
       refine ⟨h1, fun p hp1 hp2 => ?_⟩
       obtain ⟨h9a, h9b, -⟩ := invariant_9 (k + 1) (by omega)
       have hpi : p < i := by omega
-      simp only [if_pos hpi]
+      simp only [ite_eq_left hpi]
       exact h2 p hp1 hp2
     · have hke : k + 1 = spans.size := by omega
       have hk0 : k < spans.size := by omega
-      simp only [if_pos hk0, if_neg hk1, if_pos hke, ensures_1_1]
+      simp only [ite_eq_left hk0, ite_eq_right hk1, ite_eq_left hke, ensures_1_1]
       obtain ⟨h1, -⟩ := invariant_12 if_cond.2
       have hne : 0 < names.size := by omega
       have hkl : names.size - 1 = k := by omega
@@ -70,24 +114,17 @@ prove_correct ruleNames by
       refine ⟨h, fun p hp1 hp2 => ?_⟩
       have hs := invariant_18 if_cond.2
       have hpi : p < i := by omega
-      simp only [if_pos hpi]
+      simp only [ite_eq_left hpi]
       exact invariant_13 if_cond.2 hne p (by rw [hkl]; exact hp1) hp2
-  case ensures_9 =>
-    intro _ p hp
-    by_cases h0 : 0 < spans.size
-    · rw [if_pos h0] at hp
-      exact invariant_17 (by omega) p hp
-    · rw [if_neg h0, if_pos (by omega), ensures_1] at hp
-      exact invariant_14 if_cond (by omega) p hp
   case ensures_8 =>
     intro k hk
     by_cases hk1 : k + 1 < spans.size
     · have hk0 : k < spans.size := by omega
-      simp only [if_pos hk0, if_pos hk1]
+      simp only [ite_eq_left hk0, ite_eq_left hk1]
       exact invariant_11 k (by omega)
     · have hke : k + 1 = spans.size := by omega
       have hk0 : k < spans.size := by omega
-      simp only [if_pos hk0, if_neg hk1, if_pos hke, ensures_1]
+      simp only [ite_eq_left hk0, ite_eq_right hk1, ite_eq_left hke, ensures_1]
       obtain ⟨h1, -⟩ := invariant_12 if_cond
       have hne : 0 < names.size := by omega
       have hkl : names.size - 1 = k := by omega
@@ -95,25 +132,6 @@ prove_correct ruleNames by
       · omega
       rw [hkl] at h
       exact ⟨h, fun p hp1 hp2 => invariant_13 if_cond hne p (by rw [hkl]; exact hp1) hp2⟩
-  case ensures_7 =>
-    have hi : i = rule.length := by omega
-    intro k hk p hp1 hp2
-    have key : ¬((JSString.slice rule (↑p) (↑p + 1) = " " ∨ JSString.slice rule (↑p) (↑p + 1) = "\t") ∧ ¬escapes[p]! = true) ∧
-        ¬(p + 1 = rule.length ∧ JSString.slice rule (↑p) (↑p + 1) = "\\" ∧ ¬escapes[p]! = true) := by
-      by_cases hk0 : k < spans.size
-      · simp only [if_pos hk0] at hp1 hp2
-        exact invariant_10 k (by omega) p hp1 hp2
-      · simp only [if_neg hk0, if_pos (show k = spans.size by omega), ensures_1, ensures_2] at hp1 hp2
-        exact (invariant_12 if_cond).2 p hp1 (by omega)
-    refine ⟨key.1, fun ⟨⟨⟨hl, hbs⟩, he⟩, hp⟩ => key.2 ⟨hp, ?_, ?_⟩⟩
-    · have e1 : ((rule.length : Int) - 1) = (p : Int) := by omega
-      have hl' : rule.length = p + 1 := by omega
-      rw [e1] at hbs
-      rw [hl'] at hbs
-      push_cast at hbs
-      exact hbs
-    · rw [show rule.length - 1 = p by omega] at he
-      simp [he]
 
 set_option maxHeartbeats 2000000 in
 prove_correct unescapeName by
