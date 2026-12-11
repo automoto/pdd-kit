@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseVir, readVirPath, VirLogError, type VirNode } from "../src/backends/verus/vir.ts";
+import { describeTrustItems, trustItems } from "../src/backends/verus/trust.ts";
+import { parseVir, readImplNames, readVirLog, readVirPath, VirLogError, type VirNode } from "../src/backends/verus/vir.ts";
 import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src/backends/verus/vir-rules.ts";
 
 // The proofs of vir-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each rule tests a
@@ -115,7 +116,10 @@ function previousParse(text: string): VirNode[] {
       }
       if (end >= text.length) throw new VirLogError(`a string that starts at offset ${index} never ends`);
       const value = unescape(text.slice(index + 1, end));
-      if (value === undefined) throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${text.slice(index, Math.min(end + 1, index + 200))}`);
+      // The one change from the regular expressions' words: the string is written with each C0 or C1 control as \u{…},
+      // as vir.ts writes the log's text into every refusal, since the character after a backslash can be ESC.
+      const written = text.slice(index, Math.min(end + 1, index + 200)).replace(/[\u0000-\u001f\u0080-\u009f]/g, c => `\\u{${c.charCodeAt(0).toString(16)}}`);
+      if (value === undefined) throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${written}`);
       add({ t: "str", s: value });
       index = end + 1;
     } else {
@@ -167,5 +171,53 @@ test("vir.ts reads every form and path as the regular expressions it replaced di
     let t = ["app", "", "vstd", "a:b", ":"][next(5)]! + ["::", ":", ":::", "", "::::"][next(5)]!;
     for (let k = next(4); k > 0; k--) t += ["::", ":::", ":"][next(3)]! + segments[next(segments.length)]!;
     assert.deepEqual(outcome(() => readVirPath(t)), outcome(() => previousPath(t)), JSON.stringify(t));
+  }
+});
+
+test("a log whose atom holds a C1 control or ESC is refused at that atom, before readVirPath reads it, and no refusal of the log or its impl names, nor a trust item read from them, prints a C0 or C1 control", () => {
+  // checkPaths hands readVirPath only the atoms readVirForm read, and an atom holds no control character, so the path
+  // readVirPath's refusal prints as it is never holds one. With a printable character in its place, the atom gets there.
+  const log = (c: string) => `(trait app::tdis%x${c}y)\n(arch_word_bits (ArchWordBits Either32Or64))\n`;
+  assert.throws(() => readVirLog(log("z")), { message: 'a path segment the pinned Verus never writes, "tdis%xzy", in app::tdis%xzy' });
+  assert.throws(() => readVirLog(log("\u009b")), { message: '"\\u{9b}" at offset 7 is a character Verus never writes outside a string' });
+  assert.throws(() => readVirLog(log("\u001b")), { message: '"\\u001b" at offset 7 is a character Verus never writes outside a string' });
+  // A string's escapes give it control characters, which a refusal that prints its form writes escaped, and so is a
+  // control after a backslash, which no escape Verus writes has.
+  assert.throws(() => readVirLog('(bogus "a\\nb\\u{9b}c")\n'), { message: 'a top-level form of the log isn\'t one the pinned Verus writes: (bogus "a\\u{a}b\\u{9b}c")' });
+  assert.throws(() => readVirLog('(bogus "\\\u001b[2J")\n'), { message: 'the string at offset 7 has an escape Verus never writes: "\\\\u{1b}[2J"' });
+  const fields = ":owning_module None :mode Exec :item_kind Function :attrs None :proxy None :require None :ensure None";
+  assert.throws(() => readVirLog(`(@ "s" (Function :name "\\u{1b}[31m" ${fields}))\n`), { message: 'a Function form\'s :name isn\'t a (Fun :path …): "\\u{1b}[31m"' });
+  // Logs of the pieces the differential above reads, with C1 controls and ESC, inside the forms that hand an atom to
+  // readVirPath or print a form: no refusal holds a C0 or C1 control as it is. A raw newline reaches a refusal only
+  // through readVirPath called directly, as the differential above calls it. DEL is left as it is: it starts no sequence.
+  const controls = [...pieces, "\u001b", "\u0080", "\u0085", "\u009b", "\u009f", "u{9b}", "u{1b}", "app::tdis%x"];
+  const opens = ["", "(trait app::tdis%x", "(Fun :path app::", "(bogus \"", `(@ "s" (Function :name "`, "(@ \"s\" (Function :name (Fun :path app::"];
+  const closes = ["", ")", "\")", `" ${fields}))`, ` ${fields}))`];
+  const { next, text } = generator(13);
+  for (let n = 0; n < 40000; n++) {
+    const t = opens[next(opens.length)]! + text(controls, 8) + closes[next(closes.length)]!;
+    for (const read of [() => parseVir(t), () => readVirLog(t)]) {
+      const { error } = outcome(read);
+      if (error !== undefined) assert.doesNotMatch(error, /[\u0000-\u001f\u0080-\u009f]/, JSON.stringify(t));
+    }
+  }
+  // Impl names, the file Verus writes beside the log, one line `<impl>   ###   <trait>   ###   <types>   ###   <span>` an
+  // impl: with controls in each part, no refusal holds one, and nor does a trust item line the account prints from what
+  // they place. Its impl's type is read from them, and its file, the span's, is a path, printed through printedPath.
+  const implLog = readVirLog("(trait_impl app::impl&%0 core::t%clone::t%Clone)\n(external_fn (Fun :path app::impl&%0::clone))\n(arch_word_bits (ArchWordBits Either32Or64))\n");
+  assert.throws(() => readImplNames("app::impl&%0   ###   core::clone::Clone   ###   app::A\u009b31m   ###   src/lib.rs:3:1: 3:9 (#0)\n", implLog), { message: 'line 1 of the impl names names a type with "\\u{9b}", a character Verus never writes in one: app::A\\u{9b}31m' });
+  const names = readImplNames("app::impl&%0   ###   core::clone::Clone   ###   app::A   ###   src/\u001b[31m.rs:3:1: 3:9 (#0)\n", implLog);
+  assert.match(describeTrustItems(trustItems(implLog, { crate: "app", implNames: names })).join("\n"), /external {2}app::impl&%0::clone {2}"src\/\\u001b\[31m\.rs":3 {2}a method of an impl of core::clone::Clone for app::A /);
+  const parts = [["app::impl&%0", "app::impl&%1", ...controls], ["core::clone::Clone", ...controls], ["app::A", "app::B<u8>", ...controls], ["src/lib.rs:3:1: 3:9 (#0)", "src/", "lib.rs", ":3:1: 3:9 (#", "0)", ...controls]];
+  for (let n = 0; n < 40000; n++) {
+    const line = parts.map(part => text(part, 3) || part[0]!).join(["   ###   ", "   ###   ", "  ###  "][next(3)]!) + ["\n", "\r\n", ""][next(3)]!;
+    let shown: string[] = [];
+    try {
+      shown = describeTrustItems(trustItems(implLog, { crate: "app", implNames: readImplNames(line, implLog) }));
+    } catch (error) {
+      assert.ok(error instanceof VirLogError, String(error));
+      shown = [error.message];
+    }
+    for (const said of shown) assert.doesNotMatch(said, /[\u0000-\u001f\u0080-\u009f]/, JSON.stringify(line));
   }
 });

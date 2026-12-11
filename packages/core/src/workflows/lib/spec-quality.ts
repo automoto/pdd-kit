@@ -391,7 +391,7 @@ const sha256 = (text: string | Buffer) => createHash("sha256").update(text).dige
 const inProject = (cwd: string, path: string) => shownPath(cwd, resolve(cwd, path));
 
 const firstErrors = (schema: TSchema, value: unknown) =>
-    [...Errors(schema, value)].slice(0, 3).map(error => `${error.instancePath || "/"} ${error.message}`).join("; ");
+    [...Errors(schema, value)].slice(0, 3).map(error => `${printedPath(error.instancePath || "/")} ${error.message}`).join("; ");
 
 /** Reads a report of either tool: the kind it is, or why it is neither. A report missing a field, or with a count out of range, is neither. */
 export async function readReport(path: string): Promise<{ mutation: MutationReport } | { differential: DifferentialReport } | { problem: string }> {

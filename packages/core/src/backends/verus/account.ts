@@ -1977,7 +1977,7 @@ function writtenByBuiltin(record: HygieneRecord | undefined, copyCrate: string, 
   return (site, name, writer, producer) => {
     if (!sourceLines.has(site.source)) sourceLines.set(site.source, lineIndex(site.source.text));
     const lines = sourceLines.get(site.source)!;
-    const where = (entry: DeriveEntry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
+    const where = (entry: DeriveEntry) => `#[derive(${printedPath(entry.path)})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
     const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
     // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
     // code wrote the derive, and so pass for it.

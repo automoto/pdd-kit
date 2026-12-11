@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /** One place a diagnostic's span covers: its file as cargo names it, from its first to its last character, lines and columns counted from 1. */
 export type DiagnosticSpan = { file: string; lineStart: number; columnStart: number; lineEnd: number; columnEnd: number; primary: boolean };
 
@@ -93,12 +95,12 @@ export function readVerusRun(stdout: string, quiet: ReadonlySet<string> = quietR
       record = undefined;
     }
     if (!isObject(record) || typeof record.reason !== "string") {
-      unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
+      unread.push(`"${printedText(line.slice(0, 200))}${line.length > 200 ? "…" : ""}"`);
       continue;
     }
     if (quiet.has(record.reason)) continue;
     if (record.reason !== "compiler-message") {
-      unread.push(`a cargo record of reason "${record.reason}"`);
+      unread.push(`a cargo record of reason "${printedText(record.reason)}"`);
       continue;
     }
     const diagnostic = diagnosticOf(record);
@@ -116,7 +118,7 @@ export function readVerusRun(stdout: string, quiet: ReadonlySet<string> = quietR
  */
 export function readVerusDocuments(stdout: string): { records: VerusDocument[]; unread: string[] } {
   const read = readVerusRun(stdout, new Set());
-  return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+  return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${printedText(diagnostic.message.slice(0, 200))}`)] };
 }
 
 /**

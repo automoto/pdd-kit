@@ -64,7 +64,7 @@ export const inProject = (project: string, file: string): { top: string; path: s
 };
 
 /** Why a unit's Rust file can't be placed in a crate: it is outside the project, whose crates are the only ones named. */
-export const outsideProject = (file: string, top: string) => `${file} is outside the project at ${top}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it`;
+export const outsideProject = (file: string, top: string) => `${printedPath(file)} is outside the project at ${printedPath(top)}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it`;
 
 /**
  * The folder, from the project root, of the crate a unit's Rust is in: the nearest folder at or above its first `.rs` file

@@ -162,6 +162,13 @@ test("a plain Verus run's output read for its documents leaves each cargo record
     assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
 });
 
+// What the reader can't read is shown to a person, so each control character Verus or cargo wrote in it is written as \u{…}.
+test("a Verus run's line, cargo record or compiler message it can't read is named with each C0 or C1 control as \\u{…}", () => {
+    const message = JSON.stringify({ reason: "compiler-message", package_id: "p", target: { name: "p", kind: ["lib"] }, message: { level: "error", message: "a\u001b[2Jb\u009b31m", spans: [] } });
+    const read = readVerusDocuments(["\u001b[2Jnot a record\u009b31m", JSON.stringify({ reason: "\u001b]0;x\u0007" }), message, ""].join("\n"));
+    assert.deepEqual(read.unread, ['"\\u{1b}[2Jnot a record\\u{9b}31m"', 'a cargo record of reason "\\u{1b}]0;x\\u{7}"', "a cargo compiler-message, which a plain run never prints there: a\\u{1b}[2Jb\\u{9b}31m"]);
+});
+
 // The pinned Verus's VIR printer stops on an atom it can't print with its sise serializer's panic: the panic's line at
 // sise 0.8.0's serializer.rs:146:9, then `invalid atom "<atom>"`, as a run on `pub fn café()` prints it.
 test("the atoms Verus's VIR printer stopped on are read only from its serializer's panic, never from the words alone", () => {

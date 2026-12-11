@@ -207,7 +207,7 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 }
 
 /** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
-const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${printedPath(cwd)}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
@@ -232,10 +232,10 @@ const inside = (directory: string, path: string) => {
 };
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, that leads out of it. */
-const linkOutOfCopy = (link: string) => `${link} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
+const linkOutOfCopy = (link: string) => `${printedPath(link)} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, whose end it can't read, as a loop's. */
-const linkUnfollowed = (link: string) => `${link} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
+const linkUnfollowed = (link: string) => `${printedPath(link)} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
 
 /**
  * Where the link at `path` leads, every link on the way followed, as the system's own lookup says; null when that says

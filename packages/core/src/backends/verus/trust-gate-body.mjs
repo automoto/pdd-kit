@@ -9,7 +9,8 @@ import * as node_path from "node:path";
 // printed-path.ts
 const module_workflows_lib_printed_path = (() => {
 /**
- * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
+ * gates carry it.
  */
 /**
  * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
@@ -21,7 +22,13 @@ function printedPath(path) {
         return path;
     return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
-return { printedPath };
+/**
+ * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
+ * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
+ * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
+ */
+const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText };
 })();
 
 // shell-words.ts
@@ -2897,12 +2904,12 @@ function endsAtom(c) {
     //@ ensures \result === endsAtom(c)
     return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
 }
-/** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
+/** Whether `c` is a control character, U+0000 to U+001F or U+007F to U+009F, which Verus never writes outside a string. */
 //@ pure
 function isControl(c) {
     // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
     //@ ensures \result === isControl(c)
-    return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
+    return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f".indexOf(c) >= 0;
 }
 /** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
 //@ pure
@@ -3578,6 +3585,11 @@ function spotTabAfterAtom() {
 function spotControlInAtom() {
     return readVirForm("a\u0000b", 0);
 }
+// pdd_spot: an atom that holds a C1 control, here U+009B, which a terminal reads as the start of a sequence, is refused at that character.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
+function spotC1ControlInAtom() {
+    return readVirForm("a\u009bb", 0);
+}
 // pdd_spot: a quote a backslash escapes doesn't close the string, and a space is a character it holds as itself.
 //@ ensures \result.close === 6 && \result.closed === true
 function spotEscapedQuote() {
@@ -3668,12 +3680,13 @@ function spotTripleColon() {
 function spotNoCrate() {
     return readVirPathParts("::a");
 }
-return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotC1ControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
 })();
 
 // vir.ts
 const module_backends_verus_vir = (() => {
 const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module_backends_verus_vir_rules;
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -3703,14 +3716,16 @@ function stringValue(text, start, end) {
     return value;
 }
 /** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
-const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${printedText(text.slice(start, Math.min(end, start + 200)))}`);
+/** A character of the log as a refusal names it: quoted as JSON writes it, with a C1 control, which JSON leaves as it is, as {@link printedText} writes it. */
+const shownCharacter = (c) => printedText(JSON.stringify(c));
 /** Why the log can't be read where `scan` stopped, in words. */
 function formProblem(text, scan) {
     switch (scan.problem) {
         case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
-        case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+        case "string-char": return `the string that starts at offset ${scan.at} holds ${shownCharacter(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
         case "string-end": return `a string that starts at offset ${scan.at} never ends`;
-        case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+        case "atom-char": return `${shownCharacter(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
         default: return "a form is never closed";
     }
 }
@@ -3843,6 +3858,8 @@ function printNode(node) {
         return `"${node.s}"`;
     return `(${node.i.map(printNode).join(" ")})`;
 }
+/** A node as a refusal shows it: printNode's text as {@link printedText} writes it. An atom holds no control, so each is in a string, from an escape (`\n`, `\u{9b}`) the reader read. */
+const shownNode = (node) => printedText(printNode(node));
 const requiredFields = ["name", "owning_module", "mode", "item_kind", "attrs", "proxy", "require", "ensure"];
 /** The atom `node` is, as a path of the log, or undefined for any other node. */
 const pathText = (node) => atomText(node);
@@ -3883,7 +3900,7 @@ function functionOf(form, spanText) {
             throw new VirLogError(`a Function form has no :${name}`);
     const path = pathOf(fields.get("name"));
     if (path === undefined)
-        throw new VirLogError(`a Function form's :name isn't a (Fun :path …): ${printNode(fields.get("name"))}`);
+        throw new VirLogError(`a Function form's :name isn't a (Fun :path …): ${shownNode(fields.get("name"))}`);
     const attrs = fields.get("attrs");
     if (!isList(attrs) || !isAtom(attrs.i[0], "FunctionAttrs"))
         throw new VirLogError(`the function ${path} has no FunctionAttrs`);
@@ -4020,7 +4037,7 @@ function readVirLog(text) {
         }
         else if (!["group_id", "module_id", "arch_word_bits"].some(kind => isAtom(head, kind))) {
             // `vir::printer::write_krate` writes these forms and no other; a damaged or unknown one isn't skipped.
-            throw new VirLogError(`a top-level form of the log isn't one the pinned Verus writes: ${printNode(form).slice(0, 200)}`);
+            throw new VirLogError(`a top-level form of the log isn't one the pinned Verus writes: ${shownNode(form).slice(0, 200)}`);
         }
     });
     if (!isList(last) || !isAtom(last.i[0], "arch_word_bits"))
@@ -4045,11 +4062,16 @@ function readImplNames(text, log) {
     for (const [index, line] of lines.entries()) {
         const parts = line.split("   ###   ");
         if (parts.length !== 4)
-            throw new VirLogError(`a line of the impl names isn't <impl> ### <trait> ### <types> ### <span>: ${line.slice(0, 200)}`);
+            throw new VirLogError(`a line of the impl names isn't <impl> ### <trait> ### <types> ### <span>: ${printedText(line.slice(0, 200))}`);
         const [impl, trait, types, span] = parts;
         const [path, traitPath] = paths[index];
         if (impl.trim() !== friendlyName(path) || trait.trim() !== friendlyName(traitPath))
-            throw new VirLogError(`line ${index + 1} of the impl names is ${impl.trim()} of ${trait.trim()}, and the VIR log's impl there is ${path} of ${traitPath}`);
+            throw new VirLogError(`line ${index + 1} of the impl names is ${printedText(impl.trim())} of ${printedText(trait.trim())}, and the VIR log's impl there is ${path} of ${traitPath}`);
+        // Verus writes the types from Rust names, primitives and numbers (typ_to_diagnostic_str), never with a control
+        // character, and the account prints the impl's type as it is. The span's file is a path, which is printed through printedPath.
+        const control = /[\u0000-\u001f\u0080-\u009f]/.exec(types.trim());
+        if (control)
+            throw new VirLogError(`line ${index + 1} of the impl names names a type with ${shownCharacter(control[0])}, a character Verus never writes in one: ${printedText(types.trim().slice(0, 200))}`);
         let depth = 0;
         let end = types.length;
         for (let at = 0; at < types.length; at++) {
@@ -7649,12 +7671,12 @@ function useReason(key, module, scope) {
         return "; Verus's log, which says what is ghost, couldn't be read";
     const others = paths.filter(path => !fullPaths(path, module, scope.crate).some(full => scope.ghost.has(full)));
     if (others.length)
-        return `; ${others.join(", ")} ${others.length === 1 ? "isn't a spec or proof function, or a trait of only those," : "aren't spec or proof functions, or traits of only those,"} at a path where Verus's log holds nothing else, so import ${others.length === 1 ? "it" : "them"} for the build too, or name ${others.length === 1 ? "it" : "them"} by full path in ghost code`;
+        return `; ${others.map(printedPath).join(", ")} ${others.length === 1 ? "isn't a spec or proof function, or a trait of only those," : "aren't spec or proof functions, or traits of only those,"} at a path where Verus's log holds nothing else, so import ${others.length === 1 ? "it" : "them"} for the build too, or name ${others.length === 1 ? "it" : "them"} by full path in ghost code`;
     const built = paths.filter(path => scope.resolving === undefined || fullPaths(path, module, scope.crate).some(full => scope.resolving.has(full)));
     if (scope.resolving === undefined)
         return "; whether a plain build finds something at its path wasn't checked, so it may bring in, for the verifier alone, an item the build has there";
     const unbound = [...new Set(built.flatMap(path => fullPaths(path, module, scope.crate)).map(full => full.split("::")[0]).filter(first => first !== scope.crate && scope.externs?.has(first) && !scope.trusted?.has(first)))];
-    return `; a plain build finds something at ${built.join(", ")} too (a function, type, trait, type alias, const, module or macro), which a use brings in with the ghost item, for the verifier alone${unbound.length ? ` (${unbound.map(name => `\`::${name}\``).join(", ")} isn't exactly the crate Verus's log names ${unbound.join(", ")}, as the line on what it binds says, so a trait there must have nothing at all at its path)` : ""}: name the ghost item by full path in ghost code`;
+    return `; a plain build finds something at ${built.map(printedPath).join(", ")} too (a function, type, trait, type alias, const, module or macro), which a use brings in with the ghost item, for the verifier alone${unbound.length ? ` (${unbound.map(name => `\`::${name}\``).join(", ")} isn't exactly the crate Verus's log names ${unbound.join(", ")}, as the line on what it binds says, so a trait there must have nothing at all at its path)` : ""}: name the ghost item by full path in ghost code`;
 }
 /** A `use` inside the spec module that makes something visible outside it: `pub use`, `pub(crate) use` and the like. */
 const reExport = (key) => /^pub\b(?:\s*\([^)]*\))?\s*use\b/.test(key);
@@ -8066,6 +8088,7 @@ return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expa
 
 // verus-run.ts
 const module_readers_verus_run = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
 const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -8151,13 +8174,13 @@ function readVerusRun(stdout, quiet = quietReasons) {
             record = undefined;
         }
         if (!isObject(record) || typeof record.reason !== "string") {
-            unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
+            unread.push(`"${printedText(line.slice(0, 200))}${line.length > 200 ? "…" : ""}"`);
             continue;
         }
         if (quiet.has(record.reason))
             continue;
         if (record.reason !== "compiler-message") {
-            unread.push(`a cargo record of reason "${record.reason}"`);
+            unread.push(`a cargo record of reason "${printedText(record.reason)}"`);
             continue;
         }
         const diagnostic = diagnosticOf(record);
@@ -8176,7 +8199,7 @@ function readVerusRun(stdout, quiet = quietReasons) {
  */
 function readVerusDocuments(stdout) {
     const read = readVerusRun(stdout, new Set());
-    return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+    return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${printedText(diagnostic.message.slice(0, 200))}`)] };
 }
 /**
  * The atoms the pinned Verus's VIR printer stopped on, from a run's standard error read whole: each is its sise
@@ -11039,7 +11062,7 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!sourceLines.has(site.source))
             sourceLines.set(site.source, lineIndex(site.source.text));
         const lines = sourceLines.get(site.source);
-        const where = (entry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
+        const where = (entry) => `#[derive(${printedPath(entry.path)})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
         const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
         // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
         // code wrote the derive, and so pass for it.

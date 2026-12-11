@@ -1009,6 +1009,73 @@ prove_correct spotControlInAtom by
   · exact h0
   · exact hb1
 
+prove_correct spotC1ControlInAtom by
+  velvet_vcgen [spotC1ControlInAtom]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals try decide
+  all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
+    have hl : ("a\x9bb" : String).length = 3 := by decide
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
+      · exact h
+      · exfalso
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 3 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "a\x9bb" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hbl := ensures_9 h
+        rcases Nat.eq_zero_or_pos s with hz | hz
+        · subst hz
+          rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · have hin := ensures_27 0 h hk
+            have hend := ensures_28 0 h hk
+            rcases Int.lt_or_le 1 a.ends[0]! with hE | hE
+            · exact (hin 1 (by rw [hs0]; decide) (by exact_mod_cast hE)).2 (by decide)
+            · have he1 : a.ends[0]! = 1 := by omega
+              rw [he1] at hend
+              rcases hend with hend | hend
+              · exact absurd hend (by decide)
+              · exact absurd hend (by decide)
+        · exact absurd (hbl 0 (by omega) (by rw [hs0]; exact_mod_cast hz)) (by decide)
+    have hblank := ensures_11 hs
+    have hat0 : a.problem ≠ "" → a.problem ≠ "unclosed" → a.at = 0 := by
+      intro h1 h2
+      have hat := ensures_23 h1 h2
+      rcases Nat.eq_zero_or_pos a.at with h0 | h0
+      · exact h0
+      · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
+    have hp : a.problem = "atom-char" := by
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+      · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
+        have h2 := (ensures_19 h).2.2.2.1
+        rw [h0] at h2; exact absurd h2 (by decide)
+      · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
+        have h2 := (ensures_20 h).2.1
+        rw [h0] at h2; exact absurd h2 (by decide)
+      · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
+        have h2 := (ensures_21 h).2.1
+        rw [h0] at h2; exact absurd h2 (by decide)
+      · exact h
+      · exact absurd (ensures_18 h).2.1 (by omega)
+    have h0 := hat0 (by rw [hp]; decide) (by rw [hp]; decide)
+    obtain ⟨h1, h2, -, -, -, -, h7, h8⟩ := ensures_22 hp
+    rw [h0] at h7 h8
+    have hb1 : a.bad = 1 := by
+      generalize a.bad = y at h1 h2 h7 h8 ⊢
+      have : y < 3 := by omega
+      interval_cases y
+      · rcases h8 with ⟨-, h8⟩ | h8 <;> exact absurd h8 (by decide)
+      · rfl
+      · exact absurd (h7 1 (by omega) (by omega)).2 (by decide)
+  · exact hp
+  · exact h0
+  · exact hb1
+
 prove_correct spotUnclosedForm by
   velvet_vcgen [spotUnclosedForm]
   all_goals expose_names
