@@ -112,6 +112,12 @@ test("a plan is reviewed by two independent reviewers and a proof attacked by tw
   const prove = await skill("pdd-prove");
   assert.match(prove, /two adversaries, separate agents on two model families other than yours/);
   assert.match(prove, /The proof passes when both adversaries fail to break it in the same round/);
+  assert.match(prove, /A passing proof shows the code meets its spec, so they test for what it can't show:/);
+  assert.match(prove, /A spec that doesn't match the person's intent: a vacuous spec that promises nothing/);
+  assert.match(prove, /requirements that contradict each other so anything follows/);
+  assert.match(prove, /A trusted or external call whose stated spec doesn't match what the call really does/);
+  assert.match(prove, /A property outside the spec that is broken: performance and resource use, what the UI shows, or something that must eventually happen but never does\./);
+  assert.match(prove, /They also look for an input where the code and the spec disagree, since a checker or a trusted assumption can be wrong\./);
   assert.match(prove, /Stop after ten rounds/);
   assert.match(prove, /Start each adversary as a sub-agent when your agent has them/);
   assert.match(prove, /When you can't start adversaries, the proof isn't done: report it as not attacked, never as a pass\./);
@@ -123,6 +129,7 @@ test("proving never bends the approved spec, takes no unchecked step, and goes o
   assert.match(prove, /Add no `assume`, `admit`, `sorry` or unchecked axiom/);
   assert.match(prove, /Nobody answers questions during a proof\. Use the plan's recorded assumption for each open question/);
   assert.match(prove, /fix the underlying defect in the code or the proof, never by weakening the spec/);
+  assert.match(prove, /When the defect is the spec itself, such as a vacuous spec or requirements that contradict each other, stop: that is a plan change/);
   assert.match(prove, /Only a pass is a proof\./);
   assert.match(await skill("pdd-plan"), /An open question leaves the plan unapproved with its recorded assumption, and never blocks proving\./);
 });
