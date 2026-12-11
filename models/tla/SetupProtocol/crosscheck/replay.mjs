@@ -9,6 +9,8 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, l
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { disagreementsOf, runVerdict } from "./verdict.mjs";
+
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
@@ -361,7 +363,10 @@ function tlaEntry(entry) {
     + `named |-> {${entry.named.map(text).join(", ")}}]`;
 }
 
-/** Asks TLC whether SetupProtocol can take the recorded log, through pdd-kit's own TLC wrapper. */
+/**
+ * Asks TLC whether SetupProtocol can take the recorded log, through pdd-kit's own TLC wrapper: `agrees`, `disagrees`
+ * or `error`, as verdict.mjs reads the wrapper's run, with why an error is one.
+ */
 async function replay(name, log) {
   const dir = join(scratch, "tlc", name);
   mkdirSync(join(dir, "tmp"), { recursive: true });
@@ -370,17 +375,17 @@ async function replay(name, log) {
   writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSetupProtocol\nTheLog == <<\n  ${log.map(tlaEntry).join(",\n  ")}\n>>\n====\n`);
   const killCount = log.filter(entry => entry.killed !== "none").length;
   writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    MaxKills = ${killCount}\n    Fixed = TRUE\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
-  const output = await new Promise(done => {
+  const run = await new Promise(done => {
     const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
     const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
-    let text = "";
-    child.stdout.on("data", chunk => (text += chunk));
-    child.stderr.on("data", chunk => (text += chunk));
-    child.on("close", () => done(text));
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => (stdout += chunk));
+    child.stderr.on("data", chunk => (stderr += chunk));
+    child.on("error", error => done({ stdout, stderr: `${stderr}${error.message}`, code: null, signal: null }));
+    child.on("close", (code, signal) => done({ stdout, stderr, code, signal }));
   });
-  if (/^COUNTEREXAMPLE/m.test(output) && /TraceUnfinished/.test(output)) return "agrees";
-  if (/^PASS/m.test(output)) return "disagrees";
-  return `error: ${output.split("\n").slice(0, 3).join(" ")}`;
+  return runVerdict(run);
 }
 
 async function pool(items, limit, work) {
@@ -398,10 +403,9 @@ const generated = Array.from({ length: cases }, (_, n) => generate(next, `genera
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
 const unsaved = saved === undefined ? [] : all.filter(script => !whole(script, saved[script.name])).map(script => script.name);
 const logs = {};
-/** The traces TLC gave a verdict on, and in record-only mode how many runs were recorded. */
-const finished = new Set();
+/** Each trace's verdict, `agrees`, `disagrees` or `error`, and in record-only mode how many runs were recorded. */
+const verdicts = new Map();
 let recorded = 0;
-let disagreements = 0;
 const examples = [];
 const errors = [];
 try {
@@ -418,15 +422,13 @@ try {
           recorded++;
           return;
         }
-        const verdict = await replay(script.name, log);
-        console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
-        if (verdict === "agrees" || verdict === "disagrees") finished.add(script.name);
-        if (verdict !== "agrees") {
-          if (verdict === "disagrees") disagreements++;
-          else errors.push(`${script.name}: ${verdict}`);
-          if (examples.length < 5) examples.push({ trace: script.name, verdict, log });
-        }
+        const { verdict, detail } = await replay(script.name, log);
+        verdicts.set(script.name, verdict);
+        console.log(`${script.name}: ${verdict}${detail ? `: ${detail}` : ""} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
+        if (verdict === "error") errors.push(`${script.name}: ${detail}`);
+        if (verdict !== "agrees" && examples.length < 5) examples.push({ trace: script.name, verdict, log });
       } catch (error) {
+        verdicts.set(script.name, "error");
         errors.push(`${script.name}: ${error.message}`);
         console.log(`${script.name}: error: ${error.message}`);
       }
@@ -445,11 +447,13 @@ if (!unsaved.length && recordOnly) {
   console.log(`recorded ${recorded} of ${all.length} runs${errors.length ? `; errors: ${errors.join("; ")}` : ""}`);
   if (errors.length || recorded !== all.length) process.exitCode = 1;
 } else if (!unsaved.length) {
-  // The summary counts only the traces TLC gave a verdict on; one it didn't is an error.
-  const notRun = all.filter(script => !finished.has(script.name) && !errors.some(error => error.startsWith(`${script.name}: `))).map(script => script.name);
+  // The summary counts as replayed only the traces TLC judged; a planned trace with no verdict is an error, and every
+  // trace that didn't agree is a disagreement, as replay-rules.ts counts them.
+  const notRun = all.filter(script => !verdicts.has(script.name)).map(script => script.name);
   if (notRun.length) errors.push(`${notRun.length} traces never ran: ${notRun.join(", ")}`);
   if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-  const ran = (scripts) => scripts.filter(script => finished.has(script.name)).length;
-  console.log(JSON.stringify({ cases: ran(generated), edge_cases: ran(edges), disagreements: disagreements + errors.length, replayed: finished.size, examples }));
+  const judged = (scripts) => scripts.filter(script => verdicts.get(script.name) === "agrees" || verdicts.get(script.name) === "disagrees").length;
+  const disagreements = disagreementsOf(all.map(script => script.name), verdicts);
+  console.log(JSON.stringify({ cases: judged(generated), edge_cases: judged(edges), disagreements, replayed: judged(all), examples }));
   if (errors.length) process.exitCode = 1;
 }
