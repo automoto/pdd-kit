@@ -5618,17 +5618,22 @@ function listedBuildOnlyModules(sources) {
 }
 /**
  * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
- * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, right after the `|` that ends a
- * quantifier's binders (comments and spaces between), whose text starts with the word `trigger`. Verus reads its terms
- * as the quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute
- * rustc reads, and stays unread.
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
  */
 function quantifierTrigger(source, start, inner) {
+    if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner)))
+        return false;
     let before = start - 1;
     while (before >= 0 && /\s/.test(source.code[before]))
         before--;
-    return before >= 0 && source.code[before] === "|" && isInnerAttribute(source.code, start) && inVerus(source, start)
-        && /^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner));
+    if (before >= 0 && source.code[before] === "|")
+        return true;
+    const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+    return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
 }
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,

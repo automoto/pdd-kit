@@ -600,6 +600,38 @@ test("Verus's trigger for a quantifier, #![trigger es[i], es[j]] after its binde
     assert.match(lines, /^MISSING {4}#\[trigger no_mangle\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:11 /m);
 });
 
+// Verus chains a quantifier's triggers, `#![trigger a[i]] #![trigger b[j]]`, each right after the one before. Each is the
+// quantifier's trigger; anything else after one (a linking attribute, or text that isn't a trigger) is still read.
+test("a quantifier's triggers chained after its binders inside verus! link nothing; a non-trigger after them, or a trigger chained after anything else, is still read", async () => {
+    const dir = temporary("pdd-kit-linking-chained-trigger-");
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "pub open spec fn both(a: Seq<int>, b: Seq<int>) -> bool {",
+        "    forall|i: int, j: int| #![trigger a[i]] #![trigger b[j]] 0 <= i < a.len() && 0 <= j < b.len() ==> a[i] <= b[j]",
+        "}",
+        "pub open spec fn three(a: Seq<int>) -> bool {",
+        "    forall|i: int, j: int, k: int| #![trigger a[i]] /* then */ #![trigger a[j]]",
+        "        #![trigger a[k]] 0 <= i < j < k < a.len() ==> a[i] <= a[k]",
+        "}",
+        "pub open spec fn linked(a: Seq<int>) -> bool {",
+        "    forall|i: int| #![trigger a[i]] #![no_mangle] true",
+        "}",
+        "pub fn body() {",
+        "    #![allow(unused)] #![trigger b[j]]",
+        "}",
+        "}",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["no_mangle", "applied", 11], ["trigger b[j]", "unread", 15],
+    ]);
+    const lines = justify([], [source], dir, dir).lines.join("\n");
+    assert.doesNotMatch(lines, /trigger a\[/, "a quantifier's chained triggers inside verus! are reported nowhere");
+});
+
 test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
     const dir = temporary("pdd-kit-linking-sites-");
     t.after(() => rm(dir, { recursive: true, force: true }));
