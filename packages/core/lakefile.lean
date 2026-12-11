@@ -147,6 +147,11 @@ lean_lib JsoncRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
 
+-- src/launch-args-rules.ts and its tests
+lean_lib LaunchArgsRules where
+  srcDir := "src"
+  roots := #[`«launch-args-rules.types», `«launch-args-rules.def», `«launch-args-rules.proof», `«launch-args-rules.test.def»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"

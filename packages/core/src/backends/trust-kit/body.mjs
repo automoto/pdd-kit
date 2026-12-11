@@ -3713,6 +3713,87 @@ function spotPosixEmpty() {
 return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
 })();
 
+// launch-args-rules.ts
+const module_launch_args_rules = (() => {
+/**
+ * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
+ * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
+ * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
+ * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
+ */
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
+ * (`toSh`), with `-c` and a script as its first two arguments.
+ */
+function scriptViaVariable(windows, toSh, args) {
+    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
+    return windows && toSh && args.length >= 2 && args[0] === "-c";
+}
+/**
+ * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
+ * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
+ * positional parameter the script would have read.
+ */
+function argsAfterScript(args) {
+    //@ type i nat
+    //@ requires args.length >= 2
+    //@ ensures \result.length === args.length
+    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
+    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
+    const out = ["-c", scriptFromVariable];
+    let i = 2;
+    while (i < args.length) {
+        //@ invariant 2 <= i && i <= args.length
+        //@ invariant out.length === i
+        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
+        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
+        //@ decreases args.length - i
+        out.push(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
+//@ ensures \result === true
+function spotScriptViaVariable() {
+    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
+}
+// pdd_spot: a start that isn't on Windows keeps its script on the command line.
+//@ ensures \result === false
+function spotKeptOffWindows() {
+    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
+}
+// pdd_spot: a start of another program keeps its arguments.
+//@ ensures \result === false
+function spotKeptForAnotherProgram() {
+    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
+}
+// pdd_spot: an sh run with no -c script keeps its arguments.
+//@ ensures \result === false
+function spotKeptWithoutScript() {
+    return scriptViaVariable(true, true, ["-l", "x"]);
+}
+// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
+//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
+function spotPathStaysParameter() {
+    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
+    return args.length > 2 ? args[2] : "";
+}
+// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
+function spotOwnScriptOnly() {
+    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
+    return args.length > 1 ? args[1] : "";
+}
+return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
+})();
+
 // backends/path-program.ts
 const module_backends_path_program = (() => {
 const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
@@ -3860,17 +3941,12 @@ return { windowsFolder };
 // program-launch.ts
 const module_program_launch = (() => {
 const { posixPathText, windowsPathText } = module_backends_path_folders;
+const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
 const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 const { windowsFolder } = module_backends_windows_folder;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
-/**
- * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
- * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
- * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
- */
-const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 /**
  * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
  * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
@@ -3880,15 +3956,17 @@ const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT
  * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
  * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
  * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
- * the same environment, `$0` and arguments as anywhere else.
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
  */
 function launchArgs(file, args, env, platform = process.platform, exists) {
-    const script = args[1];
     const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
-    if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase())
+    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
         return { args: [...args], env };
     const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
-    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
 }
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
