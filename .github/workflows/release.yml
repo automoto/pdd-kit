@@ -15,15 +15,20 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
+  # What the archives are built from, less the tests they leave out: a later pattern wins, so the release test and its
+  # stand-in come after the patterns that leave tests out.
   pull_request:
     paths:
+      - packages/natives/**
+      - packages/setup/**
+      - "!packages/*/test/**"
+      - "!packages/natives/kernel/tests/**"
+      - "!**/*.test.ts"
       - .github/workflows/release.yml
       - scripts/release-*.mjs
       - scripts/install.*
       - tests/release-install.test.ts
       - tests/support/gh-release-shim.mjs
-      - packages/natives/**
-      - packages/setup/**
       - package-lock.json
   workflow_dispatch:
 

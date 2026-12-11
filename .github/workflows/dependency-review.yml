@@ -1,8 +1,8 @@
 name: dependency review
 
 # Fails a pull request that adds a dependency with a known vulnerability of moderate severity or higher, and comments the
-# summary on the pull request when it fails. It reads the dependency changes from GitHub's dependency graph, so it needs
-# no checkout.
+# summary on the pull request when it fails. It reads the dependency changes from GitHub's dependency graph; a pull
+# request that changes no dependency passes without the review.
 
 on:
   pull_request:
@@ -27,7 +27,33 @@ jobs:
       # instead of commenting.
       pull-requests: write
     steps:
+      # A pull request's merge commit and its first parent, the base it merges into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # The review reads only dependency changes, so a pull request that changes no manifest, lockfile or workflow (whose
+      # actions are dependencies too) passes without it; the job still runs, so the required check reports. A
+      # pathspec's * matches across folders, so each reaches every package. When git can't read what the pull request
+      # changed, the review runs.
+      - name: Check whether the change touches a dependency
+        id: dependencies
+        if: github.event_name == 'pull_request'
+        run: |
+          set -f
+          patterns='package.json */package.json package-lock.json */package-lock.json npm-shrinkwrap.json */npm-shrinkwrap.json yarn.lock */yarn.lock pnpm-lock.yaml */pnpm-lock.yaml Cargo.toml */Cargo.toml Cargo.lock */Cargo.lock *.csproj *.fsproj *.sln packages.config */packages.config Directory.Packages.props */Directory.Packages.props packages.lock.json */packages.lock.json requirements*.txt */requirements*.txt pyproject.toml */pyproject.toml uv.lock */uv.lock poetry.lock */poetry.lock Pipfile */Pipfile Pipfile.lock */Pipfile.lock go.mod */go.mod go.sum */go.sum .github/workflows/*.yml .github/workflows/*.yaml .github/actions/* action.yml action.yaml */action.yml */action.yaml'
+          if changed="$(git diff --name-only HEAD^1 HEAD -- $patterns)"; then
+            if [ -n "$changed" ]; then touched=true; else touched=false; echo "This pull request changes no dependency, so there is nothing to review."; fi
+          else
+            touched=true
+            echo "git couldn't read what the pull request changed, so the review runs."
+          fi
+          echo "touched=$touched" >> "$GITHUB_OUTPUT"
+
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name != 'pull_request' || steps.dependencies.outputs.touched == 'true'
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: on-failure
