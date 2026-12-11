@@ -58,7 +58,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          queries: security-extended
+          queries: security-and-quality
 
       - name: Analyze
         if: steps.sources.outputs.found == 'true'
