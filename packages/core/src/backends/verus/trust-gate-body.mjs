@@ -5620,15 +5620,31 @@ function listedBuildOnlyModules(sources) {
     return names;
 }
 /**
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, right after the `|` that ends a
+ * quantifier's binders (comments and spaces between), whose text starts with the word `trigger`. Verus reads its terms
+ * as the quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute
+ * rustc reads, and stays unread.
+ */
+function quantifierTrigger(source, start, inner) {
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(source.code[before]))
+        before--;
+    return before >= 0 && source.code[before] === "|" && isInnerAttribute(source.code, start) && inVerus(source, start)
+        && /^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner));
+}
+/**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
+        if (quantifierTrigger(source, attribute.start, attribute.inner))
+            return [];
         const found = linkingOf(attribute.inner);
         if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
             return [];
