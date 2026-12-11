@@ -8,6 +8,7 @@
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -171,12 +172,17 @@ function assign(values: Readonly<Record<string, string | undefined>>): void {
   }
 }
 
-/** Whether this process's environment reads a variable's name in any case, as Windows' does, where PATH and Path are one. */
+/**
+ * Whether this process's environment reads a variable's name in any case, as Windows' does, where PATH and Path are one:
+ * whether a value set under the probe's name shows under its lower-case name. The value is new each time, so a variable
+ * the environment already holds under the lower-case name can't pass for it.
+ */
 function namesInAnyCase(): boolean {
   const probe = "PDD_KIT_HERMETIC_CASE_PROBE";
+  const marker = randomUUID();
   const had = process.env[probe];
-  process.env[probe] = "1";
-  const anyCase = process.env[probe.toLowerCase()] === "1";
+  process.env[probe] = marker;
+  const anyCase = process.env[probe.toLowerCase()] === marker;
   if (had === undefined) delete process.env[probe];
   else process.env[probe] = had;
   return anyCase;

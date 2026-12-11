@@ -169,6 +169,24 @@ test("a test file's process gets a home of its own, HOME, USERPROFILE and the XD
   assert.deepEqual(seen.personal, { home: person, rustup: join(person, ".rustup"), cargo: join(person, ".cargo"), elan: join(person, ".elan"), tools: join(person, ".pdd-kit", "tools") });
 });
 
+test("an environment that already holds the case probe's lower-case name still reads as one that tells names apart, so two names differing only in case each get their value back", { skip: windows && "Windows reads a name in any case" }, () => {
+  process.env.pdd_kit_hermetic_case_probe = "1";
+  delete process.env.PDD_KIT_HERMETIC_TWIN;
+  process.env.pdd_kit_hermetic_twin = "lower";
+  const hooks: Array<() => void> = [];
+  const t = { after: (hook: () => void) => void hooks.push(hook) };
+  try {
+    setVariables(t, { PDD_KIT_HERMETIC_TWIN: "upper set" });
+    setVariables(t, { pdd_kit_hermetic_twin: "lower set" });
+    hooks[0]!();
+    assert.deepEqual([process.env.PDD_KIT_HERMETIC_TWIN, process.env.pdd_kit_hermetic_twin], [undefined, "lower"], "each name back to what it was");
+  } finally {
+    delete process.env.pdd_kit_hermetic_case_probe;
+    delete process.env.pdd_kit_hermetic_twin;
+    delete process.env.PDD_KIT_HERMETIC_TWIN;
+  }
+});
+
 test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test in it or in a module it imports, and passes one that registers every test first, #! line and all", () => {
   const dir = temporary("pdd-kit-force-exit-");
   // Each late await never settles: once the tests before it are done, --test-force-exit ends the file there, every time.
