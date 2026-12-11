@@ -1,11 +1,16 @@
 // A credential's bytes leave pdd-kit only through a child's environment, a child's standard input, or an HTTP header to the
 // origin the credential is bound to; everywhere else it shows as `***`. Plain JavaScript, so a bare `node` running one of
-// pdd-kit's scripts from node_modules loads it too. secret.d.mts types it.
+// pdd-kit's scripts from node_modules loads it too. secret.d.mts types it. Which text is masked, and when a credential is
+// bound or sent, are the rules secret-rules.ts proves with LemmaScript, run here from secret-rules.mjs, which
+// scripts/secret-rules.ts generates from it; this file turns text into the code units they read and their answers into
+// text and errors.
 
 import { Buffer } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
+
+import { bindRefusal, coveredBy, hasControlUnit, headerRefusal, maskedUnits, occurrenceReach } from "./secret-rules.mjs";
 
 export const shownSecret = "***";
 
@@ -27,28 +32,65 @@ const originAlone = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#\\@\s\0-\x1f\x7f]+\/?$/;
 /** Whether `hostname`, as a URL gives it, is this machine's loopback as the plaintext bearer rule takes it: localhost, 127.0.0.0/8 or [::1]. */
 const onLoopback = hostname => hostname === "localhost" || hostname === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
+/** The text of each refusal `bindRefusal` names. */
+const bindRefused = {
+  "bound already": "Refused to bind a credential that already has an origin of its own.",
+  "not an origin alone": "Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.",
+  "more than an origin": "Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.",
+  "not a URL": "Refused to bind a credential to a destination that isn't a URL.",
+  "unencrypted": "Refused to bind a credential to an origin it would reach unencrypted: only https, or plain http to this machine's loopback.",
+};
+
 /**
- * `origin` as the URL parser writes it, such as `https://api.github.com`, when it is an origin alone, https or plain http
- * to this machine's loopback; it throws otherwise. Every bound credential's origin is made here, once, as a string.
+ * `origin` as the URL parser writes it, such as `https://api.github.com`, when a credential with no origin of its own
+ * (`bound` false) may be bound to it, as `bindRefusal` decides: an origin alone, https or plain http to this machine's
+ * loopback; it throws otherwise. Every bound credential's origin is made here, once, as a string. The text is parsed
+ * only once it is a string that names an origin alone, so nothing else is ever coerced to text.
  */
-function boundOrigin(origin) {
-  if (typeof origin !== "string" || !originAlone.test(origin)) {
-    throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
-  }
+function boundOrigin(origin, bound) {
+  const alone = typeof origin === "string" && originAlone.test(origin);
   let target;
-  try {
-    target = new URL(origin);
-  } catch {
-    throw new Error("Refused to bind a credential to a destination that isn't a URL.");
+  if (alone) {
+    try {
+      target = new URL(origin);
+    } catch {
+      target = undefined;
+    }
   }
-  if (target.username || target.password || target.pathname !== "/" || target.search || target.hash) {
-    throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
-  }
-  if (target.protocol !== "https:" && !(target.protocol === "http:" && onLoopback(target.hostname))) {
-    throw new Error("Refused to bind a credential to an origin it would reach unencrypted: only https, or plain http to this machine's loopback.");
-  }
+  const bare = target !== undefined && !target.username && !target.password && target.pathname === "/" && !target.search && !target.hash;
+  const refusal = bindRefusal(bound, alone, target !== undefined, bare, target?.protocol ?? "", target !== undefined && onLoopback(target.hostname));
+  if (refusal !== "") throw new Error(bindRefused[refusal]);
   return target.origin;
 }
+
+/** The text of each refusal `headerRefusal` names; none names an origin, the URL or the credential. */
+const headerRefused = {
+  "no origin": "Refused to send a credential that has no origin of its own.",
+  "not a URL": "Refused to send a credential to a destination that isn't a URL.",
+  "another origin": "Refused to send a credential to an origin other than its own.",
+  "unencrypted": "Refused to send a credential unencrypted: only https, or plain http straight to this machine's loopback.",
+  "proxy": "Refused to send a credential unencrypted through an HTTP proxy: unset HTTP_PROXY and http_proxy, or use https.",
+  "control character": "Refused to send a credential that holds a control character, which no header may carry.",
+};
+
+/** `text`'s UTF-16 code units, the text secret-rules.ts reads: each 0 to 65535, never the -1 `maskedUnits` marks a run with. */
+const codeUnits = text => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at));
+
+/**
+ * The text `maskedUnits` writes as code units, with `mask` in place of each -1, where a run of covered units was: the
+ * units between, a few thousand at a time, below any engine's limit on a call's arguments.
+ */
+const maskedText = (units, mask) => {
+  let text = "";
+  let start = 0;
+  for (let at = 0; at <= units.length; at++) {
+    if (at < units.length && units[at] !== -1) continue;
+    for (let from = start; from < at; from += 4096) text += String.fromCharCode(...units.slice(from, Math.min(at, from + 4096)));
+    if (at < units.length) text += mask;
+    start = at + 1;
+  }
+  return text;
+};
 
 /** The origin a request to `url` goes to, with ws(s) taken as http(s), and its host as given; undefined when `url` isn't a URL. */
 const requestOrigin = url => {
@@ -75,7 +117,7 @@ export class Secret {
   }
 
   static of(value, options = {}) {
-    const origin = options.origin === undefined ? undefined : boundOrigin(options.origin);
+    const origin = options.origin === undefined ? undefined : boundOrigin(options.origin, false);
     const trimmed = value?.trim();
     return trimmed ? new Secret(trimmed, origin, constructing) : undefined;
   }
@@ -103,12 +145,11 @@ export class Secret {
       if (secret) values.add(secret.#value);
     }
     for (const value of options.also ?? []) if (value) values.add(value);
-    return masked(text, credentialSpans(text, values), mask);
+    return masked(text, values, mask);
   }
 
   boundTo(origin) {
-    if (this.#origin !== undefined) throw new Error("Refused to bind a credential that already has an origin of its own.");
-    return new Secret(this.#value, boundOrigin(origin), constructing);
+    return new Secret(this.#value, boundOrigin(origin, this.#origin !== undefined), constructing);
   }
 
   envFor(name) {
@@ -136,17 +177,11 @@ export class Secret {
   }
 
   headerFor(url, env = process.env) {
-    if (this.#origin === undefined) throw new Error("Refused to send a credential that has no origin of its own.");
     const target = requestOrigin(url);
-    if (!target) throw new Error("Refused to send a credential to a destination that isn't a URL.");
-    if (target.origin !== this.#origin) throw new Error("Refused to send a credential to an origin other than its own.");
-    if (target.protocol !== "https:" && !(target.protocol === "http:" && onLoopback(target.hostname))) {
-      throw new Error("Refused to send a credential unencrypted: only https, or plain http straight to this machine's loopback.");
-    }
-    if (target.protocol === "http:" && (env.HTTP_PROXY || env.http_proxy)) {
-      throw new Error("Refused to send a credential unencrypted through an HTTP proxy: unset HTTP_PROXY and http_proxy, or use https.");
-    }
-    if (/[\0-\x1f\x7f]/.test(this.#value)) throw new Error("Refused to send a credential that holds a control character, which no header may carry.");
+    const proxied = Boolean(env.HTTP_PROXY || env.http_proxy);
+    const refusal = headerRefusal(this.#origin !== undefined, this.#origin ?? "", target !== undefined, target?.origin ?? "", target?.protocol ?? "",
+      target !== undefined && onLoopback(target.hostname), proxied, hasControlUnit(codeUnits(this.#value)));
+    if (refusal !== "") throw new Error(headerRefused[refusal]);
     return `Bearer ${this.#value}`;
   }
 
@@ -202,39 +237,25 @@ export function addCredentialShapes(more) {
 }
 
 /**
- * Where in `text` a credential is: every occurrence of each of `values`, as it is and URL-encoded, and every
- * credential shape, all found in `text` as given, so that masking one can neither hide nor make another.
+ * `text` with every credential in it masked, as secret-rules.ts's rules mask it: each unit inside an occurrence of one of
+ * `values`, as it is or URL-encoded, or inside a credential shape's match, is covered, all found in `text` as given, so
+ * that masking one can neither hide nor make another; each run of covered units becomes one `mask`, and every other unit
+ * is kept. A shape's empty match covers nothing.
  */
-function credentialSpans(text, values) {
-  const spans = [];
+function masked(text, values, mask) {
+  const units = codeUnits(text);
+  let covered = units.map(() => false);
   for (const value of values) {
     for (const form of new Set([value, uriEncoded(value)])) {
-      if (!form) continue;
-      for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, at + 1)) spans.push([at, at + form.length]);
+      if (form) covered = coveredBy(occurrenceReach(units, codeUnits(form)), covered);
     }
   }
+  const reach = units.map(() => 0);
   for (const { pattern, group, none } of shapes) {
     for (const match of text.matchAll(pattern)) {
       const span = match.indices[group];
-      if (span && !none?.(match)) spans.push(span);
+      if (span && span[1] > span[0] && !none?.(match)) reach[span[0]] = Math.max(reach[span[0]], span[1] - span[0]);
     }
   }
-  return spans;
-}
-
-/** `text` with each run of overlapping or touching `spans` replaced by one `mask`. */
-function masked(text, spans, mask) {
-  let out = "";
-  let at = 0;
-  let run;
-  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
-    if (run && start <= run[1]) {
-      run[1] = Math.max(run[1], end);
-      continue;
-    }
-    if (run) out += `${text.slice(at, run[0])}${mask}`, at = run[1];
-    run = [start, end];
-  }
-  if (run) out += `${text.slice(at, run[0])}${mask}`, at = run[1];
-  return out + text.slice(at);
+  return maskedText(maskedUnits(units, coveredBy(reach, covered)).units, mask);
 }

@@ -75,7 +75,10 @@ export class Secret {
  */
 export function redactSecrets(text: string, options?: RedactOptions): string;
 
-/** A credential's shape: a pattern with the `d` and `g` flags, the group of a match that is the credential (0 for all of it), and the matches that are none. */
+/**
+ * A credential's shape: a pattern with the `d` and `g` flags, the group of a match that is the credential (0 for all of it),
+ * and the matches that are none. A match whose group is empty masks nothing.
+ */
 export type CredentialShape = {
   pattern: RegExp;
   group: number;

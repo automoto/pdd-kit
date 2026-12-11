@@ -204,6 +204,12 @@ jobs:
           node bin/pdd-kit.mjs tool lemmascript trust-gate --check
           node bin/pdd-kit.mjs tool verus trust-gate --check
 
+      # secret.mjs runs the rules secret-rules.ts proves from secret-rules.mjs, which must be what TypeScript's compiler
+      # emits from secret-rules.ts.
+      - name: Check the committed secret rules
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
+        run: node packages/core/scripts/secret-rules.ts --check
+
       # The newest published release's archive for this machine and its SHA256SUMS, fetched once for each tag and kept in
       # the Actions cache, since a published release never changes. The installers below get them from
       # tests/support/gh-release-shim.mjs, so they download nothing through GitHub's API, whose budget every job of
