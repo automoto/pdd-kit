@@ -256,10 +256,10 @@ To run each gate on your machine, use these commands:
 
 - Each function that `lsc` reads needs a proved `.spec` theorem.
 - `//@ skip` fails, except on whole refuted-SPOT functions in test files that nothing imports. An incomplete `//@ verify` fails.
-- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. `mutate` runs the same check after the check passes for each mutant, after its clause check: each unit file's `//@` clauses, read with the pinned `lsc` as CI's clause check reads them, must stay inside the faithful subset.
+- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. For each passing mutant, `mutate` runs its clause check before this check. It reads each unit file's `//@` clauses with the pinned `lsc`, as CI does, and requires them to stay in the faithful subset.
 - `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
 - Each construct a soundness check refuses fails with an `UNSOUND` line. These are the checks that decide whether the backend takes a unit, so a unit changed since then meets them again.
-- A call into a file of your repository that the gate doesn't check fails with an `UNSOUND` line that names the file, whatever comment or `//@ extern` the call has. Add that file to the files the gate checks.
+- A call to an unchecked repository file fails with an `UNSOUND` line that names that file, whatever comment or `//@ extern` it carries. Add that file to the files the gate checks.
 - Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment. `lsc` takes every extern as pure: the same arguments give the same result, and a call changes neither its arguments nor any other state. The account repeats this on each extern's line. Never extern a function that keeps state, has an effect, or changes its arguments.
 
 **Pulse for C:**
