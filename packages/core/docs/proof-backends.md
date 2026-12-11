@@ -119,7 +119,7 @@ The trust gate checks three things:
 - The proof has no hidden shortcut that skips a proof, such as `assume` or `admit`.
 - Your release build compiles the same code that the proof tool checked.
 
-In C, a comment counts only when gcc and clang lex it as a line comment in ISO and GNU C17 and C23. Raw strings, trigraphs, multi-character constants, and C23 digit separators cannot forge or hide a `// TRUSTED:` comment inside a literal. Other compilers or dialects are not covered. gcc and clang versions disagree on whether `$`, a character past ASCII, or a universal character name such as `\u00e9` belongs to an identifier or a number. When one comes directly before a raw string's `R"` or a C23 number, or inside a C23 number, no comment after it counts, so the sites below it read `MISSING`.
+In C, a comment counts only when gcc and clang lex it as a line comment in ISO and GNU C17 and C23. Raw strings, trigraphs, multi-character constants, and C23 digit separators cannot forge or hide a `// TRUSTED:` comment inside a literal. Other compilers or dialects are not covered. Versions of gcc and clang disagree on whether `$`, non-ASCII characters, or universal character names (`\u00e9`) belong to identifiers or numbers. When one comes directly before a raw string's `R"`, or before or inside a C23 number, no comment after it counts. Those sites then read `MISSING`.
 
 To run the gate, and to add it to CI, use these commands:
 
@@ -281,7 +281,7 @@ To run each gate on your machine, use these commands:
 - PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK under PDD Kit's tools folder (`~/.pdd-kit/tools/dotnet-sdk/<version>`, or `PDD_KIT_TOOLS_HOME`), and these steps take it from there before `PATH`. Without it, they stop and say how to install it.
 - The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
 - `pdd-setup` unpacks Microsoft's archive of the .NET SDK for your machine only when the archive has the SHA-256 PDD Kit pins for it.
-- While pal-csharp's F\* build runs, each Z3 file it downloads must have the SHA-256 PDD Kit pins for it, and any other Z3 file isn't downloaded. `palcs` is built only when the installed Z3 has its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
+- During pal-csharp's F\* build, each downloaded Z3 file must match its pinned SHA-256; no other Z3 file downloads. `palcs` builds only when the installed Z3 matches its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
 
 </details>
 

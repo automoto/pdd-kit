@@ -58,7 +58,9 @@ Replace `NAME` with part of a test's name.
 
 The tests use a temporary home folder and temporary agent configuration. They never install into your agents.
 
-`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The process removes the folder when it exits. On Linux and macOS it also removes the folder when SIGINT, SIGTERM or SIGHUP stops it, as Ctrl+C does. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command. It also clears your Cargo and Rust build settings, such as `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET`, `CARGO_PROFILE_*`, `RUSTC_WRAPPER` and `RUSTFLAGS`, so they can't change what a test sees. A real-Verus test still keeps its build under your `CARGO_TARGET_DIR`, through `ownTargetDir()` in `support/cargo-target.ts`. In a test, make a folder with `temporary()`, a `HOME` with `home()`, and a folder for a Unix socket with `shortSocketFolder()`. The hermetic-tests class guard fails a test that reads the runner's temporary folder, home or `CARGO_TARGET_DIR` directly.
+`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The process removes the folder when it exits. On Linux and macOS it also removes the folder when SIGINT, SIGTERM or SIGHUP stops it, as Ctrl+C does. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command.
+
+That import clears Cargo and Rust build settings, such as `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET`, `CARGO_PROFILE_*`, `RUSTC_WRAPPER`, and `RUSTFLAGS`, so they cannot change test results. A real-Verus test still keeps its build under your `CARGO_TARGET_DIR`, through `ownTargetDir()` in `support/cargo-target.ts`. In a test, make a folder with `temporary()`, a `HOME` with `home()`, and a folder for a Unix socket with `shortSocketFolder()`. The hermetic-tests class guard fails a test that reads the runner's temporary folder, home or `CARGO_TARGET_DIR` directly.
 
 ## Where things live
 
@@ -120,7 +122,7 @@ gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript \
 
 The spec and code mutants each run on their own runner. Start one run for each unit you want tested. Each runner installs the backend's pinned tools, runs `pdd-kit tool BACKEND mutate`, and uploads its report as an artifact.
 
-A mutant's check takes a minute or more, and a runner checks one at a time, so a full run of one kind can take hours. To split each kind's mutants across more runners, add `-f shards=N`, from 1 to 64. For example, `-f shards=15` splits 60 code mutants four to a runner.
+Each mutant check takes a minute or more, one at a time per runner. A full run of one kind can take hours. To split each kind's mutants across more runners, add `-f shards=N`, from 1 to 64. For example, `-f shards=15` splits 60 code mutants four to a runner.
 
 To download the spec reports, run `gh run download RUN_ID -p 'mutate-spec-*'`. Then, in a checkout of the same commit, give `pdd-kit tool BACKEND spec-quality` every report, each with its own `--report`. It reads the parts as one run. A report counts there when each file it hashed is a regular file inside the project, reached through no link, and unchanged.
 
