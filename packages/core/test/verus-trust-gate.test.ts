@@ -3,8 +3,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, join } from "node:path";
+import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -164,9 +164,10 @@ const vir = (name: string) => join(fixtures, "vir", name);
  * both src/lib.rs as it is, the verifier's printed twice as Verus prints its passes, so they never differ, but that a
  * binary's verifier passes also hold verifier-extra.rs when the crate has one; `cargo clean` does nothing. `verus --version` names `verusVersion`, and
  * there is no `verus` on PATH when it is null. Each call a stand-in gets is recorded, and `leak <program>` beside it when the
- * call's environment holds PDD_KIT_CALLER_ONLY, a variable only the caller sets.
+ * call's environment holds PDD_KIT_CALLER_ONLY, a variable only the caller sets. `list` gives the stand-in `cargo` other
+ * packages from its next call on, for a crate whose first package keeps its name.
  */
-async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]> }> {
+async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]>; list: (packages: readonly FakePackage[]) => Promise<void> }> {
     // The real path, as the account names the crate and the verus on PATH: on macOS the temporary folder is behind a link.
     const root = await realpath(temporary("pdd-kit-verus-gate-crate-"));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -245,7 +246,11 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
     const accountTemporary = join(root, "tmp");
     const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: accountTemporary, ...process.platform === "win32" ? { TEMP: accountTemporary, TMP: accountTemporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
-    return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
+    const list = async (next: readonly FakePackage[]) => {
+        assert.equal(next[0]!.name, packages[0]!.name, "the crate's first package keeps the name its Cargo.toml gives it");
+        await writeFile(join(root, "packages.json"), JSON.stringify(next));
+    };
+    return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean), list };
 }
 
 /** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
@@ -296,32 +301,56 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
     const toolCrate = join(dirname(partial), "tool-crate.vir");
     await writeFile(toolCrate, (await readFile(vir("macro-assume.vir"), "utf8")).replaceAll("increment::", "tool::"));
     const lib = (log?: string): FakePackage[] => [{ name: "increment", targets: [{ kind: "lib", name: "increment", ...log === undefined ? {} : { log } }] }];
-    const cases: { name: string; packages: FakePackage[]; list: string | undefined; matches: boolean; refused?: true; shows?: RegExp }[] = [
-        { name: "both trusted pieces listed", packages: lib(vir("lemmas-and-io.vir")), list: `# the plan's trusted pieces\n${lemmas.replace("external_body increment::io::read_input", "external_body   increment::io::read_input")}\n`, matches: true },
-        { name: "a trusted piece the list misses", packages: lib(vir("lemmas-and-io.vir")), list: "external_body increment::io::read_input\n", matches: false, shows: /NOT LISTED external_body increment::io::lemmas::read_input/ },
+    // On Windows each case's two accounts take about five seconds, their folders' access lists read through PowerShell,
+    // so all twelve come near the test's two minutes on a slow runner. What the cases check doesn't depend on the
+    // system, and other systems run them all; on Windows the six marked `windows` run, one of each outcome: a list that
+    // matches, one that differs, a log that can't be read, a list that can't be read, a binary target and a refused crate.
+    const cases: { name: string; windows?: true; packages: FakePackage[]; list: string | undefined; matches: boolean; refused?: true; shows?: RegExp }[] = [
+        { name: "both trusted pieces listed", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: `# the plan's trusted pieces\n${lemmas.replace("external_body increment::io::read_input", "external_body   increment::io::read_input")}\n`, matches: true },
+        { name: "a trusted piece the list misses", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: "external_body increment::io::read_input\n", matches: false, shows: /NOT LISTED external_body increment::io::lemmas::read_input/ },
         { name: "a listed piece Verus doesn't trust", packages: lib(vir("lemmas-and-io.vir")), list: `${lemmas}external_body increment::io::write_output\n`, matches: false, shows: /LISTED BUT NOT FOUND external_body increment::io::write_output/ },
         { name: "an admit a macro wrote, even when listed", packages: lib(vir("macro-assume.vir")), list: "external_body increment::io::read_input\nassume increment::increment_spec::increment\n", matches: false, shows: /NOT LISTED assume increment::increment_spec::increment .* an assumption is never a trusted piece/ },
         { name: "assume_specification, external and external_body items, all listed", packages: lib(vir("items.vir")), list: items, matches: true },
         { name: "an assume_specification the list misses", packages: lib(vir("items.vir")), list: items.replace("assume_specification core::time::impl&%0::as_secs\n", ""), matches: false, shows: /NOT LISTED assume_specification core::time::impl&%0::as_secs/ },
-        { name: "a partial log", packages: lib(partial), list: "external_body increment::io::read_input\n", matches: false, shows: /The VIR log can't be read: the log doesn't end with the arch_word_bits item[\s\S]*the trust account is incomplete/ },
-        { name: "a list that can't be read", packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
+        { name: "a partial log", windows: true, packages: lib(partial), list: "external_body increment::io::read_input\n", matches: false, shows: /The VIR log can't be read: the log doesn't end with the arch_word_bits item[\s\S]*the trust account is incomplete/ },
+        { name: "a list that can't be read", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
         // Every piece listed is no match while a target's run shows no results of Verus's own: the target is unproved.
         { name: "a target whose run writes its log and exits 0 with no results, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }], list: lemmas, matches: false, shows: /^UNPROVED {3}increment --lib {2}verified increment --lib: /m },
-        { name: "a binary target whose admit the list doesn't name", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
+        { name: "a binary target whose admit the list doesn't name", windows: true, packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
         { name: "a workspace of two packages, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }, { name: "items", targets: [{ kind: "lib", name: "items", log: itemsCrate }] }], list: `${lemmas}${items.replaceAll("increment::", "items::")}\n`, matches: true, shows: /-p items --lib/ },
-        { name: "Verus stopping before it writes the log", packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
+        { name: "Verus stopping before it writes the log", windows: true, packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
     ];
-    for (const entry of cases) {
-        const { crate, env } = await fakeProject(t, entry.packages);
-        await commitGate(crate);
-        if (entry.list !== undefined) await writeFile(join(crate, "trusted.txt"), entry.list);
-        const list = join(crate, "trusted.txt");
+    // One project for every case, each giving the stand-in its packages and the project its list: the account's folders,
+    // made and checked the first time, are there for the rest (on Windows making each costs icacls and PowerShell).
+    const { crate, env, list: packages } = await fakeProject(t, cases[0]!.packages);
+    await commitGate(crate);
+    const project = dirname(dirname(crate));
+    const list = join(crate, "trusted.txt");
+    // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+    const holds = async () => Object.fromEntries(await Promise.all((await readdir(project, { recursive: true, withFileTypes: true })).map(async found => {
+        const path = join(found.parentPath, found.name);
+        return [relative(project, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+    })));
+    /** What the project held after the first case, which every later case starts from and leaves as it found it. */
+    let start: Record<string, string> | undefined;
+    for (const entry of process.platform === "win32" ? cases.filter(entry => entry.windows) : cases) {
+        await packages(entry.packages);
+        if (entry.list === undefined) await rm(list, { force: true });
+        else await writeFile(list, entry.list);
         const toolOut = await toolAccount(crate, list, env, { refused: entry.refused });
         const scriptRun = await scriptAccount(crate, list, env);
         assert.equal(sameRun(scriptRun.out), sameRun(toolOut), entry.name);
         assert.equal(verdict(toolOut), entry.matches ? `trust account: matches ${list}` : `trust account: DIFFERS from ${list}`, entry.name);
         assert.equal(scriptRun.code, entry.matches ? 0 : 1, `${entry.name}: the script's exit code is its verdict`);
         if (entry.shows) assert.match(toolOut, entry.shows, entry.name);
+        // The case takes back what it wrote, its list, its packages and the stand-ins' record of its calls, so no case
+        // sees another's: the project holds what the first case left, its files and the account's own folders.
+        await rm(list, { force: true });
+        await packages(cases[0]!.packages);
+        await rm(join(project, "calls.log"), { force: true });
+        const now = await holds();
+        start ??= now;
+        assert.deepEqual(now, start, `${entry.name}: the project holds what it held after the first case`);
     }
 });
 
