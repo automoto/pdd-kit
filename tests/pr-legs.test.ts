@@ -65,7 +65,7 @@ test("a changed TypeScript or JavaScript file is marked global as the proof runn
   assert.equal(lemmascriptRunnerCount(tree, global).count, lemmascriptRunners.full, "and every unit is proved");
 });
 
-test("a pull request that proves only some LemmaScript units uses enough runners for their seconds, at least six, and every runner still checks its part of every unit; anything else uses 24", () => {
+test("a pull request that proves only some LemmaScript units uses enough runners for their seconds, at least six, and every runner still checks its part of every unit; anything else uses 36", () => {
   const readme = lemmascriptRunnerCount(tree, edit("README.md"));
   assert.equal(readme.count, lemmascriptRunners.fewest, readme.why);
   const unit = lemmascriptRunnerCount(tree, edit("packages/core/src/workflows/lib/mutant-rules.ts"));
@@ -104,15 +104,15 @@ test("a pull request's clause check reads the units the change reaches, on a run
   assert.equal(clausePlan(tree, undefined).units, undefined);
 });
 
-test("every run but a pull request's plans every leg: the Windows test runners, 24 LemmaScript runners and every unit's clauses", () => {
+test("every run but a pull request's plans every leg: the Windows test runners, 36 LemmaScript runners and every unit's clauses", () => {
   const scratch = temporary("pr-legs-");
   for (const event of ["push", "merge_group", "schedule", "workflow_dispatch"]) {
     const output = join(scratch, `${event}.txt`);
     execFileSync(process.execPath, [join(root, ".github", "scripts", "test-plan.ts")], { cwd: root, env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, WINDOWS_INSTALL_TESTS: workflow.env.WINDOWS_INSTALL_TESTS }, stdio: "ignore" });
     const outputs = Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
     assert.ok((JSON.parse(outputs.more!) as { os: string }[]).some(leg => leg.os === "windows-latest"), event);
-    assert.equal(outputs["lemmascript-runners"], "24", event);
-    assert.equal(outputs["lemmascript-shards"], JSON.stringify(Array.from({ length: 24 }, (_, index) => index + 1)), event);
+    assert.equal(outputs["lemmascript-runners"], "36", event);
+    assert.equal(outputs["lemmascript-shards"], JSON.stringify(Array.from({ length: 36 }, (_, index) => index + 1)), event);
     assert.equal(outputs["clause-units"], "", event);
     assert.equal(outputs["clause-runners"], "6", event);
   }

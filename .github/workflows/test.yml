@@ -667,7 +667,7 @@ jobs:
           rm packages/natives/pdd-kit-natives.linux-*-musl.node
           docker run --rm --network none -e PDD_KIT_MUSL_NO_NATIVE=1 -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit --test-name-pattern "without PDD Kit's native module" packages/core/test/musl-installs.test.ts
 
-  # 24 runners share the units, each proving its part with every unit that part imports, directly or through other
+  # 36 runners share the units, each proving its part with every unit that part imports, directly or through other
   # modules, so its trust gate finds every proof they rest on. They share them by the seconds each unit took, which
   # .github/scripts/lemmascript-unit-times.json keeps, so no runner's part runs much longer than another's. A pull
   # request whose Lean steps prove only the units it touches uses as many runners as those units' seconds need, at least

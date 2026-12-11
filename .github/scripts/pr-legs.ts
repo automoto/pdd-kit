@@ -77,7 +77,7 @@ export function windowsTests(changes: readonly Change[] | undefined, diff: strin
 }
 
 /** The LemmaScript runners a full run uses, and the fewest a pull request that proves only some units uses. */
-export const lemmascriptRunners = { full: 24, fewest: 6 } as const;
+export const lemmascriptRunners = { full: 36, fewest: 6 } as const;
 
 /** The seconds of Lean work a runner should take at most on a pull request that proves only some units. */
 const runnerSeconds = 600;

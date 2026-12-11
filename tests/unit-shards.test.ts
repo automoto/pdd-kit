@@ -316,7 +316,7 @@ test("with either weighting, Lean seconds or the files the backend check reads, 
   const whole = committedUnits(repository).units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`).sort();
   const weightings = { "Lean seconds": unitSeconds(readUnitTimes(readFileSync(join(top, ".github", "scripts", "lemmascript-unit-times.json"), "utf8"))), "backend files": backendWeights(repository) };
   for (const [weighting, seconds] of Object.entries(weightings)) {
-    for (const total of [...Array.from({ length: 24 }, (_, index) => index + 1), 30]) {
+    for (const total of [...Array.from({ length: 36 }, (_, index) => index + 1), 48]) {
       const backend = weighting === "backend files";
       const { parts } = runnerPlan(repository, total, targets, undefined, seconds, backend);
       const held = parts.flatMap(part => part.generated);

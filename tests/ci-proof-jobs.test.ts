@@ -28,7 +28,7 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
     changes: [{
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }}" },
-      why: "the plan's runners (24, or as few as six on a pull request that proves only some units) share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
+      why: "the plan's runners (36, or as few as six on a pull request that proves only some units) share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "npm ci --ignore-scripts --no-audit --no-fund\nnode .github/scripts/unit-backends.ts" },
