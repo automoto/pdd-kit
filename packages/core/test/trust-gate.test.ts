@@ -195,6 +195,21 @@ test("a source keeps each line's own line end, so joined back it is the file it 
   }
 });
 
+// Each runs in a child Node under a heap the masking fits in when it marks what it blanks a byte a character, and not
+// when it held each masked text one array element a character: two million code units then needed over 48 MB.
+test("a large C# or TypeScript source masks and finds its attribute lines in a bounded heap", () => {
+  const sites = new URL("../src/backends/trust-kit/sites.ts", import.meta.url).href;
+  const masked = `import { readSourceText } from ${JSON.stringify(sites)};\nconst text = "[Attr] // c\\nint x = 1;\\n".repeat(130000);\nif (readSourceText("/r/a.cs", text, "csharp").attributeOnly.size !== 130000) process.exit(1);`;
+  const run = spawnSync(process.execPath, ["--max-old-space-size=96", "--input-type=module", "--eval", masked], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr.slice(-2000));
+  for (const [language, line] of [["csharp", "int F(int x) { /* c */ return x; } // TRUSTED: y\nvar s = @\"a // b\";\n"], ["typescript", "function f(x) { /* c */ return x; } // TRUSTED: y\nconst s = \"a // b\";\n"]]) {
+    // About two million code units, one TRUSTED comment to each pair of lines; the slashes in the string are no comment.
+    const long = `import { readSourceText } from ${JSON.stringify(sites)};\nconst line = ${JSON.stringify(line)};\nconst n = Math.ceil(2000000 / line.length);\nif (readSourceText("/r/a", line.repeat(n), ${JSON.stringify(language)}).comments.length !== n) process.exit(1);`;
+    const read = spawnSync(process.execPath, ["--max-old-space-size=32", "--input-type=module", "--eval", long], { encoding: "utf8" });
+    assert.equal(read.status, 0, `${language}: ${read.stderr.slice(-2000)}`);
+  }
+});
+
 test("in C# the attribute lines between a TRUSTED comment and its member are part of the block, and two trusted attributes there need two comments", () => {
   const text = [
     "public static class A",

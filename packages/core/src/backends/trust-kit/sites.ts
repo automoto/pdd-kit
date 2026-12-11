@@ -9,7 +9,7 @@
  * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
-import { maskC } from "./c-comments.ts";
+import { blankedText, maskC } from "./c-comments.ts";
 import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
 export type Language = "typescript" | "c" | "csharp";
@@ -38,15 +38,12 @@ const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
   if (language === "c") return maskC(text);
-  const out = text.split("");
-  const plain = text.split("");
+  // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+  // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+  const blanks = new Uint8Array(text.length);
   const comments: LineComment[] = [];
   const blank = (from: number, to: number, comment = false) => {
-    for (let index = from; index < to; index++) {
-      if (isLineBreak(text[index], language)) continue;
-      out[index] = " ";
-      if (comment) plain[index] = " ";
-    }
+    for (let index = from; index < to; index++) if (!isLineBreak(text[index], language)) blanks[index]! |= comment ? 3 : 1;
   };
   let line = 1;
   const count = (from: number, to: number) => {
@@ -108,7 +105,7 @@ export function maskSource(text: string, language: Language): { code: string; un
     if (text[end - 1] === "\n") lineStart = true;
     at = end;
   }
-  return { code: out.join(""), uncommented: plain.join(""), comments };
+  return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */

@@ -228,7 +228,7 @@ function agreedComments(agreed: { start: number; end: number }[], reading: { sta
 }
 
 /** `text` with each UTF-16 code unit whose `blanks` have `bit` blanked to a space, run by run. */
-function blankedText(text: string, blanks: Uint8Array, bit: number): string {
+export function blankedText(text: string, blanks: Uint8Array, bit: number): string {
   const runs: string[] = [];
   let index = 0;
   while (index < text.length) {
