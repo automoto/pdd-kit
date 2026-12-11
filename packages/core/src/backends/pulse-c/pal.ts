@@ -225,3 +225,13 @@ export const palLlvmDarwinX64 = {
         { url: "https://conda.anaconda.org/conda-forge/osx-64/zstd-1.6.0-h7710f1d_0.conda", sha256: "d56bf285212f994bd5a5dada92a97a417b4f8c5effdf0e4039c54ad6d57b6b06", license: "BSD-3-Clause" },
     ],
 } as const;
+
+/**
+ * The exact source of each MSYS2 package under the LGPL that the tool set's PAL build for Windows bundles a DLL of, which
+ * the release carries unchanged as `file`: MSYS2's own source package (the upstream release, MSYS2's patches and its
+ * PKGBUILD) for exactly `version`. MSYS2 keeps no pinned install, so the build stops when it installed another version
+ * of such a package, or bundles a DLL of an LGPL or GPL package with no source here.
+ */
+export const palWindowsSources = [
+    { package: "mingw-w64-ucrt-x86_64-libiconv", version: "1.19.1-1", file: "mingw-w64-libiconv-1.19.1-1.src.tar.zst", url: "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst", sha256: "ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe" },
+] as const;

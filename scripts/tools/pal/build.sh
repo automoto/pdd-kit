@@ -12,11 +12,12 @@
 # version and records the exact versions it installed in pdd-kit-build.json (builtWith). Homebrew builds no LLVM for Intel
 # macOS, so darwin-x64 installs conda-forge's packages of it with micromamba, from the files the code pins
 # (palLlvmDarwinX64): each one, micromamba too, must have its pinned SHA-256, and micromamba installs them from those
-# files with no network, so nothing resolves a version. Each conda package under the LGPL that the package bundles a
-# file of has its exact source pinned there too: the "any" runner downloads it into the release, and the package's
-# licenses/ names it. Rust is the tool set's own (the verus family's rust
-# archive) on Linux and macOS, and MSYS2's on Windows, where PAL builds with the GNU toolchain. F* is the pinned F*
-# release (the fstar family's archive).
+# files with no network, so nothing resolves a version. Each conda (darwin-x64) or MSYS2 (Windows) package under the
+# LGPL that the package bundles a file of has its exact source pinned (palLlvmDarwinX64.sources, palWindowsSources;
+# MSYS2's for exactly the version installed): the "any" runner downloads it into the release, and the package's
+# licenses/ names it. The package's licenses/fstar/ is the fstar archive's, for F* and GMP. Rust is the tool set's own
+# (the verus family's rust archive) on Linux and macOS, and MSYS2's on Windows, where PAL builds with the GNU toolchain.
+# F* is the pinned F* release (the fstar family's archive).
 #
 # On Linux the build runs after the fetch in a network namespace of its own, so it can't download anything; with no
 # namespace available, it doesn't run. Elsewhere cargo runs offline.
@@ -40,10 +41,10 @@ fetch_pinned() {
   [ "$found" = "$3" ] || { rm -f "$1.part"; fail "$2 has SHA-256 $found, not the pinned $3"; }
   mv "$1.part" "$1"
 }
-# The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library darwin-x64's package
-# bundles (palLlvmDarwinX64.sources), which the release carries unchanged beside the tool set.
+# The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library a PAL package bundles
+# (palLlvmDarwinX64.sources, palWindowsSources), which the release carries unchanged beside the tool set.
 if [ "$PLATFORM" = any ]; then
-  while read -r file url sha256; do fetch_pinned "$OUT/$file" "$url" "$sha256"; done <<<"$LLVM_CONDA_SOURCES"
+  while read -r file url sha256; do fetch_pinned "$OUT/$file" "$url" "$sha256"; done <<<"$PAL_SOURCES"
   exit 0
 fi
 # Windows: a command in MSYS2's UCRT64 shell, which reads Windows paths (C:/…) as Git Bash's own folders aren't its own.
@@ -191,6 +192,12 @@ bundled_licenses() { # <stage>
         done" | tr -d '\r')" ;;
   esac
   [ -z "$missing" ] || fail "no license found for the bundled$missing"
+  # MSYS2 keeps no pinned install: each LGPL package a DLL comes from must be the version whose source the code pins and
+  # the release carries (palWindowsSources), and licenses/<package>/SOURCE.txt names it.
+  if [ "$PLATFORM" = win32-x64 ]; then
+    msys "bash '$(mixed "$here/msys2-packages.sh")' '$(mixed "$stage")'" | tr -d '\r' | node "$here/msys2-sources.mjs" "$stage" "$PAL_WINDOWS_SOURCES_JSON" \
+      || fail "a DLL the package bundles needs its source in the release, and the code pins none for the installed version"
+  fi
 }
 
 stage() {
@@ -208,6 +215,12 @@ stage() {
   mv "$work/unpacked"/pal-*/ "$stage"
   mkdir -p "$stage/licenses"
   cp "$src/LICENSE" "$stage/licenses/pal-LICENSE"
+  # The package bundles F* and the libraries beside it (GMP on Windows and macOS) from the fstar archive, whose licenses/
+  # holds their licenses and names their source.
+  cp -R "$tools/fstar/licenses" "$stage/licenses/fstar"
+  printf '%s\n' "These are the licenses of F* and the libraries it loads, from pdd-kit's fstar archive, whose notes name each" \
+    "file by its place in that archive. In this package, F* is in fstar/, and the libraries fstar.exe loads are beside it in fstar/bin/." \
+    > "$stage/licenses/fstar/IN-THIS-PACKAGE.txt"
   bundled_licenses "$stage"
   if [ "$PLATFORM" = win32-x64 ]; then rust="$(msys "rustc --version" | tr -d '\r')"
   else rust="$("$tools/rust/bin/rustc" --version)"; fi

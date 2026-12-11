@@ -9,9 +9,9 @@
 // Each archive is <tool>-<version>-<platform>.zip, or <tool>-<version>.zip when it serves every platform, and holds
 // pdd-kit-build.json at its root. That file names its tool, version, platform, inputs and uses, and the manifest takes
 // them from there, so no name is parsed apart. An alias `<tool>:<platform>=<platform it uses>` lists one platform's
-// archive for another platform too: the archive is the same file, with the same SHA-256. A .tar.gz or .tar.xz in the
-// folder is an upstream source archive the release carries unchanged, listed under sources. SHA256SUMS is written first
-// and tools-manifest.json last, so the manifest's presence means the set is complete.
+// archive for another platform too: the archive is the same file, with the same SHA-256. A .tar.gz, .tar.xz or .tar.zst
+// in the folder is an upstream source archive the release carries unchanged, listed under sources. SHA256SUMS is
+// written first and tools-manifest.json last, so the manifest's presence means the set is complete.
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,7 +73,7 @@ for (const alias of aliases) {
 }
 
 // Upstream source archives the release carries unchanged, because a license asks for the source beside the binaries.
-const sources = readdirSync(dist).filter(name => /\.tar\.(gz|xz)$/.test(name)).sort().map(file => {
+const sources = readdirSync(dist).filter(name => /\.tar\.(gz|xz|zst)$/.test(name)).sort().map(file => {
   if (!servable.test(file)) problems.push(`${file}: not a name the hosts serve`);
   const path = join(dist, file);
   return { file, sha256: sha256(path), size: statSync(path).size };

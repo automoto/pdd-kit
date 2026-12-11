@@ -10,6 +10,8 @@
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 
+import { needsSource, sourceNote } from "./sources.mjs";
+
 const [environment, stage, sourcesJson] = process.argv.slice(2);
 const sources = JSON.parse(sourcesJson);
 const owners = new Map();
@@ -38,20 +40,14 @@ for (const { conda, files } of used.values()) {
     continue;
   }
   cpSync(licenses, join(stage, "licenses", conda.name), { recursive: true });
-  if (!/GPL/.test(conda.license)) continue;
+  if (!needsSource([conda.license])) continue;
   const own = sources.filter(source => source.package === conda.name);
   if (own.length === 0) {
     missing.push(`${conda.name} (${conda.license}) needs its source in the release, and no pin names it`);
     continue;
   }
-  writeFileSync(join(stage, "licenses", conda.name, "SOURCE.txt"), [
-    `${conda.name} ${conda.version} (${conda.license}), conda-forge's build ${conda.build}, is in this package as ${files.join(", ")}.`,
-    "Its complete source is in the same pdd-kit tool set release as this package, unchanged:",
-    ...own.map(source => `- ${source.file}, from ${source.url}, SHA-256 ${source.sha256}`),
-    `You may modify ${conda.name} and relink: build it from this source, changed or not, and put your build in place of`,
-    `${files.join(", ")}. The programs here load it as a shared library (@rpath), so they use yours with no other change.`,
-    "",
-  ].join("\n"));
+  const note = { name: conda.name, version: conda.version, license: conda.license, origin: `conda-forge's build ${conda.build}`, files, sources: own };
+  writeFileSync(join(stage, "licenses", conda.name, "SOURCE.txt"), sourceNote(note));
 }
 if (missing.length > 0) {
   process.stderr.write(`conda-licenses.mjs: ${missing.join("; ")}\n`);

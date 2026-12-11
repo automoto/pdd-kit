@@ -120,6 +120,7 @@ The archives also hold these components:
 | --- | --- | --- | --- |
 | LLVM and Clang 23 libraries that `pal` loads, Clang's builtin headers, and the libraries they load from the build machine's distribution (Linux), Homebrew (Apple silicon macOS), [conda-forge](https://conda-forge.org) (Intel macOS, listed in `licenses/conda.txt`) or MSYS2 (Windows), each listed in `licenses/` | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) and each library's own project | Apache-2.0 WITH LLVM-exception; each other library's own license, kept in `licenses/` |
 | GNU libiconv 1.18, which `pal` loads on Intel macOS, as conda-forge built it | `pal` | [GNU libiconv](https://www.gnu.org/software/libiconv/), [conda-forge/libiconv-feedstock](https://github.com/conda-forge/libiconv-feedstock) | LGPL-2.1-only. The release also carries its source archive and conda-forge's recipe, unchanged, and `licenses/libiconv/SOURCE.txt` names them |
+| GNU libiconv 1.19.1, which `pal` loads on Windows, as MSYS2's UCRT64 package built it | `pal` | [GNU libiconv](https://www.gnu.org/software/libiconv/), [MSYS2](https://packages.msys2.org/base/mingw-w64-libiconv) | LGPL-2.1-or-later. The release also carries MSYS2's source package, unchanged, and `licenses/mingw-w64-ucrt-x86_64-libiconv/SOURCE.txt` names it |
 | F\* and z3, inside `pal` as PAL's package bundles them | `pal` | [FStarLang/FStar](https://github.com/FStarLang/FStar), [Z3Prover/z3](https://github.com/Z3Prover/z3) | Apache-2.0; MIT |
 | The Rust crates compiled into `pal`, listed in its `licenses/crates.txt` | `pal` | [crates.io](https://crates.io) | MIT, Apache-2.0, or both |
 | Rust 1.100.0 and rustup | `rust` | [rust-lang/rust](https://github.com/rust-lang/rust), [rust-lang/rustup](https://github.com/rust-lang/rustup) | MIT OR Apache-2.0 |
@@ -127,7 +128,7 @@ The archives also hold these components:
 | .NET runtime 10.0 | `dotnet-runtime` | [dotnet/runtime](https://github.com/dotnet/runtime) | MIT |
 | Roslyn and the other NuGet packages that `palcs` uses | `pal-csharp` | [dotnet/roslyn](https://github.com/dotnet/roslyn) and [nuget.org](https://www.nuget.org) | MIT |
 | The OCaml runtime, linked into F\* | `fstar` | [ocaml/ocaml](https://github.com/ocaml/ocaml) | LGPL-2.1 with the OCaml linking exception |
-| GMP 6.3.0 (macOS: built from source; Windows: the F\* release's DLL) | `fstar` | [gmplib.org](https://gmplib.org) | LGPL-3.0-or-later OR GPL-2.0-or-later |
+| GMP 6.3.0 (macOS: built from source; Windows: the F\* release's DLL), also inside `pal` with F\* | `fstar`, `pal` | [gmplib.org](https://gmplib.org) | LGPL-3.0-or-later OR GPL-2.0-or-later. The release also carries its source archive, unchanged, and `licenses/` names it |
 | zstd 1.5.7 (macOS) | `fstar` | [facebook/zstd](https://github.com/facebook/zstd) | BSD-3-Clause OR GPL-2.0 |
 | LemmaScript's npm dependencies | `lemmascript` | [npmjs.com](https://www.npmjs.com) | Each package's own license, kept in its folder |
 | Mathlib, Velvet and the other Lake packages that LemmaScript uses | `lemmascript-lake` | [leanprover-community/mathlib4](https://github.com/leanprover-community/mathlib4) and the packages LemmaScript's `lake-manifest.json` names | Each package's own license, kept in its folder (mathlib: Apache-2.0) |

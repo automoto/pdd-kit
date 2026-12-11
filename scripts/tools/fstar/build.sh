@@ -9,7 +9,8 @@
 # Rows:
 #   fstar/<release>  pulse-c's F*: F*'s own release, checked against pdd-kit's pins and repackaged (build-release.sh).
 #   fstar/<commit>   pal-csharp's F*: built from source at the pinned merge (build-source.sh). Not on win32 yet.
-# F* uses no other tool, so ZIPS is unused, and it has no platform-independent row, so PLATFORM=any stages nothing.
+# F* uses no other tool, so ZIPS is unused, and it has no platform-independent row. PLATFORM=any stages GMP's source,
+# which the release carries unchanged because the Windows and macOS archives bundle GMP, under the LGPL.
 #
 # A fetch phase downloads and checks every input; the stage phase that follows reads only those, with no network (on
 # Linux in a network namespace of its own). The fetch phase also installs what the runner must provide to build from
@@ -21,7 +22,17 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
-[ "$PLATFORM" != any ] || { echo "F* has no platform-independent archive; nothing to stage for 'any'"; exit 0; }
+if [ "$PLATFORM" = any ]; then
+	mkdir -p "$OUT"
+	eval "$(node "$here/pins.mjs" sources)"
+	while read -r file url sha256; do
+		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$OUT/$file.part" "$url"
+		found="$(node "$here/sha256.mjs" file "$OUT/$file.part")"
+		[ "$found" = "$sha256" ] || { echo "$url has SHA-256 $found, not the pinned $sha256" >&2; rm -f "$OUT/$file.part"; exit 1; }
+		mv "$OUT/$file.part" "$OUT/$file"
+	done <<<"$sources"
+	exit 0
+fi
 
 rows="${ROW:-release source}"
 case "$PLATFORM" in win32-*) [ "${ROW:-}" = source ] || rows="release" ;; esac
