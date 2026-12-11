@@ -510,15 +510,19 @@ export function placesOf(code: string, positions: readonly number[]): Map<number
   const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
   const stack: number[] = [];
   let next = 0;
-  for (let at = 0; at <= code.length && next < wanted.length; at++) {
+  const settle = (at: number) => {
     while (next < wanted.length && wanted[next] === at) {
       let inner: number | undefined;
       for (let index = stack.length - 1; index >= 0 && inner === undefined; index--) if (!transparent.has(stack[index]!)) inner = stack[index];
       enclosing.set(wanted[next++]!, inner);
     }
+  };
+  for (let at = 0; at < code.length && next < wanted.length; at++) {
+    settle(at);
     if (code[at] === "{") stack.push(at);
     else if (code[at] === "}") stack.pop();
   }
+  settle(code.length);
   const moduleBraces = new Map<number, { name: string; at: number; open: number }>();
   for (const mod of mods) {
     const around = enclosing.get(mod.at);
