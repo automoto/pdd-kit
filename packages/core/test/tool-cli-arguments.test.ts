@@ -132,6 +132,14 @@ test("a tool that passes nothing on refuses --", async () => {
   assert.match(result.err, /^pdd-kit tool verus trust-gate has no option --\. /);
 });
 
+test("tla tlc refuses TLC's own -config, which would read another configuration than the --config it judges and records", async () => {
+  for (const args of [["Spec.tla", "-config", "Other.cfg"], ["Spec.tla", "--config", "Spec.cfg", "-config", "Other.cfg"], ["Spec.tla", "-config=Other.cfg"]]) {
+    const result = await tool("tla", "tlc", ...args);
+    assert.equal(result.code, 2, args.join(" "));
+    assert.match(result.err, /^Name the configuration with --config, not TLC's own -config: pdd-kit tool tla tlc reads and records the configuration --config names\./, args.join(" "));
+  }
+});
+
 test("tla tlc still checks its own --config while it passes TLC's options on", async () => {
   const result = await tool("tla", "tlc", "Spec.tla", "-workers", "4", "--config");
   assert.equal(result.code, 2);

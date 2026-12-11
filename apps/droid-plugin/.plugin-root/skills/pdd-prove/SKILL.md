@@ -21,7 +21,7 @@ Record each step for the person as you reach it, with `pdd-kit tool progress rec
 | Step 2 starts | `prove.implement` |
 | Each round of step 3 | `prove.attack --try <round>` |
 | Step 4 fixes what a round found | `prove.repair` |
-| The proof passes | `proved`, after one run of `pdd-kit tool <backend> trust` (`tlc` for TLA+) passes on the code as it is, given every file the plan's formal specs link (for Verus, their crate). A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts". A plan checked with TLA+ can't be recorded `proved` yet, since TLC runs aren't recorded with their result: say so in the report |
+| The proof passes | `proved`, after one run of `pdd-kit tool <backend> trust` (`tlc` for TLA+) passes on the code as it is, given every file the plan's formal specs link (for Verus, their crate). Each set of files keeps its last run, so separate runs (each crate, each TLA+ model's folder) count together. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
 | The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
 
 ## 1. Start from the approved spec

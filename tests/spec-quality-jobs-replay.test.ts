@@ -30,10 +30,12 @@ test("the SpecQualityJobs replay reads a trace's verdict from the outcome TLC pr
   assert.equal(verdictOf(failed), "error");
 });
 
-test("the SpecQualityJobs replay judges a trace only from a run of pdd-kit tool tla tlc that exited 0 by itself, by the outcome on its standard output's first line", () => {
+test("the SpecQualityJobs replay judges a trace only from a run of pdd-kit tool tla tlc that exited 0 or 1 by itself, by the outcome on its standard output's first line", () => {
   assert.deepEqual(runVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" }, "standard error is diagnostics, never the outcome");
-  assert.equal(runVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }).verdict, "error", "a command that failed judged nothing, whatever it printed");
-  assert.match(runVerdict({ stdout: "", stderr: "Java wasn't found", code: 1, signal: null }).detail, /exited 1: Java wasn't found/);
+  // tla tlc exits 1 for a counterexample, so a run that exited 0 or 1 is judged by the outcome on its first line.
+  assert.deepEqual(runVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }), { verdict: "agrees", detail: "" }, "a counterexample exits 1");
+  assert.match(runVerdict({ stdout: "", stderr: "Java wasn't found", code: 1, signal: null }).detail, /^pdd-kit tool tla tlc printed no outcome first: Java wasn't found/);
+  for (const code of [2, 125, 127]) assert.match(runVerdict({ stdout: agrees, stderr: "", code, signal: null }).detail, new RegExp(`^pdd-kit tool tla tlc exited ${code}: `), `exit ${code} judged nothing`);
   assert.equal(runVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error", "a stopped command judged nothing");
   assert.equal(runVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error", "the outcome must be the first line");
   assert.equal(runVerdict({ stdout: "", stderr: agrees, code: 0, signal: null }).verdict, "error", "an outcome on standard error isn't the command's");

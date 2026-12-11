@@ -7,7 +7,7 @@ import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { inFingerprint, proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
 import { covers, evidenceNeeded, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
@@ -55,9 +55,6 @@ async function provedFiles(root: string, slug: string, signal?: AbortSignal): Pr
 async function provedRefusal(root: string, plan: PlanProgress | undefined, signal?: AbortSignal): Promise<string | undefined> {
   const backends = plan?.backends ?? [];
   if (plan === undefined || backends.length === 0) return `pdd-kit doesn't know which backend proves this plan: record plan.backend --backend BACKEND first`;
-  // runTool records a TLC run with exit 0 whatever TLC found, so its receipt shows nothing about TLC's verdict: until it
-  // records that verdict, a tlc receipt covers nothing and a plan checked with TLA+ isn't shown proved.
-  if (backends.includes("tla")) return `TLC runs aren't recorded with their result yet, so pdd-kit can't tell that pdd-kit tool tla tlc passed: a plan checked with TLA+ can't be recorded proved until they are`;
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
@@ -65,13 +62,22 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     return { command: `pdd-kit tool ${backend} ${tool}`, receipt: await readReceipt(root, backend, tool) };
   }));
-  const passing = runs.flatMap(({ receipt }) => receipt !== undefined && receipt.exitCode === 0 && receipt.worktree === now ? receipt.targets : []);
+  // Every backend's passing runs on the files as they are now, each set of targets' last run, cover the plan's files together.
+  const passing = runs.flatMap(({ receipt }) => (receipt?.runs ?? []).flatMap(run => run.exitCode === 0 && run.worktree === now ? run.targets : []));
   const proved = await provedFiles(root, plan.slug, signal);
+  // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
+  if ("files" in proved) {
+    const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal) ? [] : [file]))).flat();
+    if (unread.length > 0) return `${unread.join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
+  }
   const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
   for (const { command, receipt } of runs) {
-    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now, "files" in proved && uncovered.length === 0);
+    // A backend shows a pass when any of its runs passed, on the files as they are when one of those did; else its latest run failed.
+    const recorded = receipt?.runs ?? [];
+    const passed = recorded.filter(run => run.exitCode === 0);
+    const problem = receiptProblem(recorded.length > 0, passed.length > 0 ? 0 : recorded[0]?.exitCode ?? 0, passed.some(run => run.worktree === now), "files" in proved && uncovered.length === 0);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
-    if (problem === "failed") return `the last run of ${command} failed (exit ${receipt!.exitCode}): fix what it named and run it again`;
+    if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
     if (problem === "uncovered") return "refused" in proved ? proved.refused : `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
   }
@@ -91,11 +97,12 @@ async function shippedRefusal(root: string, plan: PlanProgress | undefined): Pro
 
 /** Why the backend isn't shown to be set up: its ready check hasn't passed through pdd-kit. */
 async function setUpRefusal(root: string, backend: string): Promise<string | undefined> {
-  const receipt = await readReceipt(root, backend, "ready");
-  // A ready check is about the tools, not the project's files, so any files it ran on count.
-  const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, true, true);
+  // A ready check is given no targets, so its receipt keeps its last run; it is about the tools, not the project's files,
+  // so any files it ran on count.
+  const last = (await readReceipt(root, backend, "ready"))?.runs[0];
+  const problem = receiptProblem(last !== undefined, last?.exitCode ?? 0, true, true);
   if (problem === "none") return `no ready check of ${backend} is recorded for this project: run pdd-kit tool ${backend} ready, and record setup.ready once it passes`;
-  if (problem === "failed") return `${backend}'s last ready check failed (exit ${receipt!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
+  if (problem === "failed") return `${backend}'s last ready check failed (exit ${last!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
   return undefined;
 }
 

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { processFailure, runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
-import type { BackendTool } from "../types.ts";
+import type { BackendGate, BackendTool } from "../types.ts";
 import { tlcConfig, tlcModelProblems, type TlcModel } from "./config.ts";
 import { describeTlcOutcome, parseTlcOutput } from "./output.ts";
 import { invocation, programAt } from "../../program-launch.ts";
@@ -23,12 +23,13 @@ const tlcHelp: ToolHelp = {
     { term: "[TLC options…]", description: "Optional additional flags passed directly to tlc2.TLC." },
   ],
   options: [
-    { term: "--config <file.cfg>", description: "The TLC configuration file. Default: <Spec>.cfg beside <Spec.tla>." },
+    { term: "--config <file.cfg>", description: "The TLC configuration file. Default: <Spec>.cfg beside <Spec.tla>. TLC's own -config is refused, so this is the one TLC reads." },
   ],
   exitCodes: [
-    { term: "0", description: "Ran TLC and printed the outcome." },
-    { term: "1", description: "Installing tla2tools.jar or starting Java failed unexpectedly." },
+    { term: "0", description: "PASS: TLC checked every reachable state and found no violation." },
+    { term: "1", description: "A COUNTEREXAMPLE, an ERROR or an UNCHECKED run, or installing tla2tools.jar or starting Java failed." },
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
+    { term: "125", description: "TLC couldn't read the spec or the configuration (its exit 150 or 151), so nothing was checked." },
   ],
   example: "pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla",
   expectedOutput: [
@@ -40,7 +41,7 @@ const tlcHelp: ToolHelp = {
   ].join("\n"),
 };
 
-const tlc: BackendTool = {
+const tlc: BackendGate = {
   describe: tlcHelp.summary,
   help: tlcHelp,
   forwardsOptions: true,
@@ -50,13 +51,19 @@ const tlc: BackendTool = {
     if (at < 0) throw new UsageError("Name the spec: pdd-kit tool tla tlc <Spec.tla> [--config <file.cfg>] [TLC options…]");
     const spec = args[at]!;
     const options = tlcOptions([...args], "--config", spec);
+    // TLC reads the last -config it is given, so its own -config would check another configuration than the one this
+    // reads, judges by and records in the run's receipt.
+    if (options.some(option => option === "-config" || option.startsWith("-config="))) throw new UsageError("Name the configuration with --config, not TLC's own -config: pdd-kit tool tla tlc reads and records the configuration --config names.");
     const jar = await ensureTlaTools(signal);
     const path = resolve(spec);
     const configPath = resolve(config.given ? config.value : configFileOf(path));
     const configText = await readFile(configPath, "utf8").catch(() => undefined);
     const run = await runTlc(path, { cwd: dirname(path), signal, jar, ...config.given ? { config: configPath } : {}, args: options });
     const outcome = parseTlcOutput(run.output, { exitCode: run.exitCode, timedOut: run.timedOut, options, ...configText === undefined ? {} : { config: configText } });
-    return [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
+    const text = [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
+    // Its verdict, as the backend's check and prove commands take TLC's: only a pass is 0, and a spec or configuration
+    // TLC couldn't read (its exit 150 or 151) checked nothing.
+    return { text, exitCode: outcome.kind === "pass" ? 0 : run.exitCode === 150 || run.exitCode === 151 ? 125 : 1 };
   },
 };
 
@@ -151,4 +158,4 @@ const apalache: BackendTool = {
 };
 
 /** Optional commands for the TLA+ backend: each prints what it finds, never a verdict. */
-export const tlaTools = { tlc, cfg, apalache } satisfies Record<string, BackendTool>;
+export const tlaTools = { tlc, cfg, apalache } satisfies Record<string, BackendTool | BackendGate>;

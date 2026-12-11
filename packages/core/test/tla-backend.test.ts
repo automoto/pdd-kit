@@ -16,6 +16,7 @@ import { tla, tlaLayout } from "../src/backends/tla/index.ts";
 import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/backends/tla/output.ts";
 import { apalacheBinary, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { invocation, programAt } from "../src/program-launch.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
 import { runTlc } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
@@ -335,6 +336,42 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
     assert.equal(kind(await run("pass.cfg", ["-dfid", "2"])), "error", "TLC refuses to check liveness in a depth-bounded search, and that is no pass either");
 });
 
+test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated invariant or a run TLC left unchecked", { timeout: 900_000 }, async t => {
+    const tools = await realTlaTools(t);
+    if (tools === undefined) return;
+    const dir = temporary("pdd-kit-tlc-exit-");
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    t.after(async () => {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+        await rm(dir, { recursive: true, force: true });
+    });
+    await writeFile(join(dir, "Counter.tla"), counter);
+    await writeFile(join(dir, "pass.cfg"), tlcConfig({ specification: "Spec", constants: { Max: "3" }, invariants: ["Bounded"], properties: ["Reaches"], checkDeadlock: false, fairness: "WF_x(Next)" }));
+    await writeFile(join(dir, "violated.cfg"), tlcConfig({ specification: "Spec", constants: { Max: "3" }, invariants: ["Small"], checkDeadlock: false, fairness: "none" }));
+    const tlc = async (config: string, options: readonly string[] = []) => {
+        const out: string[] = [];
+        const code = await runTool("tla", "tlc", [join(dir, "Counter.tla"), "--config", join(dir, config), ...options], { out: text => void out.push(text), err: text => void out.push(text) }, signal(), registry);
+        return { code, text: out.join("") };
+    };
+    const pass = await tlc("pass.cfg");
+    assert.equal(pass.code, 0, pass.text);
+    assert.match(pass.text, /^PASS: /);
+    const violated = await tlc("violated.cfg");
+    assert.equal(violated.code, 1, violated.text);
+    assert.match(violated.text, /^COUNTEREXAMPLE: invariant Small is violated/);
+    const unchecked = await tlc("pass.cfg", ["-simulate", "num=5", "-depth", "3"]);
+    assert.equal(unchecked.code, 1, unchecked.text);
+    assert.match(unchecked.text, /^UNCHECKED, never proved:/);
+    // A spec TLC can't parse checks nothing: TLC exits 150, and the tool 125.
+    await writeFile(join(dir, "Broken.tla"), "---- MODULE Broken ----\nVARIABLE x\nInit == x = \n====\n");
+    await writeFile(join(dir, "Broken.cfg"), "INIT Init\nNEXT Init\n");
+    const out: string[] = [];
+    const broken = await runTool("tla", "tlc", [join(dir, "Broken.tla")], { out: text => void out.push(text), err: text => void out.push(text) }, signal(), registry);
+    assert.equal(broken, 125, out.join(""));
+});
+
 // A real TLC run on the layout scaffolds write (models/tla); the next test runs on the earlier verified/tla, which is still checked.
 test("real TLC: the prove command fails on a run that stopped with states left on its queue, which check and TLC's exit code both pass", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
@@ -413,7 +450,7 @@ test("real TLC: the tlc tool reads liveness under symmetry and a check of nothin
     await writeFile(join(dir, "live.cfg"), `${procs}SPECIFICATION Spec\nPROPERTY Live\nSYMMETRY Perms\nCHECK_DEADLOCK FALSE\n`);
     await writeFile(join(dir, "deadlock.cfg"), `${procs}INIT Init\nNEXT Next\n`);
     await writeFile(join(dir, "named.cfg"), tlcConfig({ specification: "Spec", constants: { Procs: "{p1, p2, p3}" }, invariants: ["Safe"], symmetry: "Perms", checkDeadlock: true }));
-    const tlc = (config: string, options: readonly string[] = []) => tlaTools.tlc.run([spec, "--config", join(dir, config), ...options], signal());
+    const tlc = async (config: string, options: readonly string[] = []) => (await tlaTools.tlc.run([spec, "--config", join(dir, config), ...options], signal())).text;
 
     const silenced = await tlc("live.cfg", ["-nowarning"]);
     assert.ok(!silenced.includes("Declaring symmetry during liveness checking is dangerous"), "-nowarning silenced TLC's own warning");

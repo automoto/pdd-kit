@@ -29,16 +29,21 @@ export function verdictOf(stdout) {
 const firstLines = text => text.trim().split("\n").slice(0, 3).join(" ");
 
 /**
- * The verdict of one trace from a whole run of `pdd-kit tool tla tlc`: an error unless the command exited 0 by itself,
- * since only then did it print TLC's outcome; otherwise as `verdictOf` reads its standard output. Its standard error is
- * diagnostics, never the outcome. `detail` says why an error is one.
+ * The verdict of one trace from a whole run of `pdd-kit tool tla tlc`, as `verdictOf` reads its standard output. A run
+ * that exited 0 or 1 is judged by the outcome on its first line, since #597's wrapper exits 1 for a counterexample; any
+ * other exit, a signal or a first line that isn't an outcome judged nothing. Its standard error is diagnostics, never the
+ * outcome. `detail` says why an error is one.
  */
 export function runVerdict({ stdout, stderr, code, signal }) {
   if (signal) return { verdict: "error", detail: `pdd-kit tool tla tlc was stopped by ${signal}: ${firstLines(stderr || stdout)}` };
-  if (code !== 0) return { verdict: "error", detail: `pdd-kit tool tla tlc exited ${code}: ${firstLines(stderr || stdout)}` };
+  if (code !== 0 && code !== 1) return { verdict: "error", detail: `pdd-kit tool tla tlc exited ${code}: ${firstLines(stderr || stdout)}` };
+  if (!isOutcome(stdout)) return { verdict: "error", detail: `pdd-kit tool tla tlc printed no outcome first: ${firstLines(stdout) || firstLines(stderr) || "no output"}` };
   const verdict = verdictOf(stdout);
   return verdict === "error" ? { verdict, detail: firstLines(stdout) || firstLines(stderr) || "no output" } : { verdict, detail: "" };
 }
+
+/** Whether the first line of what `pdd-kit tool tla tlc` printed is an outcome: PASS, COUNTEREXAMPLE, UNCHECKED or ERROR. */
+const isOutcome = stdout => /^(?:PASS:|COUNTEREXAMPLE:|UNCHECKED|ERROR)/.test(stdout.split("\n", 1)[0] ?? "");
 
 /**
  * A whole-number setting from the environment: `fallback` when it is unset or empty, else its decimal digits read as a

@@ -60,8 +60,9 @@ The following table lists the check commands and related tools:
 | Replay traces from the project root | `pdd-kit tool tla differential models/tla/<Module>/crosscheck --out <report.json> [--seed <s>]` |
 | Run Apalache's symbolic checks (installs Apalache on first use) | `pdd-kit tool tla apalache <apalache-mc arguments…>` |
 
-The single-run `pdd-kit tool tla tlc` wrapper can exit `0` even when TLC exits nonzero. Read the verdict
-and the printed `exit` line. Use the unit's prove command as a gate.
+The single-run `pdd-kit tool tla tlc` wrapper exits `0` only on `PASS`, and `1` on a counterexample, an error or an
+`UNCHECKED` run (`125` when TLC couldn't read the spec or configuration). Read the verdict and the printed `exit` line
+too. The unit's prove command is the gate CI runs.
 
 Put `java` on `PATH` before running TLC. The backend installs and checks the checksum of the TLA+ tools jar, not Java.
 The same jar contains TLC and the SANY parser.

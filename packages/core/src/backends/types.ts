@@ -160,6 +160,8 @@ export interface BackendGate {
   describe: string;
   help?: ToolHelp | ((backendId: string) => ToolHelp);
   writesProject?: true;
+  /** It hands the options its help doesn't list to the program it runs (TLC), so `pdd-kit tool` doesn't refuse them. */
+  forwardsOptions?: true;
   run(args: readonly string[], signal: AbortSignal, context?: ToolContext): Promise<{ text: string; exitCode: number }>;
 }
 

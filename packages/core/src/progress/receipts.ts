@@ -17,7 +17,16 @@ import { recordedWorktree } from "./step-rules.ts";
 export interface ReceiptTarget { path: string; folder: boolean }
 
 /** What one run of a gate tool found about the project's files as they were then, and what it was given to check. */
-export interface Receipt { backend: string; tool: string; exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string }
+export interface ReceiptRun { exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string }
+
+/** A backend's tool's runs in the project: the last run of each set of targets it was given, newest first. */
+export interface Receipt { backend: string; tool: string; runs: ReceiptRun[] }
+
+/** How many sets of targets a receipt keeps the last run of. */
+const keptRuns = 64;
+
+/** One key for a set of targets, whatever order a run named them in and however often it named one. */
+const targetsKey = (targets: readonly ReceiptTarget[]) => JSON.stringify([...new Set(targets.map(({ path, folder }) => JSON.stringify([path, folder])))].sort());
 
 /** A target file's path without its last extension, as step-rules.ts's covers takes it: "" for a name with no extension. */
 export const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
@@ -131,24 +140,71 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
 }
 
 /**
+ * Whether the files' fingerprint reads each of `paths`, given from the project's top with `/` between names: git lists
+ * it as a file of the project it doesn't ignore (as worktreeState reads them), outside .pdd-kit, and it is a file reached
+ * through no link, at it or on the way to it, whose target's content the fingerprint wouldn't read. A run is shown
+ * current on such a file alone.
+ */
+export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
+  if (paths.length === 0) return true;
+  if (paths.some(path => path === "" || path === ".pdd-kit" || path.startsWith(".pdd-kit/"))) return false;
+  try {
+    // Only whether each path is listed matters, so the listing is matched name for name, and a name it can't decode simply
+    // matches none of them.
+    const listed = new Set((await gitOutput(root, ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...paths], signal)).toString("utf8").split("\0"));
+    if (!paths.every(path => listed.has(path))) return false;
+    // Opened below the root without following a link, on the way or at the file: a folder that is a link keeps its files
+    // in git's index, but the fingerprint reads only the link's text.
+    for (const path of paths) {
+      const opened = await openBelow(root, join(root, path));
+      if (opened.kind !== "file") return false;
+      await opened.handle.close();
+    }
+    return true;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return false;
+  }
+}
+
+/**
  * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, given `targets` to
- * check, when the project keeps a progress record. Returns whether a receipt was written.
+ * check, when the project keeps a progress record: the run replaces the last one given the same targets, and the runs
+ * of other targets stay. Returns whether a receipt was written. Two runs of one backend's tool written at the same
+ * moment may keep only one of them, which leaves the other's files unshown until it runs again.
  */
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
   // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
   const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
-  const receipt: Receipt = { backend, tool, exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
-  return await writeState(root, receiptName(backend, tool), `${JSON.stringify(receipt, null, 2)}\n`);
+  const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
+  const earlier = (await readReceipt(root, backend, tool))?.runs ?? [];
+  const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== targetsKey(run.targets))].slice(0, keptRuns);
+  const receipt: Receipt = { backend, tool, runs };
+  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 2, ...receipt }, null, 2)}\n`);
 }
 
 const isTarget = (value: unknown): value is ReceiptTarget =>
   typeof value === "object" && value !== null && typeof (value as ReceiptTarget).path === "string" && typeof (value as ReceiptTarget).folder === "boolean";
 
+/** `value` as a run of a receipt, or undefined when it isn't one. A run from before runs named their targets checked none. */
+function runOf(value: unknown): ReceiptRun | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const run = value as Record<string, unknown>;
+  // An exit status is a whole number, as the proved rules read it.
+  if (typeof run.exitCode !== "number" || !Number.isSafeInteger(run.exitCode) || typeof run.at !== "string") return undefined;
+  if (run.worktree !== undefined && run.worktree !== null && typeof run.worktree !== "string") return undefined;
+  const targets = run.targets ?? [];
+  if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
+  return { exitCode: run.exitCode, worktree: typeof run.worktree === "string" ? run.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: run.at };
+}
+
 /**
- * The receipt of `backend`'s last `tool` run in the project, or undefined when there is none it can read: it is read
- * through the project's folder handle, never through a link, and only for a backend's and a tool's name.
+ * The receipt of `backend`'s `tool` runs in the project, or undefined when there is none it can read: it is read
+ * through the project's folder handle, never through a link, and only for a backend's and a tool's name. A receipt of
+ * one run, as pdd-kit wrote before it kept each set of targets' last run, reads as that run, except a TLC run's: pdd-kit
+ * then recorded TLC's runs with exit 0 whatever TLC found, so that one shows no run.
  */
 export async function readReceipt(root: string, backend: string, tool: string): Promise<Receipt | undefined> {
   try {
@@ -157,12 +213,15 @@ export async function readReceipt(root: string, backend: string, tool: string): 
     const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return undefined;
     const receipt = value as Record<string, unknown>;
-    if (receipt.backend !== backend || receipt.tool !== tool || typeof receipt.exitCode !== "number" || !Number.isSafeInteger(receipt.exitCode) || typeof receipt.at !== "string") return undefined;
-    if (receipt.worktree !== undefined && receipt.worktree !== null && typeof receipt.worktree !== "string") return undefined;
-    // A receipt from before runs named their targets checked none.
-    const targets = receipt.targets ?? [];
-    if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
-    return { backend, tool, exitCode: receipt.exitCode, worktree: typeof receipt.worktree === "string" ? receipt.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: receipt.at };
+    if (receipt.backend !== backend || receipt.tool !== tool) return undefined;
+    if (receipt.version === 2) {
+      if (!Array.isArray(receipt.runs)) return undefined;
+      const runs = receipt.runs.map(runOf);
+      return runs.every(run => run !== undefined) ? { backend, tool, runs: runs as ReceiptRun[] } : undefined;
+    }
+    const run = runOf(receipt);
+    if (run === undefined) return undefined;
+    return { backend, tool, runs: tool === "tlc" ? [] : [run] };
   } catch {
     return undefined;
   }

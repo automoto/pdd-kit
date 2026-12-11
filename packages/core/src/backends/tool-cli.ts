@@ -9,11 +9,12 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
+import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { progressRoot } from "../progress/progress-record.ts";
-import { issueReceipt, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
+import { inFingerprint, issueReceipt, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
 
@@ -118,23 +119,62 @@ function operands(args: readonly string[], help: ToolHelp): string[] {
  * it was given. A path outside the project is none of its targets.
  */
 export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
-  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
-  const named = tool === "tlc" ? args.filter(word => !word.startsWith("-") && word.endsWith(".tla")).slice(0, 1).map(word => ({ word: dirname(word), folder: true }))
-    : backend === "verus" ? [{ word: crate ?? ".", folder: true }]
-    : operands(args, help).map(word => ({ word, folder: false }));
-  return named.flatMap(({ word, folder }) => {
+  const fromTop = (word: string) => {
     const from = relative(root, resolve(cwd, word));
-    const path = fromRelative(from, isAbsolute(from), sep);
+    return fromRelative(from, isAbsolute(from), sep);
+  };
+  if (tool === "tlc") {
+    // The spec and the configuration tla tlc reads, as it reads its arguments: bound only when both are the project's, so
+    // the files' fingerprint can cover what TLC checked.
+    const read = tlcReads(args, fromTop);
+    return read === undefined ? [] : [{ path: read.folder === "." ? "" : read.folder, folder: true }];
+  }
+  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
+  const named = backend === "verus" ? [{ word: crate ?? ".", folder: true }] : operands(args, help).map(word => ({ word, folder: false }));
+  return named.flatMap(({ word, folder }) => {
+    const path = fromTop(word);
     if (path === undefined || (path === "." && !folder)) return [];
     return [{ path: path === "." ? "" : path, folder }];
   });
+}
+
+/** The spec tla tlc checks, its folder and the configuration it reads, from the project's top, as tla tlc reads its arguments; undefined when one is outside the project. */
+function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { folder: string; spec: string; config: string } | undefined {
+  // TLC's own -config, which tla tlc refuses, would name another configuration than --config: then nothing is bound.
+  if (args.some(word => word === "-config" || word.startsWith("-config="))) return undefined;
+  const at = specIndex([...args], "--config");
+  if (at < 0) return undefined;
+  const config = optionValue([...args], "--config");
+  const spec = fromTop(args[at]!);
+  const configPath = fromTop(config.given ? config.value : configFileOf(args[at]!));
+  const folder = fromTop(dirname(args[at]!));
+  if (spec === undefined || spec === "." || folder === undefined || configPath === undefined || configPath === ".") return undefined;
+  return { folder, spec, config: configPath };
+}
+
+/**
+ * The targets a gate run's receipt binds: {@link checkedTargets}, each file among them only when the files' fingerprint
+ * reads it ({@link inFingerprint}), and a TLC run's model only when the fingerprint reads both the spec and the
+ * configuration TLC read, so a passing receipt goes stale whenever what was checked changes.
+ */
+export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string, signal?: AbortSignal): Promise<ReceiptTarget[]> {
+  const targets = checkedTargets(backend, tool, args, help, cwd, root);
+  if (tool === "tlc") {
+    const read = tlcReads(args, word => {
+      const from = relative(root, resolve(cwd, word));
+      return fromRelative(from, isAbsolute(from), sep);
+    });
+    return read !== undefined && await inFingerprint(root, [read.spec, read.config], signal) ? targets : [];
+  }
+  const kept = await Promise.all(targets.map(async target => target.folder || await inFingerprint(root, [target.path], signal)));
+  return targets.filter((_, at) => kept[at]);
 }
 
 /** Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't. */
 async function leaveReceipt(backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp }): Promise<void> {
   try {
     const root = await progressRoot(process.cwd(), signal);
-    const targets = check === undefined ? [] : checkedTargets(backend, tool, check.args, check.help, process.cwd(), root);
+    const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
     await issueReceipt(root, backend, tool, exitCode, targets, signal);
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);

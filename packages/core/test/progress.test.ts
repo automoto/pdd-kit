@@ -5,11 +5,11 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
-import { checkedTargets, runTool } from "../src/backends/tool-cli.ts";
+import { checkedTargets, receiptTargets, runTool } from "../src/backends/tool-cli.ts";
 import type { ToolHelp } from "../src/backends/tool-help.ts";
 import { changeProgress, declarePlans, keepsProgress, parseRecord, progressFile, RecordBusy, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
@@ -218,10 +218,10 @@ test("a failed run's receipt records no fingerprint of the files, so passing it 
   await seed(root, planAt("refunds", "prove.repair"));
   assert.ok(await issueReceipt(root, "verus", "trust", 1));
   const file = join(root, ".pdd-kit", "state", "receipts", "verus-trust.json");
-  const receipt = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-  assert.equal(receipt.exitCode, 1);
-  assert.equal(receipt.worktree, undefined, "a failed run records no fingerprint");
-  await writeFile(file, JSON.stringify({ ...receipt, exitCode: 0 }));
+  const receipt = JSON.parse(await readFile(file, "utf8")) as { runs: Record<string, unknown>[] };
+  assert.equal(receipt.runs[0]!.exitCode, 1);
+  assert.equal(receipt.runs[0]!.worktree, undefined, "a failed run records no fingerprint");
+  await writeFile(file, JSON.stringify({ ...receipt, runs: [{ ...receipt.runs[0], exitCode: 0 }] }));
   const passedOff = await progress(root, "record", "refunds", "proved");
   assert.equal(passedOff.code, 1, passedOff.out);
   assert.match(passedOff.err, /the project's files changed since pdd-kit tool verus trust last passed/);
@@ -248,16 +248,43 @@ test("proved needs passing runs that checked each file the plan's formal specs l
   assert.equal(proved.code, 0, proved.err);
 });
 
-test("a TLC run's receipt doesn't record TLC's verdict, so it shows no plan proved", native, async t => {
+test("a plan checked with TLA+ is proved by a passing TLC run on its model's folder, and a TLC receipt from before runs recorded TLC's verdict shows nothing", native, async t => {
   const root = await project(t, true);
   await mkdir(join(root, "models", "tla", "Handshake"), { recursive: true });
   await writeFile(join(root, "models", "tla", "Handshake", "HandshakeSpec.tla"), "---- MODULE HandshakeSpec ----\n====\n");
   await planLinking(root, "refunds", ["models/tla/Handshake/HandshakeSpec.tla"]);
   await seed(root, planAt("refunds", "prove.repair", { backends: ["tla"] }));
+  const receipt = join(root, ".pdd-kit", "state", "receipts", "tla-tlc.json");
+  // A receipt as pdd-kit wrote one before a TLC run's exit code was its verdict: exit 0 whatever TLC found.
+  await mkdir(dirname(receipt), { recursive: true });
+  await writeFile(receipt, JSON.stringify({ backend: "tla", tool: "tlc", exitCode: 0, worktree: await worktreeState(root), targets: [{ path: "models/tla/Handshake", folder: true }], at }));
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /no run of pdd-kit tool tla tlc is recorded/);
+  assert.ok(await issueReceipt(root, "tla", "tlc", 1, [{ path: "models/tla/Handshake", folder: true }]));
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /the last run of pdd-kit tool tla tlc failed \(exit 1\)/);
   assert.ok(await issueReceipt(root, "tla", "tlc", 0, [{ path: "models/tla/Handshake", folder: true }]));
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
+});
+
+test("proved takes the passing runs of each set of targets together, and a later run of the same targets replaces the earlier", native, async t => {
+  const root = await project(t, true);
+  for (const crate of ["a", "b"]) {
+    await mkdir(join(root, "crates", crate, "src"), { recursive: true });
+    await writeFile(join(root, "crates", crate, "src", "lib.rs"), `fn ${crate}() {}\n`);
+  }
+  await planLinking(root, "refunds", ["crates/a/src/lib.rs", "crates/b/src/lib.rs"]);
+  await seed(root, planAt("refunds", "prove.repair"));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/a", folder: true }]));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/b", folder: true }]));
+  assert.ok(await issueReceipt(root, "verus", "trust", 1, [{ path: "crates/b", folder: true }]));
   const refused = await progress(root, "record", "refunds", "proved");
   assert.equal(refused.code, 1, refused.out);
-  assert.match(refused.err, /TLC runs aren't recorded with their result yet/);
+  assert.equal(refused.err, "proved wasn't recorded: proved needs a passing run of pdd-kit tool verus trust covering: crates/b/src/lib.rs.\n");
+  // The same targets named twice are the same set, whose run replaces the earlier one.
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/b", folder: true }, { path: "crates/b", folder: true }]));
+  assert.equal((await readReceipt(root, "verus", "trust"))!.runs.length, 2);
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
 });
 
 test("proved needs a plan whose formal specs link the files it proves", native, async t => {
@@ -286,6 +313,76 @@ test("a gate's run is bound to what it was given to check: its files, Verus's cr
   assert.deepEqual(checkedTargets("verus", "trust", [], helpOf("verus", "trust"), src, root), [{ path: "src", folder: true }], "the crate it ran in");
   assert.deepEqual(checkedTargets("verus", "trust", [], helpOf("verus", "trust"), root, root), [{ path: "", folder: true }], "the project's top");
   assert.deepEqual(checkedTargets("tla", "tlc", ["models/tla/H/MCH.tla", "-workers", "2"], helpOf("tla", "tlc"), root, root), [{ path: "models/tla/H", folder: true }]);
+  // TLC's own reading of its arguments names the spec, never --config's value, and the run is bound only when the
+  // configuration TLC read is the project's too, so the files' fingerprint covers it.
+  assert.deepEqual(checkedTargets("tla", "tlc", ["--config", "other/MC.tla", "models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root), [{ path: "models/tla/H", folder: true }], "the spec, not a configuration named like one");
+  assert.deepEqual(checkedTargets("tla", "tlc", ["--config", "models/tla/cfg/MCH.cfg", "models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root), [{ path: "models/tla/H", folder: true }], "a configuration of the project elsewhere");
+  assert.deepEqual(checkedTargets("tla", "tlc", ["--config", resolve("/elsewhere/MCH.cfg"), "models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root), [], "a configuration outside the project binds nothing");
+  assert.deepEqual(checkedTargets("tla", "tlc", ["--config", "../MCH.cfg", "models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root), [], "nor one just above it");
+});
+
+test("a run's targets bind only files the fingerprint reads: a TLC run's spec and configuration, and a file given to check, that git reads as files", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  const helpOf = (backend: string, tool: string) => {
+    const help = (registry.find(entry => entry.id === backend)!.tools as Record<string, { help?: ToolHelp | ((backendId: string) => ToolHelp) }>)[tool]!.help!;
+    return typeof help === "function" ? help(backend) : help;
+  };
+  const model = join(root, "models", "tla", "H");
+  await mkdir(model, { recursive: true });
+  await writeFile(join(model, "MCH.tla"), "---- MODULE MCH ----\n====\n");
+  await writeFile(join(model, "MCH.cfg"), "INIT Init\n");
+  const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root);
+  assert.deepEqual(await tlc(), [{ path: "models/tla/H", folder: true }], "both files git reads");
+  assert.deepEqual(await receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla", "-config", "models/tla/H/MCH.cfg"], helpOf("tla", "tlc"), root, root), [], "TLC's own -config, which tla tlc refuses, binds nothing");
+  await writeFile(join(root, ".gitignore"), "*.cfg\n");
+  assert.deepEqual(await tlc(), [], "a configuration git ignores binds nothing");
+  await writeFile(join(root, ".gitignore"), "");
+  await writeFile(join(root, "real.cfg"), "INIT Init\n");
+  await rm(join(model, "MCH.cfg"));
+  await symlink(join(root, "real.cfg"), join(model, "MCH.cfg"));
+  assert.deepEqual(await tlc(), [], "nor a configuration that is a link, whose target the fingerprint doesn't read");
+  await writeFile(join(root, "kept.ts"), "export const a = 1;\n");
+  await writeFile(join(root, "ignored.ts"), "export const b = 1;\n");
+  await writeFile(join(root, ".gitignore"), "ignored.ts\n");
+  assert.deepEqual(await receiptTargets("lemmascript", "trust", ["kept.ts", "ignored.ts"], helpOf("lemmascript", "trust"), root, root), [{ path: "kept.ts", folder: false }], "a file git ignores binds nothing");
+});
+
+test("a file reached through a folder that is a link binds nothing, though git still lists it", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  const helpOf = (backend: string, tool: string) => {
+    const help = (registry.find(entry => entry.id === backend)!.tools as Record<string, { help?: ToolHelp | ((backendId: string) => ToolHelp) }>)[tool]!.help!;
+    return typeof help === "function" ? help(backend) : help;
+  };
+  const model = join(root, "models", "tla", "H");
+  await mkdir(model, { recursive: true });
+  await writeFile(join(model, "Main.tla"), "---- MODULE Main ----\n====\n");
+  await writeFile(join(model, "Main.cfg"), "INIT Init\n");
+  execFileSync("git", ["-C", root, "add", "models"]);
+  const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/Main.tla"], helpOf("tla", "tlc"), root, root);
+  assert.deepEqual(await tlc(), [{ path: "models/tla/H", folder: true }]);
+  // The tracked folder becomes a link to a folder outside the project: git's index still lists its files, but the
+  // fingerprint reads only the link's text, so what TLC reads there could change unseen.
+  const outside = temporary("pdd-kit-outside-model-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "Main.tla"), "---- MODULE Main ----\n====\n");
+  await writeFile(join(outside, "Main.cfg"), "INIT Init\n");
+  await rm(model, { recursive: true });
+  await symlink(outside, model, "dir");
+  assert.deepEqual(await tlc(), [], "a folder that is a link binds nothing");
+});
+
+test("proved needs each file the plan proves to be one the fingerprint reads, never a link", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  // A file git ignores is no file of the project the plan's links name; a link is one, whose target the fingerprint doesn't read.
+  await writeFile(join(root, "real.rs"), "fn f() {}\n");
+  await rm(join(root, "lib.rs"));
+  await symlink("real.rs", join(root, "lib.rs"));
+  await planLinking(root, "refunds", ["lib.rs"]);
+  await seed(root, planAt("refunds", "prove.repair"));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.err, /lib\.rs isn't among the files whose fingerprint shows a run current \(git ignores it, or it is a link\)/);
 });
 
 test("a receipt is left only in a project that keeps a progress record", native, async t => {

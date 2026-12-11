@@ -154,12 +154,15 @@ test("TLC output ablation: pdd-kit tool tla tlc prints the captured run as a pas
     process.env.PDD_KIT_TEST_TLC_EXIT = String(exit);
     return await tlaTools.tlc.run([join(model, "Counter.tla")], AbortSignal.timeout(120_000));
   };
-  assert.match(await tool(captured, 0, config), printed.pass);
+  const pass = await tool(captured, 0, config);
+  assert.match(pass.text, printed.pass);
+  assert.equal(pass.exitCode, 0);
   const held: string[] = [];
   for (const ablation of ablations) {
     const { output, exit, cfg } = each(ablation);
     const said = await tool(output, exit, cfg);
-    if (!printed[ablation.outcome].test(said)) held.push(`${ablation.name}:\n${said.split("\n").slice(0, 3).join("\n")}`);
+    // The tool exits 0 only on a pass, its verdict as its exit code.
+    if (!printed[ablation.outcome].test(said.text) || (said.exitCode === 0) !== (ablation.outcome === "pass")) held.push(`${ablation.name} (exit ${said.exitCode}):\n${said.text.split("\n").slice(0, 3).join("\n")}`);
   }
   assert.deepEqual(held, []);
 });

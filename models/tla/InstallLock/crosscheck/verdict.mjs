@@ -2,14 +2,18 @@
 // of TLC's wrapper gives a trace, and how an install's process ended.
 
 /**
- * The verdict on a trace from a run of `pdd-kit tool tla tlc` on its MCTrace: "agrees" when the wrapper exited 0 and the
- * first line it printed is a counterexample to TraceUnfinished, a behavior of the model that does the whole log;
- * "disagrees" when it exited 0 and that line is PASS; and otherwise "error: ...", no verdict. Its stderr is never read
- * for a verdict.
+ * The verdict on a trace from a run of `pdd-kit tool tla tlc` on its MCTrace: "agrees" when the first line it printed is
+ * a counterexample to TraceUnfinished, a behavior of the model that does the whole log; "disagrees" when that line is
+ * PASS; and otherwise "error: ...", no verdict. A run that exited 0 or 1 is judged by the outcome on its first line,
+ * since #597's wrapper exits 1 for a counterexample; any other exit, a signal or a first line that isn't an outcome judged
+ * nothing. Its stderr is never read for a verdict.
  */
 export function traceVerdict({ code, signal, stdout, stderr }) {
-  const first = stdout.split("\n")[0];
-  if (code !== 0 || signal !== null) return `error: TLC's wrapper exited ${code ?? signal}: ${first} ${stderr.split("\n").slice(0, 2).join(" ")}`.trimEnd();
+  const first = stdout.split("\n")[0] ?? "";
+  const lines = text => text.trim().split("\n").slice(0, 2).join(" ");
+  if (signal !== null) return `error: pdd-kit tool tla tlc was stopped by ${signal}: ${first} ${lines(stderr)}`.trimEnd();
+  if (code !== 0 && code !== 1) return `error: pdd-kit tool tla tlc exited ${code}: ${first} ${lines(stderr)}`.trimEnd();
+  if (!/^(?:PASS:|COUNTEREXAMPLE:|UNCHECKED|ERROR)/.test(first)) return `error: pdd-kit tool tla tlc printed no outcome first: ${first || lines(stderr)}`.trimEnd();
   if (/^COUNTEREXAMPLE: invariant TraceUnfinished is violated\b/.test(first)) return "agrees";
   if (/^PASS: /.test(first)) return "disagrees";
   return `error: ${first}`;

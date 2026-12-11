@@ -16,7 +16,8 @@ HOME="$work/home" PDD_KIT_TOOLS_HOME="$work/tools" XDG_CONFIG_HOME="$work/config
 export HOME PDD_KIT_TOOLS_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
 cp "$here"/*.tla "$work"/
 # run <invariant or PASS> <cfg> <spec> <name>: ok when TLC's wrapper exits 0 and the first line it prints is PASS, or,
-# for an invariant, the counterexample to that invariant. What it prints on stderr goes to its own file.
+# for an invariant, exits 1 (the wrapper's exit for a counterexample; 0 before it had one) and the first line is the
+# counterexample to that invariant. What it prints on stderr goes to its own file.
 run() {
   want=$1 cfg=$2 spec=$3 name=$4
   mkdir -p "$work/tmp-$name"
@@ -24,9 +25,9 @@ run() {
   code=$?
   first=$(printf '%s\n' "$out" | head -n 1)
   ok=false
-  if [ "$code" -eq 0 ]; then
+  if [ "$code" -eq 0 ] || [ "$code" -eq 1 ]; then
     case "$want" in
-      PASS) case "$first" in "PASS: "*) ok=true ;; esac ;;
+      PASS) if [ "$code" -eq 0 ]; then case "$first" in "PASS: "*) ok=true ;; esac; fi ;;
       *) case "$first" in "COUNTEREXAMPLE: invariant $want is violated,"*|"COUNTEREXAMPLE: invariant $want is violated by an initial state"*) ok=true ;; esac ;;
     esac
   fi

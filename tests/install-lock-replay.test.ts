@@ -20,14 +20,18 @@ describe("the InstallLock replay's verdict on a trace", () => {
     assert.match(traceVerdict({ code: 0, signal: null, stdout: "UNCHECKED: TLC stopped before exploring every state\n", stderr: "" }), /^error: UNCHECKED/);
   });
 
-  test("gives no verdict when the wrapper exited other than 0 or by a signal, whatever it printed", () => {
-    assert.match(traceVerdict({ code: 1, signal: null, stdout: agreed, stderr: "java: not found\n" }), /^error: TLC's wrapper exited 1: .*java: not found/);
-    assert.match(traceVerdict({ code: null, signal: "SIGTERM", stdout: passed, stderr: "" }), /^error: TLC's wrapper exited SIGTERM/);
+  test("judges a run that exited 0 or 1 by its first line, and gives no verdict when the wrapper exited otherwise or by a signal, whatever it printed", () => {
+    // tla tlc exits 1 for a counterexample.
+    assert.equal(traceVerdict({ code: 1, signal: null, stdout: agreed, stderr: "" }), "agrees");
+    assert.match(traceVerdict({ code: 1, signal: null, stdout: "", stderr: "java: not found\n" }), /^error: pdd-kit tool tla tlc printed no outcome first: .*java: not found/);
+    assert.match(traceVerdict({ code: 2, signal: null, stdout: agreed, stderr: "java: not found\n" }), /^error: pdd-kit tool tla tlc exited 2: .*java: not found/);
+    assert.match(traceVerdict({ code: 125, signal: null, stdout: agreed, stderr: "" }), /^error: pdd-kit tool tla tlc exited 125/);
+    assert.match(traceVerdict({ code: null, signal: "SIGTERM", stdout: passed, stderr: "" }), /^error: pdd-kit tool tla tlc was stopped by SIGTERM/);
   });
 
   test("never reads a verdict from stderr", () => {
     assert.match(traceVerdict({ code: 0, signal: null, stdout: "ERROR: TLC couldn't parse MCTrace.tla\n", stderr: agreed }), /^error: ERROR/);
-    assert.match(traceVerdict({ code: 0, signal: null, stdout: "", stderr: passed }), /^error: $/);
+    assert.match(traceVerdict({ code: 0, signal: null, stdout: "", stderr: passed }), /^error: pdd-kit tool tla tlc printed no outcome first: PASS/);
   });
 });
 
