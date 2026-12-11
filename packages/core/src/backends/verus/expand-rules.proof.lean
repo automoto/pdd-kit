@@ -216,6 +216,9 @@ set_option maxHeartbeats 4000000 in
 prove_correct useTreePaths by
   velvet_vcgen [useTreePaths] with (expose_names; try finish)
   all_goals (try intro hs)
+  -- The last push's test of the prefixes' length always holds, by the loop's first invariant.
+  all_goals (try (have hpos : 0 < prefixes.size := by omega
+                  simp only [hpos, decide_true, Bool.and_true] at if_cond))
   all_goals first
     | (guard_hyp h_loop
        rw [← invariant_2 (by simp_all; done)]

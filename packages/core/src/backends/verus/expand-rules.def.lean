@@ -39,8 +39,8 @@ method matchedInOrder (plain : Array String) (verifier : Array String) returns (
       invariant invariant_2: (∀ key : String, (if left.contains key then left.get! key else 0) = Pure.countIn plain key k : Prop)
       decreasing plain.size - k
     do
-      let key := plain[k]!
-      left := left.insert key ((if left.contains key then let _oc0_val := left[key]!
+      let plainKey := plain[k]!
+      left := left.insert plainKey ((if left.contains plainKey then let _oc0_val := left[plainKey]!
 _oc0_val else 0) + 1)
       k := k + 1
     let mut matched : Array Bool := #[]
@@ -52,11 +52,11 @@ _oc0_val else 0) + 1)
       invariant invariant_6: (∀ j : Nat, j < i → (matched[j]! ↔ Pure.countIn verifier verifier[j]! j < Pure.countIn plain verifier[j]! plain.size) : Prop)
       decreasing verifier.size - i
     do
-      let key := verifier[i]!
-      let count := if left.contains key then let _oc1_val := left[key]!
+      let verifierKey := verifier[i]!
+      let count := if left.contains verifierKey then let _oc1_val := left[verifierKey]!
 _oc1_val else 0
       if count > 0 then
-        left := left.insert key (count - 1)
+        left := left.insert verifierKey (count - 1)
         matched := Array.push matched true
       else
         matched := Array.push matched false
@@ -74,8 +74,8 @@ method compiledOutCounts (plain : Array String) (verifier : Array String) return
       invariant invariant_2: (∀ key : String, (if left.contains key then left.get! key else 0) = Pure.countIn plain key k : Prop)
       decreasing plain.size - k
     do
-      let key := plain[k]!
-      left := left.insert key ((if left.contains key then let _oc2_val := left[key]!
+      let plainKey := plain[k]!
+      left := left.insert plainKey ((if left.contains plainKey then let _oc2_val := left[plainKey]!
 _oc2_val else 0) + 1)
       k := k + 1
     let mut i : Nat := 0
@@ -84,11 +84,11 @@ _oc2_val else 0) + 1)
       invariant invariant_4: (∀ key : String, (if left.contains key then left.get! key else 0) = Max.max (Int.ofNat (0)) (Pure.countIn plain key plain.size - Pure.countIn verifier key i) : Prop)
       decreasing verifier.size - i
     do
-      let key := verifier[i]!
-      let count := if left.contains key then let _oc3_val := left[key]!
+      let verifierKey := verifier[i]!
+      let count := if left.contains verifierKey then let _oc3_val := left[verifierKey]!
 _oc3_val else 0
       if count > 0 then
-        left := left.insert key (count - 1)
+        left := left.insert verifierKey (count - 1)
       i := i + 1
     let mut counts : Array Int := #[]
     let mut reported : Std.HashSet String := ∅
@@ -234,7 +234,7 @@ method useTreePaths (tree : String) returns (res : Array String)
       else
         segment := segment ++ c
       i := i + 1
-    if !(stopped) && segment ≠ "" then
+    if !(stopped) && segment ≠ "" && prefixes.size > 0 then
       paths := Array.push paths (prefixes[prefixes.size - 1]! ++ segment)
     return paths
 

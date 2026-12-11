@@ -67,8 +67,8 @@ export function matchedInOrder(plain: string[], verifier: string[]): boolean[] {
     //@ invariant k <= plain.length
     //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
     //@ decreases plain.length - k
-    const key = plain[k]!;
-    left.set(key, (left.get(key) ?? 0) + 1);
+    const plainKey = plain[k]!;
+    left.set(plainKey, (left.get(plainKey) ?? 0) + 1);
     k = k + 1;
   }
   const matched: boolean[] = [];
@@ -79,10 +79,10 @@ export function matchedInOrder(plain: string[], verifier: string[]): boolean[] {
     //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
     //@ invariant forall(j: nat, j < i ==> (matched[j] <==> countIn(verifier, verifier[j], j) < countIn(plain, verifier[j], plain.length)))
     //@ decreases verifier.length - i
-    const key = verifier[i]!;
-    const count = left.get(key) ?? 0;
+    const verifierKey = verifier[i]!;
+    const count = left.get(verifierKey) ?? 0;
     if (count > 0) {
-      left.set(key, count - 1);
+      left.set(verifierKey, count - 1);
       matched.push(true);
     } else matched.push(false);
     i = i + 1;
@@ -107,8 +107,8 @@ export function compiledOutCounts(plain: string[], verifier: string[]): number[]
     //@ invariant k <= plain.length
     //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
     //@ decreases plain.length - k
-    const key = plain[k]!;
-    left.set(key, (left.get(key) ?? 0) + 1);
+    const plainKey = plain[k]!;
+    left.set(plainKey, (left.get(plainKey) ?? 0) + 1);
     k = k + 1;
   }
   let i = 0;
@@ -116,9 +116,9 @@ export function compiledOutCounts(plain: string[], verifier: string[]): number[]
     //@ invariant i <= verifier.length
     //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
     //@ decreases verifier.length - i
-    const key = verifier[i]!;
-    const count = left.get(key) ?? 0;
-    if (count > 0) left.set(key, count - 1);
+    const verifierKey = verifier[i]!;
+    const count = left.get(verifierKey) ?? 0;
+    if (count > 0) left.set(verifierKey, count - 1);
     i = i + 1;
   }
   const counts: number[] = [];
@@ -323,7 +323,7 @@ export function useTreePaths(tree: string): string[] {
     } else segment = segment + c;
     i = i + 1;
   }
-  if (!stopped && segment !== "") paths.push(prefixes[prefixes.length - 1]! + segment);
+  if (!stopped && segment !== "" && prefixes.length > 0) paths.push(prefixes[prefixes.length - 1]! + segment);
   return paths;
 }
 
