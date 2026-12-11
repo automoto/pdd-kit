@@ -144,9 +144,9 @@ test("units group by their imports as the trust gate resolves them, with the pin
   ]);
 });
 
-test("a pull request proves every unit when it changes CI, the trust gate, the proof backends, a Lake package, the dependencies or tsconfig, or deletes a TypeScript or Lean file", () => {
+test("a pull request proves every unit when it changes CI, the trust gate, the trust ledger, the proof backends, a Lake package, the dependencies or tsconfig, or deletes a TypeScript or Lean file", () => {
   const change = (path: string, deleted = false) => [{ path, deleted }];
-  for (const path of [".github/workflows/native-prebuilds.yml", ".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs", "packages/core/src/backends/lemmascript/trust.ts", "packages/core/src/backends/lean/pins.ts", "packages/core/src/backends/lean-kit/audit.ts", "lakefile.lean", "verified/lemmascript/lakefile.toml", "lean-toolchain", "lake-manifest.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json"]) {
+  for (const path of [".github/workflows/native-prebuilds.yml", ".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs", "packages/core/src/backends/lemmascript/trust.ts", "packages/core/src/backends/lean/pins.ts", "packages/core/src/backends/lean-kit/audit.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/src/backends/lemmascript/faithful.mjs", "packages/core/src/backends/lemmascript/support.ts", "packages/core/src/trust/ledger.ts", "packages/core/src/trust/ledger-rules.ts", "lakefile.lean", "verified/lemmascript/lakefile.toml", "lean-toolchain", "lake-manifest.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json"]) {
     assert.notEqual(provesEverything(change(path)), undefined, path);
   }
   assert.match(provesEverything(change("packages/core/src/old-rules.ts", true))!, /deletes packages\/core\/src\/old-rules\.ts/);
@@ -196,6 +196,10 @@ test("a pull request's runners share only the groups its change touches, each ch
   assert.deepEqual(proved([{ path: "README.md", deleted: false }]), [], "a change no unit reads proves none");
   assert.deepEqual(proved([{ path: "packages/core/src/path-rules.ts", deleted: false }, { path: "lakefile.lean", deleted: false }]), all);
   assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
+  for (const path of ["packages/core/src/trust/ledger.ts", "packages/core/src/backends/lemmascript/accessors.mjs"]) {
+    assert.deepEqual(proved([{ path, deleted: false }]), all, `${path}, which no unit imports, proves every unit`);
+    assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path, deleted: false }]).why, /^every unit: /, path);
+  }
 });
 
 test("a generated file with no TypeScript file beside it, such as one a //@ lean-module names, stands alone, and on a pull request proves every unit", () => {

@@ -798,8 +798,9 @@ jobs:
           node .github/scripts/unit-backends.ts
 
       # A speed-up, not a check: the Lean steps below prove this runner's part of the units a pull request's change
-      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the proof
-      # backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes every unit.
+      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the trust
+      # ledger, the proof backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes
+      # every unit.
       - name: Keep this runner's part of the units the change touches
         id: touched
         run: |

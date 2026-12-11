@@ -243,7 +243,7 @@ export type Change = { path: string; deleted: boolean; global?: boolean };
 
 /**
  * Why a pull request's change needs every unit proved, or undefined when only the units it touches do: it changes CI,
- * the trust gate or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
+ * the trust gate, the trust ledger or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
  * or TypeScript's configuration; it deletes a TypeScript, JavaScript or Lean file, which a unit may have read; or it
  * changes a file that declares globally, which lsc reads with every unit, import or not.
  */
@@ -254,6 +254,7 @@ export function provesEverything(changed: readonly Change[]): string | undefined
     if (global) return `${path} declares globally, before or after the change, and lsc reads what it declares with every unit`;
     if (path.startsWith(".github/")) return `${path} is CI's own`;
     if (/(?:^|\/)src\/backends\/(?:trust-kit|lemmascript|lean|lean-kit)\//.test(path)) return `${path} is in the trust gate or the backends that write and check the proofs`;
+    if (/(?:^|\/)src\/trust\//.test(path)) return `${path} is in the trust ledger, which the trust gate and the backends judge every unit's account by`;
     if (["lakefile.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"].includes(name)) return `${path} sets up a Lake package`;
     if (["package.json", "package-lock.json", "npm-shrinkwrap.json"].includes(name)) return `${path} changes the installed dependencies`;
     if (/^tsconfig.*\.json$/.test(name)) return `${path} changes how TypeScript, and so lsc, reads every file`;
