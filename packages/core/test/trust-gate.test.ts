@@ -2265,6 +2265,16 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await step({ blocks: { refuted: "unreached" } })).outcome, "unattributed");
   assert.equal((await step({ blocks: { refuted: "unreached", refutedToo: "proves" } })).outcome, "verified");
   assert.equal((await step({ stray: true })).outcome, "unattributed");
+  // Its account is a ledger's too: a line of Lean's reading it can't read is unread there, and the ledger isn't justified.
+  const stepJunk = await step({ junk: "lake: a log line the reading doesn't hold" });
+  assert.equal(stepJunk.outcome, "unattributed", stepJunk.lines.join("\n"));
+  assert.match(stepJunk.lines.join("\n"), /^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: lake: a log line the reading doesn't hold$/m);
+  assert.match(stepJunk.lines.join("\n"), /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: Lean's reading of src\/clampspots\.proof\.lean, command by command, isn't whole: it printed the UNREAD lines above$/m, "a reading in part stops the check");
+  assert.match(stepJunk.lines.at(-1)!, /^trust account: \d+ problem\(s\): read the lines above$/, "the ledger's lines say why");
+  // A reading that isn't whole is no input for the check: a SPOT Lean then proves kills no mutant.
+  const partialProves = await step({ junk: "lake: a log line the reading doesn't hold", blocks: { refutedToo: "proves" } });
+  assert.equal(partialProves.outcome, "unattributed", partialProves.lines.join("\n"));
+  assert.doesNotMatch(partialProves.lines.join("\n"), /^NOT REFUTED /m);
   // The step finds the pinned lsc in the tools home of the env it was handed, as the check's own shell does, a relative
   // one from the project copy the shell runs in, never in pdd-kit's own: one with no lsc there can't check a SPOT. A copy
   // of the stand-in package elsewhere is the handed home; the runner answers for its entry as for the stand-in's, and
@@ -2347,6 +2357,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await scopedProof("attribute [local simp] Nat.add_comm in\n");
   await whole({}, /src\/clampspots\.proof\.lean:8: `attribute \[local simp\] Nat\.add_comm` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only `set_option … in` and `open … in`: write it inside the proof, or for the whole file$/);
   await whole({ unreadable: true }, /Lean stops reading src\/clampspots\.proof\.lean:3: unexpected token 'in'; expected command$/);
+  // A line of Lean's reading that the reader can't read is unread on the account's ledger, its own line, never folded into another.
+  const junk = await gate({ junk: "lake: a log line the reading doesn't hold" });
+  assert.equal(junk.ok, false, junk.text);
+  assert.match(junk.text, /^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: lake: a log line the reading doesn't hold$/m, junk.text);
+  assert.equal(junk.text.split("lake: a log line the reading doesn't hold").length, 2, "the line Lean printed is in its UNREAD line alone, folded into no other");
+  assert.match(junk.text, /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: Lean's reading of src\/clampspots\.proof\.lean, command by command, isn't whole: it printed the UNREAD lines above$/m);
   // Lean, not a line's first word, says which lines are imports: an import's text in a comment stays where it is, as it is.
   await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);

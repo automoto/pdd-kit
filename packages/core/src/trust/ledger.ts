@@ -17,6 +17,34 @@ export const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
 const uncoveredLine = (fact: TrustFact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry: string): string {
+  // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+  const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+  let shown = "";
+  let kept = 0;
+  for (let at = 0; at < entry.length;) {
+    csi.lastIndex = at;
+    if (csi.test(entry)) {
+      at = csi.lastIndex;
+      continue;
+    }
+    const point = entry.codePointAt(at)!;
+    const width = point > 0xffff ? 2 : 1;
+    if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+      if (kept === 300) return `${shown}…`;
+      shown += entry.slice(at, at + width);
+      kept++;
+    }
+    at += width;
+  }
+  return shown;
+}
+
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact: TrustFact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 
@@ -70,8 +98,20 @@ export class TrustLedger {
    * and `subject` before the reader's own words, added to `lines` for the account to print.
    */
   records<T>(read: { records: T[]; unread: string[] }, subject: string, lines: string[]): T[] {
-    for (const entry of read.unread) lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-    return read.records;
+    return this.readWhole(read, subject, lines).records;
+  }
+
+  /**
+   * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+   * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+   * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+   * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+   * none: a caller that must not build on a reading in part stops on it.
+   */
+  readWhole<R extends { unread: readonly string[] }>(read: R, subject: string, lines: string[]): Omit<R, "unread"> & { complete: boolean } {
+    const { unread, ...rest } = read;
+    for (const entry of unread) lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+    return { ...rest, complete: unread.length === 0 };
   }
 
   /**

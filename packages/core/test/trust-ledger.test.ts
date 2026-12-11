@@ -99,6 +99,49 @@ test("a reader's records come through the ledger, each record it couldn't read r
   assert.deepEqual(clean.verdict(), { lines: ["trust account: justified"], justified: true });
 });
 
+test("a reader's whole result comes through the ledger but for what it couldn't read, each such entry recorded as unread and printed as records() prints it", () => {
+  const ledger = new TrustLedger();
+  ledger.source("a.proof.lean");
+  ledger.obligation("a.proof.lean", "refuted", "r", "a.test.ts:3");
+  ledger.evidence("refuted", "r", "Lean");
+  const lines: string[] = [];
+  const read = ledger.readWhole({ header: { end: 7 }, records: ["c"], count: 1, error: undefined, unread: ["not a command record"] }, "Lean's reading of a.proof.lean", lines);
+  assert.deepEqual(read, { header: { end: 7 }, records: ["c"], count: 1, error: undefined, complete: false }, "the rest of the result comes back whole, without its unread entries, and says the reading wasn't complete");
+  assert.ok(!("unread" in read));
+  assert.deepEqual(lines, ["UNREAD     Lean's reading of a.proof.lean: not a command record"]);
+  assert.deepEqual(ledger.verdict(), { lines: ["trust account: 1 problem(s): read the lines above"], justified: false });
+  const clean: string[] = [];
+  assert.equal(ledger.readWhole({ records: ["c"], unread: [] }, "Lean's reading of b.proof.lean", clean).complete, true, "complete exactly when nothing was unread");
+  assert.deepEqual(clean, []);
+  const twin = new TrustLedger();
+  const twinLines: string[] = [];
+  twin.records({ records: ["c"], unread: ["not a command record"] }, "Lean's reading of a.proof.lean", twinLines);
+  assert.deepEqual(twinLines, lines, "records() and readWhole() print an unread entry alike");
+});
+
+test("an unread entry prints without the control characters a terminal acts on and at most 300 characters, each entry still its own unread fact", () => {
+  const ledger = new TrustLedger();
+  ledger.source("a.proof.lean");
+  const lines: string[] = [];
+  const long = "x".repeat(1000);
+  ledger.readWhole({ records: [], unread: ["\u001b[31mred\u001b[0m and\u0007 a bell\u009b2J", long, "same\u0000", "same\u007f"] }, "Lean's reading", lines);
+  assert.deepEqual(lines, [
+    "UNREAD     Lean's reading: red and a bell",
+    `UNREAD     Lean's reading: ${"x".repeat(300)}…`,
+    "UNREAD     Lean's reading: same",
+    "UNREAD     Lean's reading: same",
+  ], "CSI sequences, C0 and C1 controls and DEL go; a long entry is cut to 300 and says so");
+  ledger.nothingToCheck("a.proof.lean");
+  assert.equal(ledger.verdict().lines.at(-1), "trust account: 4 problem(s): read the lines above", "two entries that print alike are two unread facts");
+  const pair = "\u{1F600}".repeat(301);
+  const cut: string[] = [];
+  new TrustLedger().readWhole({ unread: [pair] }, "s", cut);
+  assert.equal(cut[0], `UNREAD     s: ${"\u{1F600}".repeat(300)}…`, "300 code points, no surrogate pair split");
+  const twin: string[] = [];
+  new TrustLedger().records({ records: [], unread: ["\u001b[31mred\u001b[0m and\u0007 a bell\u009b2J", long] }, "Lean's reading", twin);
+  assert.deepEqual(twin, lines.slice(0, 2), "records() prints an entry as readWhole() does");
+});
+
 test("an account compared with a trust list ends matching it only where the ledger holds, and differing from it where it doesn't", () => {
   const ledger = new TrustLedger();
   ledger.source("increment --lib");
