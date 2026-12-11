@@ -31,8 +31,11 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 <details>
 <summary>Each export</summary>
 
-- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets.
-  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`), then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
+- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env, notes? }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets. `notes` says why a pinned tool in the tools folder stays off `PATH`, one line each.
+  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`). Then PDD Kit's `lsc` launchers (`bin/pinned-lsc`), when `pinnedLsc` takes the pinned lsc for the session's folder, with the real path of its lemmascript folder in `PDD_KIT_LSC_HOME`; when it doesn't, a note says why. Then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
+  - `pinnedLsc` checks each name on the way to the lemmascript folder for a link before following it. It takes no link in the tools folder's own name or below it, and none inside the session's folder or the Git checkout that folder is in. Only then does it read the real paths and run every other check on them. `PDD_KIT_TOOLS_HOME`, if set, must be a full path: from `/`, or on Windows with its drive (`C:\`) or share (`\\server\share`), never `\tools` or `C:tools`. The lemmascript folder must stay inside the tools folder, and the tools folder must be outside the session's folder and its checkout. `lscPackage` must take the package in the real lemmascript folder, with its entry and ts-morph inside it.
+  - A session folder or checkout that is the home folder, or holds it (a dotfiles checkout of `~`), holds every path in the home folder. For such a folder `pinnedLsc` checks what it supplies instead: no link it holds on the way, and no file the checkout tracks in the tools folder. It reads the second with `git ls-files`, using a git from a full folder of PATH outside the checkout, with no `GIT_` variable and no file monitor.
+  - The launcher (`lsc`, `lsc.cmd`, `lsc.ps1`, each running `lsc.mjs`) runs the entry `lscPackage` checked, with the node that runs it. `lscLaunch` makes the same checks when it starts, and it refuses when the lemmascript folder isn't the one in `PDD_KIT_LSC_HOME`. A refusal is one line on stderr and exit `1`; the launcher never runs another lsc. The install's own `node_modules/.bin` never goes on `PATH`.
   - It installs nothing, and never puts a project folder on `PATH`: a repository can hold a `.verus` folder with any `version.json`.
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
@@ -48,7 +51,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
 <summary>Each command, and the file that holds it</summary>
 
 - `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check` and `env`. `pdd-kit tool --help` lists them.
-- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr.
+- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr. When the tools folder holds a lemmascript that `pinnedLsc` doesn't take, it prints the lines without `lsc` and the note on stderr.
 - `pdd-kit mcp` (`src/mcp/server.ts`): serves `ast_grep` over MCP.
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
 - `pdd-kit help [COMMAND]`, `--help` and `--version` (`src/cli.ts`).

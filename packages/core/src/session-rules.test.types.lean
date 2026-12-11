@@ -3,8 +3,8 @@
 -/
 import LemmaScript
 
-opaque sessionFolders (hasVerus : Bool) (verusFolder : String) (binFolder : String) : Array String
-@[grind] axiom sessionFolders_spec (hasVerus : Bool) (verusFolder : String) (binFolder : String) : (hasVerus → (sessionFolders hasVerus verusFolder binFolder).size = 2 ∧ (sessionFolders hasVerus verusFolder binFolder)[0]! = verusFolder ∧ (sessionFolders hasVerus verusFolder binFolder)[1]! = binFolder) ∧ (¬(hasVerus) → (sessionFolders hasVerus verusFolder binFolder).size = 1 ∧ (sessionFolders hasVerus verusFolder binFolder)[0]! = binFolder)
+opaque sessionFolders (hasVerus : Bool) (verusFolder : String) (hasLsc : Bool) (lscFolder : String) (binFolder : String) : Array String
+@[grind] axiom sessionFolders_spec (hasVerus : Bool) (verusFolder : String) (hasLsc : Bool) (lscFolder : String) (binFolder : String) : (hasVerus → hasLsc → (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder).size = 3 ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[0]! = verusFolder ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[1]! = lscFolder ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[2]! = binFolder) ∧ (hasVerus → ¬(hasLsc) → (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder).size = 2 ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[0]! = verusFolder ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[1]! = binFolder) ∧ (¬(hasVerus) → hasLsc → (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder).size = 2 ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[0]! = lscFolder ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[1]! = binFolder) ∧ (¬(hasVerus) → ¬(hasLsc) → (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder).size = 1 ∧ (sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder)[0]! = binFolder)
 
 opaque verusZ3Setting (hasVerus : Bool) (z3Exists : Bool) (current : String) (z3 : String) : String
 @[grind] axiom verusZ3Setting_spec (hasVerus : Bool) (z3Exists : Bool) (current : String) (z3 : String) : (hasVerus → z3Exists → current = "" → verusZ3Setting hasVerus z3Exists current z3 = z3) ∧ (¬(hasVerus ∧ z3Exists ∧ current = "") → verusZ3Setting hasVerus z3Exists current z3 = "")
@@ -12,13 +12,19 @@ opaque verusZ3Setting (hasVerus : Bool) (z3Exists : Bool) (current : String) (z3
 namespace Pure
 
 def spotVerusThenBin  : Array String :=
-  sessionFolders true "/home/me/.pdd-kit/tools/verus" "/opt/pdd-kit/bin"
+  sessionFolders true "/home/me/.pdd-kit/tools/verus" false "" "/opt/pdd-kit/bin"
 
 def spotBinOnly  : Array String :=
-  sessionFolders false "" "/opt/pdd-kit/bin"
+  sessionFolders false "" false "" "/opt/pdd-kit/bin"
 
 def spotFolderWithoutVerusDropped  : Array String :=
-  sessionFolders false "/work/repo" "/opt/pdd-kit/bin"
+  sessionFolders false "/work/repo" false "/work/repo/bin" "/opt/pdd-kit/bin"
+
+def spotVerusThenLscThenBin  : Array String :=
+  sessionFolders true "/home/me/.pdd-kit/tools/verus" true "/opt/pdd-kit/bin/pinned-lsc" "/opt/pdd-kit/bin"
+
+def spotLscThenBin  : Array String :=
+  sessionFolders false "/work/repo" true "/opt/pdd-kit/bin/pinned-lsc" "/opt/pdd-kit/bin"
 
 def spotZ3Named  : String :=
   verusZ3Setting true true "" "/v/z3"

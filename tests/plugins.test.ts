@@ -433,7 +433,7 @@ test("each plugin's session-start hook gives the shell exactly the session rule'
     const shell = spawnSync("/bin/sh", ["-c", '. "$1"; printf %s "$PATH"', "sh", envFile], { cwd: project, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
     assert.equal(shell.status, 0, `${plugin}: ${shell.stderr}`);
     const path = shell.stdout.split(":");
-    assert.deepEqual(path, [...sessionFolders(false, "", pddKitBinDirectory), "/usr/bin", "/bin"], plugin);
+    assert.deepEqual(path, [...sessionFolders(false, "", false, "", pddKitBinDirectory), "/usr/bin", "/bin"], plugin);
     assert.ok(!path.includes(project), `${plugin}: the session's own folder went on PATH`);
   }
 });

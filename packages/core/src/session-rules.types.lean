@@ -5,11 +5,17 @@ import LemmaScript
 
 namespace Pure
 
-def sessionFolders (hasVerus : Bool) (verusFolder : String) (binFolder : String) : Array String :=
-  if hasVerus then
-    #[verusFolder, binFolder]
+def sessionFolders (hasVerus : Bool) (verusFolder : String) (hasLsc : Bool) (lscFolder : String) (binFolder : String) : Array String :=
+  if hasVerus ∧ hasLsc then
+    #[verusFolder, lscFolder, binFolder]
   else
-    #[binFolder]
+    if hasVerus then
+      #[verusFolder, binFolder]
+    else
+      if hasLsc then
+        #[lscFolder, binFolder]
+      else
+        #[binFolder]
 
 def verusZ3Setting (hasVerus : Bool) (z3Exists : Bool) (current : String) (z3 : String) : String :=
   if hasVerus ∧ z3Exists ∧ current = "" then

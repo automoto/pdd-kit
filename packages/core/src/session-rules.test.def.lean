@@ -25,6 +25,21 @@ method spotFolderWithoutVerusDropped  returns (res : Array String)
   do
     return Pure.spotFolderWithoutVerusDropped
 
+method spotVerusThenLscThenBin  returns (res : Array String)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = "/home/me/.pdd-kit/tools/verus" : Prop)
+  ensures ensures_3: (res[1]! = "/opt/pdd-kit/bin/pinned-lsc" : Prop)
+  ensures ensures_4: (res[2]! = "/opt/pdd-kit/bin" : Prop)
+  do
+    return Pure.spotVerusThenLscThenBin
+
+method spotLscThenBin  returns (res : Array String)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = "/opt/pdd-kit/bin/pinned-lsc" : Prop)
+  ensures ensures_3: (res[1]! = "/opt/pdd-kit/bin" : Prop)
+  do
+    return Pure.spotLscThenBin
+
 method spotZ3Named  returns (res : String)
   ensures ensures_1: (res = "/v/z3" : Prop)
   do

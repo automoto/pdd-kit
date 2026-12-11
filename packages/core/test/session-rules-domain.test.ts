@@ -10,11 +10,14 @@ const texts = ["", "/opt/pdd-kit/bin", " /a b/ ", "😀", "a\uD83D\uDE00b", "\uD
 
 test("sessionFolders meets its contract on astral characters, lone surrogates and both spellings of é", () => {
   for (const hasVerus of [true, false]) {
-    for (const verusFolder of texts) {
-      for (const binFolder of texts) {
-        const folders = sessionFolders(hasVerus, verusFolder, binFolder);
-        if (hasVerus) assert.deepEqual(folders, [verusFolder, binFolder]);
-        else assert.deepEqual(folders, [binFolder]);
+    for (const hasLsc of [true, false]) {
+      for (const verusFolder of texts) {
+        for (const lscFolder of texts) {
+          for (const binFolder of texts) {
+            const folders = sessionFolders(hasVerus, verusFolder, hasLsc, lscFolder, binFolder);
+            assert.deepEqual(folders, [...hasVerus ? [verusFolder] : [], ...hasLsc ? [lscFolder] : [], binFolder]);
+          }
+        }
       }
     }
   }

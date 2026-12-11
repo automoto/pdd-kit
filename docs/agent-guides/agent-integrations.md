@@ -77,7 +77,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `.plugin-root/` holds `plugin.json`, `mcp.json`, `scripts/` and the skill copies, in the [Agent Plugins](https://agent-plugins.org) format.
 - `mcp.json` runs `node` with `${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs`. `PLUGIN_ROOT` is the plugin's installation folder.
 - Copilot CLI starts a plugin's MCP server in the plugin folder. Its `plugins` entry names `COPILOT_SESSION_CWD`, which `copilot help environment` describes as the session's working directory. So `scripts/pdd-kit.mjs` takes the project folder from it.
-- The plugin has no session-start hook, because Copilot CLI hooks cannot set environment variables for later commands. To put the pinned Verus on the `PATH` of a Copilot session, start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`.
+- The plugin has no session-start hook, because Copilot CLI hooks cannot set environment variables for later commands. To put the pinned Verus and `lsc` on the `PATH` of a Copilot session, start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`.
 
 ## Droid
 

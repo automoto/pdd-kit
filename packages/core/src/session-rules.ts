@@ -1,13 +1,18 @@
 /**
  * The folders a session puts first on its shell's PATH, in order: the pinned Verus folder when it is installed
- * (`hasVerus`), then pdd-kit's own bin folder. The rule isn't given the session's folder, so it derives no folder from it;
- * where the Verus folder and the bin folder are is the caller's to choose.
+ * (`hasVerus`), then PDD Kit's lsc launcher folder when the pinned lsc passed its checks (`hasLsc`), then pdd-kit's own
+ * bin folder. The rule isn't given the session's folder, so it derives no folder from it; where the folders are is the
+ * caller's to choose.
  */
-export function sessionFolders(hasVerus: boolean, verusFolder: string, binFolder: string): string[] {
-  // The session rule puts the pinned Verus folder first when it is installed, then pdd-kit's own bin folder, and adds no other folder to PATH
-  //@ ensures hasVerus ==> (\result.length === 2 && \result[0] === verusFolder && \result[1] === binFolder)
-  //@ ensures !hasVerus ==> (\result.length === 1 && \result[0] === binFolder)
+export function sessionFolders(hasVerus: boolean, verusFolder: string, hasLsc: boolean, lscFolder: string, binFolder: string): string[] {
+  // The session rule puts the pinned Verus folder first when installed, then the lsc launcher folder when lsc passed its checks, then pdd-kit's bin folder, and adds no other folder to PATH
+  //@ ensures (hasVerus && hasLsc) ==> (\result.length === 3 && \result[0] === verusFolder && \result[1] === lscFolder && \result[2] === binFolder)
+  //@ ensures (hasVerus && !hasLsc) ==> (\result.length === 2 && \result[0] === verusFolder && \result[1] === binFolder)
+  //@ ensures (!hasVerus && hasLsc) ==> (\result.length === 2 && \result[0] === lscFolder && \result[1] === binFolder)
+  //@ ensures (!hasVerus && !hasLsc) ==> (\result.length === 1 && \result[0] === binFolder)
+  if (hasVerus && hasLsc) return [verusFolder, lscFolder, binFolder];
   if (hasVerus) return [verusFolder, binFolder];
+  if (hasLsc) return [lscFolder, binFolder];
   return [binFolder];
 }
 

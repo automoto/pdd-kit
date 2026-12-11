@@ -26,5 +26,5 @@ Coding agents differ in how they take extensions. Some load native extensions th
 ## Consequences
 
 - A change to a tool or a skill is made once and reaches every agent.
-- Agents without an extension API get `ast_grep` through MCP. They get the session setup that an extension does at start (putting `pdd-kit` and the pinned Verus on `PATH`) through their own session hook, through the installer, or through `pdd-kit tool env`.
+- Agents without an extension API get `ast_grep` through MCP. They get the session setup that an extension does at start (putting `pdd-kit`, the pinned Verus and the pinned `lsc` on `PATH`) through their own session hook, through the installer, or through `pdd-kit tool env`.
 - A feature that only one agent can provide stays out of the core.

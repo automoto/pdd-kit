@@ -1,0 +1,3 @@
+#!/bin/sh
+# `lsc` for sh and Git Bash: runs lsc.mjs beside this file with the node on the PATH, which runs the pinned lsc.
+exec node "$(dirname "$0")/lsc.mjs" "$@"

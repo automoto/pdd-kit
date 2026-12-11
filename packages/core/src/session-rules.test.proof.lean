@@ -14,6 +14,14 @@ prove_correct spotFolderWithoutVerusDropped by
   velvet_vcgen [spotFolderWithoutVerusDropped] with (expose_names; try finish)
   all_goals (simp only [Pure.spotFolderWithoutVerusDropped] at *; grind)
 
+prove_correct spotVerusThenLscThenBin by
+  velvet_vcgen [spotVerusThenLscThenBin] with (expose_names; try finish)
+  all_goals (simp only [Pure.spotVerusThenLscThenBin] at *; grind)
+
+prove_correct spotLscThenBin by
+  velvet_vcgen [spotLscThenBin] with (expose_names; try finish)
+  all_goals (simp only [Pure.spotLscThenBin] at *; grind)
+
 prove_correct spotZ3Named by
   velvet_vcgen [spotZ3Named] with (expose_names; try finish)
   all_goals (simp only [Pure.spotZ3Named] at *; grind)

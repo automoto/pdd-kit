@@ -7,7 +7,8 @@ import { load } from "js-yaml";
 
 import { registry } from "../packages/core/src/backends/registry.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
-import { cells, install, tapResult } from "../scripts/install-matrix.ts";
+import { fakeLscPackage } from "../packages/core/test/support/lemmascript-project.ts";
+import { cells, install, sh, tapResult } from "../scripts/install-matrix.ts";
 
 /** A backend whose ready check and install commands are these sh lines. */
 const backend = (ready: string, ...installs: string[]) => ({
@@ -102,4 +103,23 @@ test("install matrix: the workflow runs PDD Kit's install and every backend on t
   assert.deepEqual(backends.strategy.matrix.leg, pddKit.strategy.matrix.leg, "the backend jobs run on the same legs");
   assert.equal(backends.strategy.matrix.backend, "${{ fromJSON(needs.backends.outputs.ids) }}", "the backends come from the registry");
   assert.deepEqual([pddKit.name, backends.name], ["pdd-kit (${{ matrix.leg.platform }})", "${{ matrix.backend }} (${{ matrix.leg.platform }})"]);
+});
+
+test("install matrix: the LemmaScript cell lays its project out with the lsc pdd-kit tool env puts on PATH, as an agent's session does, never one the shell already had", { skip: process.platform === "win32" && "the cell's lines run in sh" }, async t => {
+  const { project, tools, env } = await places(t);
+  // pdd-kit's install of the pinned lsc, whose gen writes the module it names, as lsc does beside the source.
+  await fakeLscPackage(tools, "const fs = require(\"node:fs\"); const file = process.argv.at(-1); fs.writeFileSync(file.replace(/\\.ts$/, \".def.lean\"), \"-- pinned lsc\\n\"); console.log(`Generated: ${file}`);");
+  await mkdir(join(project, ".pdd-kit", "vendor", "LemmaScript"), { recursive: true });
+  await writeFile(join(project, ".pdd-kit", "vendor", "LemmaScript", "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+  for (const [file, text] of Object.entries(cells.lemmascript!.files)) {
+    await mkdir(join(project, file, ".."), { recursive: true });
+    await writeFile(join(project, file), text);
+  }
+  // A PATH with no lsc on it, as a runner's has once pdd-kit installed lsc in its tools folder.
+  const path = (process.env.PATH ?? "").split(":").filter(folder => !folder.includes("lemmascript")).join(":");
+  for (const line of cells.lemmascript!.after ?? []) {
+    const ran = await sh(line, project, { ...env, PATH: path });
+    assert.equal(ran.code, 0, `${line}: ${ran.out}`);
+  }
+  assert.equal(await readFile(join(project, "src", "pddclamp.def.lean"), "utf8"), "-- pinned lsc\n");
 });

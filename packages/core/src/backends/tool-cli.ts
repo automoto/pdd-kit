@@ -16,10 +16,10 @@ type Io = { out(text: string): void; err(text: string): void };
 const knowledgeSummary = "Prints skills, pinned tools, setup commands, layout, CI steps, and optional tools for a backend.";
 
 const envHelp: ToolHelp = {
-  summary: "Prints the shell lines that put the pinned Verus and pdd-kit on an agent's PATH.",
+  summary: "Prints the shell lines that put the pinned Verus, the pinned lsc and pdd-kit on an agent's PATH.",
   usage: "pdd-kit tool env [--shell sh|powershell]",
   details: [
-    "Agents without a PDD Kit extension run it when a session starts. It puts the pinned Verus first on PATH when it is installed in pdd-kit's tools folder or ~/.local/verus (its bundle holds verus, cargo-verus and Z3), names its Z3 in VERUS_Z3_PATH unless that is set, and puts the pdd-kit command on PATH. It only looks: it installs and downloads nothing (pdd-setup installs Verus), and it never puts a folder of the current project on PATH.",
+    "Agents without a PDD Kit extension run it when a session starts. It puts the pinned Verus first on PATH when it is installed in pdd-kit's tools folder or ~/.local/verus (its bundle holds verus, cargo-verus and Z3), names its Z3 in VERUS_Z3_PATH unless that is set, then PDD Kit's lsc launcher, which runs the pinned lsc in pdd-kit's tools folder, and names that lsc's folder in PDD_KIT_LSC_HOME, and puts the pdd-kit command on PATH. It only looks: it installs and downloads nothing (pdd-setup installs Verus and lsc), and it never puts a folder of the current project on PATH. lsc goes on PATH only when all of these hold: PDD_KIT_TOOLS_HOME, if set, is a full path (on Windows, with its drive or share); the install is the pinned lemmascript; no link is in the tools folder's path from the tools folder down, or inside the current folder or its Git checkout; and the tools folder is outside both, or, where that folder is the home folder or holds it, its checkout tracks no file in the tools folder. Otherwise it prints why on stderr and leaves lsc off PATH. The launcher runs no lsc when the tools folder has changed since.",
     "It always exits 0, so a session hook that runs it never fails: a problem prints a note on stderr and nothing on stdout. On Windows, use --shell powershell.",
   ],
   options: [
@@ -294,7 +294,9 @@ async function printEnvironment(args: readonly string[], io: Io): Promise<number
     return 0;
   }
   try {
-    io.out(formatSessionEnvironment(await sessionEnvironment({ cwd: process.cwd() }), shell as EnvironmentShell));
+    const environment = await sessionEnvironment({ cwd: process.cwd() });
+    io.out(formatSessionEnvironment(environment, shell as EnvironmentShell));
+    for (const note of environment.notes ?? []) io.err(`${note}\n`);
   } catch (error) {
     io.err(`pdd-kit tool env couldn't read this session's environment, so it printed none: ${error instanceof Error ? error.message : String(error)}\n`);
   }

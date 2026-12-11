@@ -6,11 +6,13 @@ import «session-rules.types»
 
 set_option velvet.semantics.termination "total"
 
-method sessionFolders (hasVerus : Bool) (verusFolder : String) (binFolder : String) returns (res : Array String)
-  ensures ensures_1: (hasVerus → res.size = 2 ∧ res[0]! = verusFolder ∧ res[1]! = binFolder : Prop)
-  ensures ensures_2: (¬(hasVerus) → res.size = 1 ∧ res[0]! = binFolder : Prop)
+method sessionFolders (hasVerus : Bool) (verusFolder : String) (hasLsc : Bool) (lscFolder : String) (binFolder : String) returns (res : Array String)
+  ensures ensures_1: (hasVerus → hasLsc → res.size = 3 ∧ res[0]! = verusFolder ∧ res[1]! = lscFolder ∧ res[2]! = binFolder : Prop)
+  ensures ensures_2: (hasVerus → ¬(hasLsc) → res.size = 2 ∧ res[0]! = verusFolder ∧ res[1]! = binFolder : Prop)
+  ensures ensures_3: (¬(hasVerus) → hasLsc → res.size = 2 ∧ res[0]! = lscFolder ∧ res[1]! = binFolder : Prop)
+  ensures ensures_4: (¬(hasVerus) → ¬(hasLsc) → res.size = 1 ∧ res[0]! = binFolder : Prop)
   do
-    return Pure.sessionFolders hasVerus verusFolder binFolder
+    return Pure.sessionFolders hasVerus verusFolder hasLsc lscFolder binFolder
 
 method verusZ3Setting (hasVerus : Bool) (z3Exists : Bool) (current : String) (z3 : String) returns (res : String)
   ensures ensures_1: (hasVerus → z3Exists → current = "" → res = z3 : Prop)
