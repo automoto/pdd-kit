@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { palTool } from "../src/backends/pulse-c/index.ts";
+import { registry } from "../src/backends/registry.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { verus, verusRelease } from "../src/backends/verus/index.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
@@ -165,6 +166,23 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
 
 /** The programs the Verus install and ready check find in the system's own folders, by the names a planted copy would take. */
 const systemNames = ["awk", "curl", "cygpath", "find", "getconf", "git", "grep", "ldd", "mkdir", "mktemp", "mv", "od", "printf", "rm", "sed", "sha256sum", "shasum", "tr", "uname", "unzip"];
+
+test("every setup and CI step that runs a program through system_run or system_program defines them first, so none fails as a command not found", () => {
+  // systemLine reads uname and ldd through system_run, so a step that takes systemLine needs systemProgramLine before it:
+  // where the machine is read for real, as on a musl Linux, a step without it stops at once, a command not found.
+  const missing: string[] = [];
+  for (const backend of registry) {
+    const steps = [...backend.setup.install.map((command, i) => [`setup ${i}`, command] as const), ...[...backend.ci.install, ...backend.ci.steps].map(step => [step.name, step.run] as const)];
+    for (const [name, command] of steps) {
+      const script = command.argv.at(-1) ?? "";
+      const used = ["system_run ", "system_program "].map(word => script.indexOf(word)).filter(at => at >= 0);
+      if (used.length === 0) continue;
+      const defined = script.indexOf("system_program() {");
+      if (defined < 0 || Math.min(...used) < defined) missing.push(`${backend.id}: ${name}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
 
 test("the Verus install and its ready check run the system's own curl, unzip and git, never one a folder early in PATH holds", posixOnly, async () => {
   // A folder first on PATH, absolute and again as the folder each runs in, holding a program of each name that leaves a
