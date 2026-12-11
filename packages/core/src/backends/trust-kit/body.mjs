@@ -3273,6 +3273,29 @@ function execProgramSync(program, args, options = {}) {
 return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
 /**
@@ -3318,29 +3341,6 @@ async function writeNewFile(path, data) {
     }
 }
 return { writeNewFile };
-})();
-
-// leaves-folder.ts
-const module_leaves_folder = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
-/**
- * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
- * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
- * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
- */
-const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
-/**
- * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
- * through a link inside `folder` that leads outside, or when either can't be resolved.
- */
-async function realPathWithin(folder, path) {
-    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
-    if (realFolder === undefined || real === undefined)
-        return undefined;
-    const within = relative(realFolder, real);
-    return leavesFolder(within) ? undefined : within;
-}
-return { leavesFolder, realPathWithin };
 })();
 
 // backends/tools-home.ts
@@ -3522,6 +3522,7 @@ const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trus
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { writeNewFile } = module_backends_new_file;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
@@ -4234,9 +4235,9 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+    // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+    // imports from elsewhere.
     const named = new Map();
     const twice = [];
     for (const file of options.files.map(file => resolve(file))) {
@@ -4245,6 +4246,18 @@ async function lemmascriptTrust(options) {
             named.set(identity(file), file);
         else if (first !== file)
             twice.push([first, file]);
+    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
+    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
+    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
+    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
+    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
+    // check out of the project.
+    const realRoot = identity(root);
+    for (const [at, file] of named) {
+        const inside = relative(realRoot, identity(dirname(file)));
+        if (!leavesFolder(inside))
+            named.set(at, join(root, inside, basename(file)));
     }
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
