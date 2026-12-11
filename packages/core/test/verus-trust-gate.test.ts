@@ -1190,6 +1190,11 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
     assert.match(run.out, /^NOT REFUTED named_elsewhere: [^\n]*Verus's VIR log for increment declares no function of the test/m);
     assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
+    // Each refuted test is an obligation of its file in the account's ledger, which only Verus's rejection inside it covers.
+    for (const [name, line] of [["passes_with_errors", 4], ["interrupted", 7], ["elsewhere", 10], ["other_file", 13], ["verified", 17], ["named_elsewhere", 20]] as const) {
+        assert.match(run.out, new RegExp(`^UNPROVED {3}src/lib\\.rs:${line} {2}refuted src/lib\\.rs::${name}: the tools' output holds no evidence for it$`, "m"), name);
+    }
+    assert.doesNotMatch(run.out, /refuted src\/lib\.rs::rejected:/, "Verus's rejection inside the test covers its obligation");
     // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
     await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");
     const forms = await tool(env, "trust", ["--crate", crate]);

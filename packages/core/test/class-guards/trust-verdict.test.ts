@@ -159,6 +159,8 @@ const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refuteSpots" },
   // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "trustAccount" },
+  // The Verus backend's refuted-test check, which runs each refuted test as Verus's account does: one ledger per check.
+  { file: "packages/core/src/backends/verus/index.ts", symbol: "refutedTests" },
   // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
 ];
@@ -240,6 +242,8 @@ const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
   // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "spotObligations" },
+  // Verus: each refuted test (#[cfg(pdd_refute = "<name>")]) the sources hold, which Verus must reject inside the test.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "refutedObligations" },
   // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];
