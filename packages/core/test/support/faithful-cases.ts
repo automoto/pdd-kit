@@ -272,6 +272,24 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Lean compares a key by value, JavaScript an array by reference.
             [lines("export function f(): boolean {", "  const m = new Map<number[], number>();", "  m.set([1], 10);", "  return m.has([1]);", "}"), "property"],
             [lines("export function f(): boolean {", "  const s = new Set<number[]>();", "  s.add([1]);", "  return s.has([1]);", "}"), "property"],
+            [lines("interface Map<K, V> {", "  has(key: K): boolean;", "}", "export function f(m: Map<string, number>, k: string): boolean {", "  return m.has(k);", "}"), "property"],
+        ],
+    },
+    "map-get-default": {
+        admits: [
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(\"a\", 1);", "  return m.get(k) ?? 0;", "}"),
+            lines("export function f(k: string, d: string): string {", "  const m = new Map<string, string>();", "  m.set(\"a\", \"x\");", "  return m.get(k) ?? d;", "}"),
+            lines("export function f(k: number): boolean {", "  const m = new Map<number, boolean>();", "  m.set(1, false);", "  return m.get(k) ?? true;", "}"),
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(k, (m.get(k) ?? 0) + 1);", "  return m.get(k) ?? -1;", "}"),
+        ],
+        refuses: [
+            // A Map that can hold undefined: JavaScript gives the default at a key that holds undefined, lsc's Lean what it holds.
+            [lines("export function f(k: string, v: number | undefined): number {", "  const m = new Map<string, number | undefined>();", "  m.set(\"a\", v);", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(xs: (number | undefined)[]): number {", "  return xs[0] ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(k: string, d: number): number {", "  const m = new Map<string, number>();", "  return m.get(k) ?? d + 1;", "}"), "map-get-default"],
+            [lines("export function f(k: string): number {", "  const m = new Map<string, number[]>();", "  return (m.get(k) ?? []).length;", "}"), "map-get-default"],
+            // A type the code declares under the name Map isn't the built-in one, which is the only Map lsc writes a get for.
+            [lines("interface Map<K, V> {", "  get(key: K): V | undefined;", "}", "export function f(m: Map<string, number>, k: string): number {", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
         ],
     },
     "callback": {
@@ -585,6 +603,19 @@ export const families: Record<string, Family> = {
             "export function seen(k: string): boolean {", "  const s = new Set<string>();", "  s.add(\"x\");", "  s.add(\"é\");", "  return s.has(k);", "}",
         ),
         calls: texts.flatMap(k => [["lookup", [k]], ["seen", [k]]] as Call[]).concat([["lookup", ["a"]], ["seen", ["x"]]]),
+    },
+    "map-defaults": {
+        source: lines(
+            "export function counted(keys: string[], k: string): number {", "  //@ type i nat", "  const m = new Map<string, number>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, (m.get(key) ?? 0) + 1);", "    i = i + 1;", "  }", "  return m.get(k) ?? 0;", "}",
+            "export function named(keys: string[], k: string, d: string): string {", "  //@ type i nat", "  const m = new Map<string, string>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key + \"!\");", "    i = i + 1;", "  }", "  return m.get(k) ?? d;", "}",
+            "export function flagged(keys: number[], k: number): boolean {", "  //@ type i nat", "  const m = new Map<number, boolean>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key > 2);", "    i = i + 1;", "  }", "  return m.get(k) ?? true;", "}",
+        ),
+        // Each key present once, present more than once, and absent, the empty string and non-ASCII keys among them.
+        calls: [[], ["a"], ["a", "b", "a"], ["é", "😀", "é"], ["", "x", ""]].flatMap((keys, i) => [
+            ...["a", "é", "", "z"].map(k => ["counted", [keys, k]] as Call),
+            ["named", [keys, keys[0] ?? "q", "none"]], ["named", [keys, "absent", ""]],
+            ["flagged", [keys.map((_, j) => j + i), i]], ["flagged", [keys.map((_, j) => j + i), 9]],
+        ] as Call[]),
     },
     "imports": {
         // An imported function's contract is an axiom in lsc's Lean, with no body to run (the closures check decides which
