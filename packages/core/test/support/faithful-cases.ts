@@ -78,6 +78,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    s = s + i;", "  }", "  return s;", "}")],
         refuses: [[lines("export function f(n: number): number {", "  let s = 0;", "  let i = 0;", "  for (; i < n; i++) {", "    s = s + i;", "  }", "  return s;", "}"), "for"]],
     },
+    "break": {
+        admits: [
+            lines("export function f(xs: number[], v: number): number {", "  //@ type i nat", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! === v) break;", "    i = i + 1;", "  }", "  return i;", "}"),
+            lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    //@ done_with true", "    if (s > 10) {", "      s = s + 1;", "      break;", "    }", "    s = s + i;", "  }", "  return s;", "}"),
+        ],
+        // TypeScript itself refuses a break with no loop around it; the rule refuses it too.
+        refuses: [[lines("export function f(): number {", "  break;", "  return 1;", "}"), "break"]],
+    },
+    "continue": {
+        admits: [
+            lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    if (i === 2) continue;", "    s = s + i;", "  }", "  return s;", "}"),
+            lines("export function f(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let i = 0;", "  let s = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    i = i + 1;", "    if (i === 3) continue;", "    s = s + i;", "  }", "  return s;", "}"),
+        ],
+        refuses: [[lines("export function f(): number {", "  continue;", "  return 1;", "}"), "continue"]],
+    },
     "local-declaration": {
         admits: [lines("export function f(x: number): number {", "  const a = x + 1;", "  let b = a;", "  b = b * 2;", "  return b;", "}")],
         refuses: [
@@ -363,6 +378,10 @@ export const regressionRows: Record<string, Row> = {
         source: lines("export function f(): number {", "  const out: number[] = [0];", "  const size = out.push(1);", "  return out.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#431",
     },
+    "a labeled break": {
+        source: lines("export function f(xs: number[], ys: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let hits = 0;", "  outer: for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    for (let j = 0; j < ys.length; j++) {", "      //@ decreases ys.length - j", "      //@ done_with true", "      if (ys[j]! === xs[i]!) break outer;", "      hits = hits + 1;", "    }", "  }", "  return hits;", "}"),
+        call: ["f", [[1, 2], [2]]], atPin: "fails", failsWith: "Unsupported statement", refusedBy: "LabeledStatement",
+    },
     "a bitwise operator": {
         source: lines("export function f(a: number): number {", "  return a ^ 1;", "}"),
         call: ["f", [4]], atPin: "fails", failsWith: "Unsupported Lean binary operator: ^", refusedBy: "BinaryExpression",
@@ -469,6 +488,33 @@ export const families: Record<string, Family> = {
         ),
         calls: [0, 1, 2, 5, 9].flatMap((n, i) => [["sumTo", [n]], ["count", [texts[i + 8]!, "l"]], ["count", ["a-b--", "-"]], ["total", [[n, -i, 3, n * 2].slice(0, i)]], ["findOr", [[n, 3, -i, 7].slice(0, i), 3]], ["findOr", [[1, 2], n]]] as Call[]),
     },
+    "breaks": {
+        source: lines(
+            // A break out of a while, after a test.
+            "export function firstOver(xs: number[], limit: number): number {", "  //@ type i nat", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! > limit) break;", "    i = i + 1;", "  }", "  return i;", "}",
+            // A break out of a for: its step doesn't run after the break.
+            "export function countUntil(xs: number[], stop: number): number {", "  //@ type i nat", "  let n = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! === stop) break;", "    n = n + 1;", "  }", "  return n;", "}",
+            // A continue in a for: its step still runs.
+            "export function sumSkipping(xs: number[], skip: number): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    if (xs[i]! === skip) continue;", "    s = s + xs[i]!;", "  }", "  return s;", "}",
+            // A continue in a while, after its step.
+            "export function sumSkippingEvens(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let i = 0;", "  let s = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    i = i + 1;", "    if (i === 2 || i === 4 || i === 6) continue;", "    s = s + i;", "  }", "  return s;", "}",
+            // An early break after a count.
+            "export function firstK(xs: number[], k: number): number {", "  //@ type i nat", "  let taken = 0;", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (taken === k) break;", "    s = s + xs[i]!;", "    taken = taken + 1;", "  }", "  return s;", "}",
+            // A break inside a nested if, out of the inner of two loops only.
+            "export function matchCount(xs: number[], ys: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let hits = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    for (let j = 0; j < ys.length; j++) {", "      //@ decreases ys.length - j", "      //@ done_with true", "      if (ys[j]! === xs[i]!) {", "        hits = hits + 1;", "        break;", "      }", "    }", "  }", "  return hits;", "}",
+            // A continue inside a nested if, with statements after it in the loop.
+            "export function positivesCapped(xs: number[]): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 0) {", "      if (xs[i]! > 10) continue;", "      s = s + 100;", "    }", "    s = s + xs[i]!;", "  }", "  return s;", "}",
+            // A continue in a for that steps by 2, and a continue in an inner while inside a for.
+            "export function stepSkip(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < n; i = i + 2) {", "    //@ decreases n - i", "    if (i === 4) continue;", "    s = s + i;", "  }", "  return s;", "}",
+            "export function innerSkip(xs: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    let j = 0;", "    while (j < 3) {", "      //@ invariant j <= 3", "      //@ decreases 3 - j", "      j = j + 1;", "      if (j === 2) continue;", "      s = s + xs[i]! * j;", "    }", "  }", "  return s;", "}",
+            // A continue and a break in one loop, the break in an else.
+            "export function untilNegative(xs: number[]): number {", "  //@ type i nat", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    const x = xs[i]!;", "    i = i + 1;", "    if (x === 0) continue;", "    if (x > 0) {", "      s = s + x;", "    } else {", "      break;", "    }", "  }", "  return s;", "}",
+        ),
+        calls: [[], [5], [0, 3], [1, 2, 3], [4, 0, -1, 7], [12, -3, 0, 2, 9], [2, 2, 11, 0, 5, 1]].flatMap((xs, i) => [
+            ["firstOver", [xs, i]], ["countUntil", [xs, 2]], ["sumSkipping", [xs, 0]], ["sumSkippingEvens", [i * 2]], ["firstK", [xs, i % 3]],
+            ["matchCount", [xs, [2, 0, 5]]], ["positivesCapped", [xs]], ["stepSkip", [i * 2]], ["innerSkip", [xs]], ["untilNegative", [xs]],
+        ] as Call[]),
+    },
     "functions": {
         source: lines(
             "function double(x: number): number {", "  return x * 2;", "}",
@@ -559,7 +605,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
 
 /**
  * The calls of the families whose Lean, as the pinned lsc writes it, doesn't build, each as its function and arguments

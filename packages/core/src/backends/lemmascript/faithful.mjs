@@ -172,6 +172,19 @@ function exits(ts, statement) {
   return false;
 }
 
+/**
+ * The while or for loop a `break` or `continue` leaves or goes on with: the nearest loop around it in its own function,
+ * or undefined when a function, a switch or another kind of loop comes first, none of which lsc lowers as a JavaScript
+ * loop.
+ */
+function loopOf(ts, jump) {
+  for (let node = jump.parent; node; node = node.parent) {
+    if (ts.isWhileStatement(node) || ts.isForStatement(node)) return node;
+    if (ts.isIterationStatement(node, false) || ts.isSwitchStatement(node) || ts.isFunctionLike(node) || ts.isSourceFile(node)) return undefined;
+  }
+  return undefined;
+}
+
 const unwrap = (ts, node) => {
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   return node;
@@ -645,6 +658,14 @@ const rules = {
       || (ts.isBinaryExpression(step) && step.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(step.left) && step.left.text === counter));
     if (!steps) return "changes something other than its counter after each pass";
     return { walk: [init.declarations[0].initializer, node.condition, ts.isBinaryExpression(step) ? step.right : undefined, node.statement] };
+  },
+  "break": (node, { ts }) => {
+    if (node.label) return "breaks to a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "leaves something other than a while or for loop of its own function";
+  },
+  "continue": (node, { ts }) => {
+    if (node.label) return "continues at a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "goes on with something other than a while or for loop of its own function";
   },
   "local-declaration": (node, context) => {
     const { ts } = context;

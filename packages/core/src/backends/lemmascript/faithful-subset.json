@@ -13,6 +13,8 @@
     { "id": "if", "kinds": ["IfStatement"], "construct": "if, with or without else, on a boolean", "family": "statements", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "while", "kinds": ["WhileStatement"], "construct": "while on a boolean", "family": "loops", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "for", "kinds": ["ForStatement"], "construct": "for (let i = …; boolean; i++ or i = …) with one counter", "family": "loops", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
+    { "id": "break", "kinds": ["BreakStatement"], "construct": "break with no label, out of a while or for loop of the same function, which lsc asks to carry //@ done_with", "family": "breaks", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
+    { "id": "continue", "kinds": ["ContinueStatement"], "construct": "continue with no label, in a while or for loop of the same function", "family": "breaks", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "local-declaration", "kinds": ["VariableStatement"], "construct": "const or let in a function, each name plain and given a value", "family": "statements", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "assignment", "kinds": ["ExpressionStatement"], "construct": "in a function, `name = value`, `name++` or `name--` to a let of the same function, or a call on its own", "family": "statements", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "identifier", "kinds": ["Identifier"], "construct": "a name the file declares or imports, or undefined where an optional number, string or boolean is expected", "family": "optionals", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
