@@ -59,7 +59,7 @@ the real code.
 | Crash and restart at the worst moment | a `Crash` action enabled in every state; kill the real process between its write and its acknowledgement | an invariant over what survives a crash, checked with `Crash` in `Next` |
 | Races between concurrent requests | split each action at every `await`; run the real handlers concurrently under stress | an invariant checked with the finer-grained actions |
 | Starvation and livelock | a temporal property per client (`Requested(c) ~> Served(c)`) without fairness the code lacks | the liveness property checked under the code's real fairness, without SYMMETRY |
-| Bounds past the configuration | more clients, keys and messages than the configuration allows, in Apalache with a longer `--length` | an inductive invariant Apalache shows inductive, which holds for every size |
+| Bounds past the configuration | more clients, keys and messages than the configuration allows, or Apalache with a longer `--length` | TLC's `PASS` in a configuration `prove` runs at larger constants (if TLC cannot reach them, report the bound limit); Apalache's output is your own reading, not a `pdd-kit` verdict |
 | Timing and clocks | an action that advances any clock arbitrarily; skewed clocks in the real deployment | none: TLA+ models order, not time, unless the model has a clock variable; report it |
 
 An exploit the spec doesn't forbid is a spec gap: send it back to the plan with the property to add.
