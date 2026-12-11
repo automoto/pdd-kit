@@ -94,13 +94,40 @@ PDD Kit never claims more than it has proven. For any code it ships, it returns 
   </picture>
 </p>
 
+## Project status
+
+PDD Kit is a research prototype from [GitHub Next](https://githubnext.com), under active development. Commands, options and files can change from one release to the next. Each release's notes on the [Releases page](https://github.com/githubnext/pdd-kit/releases) list its changes.
+
+**What it is for.** PDD Kit adds formal verification to the coding agent you already use. It plans a spec with you, proves your code against it, and adds the proof checks to your build and CI. It isn't a proof tool of its own: it runs existing ones, such as Verus and LemmaScript. Your tests stay, as evidence rather than proof.
+
+**What it doesn't do.** Know these limits before you rely on a result:
+
+- A proof covers only what its spec says. A passing proof can't show that the spec says what you meant.
+- Code that no proof tool checks, and calls that a proof can't see into, stay [trusted](docs/reference/glossary.md#trusted). Tests check them, and the report names each one with its reason.
+- [Security testing](#security-testing) is testing, not proof, so it can miss things.
+- PDD Kit proves Rust, TypeScript, C and C# in place. Other languages get a TLA+ model for protocols and state machines, or stay trusted. See [Supported languages](#supported-languages).
+- It works only in the [supported agents](#supported-agents).
+
+**What's next.** Planned work and known problems are tracked in [GitHub issues](https://github.com/githubnext/pdd-kit/issues). Contributions are welcome: see [Contributing](#contributing).
+
 ## Getting started
 
 Install PDD Kit once, then ask your coding agent to verify your code.
 
+### Requirements
+
+- macOS, Linux or Windows, on an x64 or arm64 processor.
+- [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
+- At least one [supported agent](#supported-agents).
+- Network access the first time you use each [proof backend](docs/reference/glossary.md#proof-backend). PDD Kit then downloads the proof tools that it pins and checks them. It installs most of them in `~/.pdd-kit/tools`, or in the folder that `PDD_KIT_TOOLS_HOME` names.
+- To prove Rust code on Linux: glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. Verus, the Rust proof tool, needs it.
+- To check TLA+ models: a Java runtime on your `PATH`, Java 8 or later for TLC and Java 21 or later for Apalache. PDD Kit doesn't install Java.
+
+For the full list, see [Install PDD Kit](docs/getting-started/installation.md#before-you-begin).
+
 ### Install
 
-Requires Node.js 24.20 or later (`node --version`). The installer installs for your user only, without `sudo`, and adds PDD Kit to every [supported agent](#supported-agents) it finds.
+The installer installs for your user only, without `sudo`, and adds PDD Kit to every [supported agent](#supported-agents) it finds.
 
 On macOS and Linux, run:
 
@@ -326,14 +353,6 @@ Each integration brings these parts with it. Where an agent's plugin cannot hold
 
 More docs: [Demos](docs/getting-started/demos.md) · [Install guide](docs/getting-started/installation.md) · [Troubleshooting](docs/getting-started/troubleshooting.md) · [Glossary](docs/reference/glossary.md) · [Repository map](docs/agent-guides/project-and-development.md).
 
-## Get help
-
-For common installer and setup errors, see [Troubleshooting](docs/getting-started/troubleshooting.md). To report a bug, ask a question or suggest a feature, see [SUPPORT.md](SUPPORT.md).
-
-## Security
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not report it in an issue or a pull request.
-
 ## Contributing
 
 To make a development checkout, run the checks and open a pull request, see [CONTRIBUTING.md](CONTRIBUTING.md). Everyone who takes part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -341,3 +360,27 @@ To make a development checkout, run the checks and open a pull request, see [CON
 ## License
 
 PDD Kit is released under the MIT License: see [LICENSE.md](LICENSE.md). Third-party code and skills keep their own licenses, which [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists.
+
+## Maintainers
+
+PDD Kit is maintained by [GitHub Next](https://githubnext.com). Its maintainer is [@lavaman131](https://github.com/lavaman131), as [CODEOWNERS](.github/CODEOWNERS) lists.
+
+## Support
+
+For common installer and setup errors, see [Troubleshooting](docs/getting-started/troubleshooting.md). To report a bug, ask a question or suggest a feature, see [SUPPORT.md](SUPPORT.md).
+
+The maintainers try to answer issues, but there is no fixed response time. GitHub Support and GitHub Enterprise Support plans don't cover this project.
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not report it in an issue or a pull request.
+
+## Acknowledgements
+
+PDD Kit builds on the work of these projects:
+
+- **Proof tools:** [Verus](https://github.com/verus-lang/verus), [LemmaScript](https://github.com/midspiral/lemmascript), [Lean 4](https://github.com/leanprover/lean4), [F\* and Pulse](https://github.com/FStarLang/FStar), [PAL](https://github.com/FStarLang/pal), [pal-csharp](https://github.com/FStarLang/pal-csharp), [KaRaMeL](https://github.com/FStarLang/karamel), the [Z3](https://github.com/Z3Prover/z3) solver, the [TLA+ tools](https://github.com/tlaplus/tlaplus) and [Apalache](https://github.com/apalache-mc/apalache).
+- **The native module:** [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter) and the grammars PDD Kit vendors, [napi-rs](https://github.com/napi-rs/napi-rs) and [cap-std](https://github.com/bytecodealliance/cap-std).
+- **Skills that PDD Kit adapted:** [proof-copilot](https://github.com/FStarLang/proof-copilot) from the F\* project, [leanprover/skills](https://github.com/leanprover/skills) and [lean4-skills](https://github.com/cameronfreer/lean4-skills).
+
+For each project's license and the version or commit that PDD Kit uses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
