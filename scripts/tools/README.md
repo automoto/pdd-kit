@@ -103,6 +103,6 @@ These scripts support every family:
 | `glibc-floor.mjs` | Finds the newest glibc symbol version that a folder's Linux binaries need, including the libraries inside its jars. |
 | `inventory.mjs` | Names the archives a run must produce: each pinned tool at its version, on the platforms its family builds. |
 | `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
-| `zip-read.mjs` | Reads one entry of a zip archive. |
+| `zip-read.mjs` | Reads the entries of a zip archive or jar. It reads an archive only when each entry's bytes lie in the file, one after another before the central directory, and the end records' counts and offsets agree. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
 | `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. |

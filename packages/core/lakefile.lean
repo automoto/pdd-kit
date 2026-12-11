@@ -358,3 +358,8 @@ lean_lib VerusResultRules where
 lean_lib VirRules where
   srcDir := "src/backends/verus"
   roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
+
+-- src/zip-read-rules.ts and its tests
+lean_lib ZipReadRules where
+  srcDir := "src"
+  roots := #[`«zip-read-rules.types», `«zip-read-rules.def», `«zip-read-rules.spec», `«zip-read-rules.proof», `«zip-read-rules.test.def»]

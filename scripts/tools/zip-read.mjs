@@ -1,57 +1,63 @@
 // Reads entries of a zip archive (or a jar): stored, deflated or zstd, through its central directory, ZIP64 included.
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+// Which end record is the archive's, where its central directory lies, each entry's sizes and offsets, and where each
+// entry's bytes lie are decided by packages/core/src/zip-read-rules.ts, proved with LemmaScript; this file reads the
+// bytes those rules look at, decodes the names and inflates. An archive is read only when every entry's bytes lie
+// inside the file, one after another before the central directory, and its counts and offsets agree.
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { inflateRawSync, zstdDecompressSync } from "node:zlib";
 
-/** Each entry of the zip archive `file`: its name, compression method, compressed size and local header offset. */
+import { directoryFits } from "../../packages/core/src/unpack-rules.ts";
+import { centralEntries, endRecordAt, entrySpans, lastEndAt, zip64End } from "../../packages/core/src/zip-read-rules.ts";
+
+/** The longest end record (22 bytes and a 65,535-byte comment) and the 20-byte ZIP64 locator before it. */
+const tailLength = 65_577;
+
+/** The bytes of `fd` from `position`, `length` of them or as many as the file holds there. */
+function bytesAt(fd, position, length) {
+  const buffer = Buffer.alloc(length);
+  let done = 0;
+  while (done < length) {
+    const read = readSync(fd, buffer, done, length - done, position + done);
+    if (read === 0) break;
+    done += read;
+  }
+  return buffer.subarray(0, done);
+}
+
+/**
+ * Each entry of the zip archive `file`, in its central directory's order: its name, compression method, compressed
+ * size, local header offset, and where its compressed bytes start.
+ */
 export function zipEntries(file) {
   const fd = openSync(file, "r");
   try {
-    const size = statSync(file).size;
-    const tail = Buffer.alloc(Math.min(size, 65_557));
-    readSync(fd, tail, 0, tail.length, size - tail.length);
-    const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-    if (end < 0) throw new Error(`${file} has no zip end-of-central-directory record`);
-    let count = tail.readUInt16LE(end + 10);
-    let directorySize = tail.readUInt32LE(end + 12);
-    let directoryStart = tail.readUInt32LE(end + 16);
-    if (count === 0xffff || directorySize === 0xffffffff || directoryStart === 0xffffffff) {
-      // ZIP64: the locator just before the end record says where the ZIP64 end record is.
-      const locator = end - 20;
-      if (locator < 0 || tail.readUInt32LE(locator) !== 0x07064b50) throw new Error(`${file} has no ZIP64 locator`);
-      const record = Buffer.alloc(56);
-      readSync(fd, record, 0, 56, Number(tail.readBigUInt64LE(locator + 8)));
-      if (record.readUInt32LE(0) !== 0x06064b50) throw new Error(`${file} has no ZIP64 end record`);
-      count = Number(record.readBigUInt64LE(32));
-      directorySize = Number(record.readBigUInt64LE(40));
-      directoryStart = Number(record.readBigUInt64LE(48));
+    const size = fstatSync(fd).size;
+    const tailStart = Math.max(0, size - tailLength);
+    const tail = [...bytesAt(fd, tailStart, size - tailStart)];
+    let place = endRecordAt(tail, lastEndAt(tail), tailStart);
+    if (!place.ok) throw new Error(`${file} has no zip end record this reader takes: one that ends the file, for one disk, right after its central directory or a ZIP64 locator`);
+    if (place.zip64) {
+      place = zip64End([...bytesAt(fd, place.recordAt, 56)], place.recordAt, place.locatorAt, place.count, place.size, place.start);
+      if (!place.ok) throw new Error(`${file} has no ZIP64 end record this reader takes: one for one disk that ends where its locator starts, right after its central directory, agreeing with the end record`);
     }
-    const directory = Buffer.alloc(directorySize);
-    readSync(fd, directory, 0, directorySize, directoryStart);
-    const entries = [];
-    for (let at = 0, n = 0; n < count; n++) {
-      const method = directory.readUInt16LE(at + 10);
-      let compressed = directory.readUInt32LE(at + 20);
-      const uncompressed = directory.readUInt32LE(at + 24);
-      const nameLength = directory.readUInt16LE(at + 28);
-      const extraLength = directory.readUInt16LE(at + 30);
-      const commentLength = directory.readUInt16LE(at + 32);
-      let local = directory.readUInt32LE(at + 42);
-      const name = directory.toString("utf8", at + 46, at + 46 + nameLength);
-      if (compressed === 0xffffffff || uncompressed === 0xffffffff || local === 0xffffffff) {
-        // The ZIP64 extra field holds, in order, only the values its record left at 0xffffffff.
-        const extra = directory.subarray(at + 46 + nameLength, at + 46 + nameLength + extraLength);
-        for (let x = 0; x + 4 <= extra.length; x += 4 + extra.readUInt16LE(x + 2)) {
-          if (extra.readUInt16LE(x) !== 1) continue;
-          let field = x + 4;
-          if (uncompressed === 0xffffffff) field += 8;
-          if (compressed === 0xffffffff) { compressed = Number(extra.readBigUInt64LE(field)); field += 8; }
-          if (local === 0xffffffff) local = Number(extra.readBigUInt64LE(field));
-        }
-      }
-      entries.push({ name, method, compressed, local });
-      at += 46 + nameLength + extraLength + commentLength;
-    }
-    return entries;
+    if (!directoryFits(place.size, place.count)) throw new Error(`${file}'s central directory of ${place.size} bytes for ${place.count} entries is longer than this reader reads`);
+    const directory = bytesAt(fd, place.start, place.size);
+    const central = centralEntries([...directory], place.count);
+    if (!central.ok) throw new Error(`${file}'s central directory doesn't hold exactly its ${place.count} entries, each for disk 0 with its ZIP64 values in place`);
+    // The entries in the order their bytes stand in the file, each with its local header's 30 bytes.
+    const order = central.locals.map((_, k) => k).sort((a, b) => central.locals[a] - central.locals[b]);
+    const headers = order.flatMap(k => [...bytesAt(fd, central.locals[k], 30)]);
+    const spans = entrySpans(order.map(k => central.locals[k]), order.map(k => central.compressed[k]), headers, place.start);
+    if (!spans.ok) throw new Error(`${file}'s entries don't each lie whole before its central directory, one after another`);
+    const data = [];
+    order.forEach((k, at) => { data[k] = spans.data[at]; });
+    return central.locals.map((local, k) => ({
+      name: directory.toString("utf8", central.names[k], central.names[k] + central.nameLengths[k]),
+      method: central.methods[k],
+      compressed: central.compressed[k],
+      local,
+      data: data[k],
+    }));
   } finally {
     closeSync(fd);
   }
@@ -61,10 +67,8 @@ export function zipEntries(file) {
 export function readZipEntry(file, entry) {
   const fd = openSync(file, "r");
   try {
-    const header = Buffer.alloc(30);
-    readSync(fd, header, 0, 30, entry.local);
-    const data = Buffer.alloc(entry.compressed);
-    readSync(fd, data, 0, entry.compressed, entry.local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28));
+    const data = bytesAt(fd, entry.data, entry.compressed);
+    if (data.length !== entry.compressed) throw new Error(`${file} ends inside ${entry.name}`);
     if (entry.method === 0) return data;
     if (entry.method === 8) return inflateRawSync(data);
     if (entry.method === 93) return zstdDecompressSync(data);
