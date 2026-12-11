@@ -3322,6 +3322,137 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
+// readers/lean-commands-rules.ts
+const module_readers_lean_commands_rules = (() => {
+/**
+ * Where each line of the reading of a Lean file's commands goes (readers/lean-commands.ts), given what the line holds:
+ * the order the reading prints its lines in decides which is the file's header, which are its commands, which is their
+ * count and which is the error Lean reported, and every other line that isn't blank is unread. lean-commands.ts reads
+ * each line's JSON and checks its shape; this file only places the lines, so LemmaScript proves it.
+ *
+ * A line's kind, as lean-commands.ts reads it: 0 for a line of nothing but blanks, 1 for one that isn't JSON, 2 for a
+ * header, 3 for a command, 4 for the count of commands, 5 for an error Lean reported, and 6 for any other JSON. Any
+ * other number is read as 6 is.
+ */
+/**
+ * Where the lines of kinds `kinds` go. The first header is the file's header, unless a command came before it; each
+ * command before the count is one of the file's commands; the first count is the count; and the first error is Lean's
+ * error. Each later error is an error too, and is left out: Lean's first one stops the reading. Every other line that
+ * isn't blank is unread: a line that isn't JSON or is no line the reading prints, a header after the header or after a
+ * command, and a command or a count after the count.
+ */
+function placeLines(kinds) {
+    // Each line but a blank one or a later error is the header, a command, the count, the error or unread; the header precedes the commands, they the count, each first of its kind.
+    //@ ensures \result.header === -1 || (0 <= \result.header && \result.header < kinds.length && kinds[\result.header] === 2)
+    //@ ensures \result.count === -1 || (0 <= \result.count && \result.count < kinds.length && kinds[\result.count] === 4)
+    //@ ensures \result.error === -1 || (0 <= \result.error && \result.error < kinds.length && kinds[\result.error] === 5)
+    //@ ensures forall(k: nat, k < \result.records.length ==> 0 <= \result.records[k] && \result.records[k] < kinds.length && kinds[\result.records[k]] === 3)
+    //@ ensures forall(k: nat, k < \result.unread.length ==> 0 <= \result.unread[k] && \result.unread[k] < kinds.length && kinds[\result.unread[k]] !== 0 && kinds[\result.unread[k]] !== 5)
+    //@ ensures forall(k: nat, k + 1 < \result.records.length ==> \result.records[k] < \result.records[k + 1])
+    //@ ensures forall(k: nat, k + 1 < \result.unread.length ==> \result.unread[k] < \result.unread[k + 1])
+    //@ ensures forall(k: nat, k < \result.records.length ==> \result.header < \result.records[k] && (\result.count === -1 || \result.records[k] < \result.count))
+    //@ ensures forall(k: nat, k < \result.unread.length ==> \result.unread[k] !== \result.header && \result.unread[k] !== \result.count)
+    //@ ensures forall(k: nat, k < \result.unread.length && kinds[\result.unread[k]] === 3 ==> 0 <= \result.count && \result.count < \result.unread[k])
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] !== 0 && kinds[p] !== 5 ==> p === \result.header || p === \result.count || exists(k: nat, k < \result.records.length && \result.records[k] === p) || exists(k: nat, k < \result.unread.length && \result.unread[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 3 && (\result.count === -1 || p < \result.count) ==> exists(k: nat, k < \result.records.length && \result.records[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 2 ==> (0 <= \result.header && \result.header <= p) || exists(k: nat, k < \result.records.length && \result.records[k] < p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 4 ==> 0 <= \result.count && \result.count <= p)
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 5 ==> 0 <= \result.error && \result.error <= p)
+    //@ type at nat
+    let header = -1;
+    let count = -1;
+    let error = -1;
+    const records = [];
+    const unread = [];
+    let at = 0;
+    while (at < kinds.length) {
+        //@ invariant 0 <= at && at <= kinds.length
+        //@ invariant header === -1 || (0 <= header && header < at && kinds[header] === 2)
+        //@ invariant count === -1 || (0 <= count && count < at && kinds[count] === 4)
+        //@ invariant error === -1 || (0 <= error && error < at && kinds[error] === 5)
+        //@ invariant forall(k: nat, k < records.length ==> 0 <= records[k] && records[k] < at && kinds[records[k]] === 3)
+        //@ invariant forall(k: nat, k < unread.length ==> 0 <= unread[k] && unread[k] < at && kinds[unread[k]] !== 0 && kinds[unread[k]] !== 5)
+        //@ invariant forall(k: nat, k + 1 < records.length ==> records[k] < records[k + 1])
+        //@ invariant forall(k: nat, k + 1 < unread.length ==> unread[k] < unread[k + 1])
+        //@ invariant forall(k: nat, k < records.length ==> header < records[k] && (count === -1 || records[k] < count))
+        //@ invariant forall(k: nat, k < unread.length ==> unread[k] !== header && unread[k] !== count)
+        //@ invariant forall(k: nat, k < unread.length && kinds[unread[k]] === 3 ==> 0 <= count && count < unread[k])
+        //@ invariant forall(p: nat, p < at && kinds[p] !== 0 && kinds[p] !== 5 ==> p === header || p === count || exists(k: nat, k < records.length && records[k] === p) || exists(k: nat, k < unread.length && unread[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 3 && (count === -1 || p < count) ==> exists(k: nat, k < records.length && records[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 2 ==> (0 <= header && header <= p) || exists(k: nat, k < records.length && records[k] < p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 4 ==> 0 <= count && count <= p)
+        //@ invariant forall(p: nat, p < at && kinds[p] === 5 ==> 0 <= error && error <= p)
+        //@ decreases kinds.length - at
+        const kind = kinds[at];
+        if (kind === 0) {
+            at = at + 1;
+        }
+        else if (kind === 2 && header < 0 && records.length === 0) {
+            header = at;
+            at = at + 1;
+        }
+        else if (kind === 3 && count < 0) {
+            records.push(at);
+            at = at + 1;
+        }
+        else if (kind === 4 && count < 0) {
+            count = at;
+            at = at + 1;
+        }
+        else if (kind === 5) {
+            if (error < 0) {
+                error = at;
+            }
+            at = at + 1;
+        }
+        else {
+            unread.push(at);
+            at = at + 1;
+        }
+    }
+    return { header, records, count, error, unread };
+}
+// pdd_spot: a header, two commands and their count are the header, the commands and the count, and nothing is unread.
+//@ ensures \result === true
+function spotWholeReading() {
+    const placed = placeLines([2, 3, 3, 4]);
+    return placed.header === 0 && placed.records.length === 2 && placed.records[0] === 1 && placed.records[1] === 2
+        && placed.count === 3 && placed.error === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a blank line is in no place, and unread neither.
+//@ ensures \result === true
+function spotBlankLeftOut() {
+    const placed = placeLines([0, 2, 0]);
+    return placed.header === 1 && placed.records.length === 0 && placed.count === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a header after a command is unread, the file's header is none, and the command stays a command.
+//@ ensures \result === true
+function spotHeaderAfterCommandUnread() {
+    const placed = placeLines([3, 2]);
+    return placed.header === -1 && placed.records.length === 1 && placed.records[0] === 0 && placed.unread.length === 1
+        && placed.unread[0] === 1;
+}
+// pdd_spot: a command after the count is unread.
+//@ ensures \result === true
+function spotCommandAfterCountUnread() {
+    const placed = placeLines([3, 4, 3]);
+    return placed.records.length === 1 && placed.count === 1 && placed.unread.length === 1 && placed.unread[0] === 2;
+}
+// pdd_spot: Lean's first error is its error, a later one is left out, and neither is unread.
+//@ ensures \result === true
+function spotFirstErrorKept() {
+    const placed = placeLines([5, 5]);
+    return placed.error === 0 && placed.unread.length === 0;
+}
+// pdd_spot: a line that isn't JSON, and a JSON line that is none the reading prints, are unread.
+//@ ensures \result === true
+function spotStrangeLinesUnread() {
+    const placed = placeLines([1, 6, 9]);
+    return placed.unread.length === 3 && placed.unread[0] === 0 && placed.unread[1] === 1 && placed.unread[2] === 2;
+}
+return { placeLines, spotWholeReading, spotBlankLeftOut, spotHeaderAfterCommandUnread, spotCommandAfterCountUnread, spotFirstErrorKept, spotStrangeLinesUnread };
+})();
+
 // readers/lean-commands.ts
 const module_readers_lean_commands = (() => {
 /**
@@ -3332,43 +3463,57 @@ const module_readers_lean_commands = (() => {
  * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
  * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
  * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
- * starts or ends.
+ * starts or ends. Which line is which, by their order, is lean-commands-rules.ts's to decide, as LemmaScript proves it.
  */
+const { placeLines } = module_readers_lean_commands_rules;
 const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
 const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
 const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/**
+ * What one line holds, by its JSON's shape alone: blanks (0), no JSON (1), a header (2), a command (3), the count (4),
+ * an error (5) or any other JSON (6). Where the line goes, by the lines before it, is lean-commands-rules.ts's to decide.
+ */
+function lineOf(line) {
+    if (line.trim() === "")
+        return { kind: 0, entry: {} };
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return { kind: 1, entry: {} };
+    }
+    const entry = (typeof value === "object" && value !== null ? value : {});
+    const keys = Object.keys(entry).sort().join(",");
+    if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean")
+        return { kind: 2, entry };
+    if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+        && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))))
+        return { kind: 3, entry };
+    if (keys === "commands" && Number.isSafeInteger(entry.commands))
+        return { kind: 4, entry };
+    if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line)))
+        return { kind: 5, entry };
+    return { kind: 6, entry };
+}
 /** `stdout`, the reading's output, read whole. */
 function readLeanCommands(stdout) {
-    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
-    for (const line of stdout.split("\n")) {
-        if (line.trim() === "")
-            continue;
-        let value;
-        try {
-            value = JSON.parse(line);
-        }
-        catch {
-            read.unread.push(line);
-            continue;
-        }
-        const entry = (typeof value === "object" && value !== null ? value : {});
-        const keys = Object.keys(entry).sort().join(",");
-        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
-            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
-        }
-        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
-            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
-            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
-        }
-        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
-            read.count = entry.commands;
-        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
-            read.error ??= { line: entry.error.line, text: entry.error.text };
-        }
-        else
-            read.unread.push(line);
-    }
-    return read;
+    const texts = stdout.split("\n");
+    const lines = texts.map(lineOf);
+    const placed = placeLines(lines.map(line => line.kind));
+    const at = (index) => lines[index].entry;
+    const header = placed.header < 0 ? undefined : at(placed.header);
+    const error = placed.error < 0 ? undefined : at(placed.error).error;
+    return {
+        header: header === undefined ? undefined : { end: header.header, renamed: header.renamed, added: header.added },
+        records: placed.records.map(index => {
+            const { parts, args } = at(index);
+            return { parts: parts, ...args === undefined ? {} : { args: args } };
+        }),
+        count: placed.count < 0 ? undefined : at(placed.count).commands,
+        error: error === undefined ? undefined : { line: error.line, text: error.text },
+        unread: placed.unread.map(index => texts[index]),
+    };
 }
 return { readLeanCommands };
 })();
