@@ -36,30 +36,33 @@ Settled == {"killed", "survived", "unviable"}
 Starts(w) == wst[w] # "prep" /\ wst'[w] = "prep"
 ChecksStart(w) == wst[w] # "running" /\ wst'[w] = "running"
 
-\* A tree works exactly while its worker prepares or checks a mutant in it; a worker refreshes its tree only while no check of its runs there, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
+\* A worker refreshes its tree only while no check of its runs there, and the reruns wait for every worker to stop
 RefreshesOnlyFree == \A w \in Workers : Starts(w) => ~treeWork[w]
 RerunsAfterWorkers == phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
 TreeWorksWhileUsed == \A w \in Workers : treeWork[w] <=> wst[w] \in {"prep", "running"}
+\* A tree works exactly while its worker prepares or checks a mutant in it, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
 TreeFreeBeforeRefresh == [][RefreshesOnlyFree]_vars /\ []RerunsAfterWorkers /\ []TreeWorksWhileUsed
 
-\* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel; no check starts once a signal for it fired; and no rerun begins after the budget or a cancel
+\* In each step, a worker starts only a mutant not yet started, before the stop, the budget and a cancel; a check, only before its stop, the budget and a cancel; a rerun, before the last two
 StartsWithinLimits ==
     /\ \A w \in Workers :
         /\ Starts(w) => (wpos'[w] \notin started /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled)
         /\ ChecksStart(w) => (~stop[w] /\ ~timeUp /\ ~cancelled)
     /\ (~rerunning /\ rerunning') => (~timeUp /\ ~cancelled)
+\* Each mutant starts at most once, none after a published survivor before it, the budget or a cancel; no check starts once a signal for it fired; no rerun begins after either
 StartsOnceWithinLimits == [][StartsWithinLimits]_vars
 
 \* A survivor's published stop reaches every worker then preparing or checking a later mutant
 StopReachesLater == stopAt' # stopAt => \A w \in Workers : (wst'[w] \in {"prep", "running"} /\ wpos'[w] > stopAt') => stop'[w]
 SurvivorStopsLaterMutants == [][StopReachesLater]_vars
 
-\* A recorded outcome changes only after the parallel run, for the mutant the alone-rerun loop is at, and only from a timeout or an abnormal end: to its rerun's outcome, or to none when the budget leaves it no time
+\* In each step, an outcome changes only in a rerun of a run of more than one worker, at the loop's mutant, from one not settled, and to none only once the budget ran out
 OnlyRerunChanges ==
     \A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
         /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled
         /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]
         /\ results'[p] = "none" => timeUp
+\* A recorded outcome changes only in the alone-rerun loop, for the mutant it is at, and only from a timeout or an abnormal end: to its rerun's outcome, or to none once the budget ran out
 OutcomesKeptButUnsettled == [][OnlyRerunChanges]_vars
 
 \* The report lists the first mutants tried, each with its outcome, up to the first with none, the last mutant, or an iteration run's first survivor

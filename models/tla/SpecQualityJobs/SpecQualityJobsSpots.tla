@@ -15,7 +15,7 @@
 EXTENDS SpecQualityJobs
 
 VARIABLE story
-spotVars == <<vars, story>>
+storyVars == <<vars, story>>
 
 NoCache == [p \in {} |-> "killed"]
 
@@ -77,13 +77,13 @@ SpotsNext ==
 Kept(A) == A /\ UNCHANGED story
 
 SpotsSpec ==
-    /\ SpotsInit /\ [][SpotsNext]_spotVars
-    /\ \A w \in Workers : /\ WF_spotVars(Kept(Take(w))) /\ WF_spotVars(Kept(Spawn(w))) /\ WF_spotVars(Kept(Killed(w)))
-                          /\ WF_spotVars(Kept(StoryPublish(w))) /\ WF_spotVars(Kept(StoryEnd(w)))
-    /\ WF_spotVars(Kept(AllDone)) /\ WF_spotVars(Kept(RerunStep)) /\ WF_spotVars(Kept(StoryRerunBegin)) /\ WF_spotVars(Kept(StoryRerun))
-    /\ WF_spotVars(Kept(RerunCut))
-    /\ WF_spotVars(Kept(RerunCancelled)) /\ WF_spotVars(Kept(Report)) /\ WF_spotVars(Kept(StoryCancel))
-    /\ WF_spotVars(Kept(StoryBudget))
+    /\ SpotsInit /\ [][SpotsNext]_storyVars
+    /\ \A w \in Workers : /\ WF_storyVars(Kept(Take(w))) /\ WF_storyVars(Kept(Spawn(w))) /\ WF_storyVars(Kept(Killed(w)))
+                          /\ WF_storyVars(Kept(StoryPublish(w))) /\ WF_storyVars(Kept(StoryEnd(w)))
+    /\ WF_storyVars(Kept(AllDone)) /\ WF_storyVars(Kept(RerunStep)) /\ WF_storyVars(Kept(StoryRerunBegin)) /\ WF_storyVars(Kept(StoryRerun))
+    /\ WF_storyVars(Kept(RerunCut))
+    /\ WF_storyVars(Kept(RerunCancelled)) /\ WF_storyVars(Kept(Report)) /\ WF_storyVars(Kept(StoryCancel))
+    /\ WF_storyVars(Kept(StoryBudget))
 
 Reports(r) == <>(phase = "done" /\ report = r)
 FailsSilently == <>(phase = "failed") /\ [](report = <<>>)
