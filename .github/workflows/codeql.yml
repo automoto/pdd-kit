@@ -11,7 +11,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Merges land on main faster than a run for each commit can finish under the jobs this repository's runners take at
+  # once (about 70, shared), so main is checked in batches: its pushes share one group, where the running run finishes
+  # and only the newest waiting one runs after it (a group keeps one waiting run and cancels the rest), which checks
+  # main's combined state. A pull request's runs share one group, so a new push cancels the old run. The nightly run, a
+  # run by hand and a merge group each have a group of their own, so each always finishes.
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main-push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
