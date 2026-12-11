@@ -170,7 +170,7 @@ const pendingRows: Record<string, { count: number; rows: readonly string[] }> = 
     "packages/core/src/backends/verus/ascii-rules.ts": { count: 19, rows: ["LF-C2", "LF-C3", "LF-C7"] },
     "packages/core/src/backends/verus/attribute-rules.ts": { count: 16, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/verus/derive-rules.ts": { count: 19, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 31, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 30, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
     "packages/core/src/backends/verus/rust-text-rules.ts": { count: 19, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/scaffold-rules.ts": { count: 24, rows: ["LF-C1", "LF-C2", "LF-C3"] },
