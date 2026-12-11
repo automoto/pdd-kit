@@ -6,7 +6,10 @@
  * runner's temporary folder or home directly, which the hermetic-tests class guard (HT-3) checks.
  *
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
- * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
+ * path a tool reports for it must compare as the same, on every machine, not only on a Mac. Like macOS's own
+ * /var/folders/…/T, the folder is a real one reached through the link, not the link itself: .NET on macOS opens TMPDIR
+ * with O_NOFOLLOW for a named mutex, which the dotnet command's first run takes for NuGet's migrations, and fails when
+ * TMPDIR is itself a link.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -39,7 +42,9 @@ export const personal = {
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
 const inherited = tmpdir();
-const runner = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+const runner = basename(inherited) === "tmp" && basename(dirname(inherited)) === "link" && basename(dirname(dirname(inherited))).startsWith("pdd-kit-tmp-")
+  ? dirname(dirname(dirname(inherited)))
+  : inherited;
 /** Whether `folder`, where it really is, or a folder above that, holds a git checkout's `.git`. */
 const inCheckout = (folder: string): boolean => {
   const checked = (at: string): boolean => existsSync(join(at, ".git")) || (dirname(at) !== at && checked(dirname(at)));
@@ -62,11 +67,12 @@ const outsideCheckouts = (): string => {
 };
 const parent = outsideCheckouts();
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
-const linked = join(own, "link");
 // Private, whatever the umask, as a folder of the user's own work is: code that refuses a folder others can write in runs here.
 mkdirSync(join(own, "real"), { mode: 0o700 });
+mkdirSync(join(own, "real", "tmp"), { mode: 0o700 });
 // A junction on Windows, which needs no privilege to make; elsewhere the type is ignored.
-symlinkSync(join(own, "real"), linked, "junction");
+symlinkSync(join(own, "real"), join(own, "link"), "junction");
+const linked = join(own, "link", "tmp");
 for (const name of windows ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = linked;
 // Folders made outside this process's temporary folder, removed with it when the process exits.
 const shortFolders: string[] = [];

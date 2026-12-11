@@ -11,7 +11,8 @@ import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPaths, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -518,8 +519,15 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
         if (!files.length) continue;
         const out = temporary("pdd-kit-palcs-corpus-");
-        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
-        if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
+        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared. A
+        // refusal names a C# or palcs error; palcs failing without one didn't read the program, and the test says so,
+        // rather than comparing nothing.
+        // palcs runs as the backend runs it, through the tools folder's dotnet when that has the pinned SDK.
+        const ran = await runPalcs(home, files, out, dir, AbortSignal.timeout(900_000));
+        if (ran.exitCode !== 0) {
+            assert.match(ran.output, /: error (?:CS|PALCS)\d+:/, `${name}: palcs failed without refusing the program (${ran.command}):\n${ran.output}${ran.startError ?? ""}`);
+            continue;
+        }
         const markers = await boundMarkers(home, files, dir);
         assert.ok(typeof markers !== "string", `${name}: ${markers}`);
         assert.deepEqual(markers.filter(marker => marker.kind === "unclassified"), [], name);
