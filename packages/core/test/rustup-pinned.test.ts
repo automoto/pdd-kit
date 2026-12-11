@@ -13,6 +13,7 @@ import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
 import { shProgram } from "../src/backends/sh.ts";
+import { programAt, spawnProgramSync } from "../src/program-launch.ts";
 import { buildGuardLine, systemLine, systemProgramLine } from "../src/backends/system.ts";
 import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
@@ -292,7 +293,11 @@ test("under Git for Windows, Verus's channel step puts the folder of the rustup'
     // in any case, and Node hands a child the spelling first in sort order, PATH.
     const path = (process.env.PATH ?? "").split(";").filter(folder => !["rustup.exe", "cargo.exe", "rustup", "cargo"].some(program => existsSync(join(folder, program)))).join(";");
     const channel = verus.setup.install[1]!;
-    const ran = spawnSync(shProgram()!, channel.argv.slice(1), { encoding: "utf8", env: { ...process.env, PATH: path, CARGO_HOME: join(root, "cargo"), GITHUB_PATH: githubPath } });
+    // Started through the door pdd-kit starts every program by, which hands Git for Windows' sh its script in the
+    // environment (launchArgs): handed as an argument, msys2 would make each `\\` of the script one backslash before sh
+    // read it, and the step's check of a Windows folder would read another pattern.
+    const env = { ...process.env, PATH: path, CARGO_HOME: join(root, "cargo"), GITHUB_PATH: githubPath };
+    const ran = spawnProgramSync(programAt(shProgram("win32", env)!), channel.argv.slice(1), { encoding: "utf8", env });
     assert.equal(ran.status, 0, ran.stderr);
     const written = readFileSync(githubPath, "utf8");
     assert.match(written, /^[A-Za-z]:\\[^\n/]*\\cargo\\bin\r?\n$/, `GITHUB_PATH holds ${JSON.stringify(written)}, not the folder as Windows names it`);
