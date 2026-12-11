@@ -6,7 +6,9 @@
 # Env: PLATFORM (a platform key, or `any`: this family has no platform-independent row), OUT, ZIPS (holds
 # fstar-<palcsFStar.commit>-<platform>.zip for a platform with a pal-csharp row), JOBS (F* processes at once).
 # It fetches everything first, then builds with no network: under a network namespace on Linux, and with dotnet's
-# --no-restore and F*'s local-only checks elsewhere. It doesn't pack.
+# --no-restore and F*'s local-only checks elsewhere. It doesn't pack. pal-csharp builds with the .NET SDK palcsSdkPin
+# names, from Microsoft's archive of it, checked by its SHA-256 and SHA-512 before it's unpacked: never a dotnet the
+# runner has.
 set -euo pipefail
 
 : "${PLATFORM:?set PLATFORM}" "${OUT:?set OUT}"
@@ -27,8 +29,9 @@ OUT="$(cd "$OUT" && pwd)"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 NUGET_PACKAGES="$WORK/nuget"
-# MSBuild reads every environment variable as a property, so PLATFORM would become $(Platform) and change the build.
-dotnet() { env -u PLATFORM -u HOST_PLATFORM dotnet "$@"; }
+# The pinned SDK, unpacked into $sdk_home below, with no other installation's SDKs or workloads. MSBuild reads every
+# environment variable as a property, so PLATFORM would become $(Platform) and change the build.
+dotnet() { env -u PLATFORM -u HOST_PLATFORM DOTNET_ROOT="$sdk_home" DOTNET_MULTILEVEL_LOOKUP=0 "$sdk_home/dotnet" "$@"; }
 
 # offline <command>…: runs the command with no network. Linux drops it with a network namespace (unprivileged, or
 # through sudo and back to this user); elsewhere the command's own offline flags are what keep it offline.
@@ -86,6 +89,15 @@ if $with_pal_csharp; then
   commit="$(pin palcsPin.version)"
   fstar_commit="$(pin palcsFStar.commit)"
   sdk_version="$(pin palcsSdkPin.version)"
+  sdk_url="$(pin "palcsSdkPin.archives.$PLATFORM.url")"
+  sdk_sha256="$(pin "palcsSdkPin.archives.$PLATFORM.sha256")"
+  sdk_sha512="$(pin "palcsSdkPin.archives.$PLATFORM.sha512")"
+  sdk_archive="$WORK/${sdk_url##*/}"
+  node "$HERE/fetch.mjs" "$sdk_url" "$sdk_archive" "$sdk_sha256" "$sdk_sha512"
+  sdk_home="$WORK/dotnet-sdk"
+  mkdir -p "$sdk_home"
+  tar -xzf "$sdk_archive" -C "$sdk_home"
+  [ -x "$sdk_home/dotnet" ] || { echo "$sdk_url has no dotnet at its root" >&2; exit 1; }
   fstar_home="$(install_used fstar "$fstar_commit")"
   [ "$(tr -d '[:space:]' < "$fstar_home/version.txt")" = "$fstar_commit" ] || { echo "fstar's version.txt isn't $fstar_commit" >&2; exit 1; }
   src="$WORK/pal-csharp"
@@ -123,7 +135,7 @@ if $with_pal_csharp; then
   stage="$OUT/$base"
   rm -rf "$stage"
   mkdir -p "$stage/pulse" "$stage/licenses/pal-csharp"
-  (cd "$src" && offline env -u PLATFORM -u HOST_PLATFORM dotnet publish src/Pal.Tool/Pal.Tool.csproj -c Debug --no-restore --self-contained false -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -o "$stage/palcs")
+  (cd "$src" && offline env -u PLATFORM -u HOST_PLATFORM DOTNET_ROOT="$sdk_home" DOTNET_MULTILEVEL_LOOKUP=0 "$sdk_home/dotnet" publish src/Pal.Tool/Pal.Tool.csproj -c Debug --no-restore --self-contained false -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -o "$stage/palcs")
   [ -f "$stage/palcs/palcs.dll" ] && [ -f "$stage/palcs/Pal.Annotations.dll" ] || { echo "dotnet publish wrote no palcs.dll or Pal.Annotations.dll" >&2; exit 1; }
   nuget_inputs="$(node "$HERE/nuget.mjs" "$NUGET_PACKAGES" "$stage/licenses")"
   cp "$src"/pulse/*.fst "$src"/pulse/*.fsti "$src/pulse/fstar.include" "$stage/pulse/"
@@ -131,7 +143,7 @@ if $with_pal_csharp; then
     --already-cached "Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore" ${JOBS:+--jobs "$JOBS"}
   cp "$src/LICENSE" "$stage/licenses/pal-csharp/LICENSE"
   write_build "$stage" "$base" pal-csharp "$commit" \
-    "$(node -e 'process.stdout.write(JSON.stringify([{ name: "FStarLang/pal-csharp", url: process.argv[1], commit: process.argv[2] }, ...JSON.parse(process.argv[3])]))' "$(pin palcsPin.source)" "$commit" "$nuget_inputs")" \
+    "$(node -e 'process.stdout.write(JSON.stringify([{ name: "FStarLang/pal-csharp", url: process.argv[1], commit: process.argv[2] }, { name: "Microsoft .NET SDK", url: process.argv[4], sha256: process.argv[5], sha512: process.argv[6] }, ...JSON.parse(process.argv[3])]))' "$(pin palcsPin.source)" "$commit" "$nuget_inputs" "$sdk_url" "$sdk_sha256" "$sdk_sha512")" \
     "$(node -e 'process.stdout.write(JSON.stringify([{ tool: "fstar", version: process.argv[1] }, { tool: "dotnet-runtime", version: process.argv[2] }]))' "$fstar_commit" "$runtime_version")" \
     "$(node -e 'process.stdout.write(JSON.stringify({ builtWith: { "dotnet-sdk": process.argv[1] } }))' "$sdk")"
   echo "staged $stage"

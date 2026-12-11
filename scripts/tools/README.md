@@ -60,7 +60,9 @@ The workflow sets these environment variables:
 - `BUILD_CACHE`: a folder kept between pull request, nightly and manual runs for a long intermediate build, such as
   PAL's LLVM. Empty on a tag's run.
 
-For `palcs/`, the workflow also installs the .NET SDK that `palcsSdkPin` names, which builds pal-csharp.
+For `palcs/`, `build.sh` downloads Microsoft's archive of the .NET SDK that `palcsSdkPin` names. It checks the archive
+by its SHA-256 and SHA-512 before it unpacks it, builds pal-csharp with that SDK alone, and records the archive as a
+build input.
 
 The script does these things:
 
