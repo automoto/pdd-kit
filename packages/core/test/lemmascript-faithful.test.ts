@@ -148,23 +148,23 @@ const pending: Record<string, number> = {
 
 /**
  * The open subset rows each pending unit's refusals wait on, and the count they were checked against: LF-C1 slices at computed bounds, LF-C2 element reads whose
- * bound the check can't read, LF-C3 natural-number names, LF-C4 break and continue, LF-C5 names bound twice, LF-C6
+ * bound the check can't read, LF-C3 natural-number names, LF-C4 break and continue (admitted now, so no unit waits on it), LF-C5 names bound twice, LF-C6
  * bigints, LF-C7 filter, map and library calls, LF-C8 one-off rewrites. (Every refusal pendingClauses counts waits on
  * LF-C9, clause reads.)
  */
 const pendingRows: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 14, rows: ["LF-C1"] },
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 23, rows: ["LF-C1", "LF-C2", "LF-C4"] },
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/import-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 42, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
     "packages/core/src/backends/option-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/path-folders.ts": { count: 8, rows: ["LF-C1", "LF-C4", "LF-C7"] },
+    "packages/core/src/backends/path-folders.ts": { count: 6, rows: ["LF-C1", "LF-C7"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C4"] },
-    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3", "LF-C4"] },
+    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/unit-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/ascii-rules.ts": { count: 19, rows: ["LF-C2", "LF-C3", "LF-C7"] },
@@ -174,7 +174,7 @@ const pendingRows: Record<string, { count: number; rows: readonly string[] }> = 
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
     "packages/core/src/backends/verus/rust-text-rules.ts": { count: 19, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/scaffold-rules.ts": { count: 24, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 2, rows: ["LF-C3", "LF-C4"] },
+    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
     "packages/core/src/plans/commit-link-rules.ts": { count: 11, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/contract-name-rules.ts": { count: 21, rows: ["LF-C1", "LF-C3", "LF-C7"] },
