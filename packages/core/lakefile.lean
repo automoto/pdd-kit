@@ -177,6 +177,11 @@ lean_lib NmLine where
   srcDir := "src/readers"
   roots := #[`«nm-line.types», `«nm-line.def», `«nm-line.spec», `«nm-line.proof», `«nm-line.test.def»]
 
+-- src/backends/pulse-csharp/nuget-rules.ts and its tests
+lean_lib NugetRules where
+  srcDir := "src/backends/pulse-csharp"
+  roots := #[`«nuget-rules.types», `«nuget-rules.def», `«nuget-rules.proof», `«nuget-rules.test.types», `«nuget-rules.test.def», `«nuget-rules.test.proof»]
+
 -- src/null-file.ts and its tests
 lean_lib NullFile where
   srcDir := "src"
