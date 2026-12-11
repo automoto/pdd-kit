@@ -5,7 +5,8 @@ import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
 
 // lean-kit/markers.ts splits the lines, trims the text, and holds the watched words and the space and hidden
 // characters that it gives the proved rules in marker-rules.ts. So its answers are compared with the regular expressions
-// it replaced: on every UTF-16 code unit, and on generated source with no string gap, where the two must agree exactly.
+// it replaced: on every UTF-16 code unit, and on generated source with no string gap and no character literal, raw
+// string or name in guillemets, which the regular expressions misread, where the two must agree exactly.
 
 /** The markers, as line, kind and text, that the scan reported with regular expressions before its rules were proved. */
 function regexMarkers(source: string): string[] {
@@ -42,7 +43,7 @@ function regexMarkers(source: string): string[] {
 
 const reported = (source: string) => leanMarkers(source).map(marker => `${marker.line} ${marker.marker.split(":")[0]} ${marker.text}`);
 
-test("the Lean marker scan reports what its regular expressions did, on every code unit and on generated source with no string gap", () => {
+test("the Lean marker scan reports what its regular expressions did, on every code unit and on generated source with no string gap, character literal, raw string or guillemets", () => {
   for (let unit = 0; unit <= 0xffff; unit++) {
     const c = String.fromCharCode(unit);
     for (const source of [`local${c}instance`, `x${c}y`, `set_option${c}pp.all`, `${c}sorry`]) assert.deepEqual(reported(source), regexMarkers(source), `U+${unit.toString(16)}`);
@@ -55,9 +56,9 @@ test("the Lean marker scan reports what its regular expressions did, on every co
   let seed = 20261209;
   const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   let compared = 0;
-  for (let n = 0; n < 20000; n++) {
+  for (let n = 0; n < 30000; n++) {
     const source = Array.from({ length: 1 + next(16) }, () => pieces[next(pieces.length)]).join("");
-    if (/\\\n/.test(source)) continue;
+    if (/\\\n/.test(source) || /(?:^|[^A-Za-z_'])'|r["#]|«/.test(source)) continue;
     assert.deepEqual(reported(source), regexMarkers(source), JSON.stringify(source));
     compared++;
   }
@@ -73,4 +74,24 @@ test("a string gap keeps the lines after it: the sorry on line 4 is reported on 
 test("a long comment is read in one pass: the sorry after 100,000 characters of comment is reported on its own line", () => {
   const source = `-- ${"local set_option ".repeat(5000)}\n/- ${"x ".repeat(50000)} -/ sorry`;
   assert.deepEqual(reported(source), ["2 sorry " + source.split("\n")[1]!.trim().slice(0, 160)]);
+});
+
+test("a character literal holding a quote, a raw string ending in a backslash and a name before a string hide no code, so the sorry on the next line is reported", () => {
+  assert.deepEqual(reported("def c := '\"'\ntheorem t : False := sorry\ndef s := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def s := r\"\\\"\ntheorem t : False := sorry\ndef u := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def c := f '\\n'sorry\n"), ["1 sorry def c := f '\\n'sorry"]);
+  assert.deepEqual(reported("def «a\"b» := 1\ntheorem t : False := sorry\ndef s := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def s := Foo.r\"\\\"\"\ntheorem t : False := sorry\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def s := «a».r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
+  assert.deepEqual(reported("#check `r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
+  const kinds = (source: string) => leanMarkers(source).map(marker => [marker.line, marker.marker.split(":")[0]]);
+  assert.deepEqual(kinds("def f : String := .r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("#showRaw .r\"\\\"\nexample : True := by sorry\n"), [[1, "a dot before r and a quote"]], "where Lean's grammar reads a raw string after the dot, the line that hides the sorry is marked");
+  assert.deepEqual(kinds("def f := (x).r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("def f := s.1.r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("def t : String := ?.r#\"\\\"#\ntheorem bad : False := sorry\n"), [[1, "a dot before r and a quote"]], "after a token that starts no name, such as ?, the line is marked");
+  assert.deepEqual(kinds("def t : String := x?.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]], "after a name ending in ?, the dot goes on the name");
+  assert.deepEqual(kinds("#show ..r#\"\\\"#\naxiom h : False\n"), [[2, "axiom"]]);
+  assert.deepEqual(kinds("def g : String := r#\"\\\"#\"x\"\ntheorem bad : False := sorry\n"), [[2, "sorry"]], "a raw string's closing hashes end it, so a string right after it hides nothing");
+  assert.deepEqual(kinds("def «.r\"x» : Nat := 0\naxiom h : False\n"), [[2, "axiom"]], "a dot inside a name in guillemets is the name's text, so it gets no mark");
 });

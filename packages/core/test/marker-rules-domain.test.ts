@@ -4,6 +4,8 @@ import { test } from "node:test";
 import {
   blankCharacter,
   blankLean,
+  dotRawCharacter,
+  dotRaws,
   hasHiddenCharacter,
   instanceAfterAt,
   lexStateAt,
@@ -22,7 +24,8 @@ test("each rule answers as its contract reads in Node, on source with characters
   const pieces = [
     "sorry", "axiom", "x", " ", "\t", "\n", "\r", "-", "/", "--", "/-", "-/", "\"", "\\", "'", ".", "«", "_", "0", "x'",
     "local", "scoped", "instance", "set_option", "maxRecDepth", "pp.", "linter.x", "\u00a0", "\u2028", "\u200e",
-    "\u{1F600}", "\uD800", "\uDC00",
+    "\u{1F600}", "\uD800", "\uDC00", "r", "#", "r\"", "r#\"", "\"#", "\u00bb", "'a'", "'\\n'", "\\x41", "1", "0x", "e", "\u03bb",
+    "\u03b1", "\u{1D538}", "\u1d62", "\u2081", "!", ".r\"", ".r#", "?", "\u2081.r\"", "(x).r\"", "\u00bb.r\"",
   ];
   let seed = 20261209;
   const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
@@ -32,10 +35,13 @@ test("each rule answers as its contract reads in Node, on source with characters
   for (let n = 0; n < 3000; n++) {
     const source = Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join("");
     const blank = blankLean(source);
+    const dots = dotRaws(source);
+    assert.equal(dots.length, source.length, JSON.stringify(source));
     assert.equal(blank.length, source.length, JSON.stringify(source));
     for (let k = 0; k < source.length; k++) {
       assert.equal(blank.slice(k, k + 1) === "\n", source.slice(k, k + 1) === "\n");
       assert.equal(blank.slice(k, k + 1), blankCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2)), JSON.stringify(source));
+      assert.equal(dots.slice(k, k + 1), dotRawCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2), source.slice(k + 2, k + 3)), JSON.stringify(source));
     }
     for (const line of [...blank.split("\n"), ...source.split("\n")]) {
       const positions = Array.from({ length: line.length }, (_, p) => p);

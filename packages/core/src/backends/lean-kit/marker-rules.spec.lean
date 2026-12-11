@@ -78,7 +78,19 @@ theorem blankCharacter_newline (state : LexState) (c next : String) :
       · simp only [h, iff_false]
         decide
 
-theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0 } := by
+/-! The dot scan writes one character for each it reads, and a newline exactly for a newline. -/
+
+theorem dotRawCharacter_length (state : LexState) (c next after : String) :
+    (Pure.dotRawCharacter state c next after).length = 1 := by
+  simp only [Pure.dotRawCharacter]
+  split_ifs <;> rfl
+
+theorem dotRawCharacter_newline (state : LexState) (c next after : String) :
+    Pure.dotRawCharacter state c next after = "\n" ↔ c = "\n" := by
+  simp only [Pure.dotRawCharacter]
+  split_ifs <;> simp_all
+
+theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0, word := 0, count := 0, seen := 0 } := by
   rw [Pure.lexStateAt]
   simp
 

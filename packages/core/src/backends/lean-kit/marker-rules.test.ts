@@ -2,9 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotCharLiteralHoldsQuote,
   spotDigitStartsNoWord,
+  spotDotDotThenRawString,
+  spotDotNameThenString,
+  spotDotRawAfterNameIsNone,
+  spotDotRawMarked,
   spotEmptyStringThenCode,
+  spotEscapeLiteralThenName,
   spotEscapedQuoteStaysInString,
+  spotFieldIndexThenName,
+  spotGuillemetNameHoldsQuote,
+  spotGuillemetQualifiedThenString,
+  spotHexEscapeLiteral,
   spotHiddenCharacter,
   spotLetterOrDigitBesideIsNone,
   spotLineCommentBlanked,
@@ -13,10 +23,17 @@ import {
   spotLocalInstancesIsNone,
   spotLongerNamesNotReported,
   spotMinusIsCode,
+  spotNameLiteralThenString,
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
   spotNonlocalIsNone,
+  spotNumberThenCharLiteral,
   spotOpenThenSlashStaysOpen,
+  spotPrimeGoesOnName,
+  spotQualifiedNameThenString,
+  spotRawStringBackslash,
+  spotRawStringHashes,
+  spotRawStringThenString,
   spotScopedInstance,
   spotSetOptionAutoImplicit,
   spotSetOptionLinter,
@@ -129,6 +146,41 @@ export function refutePpOptionMissed(): boolean {
   return spotSetOptionPp();
 }
 
+// pdd_refute: char_literal_opens_string
+//@ skip
+//@ ensures \result === "c := '\"       "
+export function refuteCharLiteralOpensString(): string {
+  return spotCharLiteralHoldsQuote();
+}
+
+// pdd_refute: raw_backslash_escapes
+//@ skip
+//@ ensures \result === "r\"        "
+export function refuteRawBackslashEscapes(): string {
+  return spotRawStringBackslash();
+}
+
+// pdd_refute: closing_quote_kept
+//@ skip
+//@ ensures \result === "f '  'sorry"
+export function refuteClosingQuoteKept(): string {
+  return spotEscapeLiteralThenName();
+}
+
+// pdd_refute: qualified_r_opens_raw_string
+//@ skip
+//@ ensures \result === "Foo.r\" \"\"      "
+export function refuteQualifiedROpensRawString(): string {
+  return spotQualifiedNameThenString();
+}
+
+// pdd_refute: dot_raw_after_name_marked
+//@ skip
+//@ ensures \result === "   .                     "
+export function refuteDotRawAfterNameMarked(): string {
+  return spotDotRawAfterNameIsNone();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -157,3 +209,20 @@ test("spotSetOptionSkipKernelTC", () => assert.equal(spotSetOptionSkipKernelTC()
 test("spotSetOptionAutoImplicit", () => assert.equal(spotSetOptionAutoImplicit(), true));
 test("spotSetOptionPp", () => assert.equal(spotSetOptionPp(), true));
 test("spotSetOptionLinter", () => assert.equal(spotSetOptionLinter(), true));
+test("spotCharLiteralHoldsQuote", () => assert.equal(spotCharLiteralHoldsQuote(), "c :=     sorry"));
+test("spotRawStringBackslash", () => assert.equal(spotRawStringBackslash(), "r\" \" sorry"));
+test("spotRawStringHashes", () => assert.equal(spotRawStringHashes(), "r#\" \" \"# sorry"));
+test("spotPrimeGoesOnName", () => assert.equal(spotPrimeGoesOnName(), "x'\" \" sorry"));
+test("spotEscapeLiteralThenName", () => assert.equal(spotEscapeLiteralThenName(), "f     sorry"));
+test("spotNumberThenCharLiteral", () => assert.equal(spotNumberThenCharLiteral(), "1    sorry"));
+test("spotGuillemetNameHoldsQuote", () => assert.equal(spotGuillemetNameHoldsQuote(), "«   » sorry"));
+test("spotHexEscapeLiteral", () => assert.equal(spotHexEscapeLiteral(), "      sorry"));
+test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenString(), "Foo.r\"  \" sorry"));
+test("spotGuillemetQualifiedThenString", () => assert.equal(spotGuillemetQualifiedThenString(), "« ».r\"  \" sorry"));
+test("spotNameLiteralThenString", () => assert.equal(spotNameLiteralThenString(), "`r\"  \" sorry"));
+test("spotDotNameThenString", () => assert.equal(spotDotNameThenString(), "(x).r\"  \" sorry"));
+test("spotDotRawMarked", () => assert.equal(spotDotRawMarked(), "     .       .     .     "));
+test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone(), " ".repeat(25)));
+test("spotFieldIndexThenName", () => assert.equal(spotFieldIndexThenName(), "s.1.r\"  \" x"));
+test("spotDotDotThenRawString", () => assert.equal(spotDotDotThenRawString(), "..r#\" \"# x"));
+test("spotRawStringThenString", () => assert.equal(spotRawStringThenString(), "r#\" \"#\" \" sorry"));
