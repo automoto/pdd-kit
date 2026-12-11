@@ -1,0 +1,20 @@
+{
+  "replay": [
+    "node",
+    "replay.mjs"
+  ],
+  "coverage": [
+    "node",
+    "coverage.mjs"
+  ],
+  "files": [
+    "packages/core/src/backends/install.ts",
+    "packages/core/src/backends/install-lock-rules.ts",
+    "models/tla/InstallLock/InstallLock.tla",
+    "models/tla/InstallLock/crosscheck/TraceInstallLock.tla",
+    "models/tla/InstallLock/crosscheck/replay.mjs",
+    "models/tla/InstallLock/crosscheck/verdict.mjs",
+    "models/tla/InstallLock/crosscheck/coverage.mjs",
+    "models/tla/McpRoots/crosscheck/coverage.mjs"
+  ]
+}
