@@ -6297,11 +6297,287 @@ function readFStarOutput(output) {
 return { readFStarOutput };
 })();
 
+// backends/fstar-kit/fstar-scan-rules.ts
+const module_backends_fstar_kit_fstar_scan_rules = (() => {
+/**
+ * The F* source scan's mark rules: which names, pragma options and lines the scan marks in what fstar-lexer.ts read as
+ * F*'s code, and on which line a mark goes. The lexer finds the tokens, the pragmas and the text with comments and
+ * strings blanked; report.ts's scan hands each of them to these rules. The readers above some of the functions are their
+ * specification, which runs only in this file's proofs and tests. JavaScript counts a text in UTF-16 code units and the
+ * proof counts it in code points; the rules come out the same either way, since every character they compare is in the
+ * BMP and neither half of a surrogate pair is one of them.
+ */
+/** Whether `name` is an escape hatch's name: Prims' admits and coercions, the admitting attributes, the tactics' admits and Pulse's. */
+function isEscapeName(name) {
+    // The F* escape scan counts a name as an escape hatch exactly when it is one of the escape names.
+    //@ ensures \result <==> (name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic")
+    return name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic";
+}
+/** Whether `name` hands the solver options of its own from inside a module. */
+function isSolverOverride(name) {
+    // The F* escape scan counts a name as setting solver options from inside a module exactly when it is one of the solver override names.
+    //@ ensures \result <==> (name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options")
+    return name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options";
+}
+/** Whether `option`, an option's name without its dashes, only tunes the solver or unfolding and admits nothing. */
+function isHarmlessOption(option) {
+    // The F* escape scan marks every option name a pragma's option string holds but the solver tuning options.
+    //@ ensures \result <==> (option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries")
+    return option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries";
+}
+/** Whether `c` is one ASCII letter, digit or underscore: what `\w` matches. */
+//@ pure
+function isWordChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+}
+/** Whether `c` is a character JavaScript's `\s` matches: its white space and line ends. */
+//@ pure
+function isSpace(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` makes a line read differently from how it renders: a bidirectional control, or a white space character outside ASCII. */
+//@ pure
+function isHiddenChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isHiddenChar(c)
+    return c === "\u061c" || c === "\u200e" || c === "\u200f" || (c.length === 1 && c >= "\u202a" && c <= "\u202e") || (c.length === 1 && c >= "\u2066" && c <= "\u2069") || c === "\u0085" || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/**
+ * How the pragma reader reads `text` from its character `k` on, with `names` read so far: when `inWord`, it is inside a
+ * name that starts at `start`, which the first character that isn't a word character ends; otherwise a name starts
+ * after each `--` that a word character follows.
+ */
+function optionsFrom(text, k, names, start, inWord) {
+    //@ type k nat
+    //@ type start nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return inWord ? [...names, text.slice(start, text.length)] : names;
+    if (inWord && isWordChar(text.slice(k, k + 1)))
+        return optionsFrom(text, k + 1, names, start, true);
+    const read = inWord ? [...names, text.slice(start, k)] : names;
+    if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3)))
+        return optionsFrom(text, k + 3, read, k + 2, true);
+    return optionsFrom(text, k + 1, read, start, false);
+}
+/** The option names in `text`, a pragma's option string, in order: the word characters after each `--`. */
+function optionNames(text) {
+    //@ type k nat
+    //@ type start nat
+    // The F* pragma reader reads as an option name the word characters after each -- in a pragma's option string that a word character follows, in order.
+    //@ ensures \result === optionsFrom(text, 0, [], 0, false)
+    const names = [];
+    let k = 0;
+    let start = 0;
+    let inWord = false;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant optionsFrom(text, k, names, start, inWord) === optionsFrom(text, 0, [], 0, false)
+        //@ decreases text.length - k
+        if (inWord && isWordChar(text.slice(k, k + 1))) {
+            k = k + 1;
+        }
+        else {
+            if (inWord)
+                names.push(text.slice(start, k));
+            if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3))) {
+                start = k + 2;
+                inWord = true;
+                k = k + 3;
+            }
+            else {
+                inWord = false;
+                k = k + 1;
+            }
+        }
+    }
+    if (inWord)
+        names.push(text.slice(start, text.length));
+    return names;
+}
+/** Where the white space at the start of `line` from its character `k` on ends. */
+function spacesEnd(line, k) {
+    //@ type k nat
+    //@ decreases line.length - k
+    if (k < line.length && isSpace(line.slice(k, k + 1)))
+        return spacesEnd(line, k + 1);
+    return k;
+}
+/** Where the white space at the start of `line` ends, as {@link spacesEnd} says. */
+function leadingSpaces(line) {
+    //@ type k nat
+    //@ ensures \result === spacesEnd(line, 0)
+    //@ ensures \result >= 0
+    let k = 0;
+    let more = k < line.length && isSpace(line.slice(k, k + 1));
+    while (more) {
+        //@ invariant spacesEnd(line, k) === spacesEnd(line, 0)
+        //@ invariant more <==> k < line.length && isSpace(line.slice(k, k + 1))
+        //@ decreases line.length - k
+        k = k + 1;
+        more = k < line.length && isSpace(line.slice(k, k + 1));
+    }
+    return k;
+}
+/** Whether a blanked line starts with white space and then `#lang-`. */
+function isIndentedLang(line) {
+    // The F* escape scan marks a blanked line that starts with white space and then #lang-, a candidate for a directive a grammar reads as opaque.
+    //@ ensures \result <==> (spacesEnd(line, 0) > 0 && line.slice(spacesEnd(line, 0), spacesEnd(line, 0) + 6) === "#lang-")
+    const k = leadingSpaces(line);
+    return k > 0 && line.slice(k, k + 6) === "#lang-";
+}
+/** Whether a blanked line starts, after any white space, with three backticks. */
+function isFenceLine(line) {
+    // The F* escape scan marks a blanked line that starts, after any white space, with three backticks, a candidate for a fenced block.
+    //@ ensures \result <==> line.slice(spacesEnd(line, 0), spacesEnd(line, 0) + 3) === "```"
+    const k = leadingSpaces(line);
+    return k >= 0 && line.slice(k, k + 3) === "```";
+}
+/** Whether `line` holds a hidden character. */
+function hasHiddenChar(line) {
+    //@ type k nat
+    // The F* escape scan marks each line that holds a bidirectional control or a white space character outside ASCII.
+    //@ ensures \result <==> exists(k: nat, k < line.length && isHiddenChar(line.slice(k, k + 1)))
+    let found = false;
+    let k = 0;
+    while (k < line.length) {
+        //@ invariant k <= line.length
+        //@ invariant found <==> exists(j: nat, j < k && isHiddenChar(line.slice(j, j + 1)))
+        //@ decreases line.length - k
+        if (isHiddenChar(line.slice(k, k + 1)))
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/**
+ * The line, counted from 1, that the source position `at` is on, where `feeds` holds where each of the source's line
+ * feeds is, in order: one more than the number of line feeds before `at`. It gallops: from the first feed not known to
+ * be before `at`, it tries a jump that doubles while the feed it lands on is before `at` too, and steps one feed at a
+ * time after a jump that lands too far, so it reads about the square of the logarithm of the feeds it passes.
+ */
+function lineOf(feeds, at) {
+    //@ requires forall(a: nat, forall(b: nat, a < b && b < feeds.length ==> feeds[a] <= feeds[b]))
+    // The F* escape scan puts a mark on the line one more than the number of the source's line feeds before where the mark starts.
+    //@ ensures 1 <= \result && \result <= feeds.length + 1
+    //@ ensures forall(j: nat, j + 1 < \result ==> feeds[j] < at)
+    //@ ensures forall(j: nat, j + 1 >= \result && j < feeds.length ==> feeds[j] >= at)
+    let lo = 0;
+    let step = 1;
+    while (0 <= lo && lo < feeds.length && feeds[lo] < at) {
+        //@ invariant 0 <= lo && lo <= feeds.length && 1 <= step
+        //@ invariant forall(j: nat, j < lo ==> feeds[j] < at)
+        //@ decreases (feeds.length - lo).toNat
+        const next = lo + step;
+        if (0 <= next && next < feeds.length && feeds[next] < at) {
+            lo = next + 1;
+            step = step * 2;
+        }
+        else {
+            lo = lo + 1;
+            step = 1;
+        }
+    }
+    return lo + 1;
+}
+/**
+ * Whether a name is a record's field, which names no escape hatch: right after `dot`, the token before it, with no
+ * space between (`touchesName`), and that token right after another (`touchesBefore`) that isn't a capitalized name
+ * (`beforeCapitalized`). `x.admit` and `(f x).admit` are fields; `Prims.admit` and `Prims .admit` aren't.
+ */
+function isFieldName(dot, touchesName, touchesBefore, beforeCapitalized) {
+    // The F* escape scan leaves out a name right after a dot that comes right after a token other than a capitalized name, a record's field.
+    //@ ensures \result <==> (dot === "." && touchesName && touchesBefore && !beforeCapitalized)
+    return dot === "." && touchesName && touchesBefore && !beforeCapitalized;
+}
+// The spot functions: exact answers, each proved and each run by fstar-scan-rules.test.ts.
+// pdd_spot: admit is an escape name.
+//@ ensures \result === true
+function spotAdmitIsEscape() {
+    return isEscapeName("admit");
+}
+// pdd_spot: a name that only starts like an escape name, or differs in case, isn't one.
+//@ ensures \result === false
+function spotNearNameIsNoEscape() {
+    return isEscapeName("admits") || isEscapeName("Admit") || isEscapeName("_admit");
+}
+// pdd_spot: z3smtopt sets solver options from inside a module, and set_option doesn't.
+//@ ensures \result === [true, false]
+function spotSolverOverride() {
+    return [isSolverOverride("z3smtopt"), isSolverOverride("set_option")];
+}
+// pdd_spot: z3rlimit only tunes the solver, and admit_smt_queries admits.
+//@ ensures \result === [true, false]
+function spotHarmlessOption() {
+    return [isHarmlessOption("z3rlimit"), isHarmlessOption("admit_smt_queries")];
+}
+// pdd_spot: each -- that a word character follows names an option, and a dash or space ends it.
+//@ ensures \result === ["x", "a", "b"]
+function spotOptionNames() {
+    return optionNames("---x --a--b -- --");
+}
+// pdd_spot: an option at the end of the text is read to its end.
+//@ ensures \result === ["lax"]
+function spotOptionAtEnd() {
+    return optionNames(" --lax");
+}
+// pdd_spot: a single dash names no option.
+//@ ensures \result.length === 0
+function spotSingleDash() {
+    return optionNames("-x - -y");
+}
+// pdd_spot: #lang- after white space is marked, and at the start of the line it isn't.
+//@ ensures \result === [true, false]
+function spotIndentedLang() {
+    return [isIndentedLang(" \t#lang-pulse"), isIndentedLang("#lang-pulse")];
+}
+// pdd_spot: three backticks at a line's start or after white space start a fence, and after other text they don't.
+//@ ensures \result === [true, true, false]
+function spotFenceLine() {
+    return [isFenceLine("```pulse"), isFenceLine("  ```"), isFenceLine("x ```")];
+}
+// pdd_spot: a right-to-left override is a hidden character, and a tab isn't.
+//@ ensures \result === true
+function spotHiddenChar() {
+    return hasHiddenChar("a\u202eb") && !hasHiddenChar("a\tb");
+}
+// pdd_spot: a no-break space is white space outside ASCII, so it is a hidden character.
+//@ ensures \result === true
+function spotNoBreakSpaceHidden() {
+    return hasHiddenChar("a\u00a0b");
+}
+// pdd_spot: a vertical tab is white space inside ASCII, so it isn't a hidden character.
+//@ ensures \result === false
+function spotVerticalTabNotHidden() {
+    return hasHiddenChar("a\u000bb");
+}
+// pdd_spot: a position on a line feed is on the line that feed ends, one after it on the next line, and one after the last on the last line.
+//@ ensures \result === [1, 2, 3]
+function spotLineOf() {
+    return [lineOf([3, 7], 3), lineOf([3, 7], 4), lineOf([3, 7], 9)];
+}
+// pdd_spot: with no line feeds, every position is on line 1.
+//@ ensures \result === 1
+function spotLineOfNoFeeds() {
+    return lineOf([], 5);
+}
+// pdd_spot: a name after a dot after a lowercase name or a bracket is a field, and after a capitalized name or a space it isn't.
+//@ ensures \result === [true, false, false, false, false]
+function spotFieldName() {
+    return [isFieldName(".", true, true, false), isFieldName(".", true, true, true), isFieldName(".", true, false, false), isFieldName(".(", true, true, false), isFieldName(".", false, true, false)];
+}
+return { isEscapeName, isSolverOverride, isHarmlessOption, isWordChar, isSpace, isHiddenChar, optionsFrom, optionNames, spacesEnd, leadingSpaces, isIndentedLang, isFenceLine, hasHiddenChar, lineOf, isFieldName, spotAdmitIsEscape, spotNearNameIsNoEscape, spotSolverOverride, spotHarmlessOption, spotOptionNames, spotOptionAtEnd, spotSingleDash, spotIndentedLang, spotFenceLine, spotHiddenChar, spotNoBreakSpaceHidden, spotVerticalTabNotHidden, spotLineOf, spotLineOfNoFeeds, spotFieldName };
+})();
+
 // backends/fstar-kit/fstar-unicode.ts
 const module_backends_fstar_kit_fstar_unicode = (() => {
 /*
  * Copied from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Unicode.fst at the commits
- * `auditedFStarCommits` in fstar-scan-rules.ts names: its seven range tables, unchanged.
+ * `auditedFStarCommits` in fstar-lexer.ts names: its seven range tables, unchanged.
  *
  * Copyright 2008-2025 Microsoft Research
  *
@@ -6336,8 +6612,8 @@ const mathSymbols = "2b-2b,3c-3e,7c-7c,7e-7e,ac-ac,b1-b1,d7-d7,f7-f7,3f6-3f6,606
 return { lowercaseLetters, uppercaseLetters, titlecaseLetters, otherLetters, modifierLetters, spaceSeparators, mathSymbols };
 })();
 
-// backends/fstar-kit/fstar-scan-rules.ts
-const module_backends_fstar_kit_fstar_scan_rules = (() => {
+// backends/fstar-kit/fstar-lexer.ts
+const module_backends_fstar_kit_fstar_lexer = (() => {
 /*
  * Adapted from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Lexer.fst at the commits
  * `auditedFStarCommits` names: its rules, matchers and token choice, translated to TypeScript and changed to blank
@@ -6361,20 +6637,21 @@ const module_backends_fstar_kit_fstar_scan_rules = (() => {
  * pdd-kit writes.
  */
 /**
- * The F* source scan's rules: which text of an F* or Pulse file F* reads as code, and the escape hatches, solver
- * overrides, admitting options and hidden characters the scan marks in it. The lexer is a port of F*'s own lexer at
- * the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar lexes fenced blocks and `#lang-` sections with too):
- * at each token it takes the longest match among F*'s rules, a tie going to the earlier rule, so every token ends where
- * F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
+ * The F* source scan's lexer: which text of an F* or Pulse file F* reads as code, as F*'s tokens, the text with what
+ * F* doesn't read as code blanked, and the option pragmas. report.ts's scan marks what fstar-scan-rules.ts's rules pick
+ * out of them. The lexer is a port of F*'s own lexer at the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar
+ * lexes fenced blocks and `#lang-` sections with too): at each token it takes the longest match among F*'s rules, a tie
+ * going to the earlier rule, so every token ends where F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
  * `\//` is `\/` and `/`, `'a''"'` is the name `'a''` and a string), and always after one (`#check'"'` is a pragma and
  * a character literal). The scan blanks every comment and string body and keeps every line feed, so each mark lands on
  * the line F* reports.
  */
+const { isFieldName } = module_backends_fstar_kit_fstar_scan_rules;
 const { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } = module_backends_fstar_kit_fstar_unicode;
 /**
  * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
  * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
- * build pal-csharp pins. The three files are the same at both. fstar-scan-rules.test.ts fails when either pin moves
+ * build pal-csharp pins. The three files are the same at both. fstar-lexer.test.ts fails when either pin moves
  * to a commit not named here: compare those files there, and port what changed.
  */
 const auditedFStarCommits = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
@@ -6830,30 +7107,6 @@ function lex(text) {
 function blankFStar(source) {
     return lex(source).blanked;
 }
-/** Whether `name` is an escape hatch's name: Prims' admits and coercions, the admitting attributes, the tactics' admits and Pulse's. */
-function isEscapeName(name) {
-    return name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic";
-}
-/** Whether `name` hands the solver options of its own from inside a module. */
-function isSolverOverride(name) {
-    return name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options";
-}
-/** Whether `option`, an option's name without its dashes, only tunes the solver or unfolding and admits nothing. */
-function isHarmlessOption(option) {
-    return option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries";
-}
-/** Whether `c` is one ASCII letter, digit or underscore: what `\w` matches. */
-function isWordChar(c) {
-    return c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
-}
-/** Whether `c` is a character JavaScript's `\s` matches: its white space and line ends. */
-function isSpace(c) {
-    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
-}
-/** Whether `c` makes a line read differently from how it renders: a bidirectional control, or white space other than a space or tab. */
-function isHiddenChar(c) {
-    return c === "\u061c" || c === "\u200e" || c === "\u200f" || (c.length === 1 && c >= "\u202a" && c <= "\u202e") || (c.length === 1 && c >= "\u2066" && c <= "\u2069") || c === "\u0085" || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
-}
 /**
  * The name each of `tokens` that names something holds, where `source` is the text they were read from: a name's text,
  * a double-backtick name's text and the part after its last dot, or none. A name right after a dot that comes right
@@ -6872,47 +7125,9 @@ function namesOf(source, tokens) {
             return undefined;
         const dot = tokens[index - 1];
         const before = tokens[index - 2];
-        const field = dot !== undefined && dot.end === token.start && source.slice(dot.start, dot.end) === "." && before !== undefined && before.end === dot.start && before.rule !== "name";
+        const field = dot !== undefined && before !== undefined && isFieldName(source.slice(dot.start, dot.end), dot.end === token.start, before.end === dot.start, before.rule === "name");
         return field ? undefined : [text];
     });
-}
-/** The options `text`, a pragma's option string, sets, in order: each `--` and the word characters after it. */
-function optionNames(text) {
-    const names = [];
-    let k = 0;
-    while (k < text.length) {
-        if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3))) {
-            let e = k + 3;
-            while (e < text.length && isWordChar(text.slice(e, e + 1)))
-                e = e + 1;
-            names.push(text.slice(k + 2, e));
-            k = e;
-        }
-        else
-            k = k + 1;
-    }
-    return names;
-}
-/** Whether a blanked line starts with white space and then `#lang-`. */
-function isIndentedLang(line) {
-    let k = 0;
-    while (k < line.length && isSpace(line.slice(k, k + 1)))
-        k = k + 1;
-    return k > 0 && line.slice(k, k + 6) === "#lang-";
-}
-/** Whether a blanked line starts, after any white space, with three backticks. */
-function isFenceLine(line) {
-    let k = 0;
-    while (k < line.length && isSpace(line.slice(k, k + 1)))
-        k = k + 1;
-    return line.slice(k, k + 3) === "```";
-}
-/** Whether `line` holds a hidden character. */
-function hasHiddenChar(line) {
-    for (const c of line)
-        if (isHiddenChar(c))
-            return true;
-    return false;
 }
 /** The start of each line of `text` as F* counts lines, which a line feed, a carriage return, both, or Unicode's line or paragraph separator ends. */
 function lineStarts(text) {
@@ -6926,80 +7141,15 @@ function lineStarts(text) {
     }
     return starts;
 }
-/**
- * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
- * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
- * them; then the admitting options its pragmas
- * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
- * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
- * can't follow F* past it.
- */
-function scanMarks(source) {
-    const { blanked, tokens, pragmas } = lex(source);
-    const feeds = [];
-    for (let i = 0; i < source.length; i++)
-        if (source.charAt(i) === "\n")
-            feeds.push(i);
-    const lineOf = (at) => {
-        let lo = 0;
-        let hi = feeds.length;
-        while (lo < hi) {
-            const mid = Math.floor((lo + hi) / 2);
-            if (feeds[mid] < at)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        return lo + 1;
-    };
-    const byLine = new Map();
-    const add = (line, marker, at) => {
-        const marks = byLine.get(line) ?? [];
-        const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
-        if (!marks.includes(mark))
-            marks.push(mark);
-        if (at !== undefined)
-            mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2] + 1));
-        byLine.set(line, marks);
-    };
-    const names = namesOf(source, tokens);
-    tokens.forEach((token, index) => {
-        for (const name of names[index] ?? []) {
-            if (isEscapeName(name))
-                add(lineOf(token.start), name, token.start);
-            else if (isSolverOverride(name))
-                add(lineOf(token.start), name + ": solver options set from inside the module", token.start);
-        }
-    });
-    for (const pragma of pragmas) {
-        for (const option of optionNames(pragma.options ?? ""))
-            if (!isHarmlessOption(option))
-                add(lineOf(pragma.at), "option --" + option, pragma.at);
-    }
-    const starts = lineStarts(blanked);
-    starts.forEach((start, index) => {
-        const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
-        if (isIndentedLang(text))
-            add(lineOf(start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
-        if (isFenceLine(text))
-            add(lineOf(start), "fenced block F* checks as Pulse");
-    });
-    for (const [index, text] of source.split("\n").entries()) {
-        if (hasHiddenChar(text))
-            add(index + 1, "hidden or non-ASCII whitespace character");
-        if (text.includes("\ufffd"))
-            add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
-    }
-    return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line));
-}
-return { auditedFStarCommits, blankFStar, isEscapeName, isSolverOverride, isHarmlessOption, isSpace, isHiddenChar, optionNames, scanMarks };
+return { auditedFStarCommits, lex, blankFStar, namesOf, lineStarts };
 })();
 
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
 const { readFStarOutput } = module_readers_fstar;
 const { describeReport } = module_readers_fstar_rules;
-const { scanMarks } = module_backends_fstar_kit_fstar_scan_rules;
+const { lex, lineStarts, namesOf } = module_backends_fstar_kit_fstar_lexer;
+const { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } = module_backends_fstar_kit_fstar_scan_rules;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
@@ -7050,6 +7200,60 @@ const escapeNames = [
  */
 const solverOverrides = ["check_with", "set_vconfig", "z3smtopt", "z3cliopt", "set_options"];
 /**
+ * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
+ * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
+ * them; then the admitting options its pragmas
+ * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
+ * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
+ * can't follow F* past it.
+ */
+function scanMarks(source) {
+    const { blanked, tokens, pragmas } = lex(source);
+    const feeds = [];
+    for (let i = 0; i < source.length; i++)
+        if (source.charAt(i) === "\n")
+            feeds.push(i);
+    const byLine = new Map();
+    const add = (line, marker, at) => {
+        const marks = byLine.get(line) ?? [];
+        const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
+        if (!marks.includes(mark))
+            marks.push(mark);
+        if (at !== undefined)
+            mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2] + 1));
+        byLine.set(line, marks);
+    };
+    const names = namesOf(source, tokens);
+    tokens.forEach((token, index) => {
+        for (const name of names[index] ?? []) {
+            if (isEscapeName(name))
+                add(lineOf(feeds, token.start), name, token.start);
+            else if (isSolverOverride(name))
+                add(lineOf(feeds, token.start), name + ": solver options set from inside the module", token.start);
+        }
+    });
+    for (const pragma of pragmas) {
+        for (const option of optionNames(pragma.options ?? ""))
+            if (!isHarmlessOption(option))
+                add(lineOf(feeds, pragma.at), "option --" + option, pragma.at);
+    }
+    const starts = lineStarts(blanked);
+    starts.forEach((start, index) => {
+        const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
+        if (isIndentedLang(text))
+            add(lineOf(feeds, start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
+        if (isFenceLine(text))
+            add(lineOf(feeds, start), "fenced block F* checks as Pulse");
+    });
+    for (const [index, text] of source.split("\n").entries()) {
+        if (hasHiddenChar(text))
+            add(index + 1, "hidden or non-ASCII whitespace character");
+        if (text.includes("\ufffd"))
+            add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
+    }
+    return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line));
+}
+/**
  * The lines of F* or Pulse source that name an escape hatch or a solver override where F* reads code, set an option other
  * than a solver limit, switch to opaque code (`#lang-` or a fenced block) or hold a character that makes the file read
  * differently from how it renders. The source is split into tokens the way F*'s lexer splits it, so a comment or a string
@@ -7068,7 +7272,7 @@ function fstarEnvironmentNotes(env) {
         .filter(([name]) => name.startsWith("FSTAR_") || name === "OTHERFLAGS" || name === "ADMIT" || name.startsWith("Z3") || name.startsWith("LD_") || name.startsWith("DYLD_"))
         .map(([name, value]) => `${name}=${value}`);
 }
-return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
+return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanMarks, scanFStarSource, fstarEnvironmentNotes };
 })();
 
 // readers/clang-ast.ts
@@ -9458,7 +9662,7 @@ const { pathFrom, realPathAsStored, repositoryPath, shownPath } = module_workflo
 const { leavesFolder } = module_leaves_folder;
 const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
-const { blankFStar } = module_backends_fstar_kit_fstar_scan_rules;
+const { blankFStar } = module_backends_fstar_kit_fstar_lexer;
 const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { readClangAst } = module_readers_clang_ast;

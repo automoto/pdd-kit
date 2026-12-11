@@ -2551,12 +2551,12 @@ test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-k
 test("trust-gate's body holds F*'s license in full, since it carries the scan that adapts F*'s lexer, so a project that commits only the gate holds the license too", async () => {
   const license = (await readFile(new URL("../fstar-kit/LICENSE-FStar.txt", trustGateBody), "utf8")).replace(/\r\n/g, "\n").trimEnd();
   const body = await readFile(trustGateBody, "utf8");
-  assert.ok(body.includes("// backends/fstar-kit/fstar-scan-rules.ts\n"), "the gate carries the scan");
+  assert.ok(body.includes("// backends/fstar-kit/fstar-lexer.ts\n"), "the gate carries the scan's lexer");
   const comment = `/* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:\n\n${license}\n*/\n`;
   assert.ok(body.includes(comment));
   for (const backend of ["pulse-c", "pulse-csharp", "lemmascript"] as const) {
     const script = await trustGateScript(new Set([backend]));
-    assert.ok(script.includes("// backends/fstar-kit/fstar-scan-rules.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan and F*'s license`);
+    assert.ok(script.includes("// backends/fstar-kit/fstar-lexer.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan's lexer and F*'s license`);
   }
 });
 

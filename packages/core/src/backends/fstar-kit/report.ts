@@ -1,7 +1,8 @@
 import { readFStarOutput, type FStarIssue } from "../../readers/fstar.ts";
 import { describeReport, type IssueFacts } from "../../readers/fstar-rules.ts";
 import type { SourceMarker } from "../types.ts";
-import { scanMarks } from "./fstar-scan-rules.ts";
+import { lex, lineStarts, namesOf } from "./fstar-lexer.ts";
+import { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } from "./fstar-scan-rules.ts";
 
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 export const escapeReport = 335;
@@ -60,6 +61,57 @@ export const escapeNames: readonly string[] = [
  * true"`).
  */
 export const solverOverrides: readonly string[] = ["check_with", "set_vconfig", "z3smtopt", "z3cliopt", "set_options"];
+
+/** One mark: the line it is on, counted from 1, what it marks, and where on the line each occurrence starts. */
+export interface ScanMark {
+  line: number;
+  marker: string;
+  /** Where on the line, counted in UTF-16 units from 0, each token the mark is for starts: one entry for each occurrence; none for a mark about the line. */
+  columns: number[];
+}
+
+/**
+ * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
+ * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
+ * them; then the admitting options its pragmas
+ * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
+ * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
+ * can't follow F* past it.
+ */
+export function scanMarks(source: string): ScanMark[] {
+  const { blanked, tokens, pragmas } = lex(source);
+  const feeds: number[] = [];
+  for (let i = 0; i < source.length; i++) if (source.charAt(i) === "\n") feeds.push(i);
+  const byLine = new Map<number, ScanMark[]>();
+  const add = (line: number, marker: string, at?: number) => {
+    const marks = byLine.get(line) ?? [];
+    const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
+    if (!marks.includes(mark)) marks.push(mark);
+    if (at !== undefined) mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2]! + 1));
+    byLine.set(line, marks);
+  };
+  const names = namesOf(source, tokens);
+  tokens.forEach((token, index) => {
+    for (const name of names[index] ?? []) {
+      if (isEscapeName(name)) add(lineOf(feeds, token.start), name, token.start);
+      else if (isSolverOverride(name)) add(lineOf(feeds, token.start), name + ": solver options set from inside the module", token.start);
+    }
+  });
+  for (const pragma of pragmas) {
+    for (const option of optionNames(pragma.options ?? "")) if (!isHarmlessOption(option)) add(lineOf(feeds, pragma.at), "option --" + option, pragma.at);
+  }
+  const starts = lineStarts(blanked);
+  starts.forEach((start, index) => {
+    const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
+    if (isIndentedLang(text)) add(lineOf(feeds, start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
+    if (isFenceLine(text)) add(lineOf(feeds, start), "fenced block F* checks as Pulse");
+  });
+  for (const [index, text] of source.split("\n").entries()) {
+    if (hasHiddenChar(text)) add(index + 1, "hidden or non-ASCII whitespace character");
+    if (text.includes("\ufffd")) add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
+  }
+  return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line)!);
+}
 
 /**
  * The lines of F* or Pulse source that name an escape hatch or a solver override where F* reads code, set an option other

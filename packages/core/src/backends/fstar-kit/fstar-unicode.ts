@@ -1,6 +1,6 @@
 /*
  * Copied from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Unicode.fst at the commits
- * `auditedFStarCommits` in fstar-scan-rules.ts names: its seven range tables, unchanged.
+ * `auditedFStarCommits` in fstar-lexer.ts names: its seven range tables, unchanged.
  *
  * Copyright 2008-2025 Microsoft Research
  *

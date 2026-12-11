@@ -62,7 +62,7 @@ import { pathFrom, realPathAsStored, repositoryPath, shownPath, type RealPath, t
 import { leavesFolder } from "../../leaves-folder.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
-import { blankFStar } from "../fstar-kit/fstar-scan-rules.ts";
+import { blankFStar } from "../fstar-kit/fstar-lexer.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readClangAst, type AstFunction } from "../../readers/clang-ast.ts";
