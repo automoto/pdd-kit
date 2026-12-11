@@ -492,6 +492,7 @@ method unmarkedAt (ats : Array Int) (lengths : Array Int) (starts : Array Int) (
   requires require_4: (∀ k : Nat, k + 1 < starts.size → starts[k]! ≤ starts[k + 1]! : Prop)
   ensures ensures_1: (res.inside = (Pure.countAtOrBefore starts offset starts.size > 0 ∧ offset < starts[(Pure.countAtOrBefore starts offset starts.size - 1).toNat]! + lengths[(Pure.countAtOrBefore starts offset starts.size - 1).toNat]!) : Prop)
   ensures ensures_2: (¬(res.inside) → ∀ c : Nat, c = Pure.countAtOrBefore starts offset starts.size → res.offset = offset - Pure.lengthsBefore lengths c : Prop)
+  ensures ensures_3: (Pure.countAtOrBefore starts offset starts.size ≤ starts.size : Prop)
   do
     let _t25 ← countStartsUpTo starts offset
     let count := _t25

@@ -581,6 +581,7 @@ export function unmarkedAt(ats: number[], lengths: number[], starts: number[], o
   // An offset in a marked text reads back as itself less the lengths of the marks that start at or before it, or as none when it is inside the last of them
   //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
   //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
+  //@ ensures countAtOrBefore(starts, offset, starts.length) <= starts.length
   const count = countStartsUpTo(starts, offset);
   if (count <= 0 || count > starts.length) return { inside: false, offset: offset };
   const last = count - 1;
