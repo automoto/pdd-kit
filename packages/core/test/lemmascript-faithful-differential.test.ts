@@ -509,3 +509,38 @@ test("Node's reading and Lean's of every clause the subset admits agree on each 
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test("the pinned lsc writes a function with an //@ extern line of its own name as an opaque, translating none of its body", { skip, timeout: 600_000 }, async () => {
+    needTools();
+    const root = temporary("pdd-kit-faithful-extern-");
+    try {
+        const generate = async (name: string, source: string) => {
+            const folder = join(root, name);
+            await mkdir(folder, { recursive: true });
+            await writeFile(join(folder, "case.ts"), source);
+            const generated = lsc(["gen", "--backend=lean", "case.ts"], folder);
+            assert.equal(generated.status, 0, `lsc gen refused ${name}: ${generated.stderr}`);
+            return readFile(join(folder, "case.types.lean"), "utf8");
+        };
+        const body = ["export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}", "export function first(text: string): string {", "  return hexCharacter(text);", "}"];
+        // Its own name, above it or past its body's first statement: an opaque of its signature, and no def of its body.
+        for (const [name, lines] of Object.entries({
+            above: ["// TRUSTED: the digits as a character.", "//@ extern hexCharacter", ...body],
+            inside: ["// TRUSTED: the digits as a character.", "export function hexCharacter(digits: string): string {", "  const code = parseInt(digits, 16);", "  //@ extern hexCharacter", "  return String.fromCodePoint(code);", "}", ...body.slice(3)],
+        })) {
+            const lean = await generate(name, `${lines.join("\n")}\n`);
+            assert.match(lean, /^opaque hexCharacter \(digits : String\) : String$/m, `${name}:\n${lean}`);
+            assert.doesNotMatch(lean, /^def hexCharacter\b/m, `${name}:\n${lean}`);
+        }
+        // A line lsc's grammar doesn't read, with two spaces before extern: the body is translated, a def and no opaque.
+        const spaced = await generate("spaced", `${["// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return digits + \"!\";", "}", ...body.slice(3)].join("\n")}\n`);
+        assert.match(spaced, /^def hexCharacter\b/m, spaced);
+        assert.doesNotMatch(spaced, /^opaque hexCharacter\b/m, spaced);
+        // Another function's name: an opaque of that name, and nothing at all of this one, which the subset refuses.
+        const other = await generate("other", `${["// TRUSTED: the digits as a character.", "//@ extern other", ...body].join("\n")}\n`);
+        assert.match(other, /^opaque other \(digits : String\) : String$/m, other);
+        assert.doesNotMatch(other, /^(?:def|opaque) hexCharacter\b/m, other);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
