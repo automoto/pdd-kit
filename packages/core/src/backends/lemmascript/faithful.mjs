@@ -431,6 +431,41 @@ function aliasedCondition(ts, statement) {
   return undefined;
 }
 
+/**
+ * What the flag of `loop`, a `while (b)`, is at the top of its body when the statement just before the loop gives b a
+ * value E (`b = E;` or `let b = E;`, as aliasedCondition reads it) and the body's last statement gives it the same E
+ * again, with no continue that skips that statement: b is E's value at each turn's start, as nothing runs between
+ * either assignment and the test of b.
+ */
+function loopFlag(ts, loop) {
+  const before = aliasedCondition(ts, loop);
+  const body = loop.statement;
+  if (!before || !ts.isBlock(body) || body.statements.length === 0) return undefined;
+  const last = body.statements[body.statements.length - 1];
+  const assignment = ts.isExpressionStatement(last) ? unwrap(ts, last.expression) : undefined;
+  const name = unwrap(ts, loop.expression).text;
+  if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isIdentifier(unwrap(ts, assignment.left)) || unwrap(ts, assignment.left).text !== name) return undefined;
+  if (assignment.right.getText() !== before.getText() || continuesTo(ts, loop)) return undefined;
+  return before;
+}
+
+/**
+ * Whether a continue in `loop`'s body goes on with `loop`: an unlabeled one outside any loop inside it, or one labeled
+ * with `loop`'s label. A function inside the body is a scope of its own.
+ */
+function continuesTo(ts, loop) {
+  const label = ts.isLabeledStatement(loop.parent) ? loop.parent.label.text : undefined;
+  let found = false;
+  const walk = (at, inner) => {
+    if (found || ts.isFunctionLike(at)) return;
+    if (ts.isContinueStatement(at) && (at.label ? at.label.text === label : !inner)) found = true;
+    const loops = ts.isWhileStatement(at) || ts.isDoStatement(at) || ts.isForStatement(at) || ts.isForInStatement(at) || ts.isForOfStatement(at);
+    ts.forEachChild(at, child => walk(child, inner || loops));
+  };
+  walk(loop.statement, false);
+  return found;
+}
+
 /** Whether `a` and `b` are in the two branches of one if or `?:`, so that no one run of it reaches both. */
 function apart(ts, a, b) {
   let at = a.parent;
@@ -542,7 +577,11 @@ function factsAt(context, fn, node, query) {
     else if (ts.isConditionalExpression(parent) && child !== parent.condition) guarded(conditionFacts(ts, parent.condition, child === parent.whenTrue), parent.condition);
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) guarded(conditionFacts(ts, parent.left, true), parent.left);
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) guarded(conditionFacts(ts, parent.left, false), parent.left);
-    else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
+    else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) {
+      guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
+      const flag = ts.isWhileStatement(parent) ? loopFlag(ts, parent) : undefined;
+      if (flag) guarded(conditionFacts(ts, flag, true), parent.expression);
+    }
     else if (ts.isBlock(parent)) {
       for (const statement of parent.statements) {
         if (statement === child) break;
