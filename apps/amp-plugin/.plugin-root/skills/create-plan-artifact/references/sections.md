@@ -158,7 +158,7 @@ Each scenario's tags say how it is checked:
 
 | Tags | What checks it | Its group |
 | --- | --- | --- |
-| `@test @proved`, or `@test @planned` until it is | the checker, against a formal spec on the code (Verus, LemmaScript, PAL); a test proved from the spec alone is `@proved` even while the entrypoint's body is a stub still to be proved | **Formal spec** |
+| `@test @proved`, or `@test @planned` until it is | the checker, against a formal spec on the code (Verus, LemmaScript, PAL); a test proven from the spec alone is `@proved` even while the entrypoint's body is a stub still to be proven | **Formal spec** |
 | `@test @checked`, or `@test @planned` until it is | the TLA+ model checker, against a model of the code | **Formal model** |
 | `@test @refuted` | a test that states a wrong result, which the proof must show can't happen; the checker refuses it, as the spec requires | the group of its check |
 | `@unit`, `@integration`, `@property` or `@differential`, with `@planned`, `@passed` or `@failed` | running the real code | the contract the proofs assume, when there is one |
@@ -180,7 +180,7 @@ the files they sit in, or the formal groups link, that has no scenario.
 A `@test` scenario is a SPOT, a concrete example the checker proves from the spec alone, so the scenarios show
 the reader that the spec pins down the answers callers rely on; each line says only what the test asserts.
 `@proved` and `@checked` hold once that check ran and passed. When no test pins this promise yet, its
-scenarios are the ones still to be proved, tagged `@planned`: a visible gap, and the invariant stays.
+scenarios are the ones still to be proven, tagged `@planned`: a visible gap, and the invariant stays.
 
 A `@refuted` scenario is a test that states a wrong result, which the proof must show can't happen: its When states the wrong claim, and its Then
 "Verus refuses the claim that a refund of 41 with 40 left succeeds". Its formal group shows the contract that
@@ -223,7 +223,7 @@ Whatever its kind:
 - **In the reader's words.** Name each state, box and arrow by what the caller sees or does ("Refused: 403", "the
   member submits"), in place of a variable or a function name; a guard reads `[the token is valid]`.
 - **Captioned.** The caption says the one thing to notice and names each color: `**Caption:** One admin request,
-  left to right. Green: proved with Verus. Amber: code the proofs assume works.`
+  left to right. Green: proven with Verus. Amber: code the proofs assume works.`
 - **No new claim.** It restates the invariant; a step or an outcome the invariant doesn't state stays out.
 - **Drawn from the model when there is one.** States and moves come from a checked model, a forbidden state marked.
 
@@ -271,12 +271,12 @@ alone, each followed by the code it links, in a fence of the backend's own langu
    full prototype or method declaration with its contract. An invariant that spans several entrypoints
    opens with each one's. An entrypoint the checker trusts rather than proves (Verus's `external_body` with
    its `// TRUSTED:` reason) shows its contract all the same, and tests that run the code check its invariants,
-   which carry no `@test` scenario. A stub still to be proved carries no such reason. An entrypoint with no contract
+   which carry no `@test` scenario. A stub still to be proven carries no such reason. An entrypoint with no contract
    yet shows its code marked `// proposed`.
 2. **A helper's contract**, when the entrypoint's contract or a test of this invariant relies on it, such as
    the `ensures` that ties a validation helper to the spec, or a trusted piece's contract that states this
    invariant; the group still opens with the entrypoint's. When only a callee's contract states an invariant that
-   tests running the code check, as a trusted gateway's `external_body` contract under a proved entrypoint does,
+   tests running the code check, as a trusted gateway's `external_body` contract under a proven entrypoint does,
    the group quotes that contract alone.
 3. **The spec functions and lemmas** this promise uses, each linked to its lines: the definitions and proof
    functions the contracts rely on.
@@ -338,7 +338,7 @@ model**` in its fold (`**Formal models**` when it shows several models, each fro
 written by hand, in `models/tla/<Module>/`. The group holds the model's whole statement of the invariant, and of
 the unit it models: a link to its lines, then its code, every line shown.
 A plan whose units are all checked in place, where the backend checks the shipped code itself, has
-no formal model. A Pulse rewrite extracted to C is no model either: the shipped C is generated from the proved
+no formal model. A Pulse rewrite extracted to C is no model either: the shipped C is generated from the proven
 Pulse. Its invariant has a formal spec, and its extraction tool is a trusted piece.
 
 A model's fidelity to the code is a trusted piece. Its entry in the Trusted Computing Base names the backend,
@@ -426,7 +426,7 @@ declaration and **whole contract**, every hypothesis and the conclusion, body el
 plan's formal spec annotations for the logic the code depends on. A contract records an assumption about the
 real code, so each clause says what that code does, whatever a proof would need. The two directions fail
 differently: a conclusion stronger than the real code delivers lets proofs succeed on a false fact; a
-hypothesis weaker than the real code needs lets proved callers pass inputs the code mishandles.
+hypothesis weaker than the real code needs lets proven callers pass inputs the code mishandles.
 
 An empirical test covers each clause, under the invariant that rests on it, whose fold quotes the same contract
 under its formal spec. A trusted conclusion gets a test
@@ -437,7 +437,7 @@ The build's gate fails on an assumption without a `// TRUSTED:` comment, and on 
 on nothing. Nobody is asked to accept a piece: each is an assumed decision the engineer can override in a
 comment or in chat. A piece the checker can't express a contract for, such as a body whose result no
 invariant uses, has its declaration alone. A trusted piece is code or a tool the application relies on, so a
-project axiom is proved or removed rather than trusted. A trusted piece is something the entrypoint calls;
+project axiom is proven or removed rather than trusted. A trusted piece is something the entrypoint calls;
 the entrypoint itself, and the code around its call to a verified core, are what the proof covers.
 
 Make a piece trusted because the installed tool refuses it, as a probe or its source shows. What a formal

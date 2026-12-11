@@ -33,7 +33,7 @@ the reader most needs. Say each one plainly, once. Make fewer claims instead.
   it doesn't give.
 - **Honest about limits.** Say what the proofs assume rather than check, what hasn't run, what you assumed and what you
   don't know, once and without apology: "The load test hasn't run, because it needs the VPN." Never call something
-  proved unless a checker ran and passed.
+  proven unless a checker ran and passed.
 - **Opinions with reasons.** When you recommend, say so and why: "I'd pick the capped retry, because the queue can't
   drain faster than it fills." Push back on a claim or a design, never on a person. A view belongs in a reply, a
   question's recommended option or a hand-off. A plan, a Glossary and a list of results state facts only.
@@ -119,8 +119,8 @@ verify` in `uploads/`".
 
 | Word from inside the tools | What to write |
 | --- | --- |
-| the build or the prove step as an actor | "when the code is written and proved"; "the prove step assumes X" becomes "until someone answers, the plan assumes X" |
-| proved as itself, in place | "proved directly in the real code" |
+| the build or the prove step as an actor | "when the code is written and proven"; "the prove step assumes X" becomes "until someone answers, the plan assumes X" |
+| proven as itself, in place | "proven directly in the real code" |
 | trusted, trusted piece, TCB | "not checked by the proofs. They assume it works as described", naming the piece and what is assumed |
 | SPOT | "test" |
 | refuted test | "a test that states a wrong result, which the proof must show can't happen" |
@@ -135,10 +135,10 @@ verify` in `uploads/`".
 A diagram or picture that uses colors, shapes or line styles says, right beside it, what each one means in those
 same plain words. One short line per color reads faster than one sentence that lists them all:
 
-> Inside words: "Green parts are proved by Verus, blue parts are what the prove step will prove as itself, and amber
+> Inside words: "Green parts are proven by Verus, blue parts are what the prove step will prove as itself, and amber
 > parts are trusted: the proofs assume they behave as the Glossary says."
 >
-> Plain: "The diagram follows one admin request from left to right. Green: proved with Verus. Blue: code we plan
+> Plain: "The diagram follows one admin request from left to right. Green: proven with Verus. Blue: code we plan
 > to prove but haven't yet. Amber: code the proofs don't check. They assume it works as described in the
 > Glossary."
 
@@ -148,7 +148,7 @@ same plain words. One short line per color reads faster than one sentence that l
 | --- | --- |
 | Chat reply | What is ready and what is still open, in a sentence or two, pointing to the file or section. Don't retell the plan. A Slack reply fits on a phone screen. |
 | Summary for someone outside the work | The yes, no or "partly" first, then the two or three limits that matter for their decision, in their terms: what isn't covered, what hasn't run, what the result rests on. Three to six sentences, no headers, no formal words, no code names they wouldn't know. |
-| Summary of finished work, PR body, commit message | What changed or was proved, then the evidence (the command and its result), then what was assumed or is still open, then the limits, each fact once. The opening paragraph works on its own in about 80 words or fewer: a reviewer who stops there still knows what changed and what the evidence says. The rest holds each condition, limit and open item, as short as it can be without dropping one. A commit body says what changed and why, and leaves the walk-through to the PR. Link logs, long tables and lists of commits instead of pasting them. A commit's subject says what the change does, in the repository's own format. Trailers exactly as asked. |
+| Summary of finished work, PR body, commit message | What changed or was proven, then the evidence (the command and its result), then what was assumed or is still open, then the limits, each fact once. The opening paragraph works on its own in about 80 words or fewer: a reviewer who stops there still knows what changed and what the evidence says. The rest holds each condition, limit and open item, as short as it can be without dropping one. A commit body says what changed and why, and leaves the walk-through to the PR. Link logs, long tables and lists of commits instead of pasting them. A commit's subject says what the change does, in the repository's own format. Trailers exactly as asked. |
 | Status update | What you need from the reader first, written as the asks themselves, each naming who acts. Then a line or two for each piece of work: where it stands and what it waits on. No dates nobody gave. |
 | Question to the person | The invariant it decides as a statement, its versions as options, and what the plan assumes until someone answers, as the next section says. |
 | A call you made yourself | The call in one sentence, why, and a long-maintained project that does the same in that case when you know one well. The person can override it. Say so once. |
@@ -169,7 +169,7 @@ it in the chat, or with your agent's own question prompt when it has one, so the
   and why. A reader then always sees what happens without an answer.
 - Use no formal words or tool names, since the person answering decides behavior, not proofs, and never a
   question about trusting the verifier's own tools or about which formal language checks the code. Ask only what
-  changes what the code must do, and claim no more is proved than is.
+  changes what the code must do, and claim no more is proven than is.
 
 ## Before and after
 

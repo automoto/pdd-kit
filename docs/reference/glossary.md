@@ -94,13 +94,13 @@ A proof about the code that ships, in your own files.
 
 A separate description of how a protocol or a state machine behaves, written in TLA+. PDD Kit checks a model of a protocol between several actors, and of a state machine that no [in-place](#in-place) backend takes. Tests tie the model to your code. In these docs, "model" never means the AI model that your agent runs.
 
-## Proved
+## Proven
 
 The [proof tool](#proof-tool) ran on the claim and passed. The claim holds for every input that the [spec](#spec) covers.
 
 ## Tested
 
-Tests passed for the inputs that they check. The claim is not proved for other inputs.
+Tests passed for the inputs that they check. The claim is not proven for other inputs.
 
 ## Trusted
 

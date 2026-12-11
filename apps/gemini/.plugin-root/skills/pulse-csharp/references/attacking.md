@@ -44,20 +44,20 @@ tools. `report` and `il` are the `pdd-kit tool pulse-csharp` commands in the ski
 Work in a sandbox on the project's own code only, against the built assembly, never an external system. First write the threat model:
 which input an attacker controls (a request body, a file, a message, an argument), what they want (data, code execution, availability)
 and where the proof stops. A proof covers what an annotated member's contract says, as palcs translated it. It says nothing about
-unannotated members, `unsafe` blocks, P/Invoke, reflection, the runtime or time. Settle each attempt as blocked by a proved property
-(name it, cite the command), blocked by something unproved (a runtime check, a test), or a working exploit with its reproduction.
+unannotated members, `unsafe` blocks, P/Invoke, reflection, the runtime or time. Settle each attempt as blocked by a proven property
+(name it, cite the command), blocked by something unproven (a runtime check, a test), or a working exploit with its reproduction.
 
-| Weakness | Try it with | A proved property that blocks it |
+| Weakness | Try it with | A proven property that blocks it |
 |---|---|---|
-| Unchecked arithmetic: `int` wraps unless the code says `checked` | inputs at 0, `int.MaxValue`, `int.MaxValue + 1`; FsCheck property tests; `dotnet build -p:CheckForOverflowUnderflow=true` | an `[Ensures]` that states the result in mathematical terms (`Result == x + 1`) with a `[Requires]` that bounds the input, proved: a wrapped result would contradict it |
-| Unsafe deserialisation: `BinaryFormatter`, `Json.NET` with `TypeNameHandling`, polymorphic `System.Text.Json` | `rg -n 'BinaryFormatter\|TypeNameHandling\|JsonDerivedType'`; feed a type-name payload | none: the deserialiser is outside the proof, so report it as unproved; a verified constructor that checks every field narrows it |
+| Unchecked arithmetic: `int` wraps unless the code says `checked` | inputs at 0, `int.MaxValue`, `int.MaxValue + 1`; FsCheck property tests; `dotnet build -p:CheckForOverflowUnderflow=true` | an `[Ensures]` that states the result in mathematical terms (`Result == x + 1`) with a `[Requires]` that bounds the input, proven: a wrapped result would contradict it |
+| Unsafe deserialisation: `BinaryFormatter`, `Json.NET` with `TypeNameHandling`, polymorphic `System.Text.Json` | `rg -n 'BinaryFormatter\|TypeNameHandling\|JsonDerivedType'`; feed a type-name payload | none: the deserialiser is outside the proof, so report it as unproven; a verified constructor that checks every field narrows it |
 | Reflection around the contract: `Type.GetType`, `Activator.CreateInstance`, `MethodInfo.Invoke` | `rg -n 'GetType\(\|Activator\|\.Invoke\('`; call the member with arguments that break `[Requires]` | none: a caller that skips the contract is outside the proof; a total member with no `[Requires]` blocks it |
 | `unsafe` and P/Invoke: out-of-bounds, use-after-free | `rg -n 'unsafe\|DllImport'`; run under the ASan of the native library | none: probe whether the installed palcs translates them; without that, the contract of a wrapper is an assumption |
 | Injection: SQL, command, path traversal, LDAP | `rg -n 'SqlCommand\|Process.Start\|Path.Combine'`; crafted inputs | none, unless the spec states what a built string can contain |
-| Regex denial of service | `rg -n 'new Regex\('`; a long ambiguous input | none: time isn't proved; a `matchTimeout` is a runtime protection |
-| Unbounded loops, recursion, allocation | SharpFuzz with AFL or libFuzzer and a timeout; a large input | a `[Decreases]` measure on each loop and recursive member (termination), proved; cost stays unproved |
-| Exceptions as denial of service: an unhandled `NullReferenceException`, `IndexOutOfRange` | SharpFuzz on each entry point | a `[Requires]` that excludes the input plus the verifier's own checks on the access, proved at every caller |
-| Races and time-of-check to time-of-use | `dotnet test` under stress; `lock`-free code review | a contract with ghost permissions or atomics; otherwise unproved |
+| Regex denial of service | `rg -n 'new Regex\('`; a long ambiguous input | none: time isn't proven; a `matchTimeout` is a runtime protection |
+| Unbounded loops, recursion, allocation | SharpFuzz with AFL or libFuzzer and a timeout; a large input | a `[Decreases]` measure on each loop and recursive member (termination), proven; cost stays unproven |
+| Exceptions as denial of service: an unhandled `NullReferenceException`, `IndexOutOfRange` | SharpFuzz on each entry point | a `[Requires]` that excludes the input plus the verifier's own checks on the access, proven at every caller |
+| Races and time-of-check to time-of-use | `dotnet test` under stress; `lock`-free code review | a contract with ghost permissions or atomics; otherwise unproven |
 | Information leaks: exception text, logs, timing on a secret | read each error path; a constant-time comparison test | none, unless the spec states an information-flow property |
 | Known-vulnerable dependencies | `dotnet list package --vulnerable`; the Roslyn analyzers (`-p:AnalysisMode=All`) | none: outside the proof |
 

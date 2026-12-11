@@ -1,7 +1,7 @@
 # Checking a `//@ contract` against its clauses
 
 Part of the [lemmascript-typescript](../SKILL.md) skill. Read it when a function carries a `//@ contract`, when you
-write one, or when a plan asks whether a proved spec says what its prose promises.
+write one, or when a plan asks whether a proven spec says what its prose promises.
 
 A proof shows the code meets its `//@ requires` and `//@ ensures`. It can't show those clauses mean what the person
 wanted. A `//@ contract` line states that intent in plain English, and `lsc claimcheck` compares the two: a model turns

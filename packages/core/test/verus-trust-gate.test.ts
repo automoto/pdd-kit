@@ -315,7 +315,7 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
         { name: "a partial log", windows: true, packages: lib(partial), list: "external_body increment::io::read_input\n", matches: false, shows: /The VIR log can't be read: the log doesn't end with the arch_word_bits item[\s\S]*the trust account is incomplete/ },
         { name: "a list that can't be read", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
         // Every piece listed is no match while a target's run shows no results of Verus's own: the target is unproved.
-        { name: "a target whose run writes its log and exits 0 with no results, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }], list: lemmas, matches: false, shows: /^UNPROVED {3}increment --lib {2}verified increment --lib: /m },
+        { name: "a target whose run writes its log and exits 0 with no results, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }], list: lemmas, matches: false, shows: /^UNPROVEN {3}increment --lib {2}verified increment --lib: /m },
         { name: "a binary target whose admit the list doesn't name", windows: true, packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
         { name: "a workspace of two packages, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }, { name: "items", targets: [{ kind: "lib", name: "items", log: itemsCrate }] }], list: `${lemmas}${items.replaceAll("increment::", "items::")}\n`, matches: true, shows: /-p items --lib/ },
         { name: "Verus stopping before it writes the log", windows: true, packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
@@ -677,14 +677,14 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     ].join("\n"));
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.match(run.out, /^justified {2}external_body increment::io::read_input {2}src\/io\.rs:7 /m, run.out);
-    assert.match(run.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: the tools' output holds no evidence for it$/m, run.out);
+    assert.match(run.out, /^UNPROVEN {3}increment --lib {2}verified increment --lib: the tools' output holds no evidence for it$/m, run.out);
     assert.notEqual(verdict(run.out), "trust account: justified", run.out);
     assert.equal(run.code, 1, run.out);
     // Results of part of the crate, with no error, are no evidence of the rest: the target stays unproved, and refused.
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), partial: true }] }]));
     const partial = await tool(env, "trust", ["--crate", crate]);
     assert.match(partial.out, /^PARTIAL {4}increment --lib: Verus verified only part of a crate/m, partial.out);
-    assert.match(partial.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, partial.out);
+    assert.match(partial.out, /^UNPROVEN {3}increment --lib {2}verified increment --lib: /m, partial.out);
     assert.equal(partial.code, 1, partial.out);
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
     const whole = await tool(env, "trust", ["--crate", crate]);
@@ -695,31 +695,31 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
         return argv.includes("--output-json") ? { ...result, stdout_truncated: true as const } : result;
     }, verusRelease));
     assert.match(cut.lines.join("\n"), /^INCOMPLETE increment --lib: the runner cut its standard output short/m, cut.lines.join("\n"));
-    assert.match(cut.lines.join("\n"), /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, cut.lines.join("\n"));
+    assert.match(cut.lines.join("\n"), /^UNPROVEN {3}increment --lib {2}verified increment --lib: /m, cut.lines.join("\n"));
     assert.equal(cut.matches, false);
     // So is output a process the run started still held open when the runner stopped reading it.
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), held: true }] }]));
     const held = await tool(env, "trust", ["--crate", crate]);
     assert.match(held.out, /^INCOMPLETE increment --lib: the runner cut its standard output short/m, held.out);
-    assert.match(held.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, held.out);
+    assert.match(held.out, /^UNPROVEN {3}increment --lib {2}verified increment --lib: /m, held.out);
     // A binary's run writes its library's results too, so its library's alone are no evidence of the binary,
     // and a binary's results of part of its crate, beside its library's whole ones, are no evidence of it either.
     const withBinary = (binary: Partial<FakeTarget>, library: Partial<FakeTarget> = {}) => JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), ...library }, { kind: "bin", name: "tool", src: "src/lib.rs", log: vir("lemmas-and-io.vir"), ...binary }] }]);
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({ lone: true }));
     const lone = await tool(env, "trust", ["--crate", crate]);
-    assert.match(lone.out, /^UNPROVED {3}increment --bin tool {2}verified increment --bin tool: /m, lone.out);
-    assert.doesNotMatch(lone.out, /^UNPROVED {3}increment --lib/m, lone.out);
+    assert.match(lone.out, /^UNPROVEN {3}increment --bin tool {2}verified increment --bin tool: /m, lone.out);
+    assert.doesNotMatch(lone.out, /^UNPROVEN {3}increment --lib/m, lone.out);
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({ partial: true }));
     const partialBinary = await tool(env, "trust", ["--crate", crate]);
     assert.match(partialBinary.out, /^PARTIAL {4}increment --bin tool: /m, partialBinary.out);
-    assert.match(partialBinary.out, /^UNPROVED {3}increment --bin tool {2}verified increment --bin tool: /m, partialBinary.out);
+    assert.match(partialBinary.out, /^UNPROVEN {3}increment --bin tool {2}verified increment --bin tool: /m, partialBinary.out);
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}));
     const both = await tool(env, "trust", ["--crate", crate]);
-    assert.doesNotMatch(both.out, /^UNPROVED|^PARTIAL/m, both.out);
+    assert.doesNotMatch(both.out, /^UNPROVEN|^PARTIAL/m, both.out);
     // A binary beside a library it doesn't link, a cdylib, builds the binary alone: its one document is its evidence.
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}, { crateTypes: ["cdylib"] }));
     const unlinked = await tool(env, "trust", ["--crate", crate]);
-    assert.doesNotMatch(unlinked.out, /^UNPROVED|^PARTIAL/m, unlinked.out);
+    assert.doesNotMatch(unlinked.out, /^UNPROVEN|^PARTIAL/m, unlinked.out);
 });
 
 // The account keeps a renamed copy's run where Verus's VIR printer stopped on a non-ASCII identifier: the run it sets
@@ -785,7 +785,7 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     const at = spec.indexOf("::spot_increment_three");
     await writeFile(disambiguated, spec.slice(0, at) + spec.slice(at).replace(":mode Exec", ":mode Spec"));
     const specOnly = await tool(env, "trust", ["--crate", crate]);
-    assert.match(specOnly.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:1::spot_increment_three: /m, specOnly.out);
+    assert.match(specOnly.out, /^UNPROVEN {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:1::spot_increment_three: /m, specOnly.out);
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
     // Attributes between the mark and its function, brackets nested in them, leave the function the mark's. The log
     // places the function where its declaration starts, past them: line 7, column 1.
@@ -817,17 +817,17 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     await placed(6, sameLine.lastIndexOf("fn ") + 1);
     await spotFile(["mod b { /// pdd_spot: a SPOT no build compiles, beside a checked function of its name.", sameLine]);
     const sharedLine = await tool(env, "trust", ["--crate", crate]);
-    assert.match(sharedLine.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:15::spot_increment_three: /m, sharedLine.out);
+    assert.match(sharedLine.out, /^UNPROVEN {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:15::spot_increment_three: /m, sharedLine.out);
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
     // A checked function of the SPOT's name elsewhere in its file is no evidence for it: a SPOT is its own declaration.
     await spotFile(["", "fn spot_increment_three() {}", "", "mod later {", "    /// pdd_spot: of the checked function's name, in a build none compiles.", "    #[cfg(never)]", "    fn spot_increment_three() { assert(false); }", "}"]);
     const elsewhere = await tool(env, "trust", ["--crate", crate]);
-    assert.match(elsewhere.out, /^UNPROVED {3}spots\/increment\.rs:9 {2}spot spots\/increment\.rs:11:5::spot_increment_three: /m, elsewhere.out);
+    assert.match(elsewhere.out, /^UNPROVEN {3}spots\/increment\.rs:9 {2}spot spots\/increment\.rs:11:5::spot_increment_three: /m, elsewhere.out);
     await spotFile(["/// pdd_spot: three goes to four.", "fn spot_increment_three() {}"]);
     await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a module no file declares, so no test target compiles it.", "#[test]", "fn spot_orphan() {}", ""].join("\n"));
     const orphan = await tool(env, "trust", ["--crate", crate]);
-    assert.match(orphan.out, /^UNPROVED {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs:3:1::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
-    assert.doesNotMatch(orphan.out, /^UNPROVED .*spot_increment_three/m, orphan.out);
+    assert.match(orphan.out, /^UNPROVEN {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs:3:1::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
+    assert.doesNotMatch(orphan.out, /^UNPROVEN .*spot_increment_three/m, orphan.out);
     assert.match(verdict(orphan.out) ?? "", notJustified, orphan.out);
     await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a mark on a constant, which no test is.", "const ORPHAN: u8 = 1;", ""].join("\n"));
     const misplaced = await tool(env, "trust", ["--crate", crate]);
@@ -1221,7 +1221,7 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
     // Each refuted test is an obligation of its file in the account's ledger, which only Verus's rejection inside it covers.
     for (const [name, line] of [["passes_with_errors", 4], ["interrupted", 7], ["elsewhere", 10], ["other_file", 13], ["verified", 17], ["named_elsewhere", 20]] as const) {
-        assert.match(run.out, new RegExp(`^UNPROVED {3}src/lib\\.rs:${line} {2}refuted src/lib\\.rs::${name}: the tools' output holds no evidence for it$`, "m"), name);
+        assert.match(run.out, new RegExp(`^UNPROVEN {3}src/lib\\.rs:${line} {2}refuted src/lib\\.rs::${name}: the tools' output holds no evidence for it$`, "m"), name);
     }
     assert.doesNotMatch(run.out, /refuted src\/lib\.rs::rejected:/, "Verus's rejection inside the test covers its obligation");
     // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.

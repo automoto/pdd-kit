@@ -898,7 +898,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
                 return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env }).then(result => `${result.stdout}${result.stderr}`);
             };
             assert.match(await run("check"), /Generated: .*clamp\.def\.lean[\s\S]*Built \+«clamp\.def», \+«clamp\.proof»\n/, "the unit's modules beside src/clamp.ts, by name, in the package's own Lake package");
-            assert.match(await run("prove"), /Built \+«clamp\.def», \+«clamp\.proof»\n[\s\S]*proved {5}clamp {2}src\/clamp\.ts {2}«clamp\.proof» proves clamp\.spec[\s\S]*\ntrust account: justified\n/, "then the trust gate reads lsc's report and Lean's audit");
+            assert.match(await run("prove"), /Built \+«clamp\.def», \+«clamp\.proof»\n[\s\S]*proven {5}clamp {2}src\/clamp\.ts {2}«clamp\.proof» proves clamp\.spec[\s\S]*\ntrust account: justified\n/, "then the trust gate reads lsc's report and Lean's audit");
             await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
@@ -2478,7 +2478,7 @@ test("real LemmaScript: an imported helper is an opaque function whose contract 
             const command = ls.commands.prove(diffUnit);
             const proved = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
             assert.equal(proved.code, 1, proved.out);
-            assert.match(proved.out, /^proved {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
+            assert.match(proved.out, /^proven {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
             assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pdddiff\.ts:1 /m);
             assert.equal(execFileSync("node", ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
         });
@@ -2930,12 +2930,12 @@ test("real LemmaScript: the trust gate takes a proof whose printed statement nam
         assert.match(generated, /method other[^\n]*\n {2}ensures ensures_1: [^\n]*match group with/, "the parameter's clause matches on its option");
         assert.match(generated, /method positive[^\n]*\n {2}ensures ensures_1: [^\n]*match res with/, "the result's clause matches on its option");
         assert.equal(optionalProved.code, 0, optionalProved.out);
-        assert.match(optionalProved.out, /^proved {5}other {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves other\.spec, the generated other\.spec_triple$/m);
-        assert.match(optionalProved.out, /^proved {5}positive {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves positive\.spec, the generated positive\.spec_triple$/m);
+        assert.match(optionalProved.out, /^proven {5}other {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves other\.spec, the generated other\.spec_triple$/m);
+        assert.match(optionalProved.out, /^proven {5}positive {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves positive\.spec, the generated positive\.spec_triple$/m);
         const taggedProved = await prove("pddunion");
         assert.match(await readFile(join(cwd, "src", "pddunion.def.lean"), "utf8"), /method corners[^\n]*\n {2}requires require_1: [^\n]*match s with/, "the requires clause matches on the union's tag");
         assert.equal(taggedProved.code, 0, taggedProved.out);
-        assert.match(taggedProved.out, /^proved {5}corners {2}src\/pddunion\.ts {2}«pddunion\.proof» proves corners\.spec, the generated corners\.spec_triple$/m);
+        assert.match(taggedProved.out, /^proven {5}corners {2}src\/pddunion\.ts {2}«pddunion\.proof» proves corners\.spec, the generated corners\.spec_triple$/m);
         const otherStatement = await prove("pddstated");
         assert.equal(otherStatement.code, 1, otherStatement.out);
         assert.match(otherStatement.out, /^NO PROOF {3}stated {2}src\/pddstated\.ts {2}no theorem stated\.spec states the generated stated\.spec_triple/m, "a theorem of the right name that Lean's kernel doesn't find equal to the triple isn't the proof");
@@ -2965,7 +2965,7 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         const trusted = await prove("pddtotal");
         assert.equal(trusted.code, 0, trusted.out);
         assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
-        assert.match(trusted.out, /^proved {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
+        assert.match(trusted.out, /^proven {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
         assert.match(trusted.out, /\ntrust account: justified\n/);
         await writeFile(join(cwd, "src", "pddtotal.ts"), total.replace(/\/\/ TRUSTED: .*\n/, ""));
         const untrusted = await prove("pddtotal");
@@ -3000,15 +3000,15 @@ test("real LemmaScript: a unit whose files name their Lean modules with //@ lean
         const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
         const proved = await run(ls.commands.prove(unit({ name: "pddnamed", source: "src/pddnamed.ts::inc", files: ["src/pddnamed.ts"] })));
         assert.equal(proved.code, 0, proved.out);
-        assert.match(proved.out, /^proved {5}inc {2}src\/pddnamed\.ts {2}«pddrenamed\.proof» proves inc\.spec/m);
-        assert.match(proved.out, /^proved {5}four {2}src\/pddnamed\.test\.ts {2}«pddnamedspots\.proof» proves four\.spec/m);
+        assert.match(proved.out, /^proven {5}inc {2}src\/pddnamed\.ts {2}«pddrenamed\.proof» proves inc\.spec/m);
+        assert.match(proved.out, /^proven {5}four {2}src\/pddnamed\.test\.ts {2}«pddnamedspots\.proof» proves four\.spec/m);
         assert.match(proved.out, /^refuted {4}five {2}src\/pddnamed\.test\.ts:13 /m);
         assert.match(proved.out, /\ntrust account: justified\n/);
         execFileSync("git", ["add", "-A"], { cwd });
         for (const step of ls.ci.steps) {
             const ran = await run(step.run);
             assert.equal(ran.code, 0, `${step.name}: ${ran.out}`);
-            if (step.run.argv.join(" ").includes("trust-gate.mjs")) assert.match(ran.out, /^proved {5}inc {2}src\/pddnamed\.ts /m, "the CI gate finds the unit by its renamed .def.lean");
+            if (step.run.argv.join(" ").includes("trust-gate.mjs")) assert.match(ran.out, /^proven {5}inc {2}src\/pddnamed\.ts /m, "the CI gate finds the unit by its renamed .def.lean");
         }
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -3088,8 +3088,8 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         const weakened = await prove();
         assert.equal(weakened.code, 1, weakened.out);
         assert.match(weakened.out, /^NOT REFUTED refuteEleven {2}src\/pddlimit\.test\.ts:12 {2}with its \/\/@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out$/m);
-        assert.match(weakened.out, /^proved {5}inLimit {2}src\/pddlimit\.ts /m, "the weakened rule still proves");
-        assert.match(weakened.out, /^proved {5}spotTen {2}src\/pddlimit\.test\.ts /m, "and so does the SPOT");
+        assert.match(weakened.out, /^proven {5}inLimit {2}src\/pddlimit\.ts /m, "the weakened rule still proves");
+        assert.match(weakened.out, /^proven {5}spotTen {2}src\/pddlimit\.test\.ts /m, "and so does the SPOT");
         assert.match(weakened.out, /\ntrust account: 1 problem\(s\)/, "the refuted SPOT is the one problem");
         assert.deepEqual(await scratchLeft(), []);
         // The step finds Lean proves it: exit 1, so mutate kills the spec mutant that weakened the contract this way.
@@ -3131,7 +3131,7 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
         await writeFile(join(cwd, "src", "pddlisted.test.proof.lean"), "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem broken : 1 = 2 := rfl\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n");
         const broken = await account();
         assert.match(broken.text, /^PROBLEM {4}Lean's audit of src\/pddlisted\.test\.ts didn't run: lake build of its Lake package's modules exited 1: error: .*pddlisted\.test\.proof\.lean:5:\d+: /m, broken.text);
-        assert.doesNotMatch(broken.text, /^(?:refuted|NOT REFUTED|proved) /m, broken.text);
+        assert.doesNotMatch(broken.text, /^(?:refuted|NOT REFUTED|proven) /m, broken.text);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
@@ -3146,13 +3146,13 @@ test("real LemmaScript: the trust gate builds a file's modules before Lean's aud
         const account = () => lemmascriptTrust({ files: [join(cwd, "src", "pddstale.ts")], root: cwd, auditProgram: leanAuditProgram });
         const good = await account();
         assert.equal(good.ok, true, good.text);
-        assert.match(good.text, /^proved {5}clamp {2}src\/pddstale\.ts {2}«pddstale\.proof» proves clamp\.spec/m, good.text);
+        assert.match(good.text, /^proven {5}clamp {2}src\/pddstale\.ts {2}«pddstale\.proof» proves clamp\.spec/m, good.text);
         // The same proof, broken after the build: the .olean files still hold the proved theorem.
         await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "exact absurd rfl (by decide : ¬ (1 : Nat) = 1)"));
         const broken = await account();
         assert.equal(broken.ok, false, broken.text);
         assert.match(broken.text, /^PROBLEM {4}Lean's audit of src\/pddstale\.ts didn't run: lake build of its Lake package's modules exited 1: error: .*pddstale\.proof\.lean:\d+:\d+: /m, broken.text);
-        assert.doesNotMatch(broken.text, /^proved /m, broken.text);
+        assert.doesNotMatch(broken.text, /^proven /m, broken.text);
         await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "sorry"));
         const open = await account();
         assert.equal(open.ok, false, open.text);

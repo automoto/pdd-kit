@@ -50,7 +50,7 @@ test("real PAL: over PAL's own tests that it translates cleanly, the account fin
     process.env.CFLAGS = extra.join(" ");
     const account = (await palTrust({ runs: [{ files, specs: [], out }], root: dir })).text.split("\n");
     read++;
-    const coverage = account.filter(line => /^(?:UNPROVED|UNREAD|AST|SKIPPED|UNKNOWN) |^STRAY .* pal-function /.test(line));
+    const coverage = account.filter(line => /^(?:UNPROVEN|UNREAD|AST|SKIPPED|UNKNOWN) |^STRAY .* pal-function /.test(line));
     if (coverage.length && !account.some(line => /^(?:ESCAPE|ASSUMPTION) /.test(line))) failures.push(`${name}:\n${coverage.join("\n")}`);
   }
   assert.ok(read > 300, `only ${read} of PAL's tests translated cleanly`);

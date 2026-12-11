@@ -35,7 +35,7 @@ else a trusted boundary; the plan names the diagnostic.
 Everything lives in the user's projects, with no folder of its own.
 
 - **A member's contract** is its `[Requires]` and `[Ensures]`, on the member itself in the user's C#; a plan's stub keeps
-  `[Admit]` on the body until it is proved. `[Admit]` and `Pal.Assume` pass the check and never prove, whatever comment
+  `[Admit]` on the body until it is proven. `[Admit]` and `Pal.Assume` pass the check and never prove, whatever comment
   they have.
 - **The project's spec file, `PalSpecs.cs`,** holds the `[Spec]` functions and `[Lemma]`s several files share and the
   contracts of the outside calls they make, compiled only with `PAL` defined (its content inside `#if PAL … #endif`), so
@@ -145,7 +145,7 @@ doesn't settle, say so and stop rather than choose one. When the files palcs tra
 refuses a translated member that calls one left alone.
 
 **Model.** There is no model to write: the C# is the program. Contracts and loop annotations sit on the members that ship. Each
-entrypoint in scope (a controller action, a public method, a handler) is annotated and proved as itself; each call it makes outside
+entrypoint in scope (a controller action, a public method, a handler) is annotated and proven as itself; each call it makes outside
 verification is a contract palcs takes on trust, a trusted piece. Mark each line you port `// src: <source line>` and each
 annotation or helper you add `// synth: <what it is for>`. Before you call a construct unsupported, read palcs's source and
 probe it (see **Find out what pal-csharp supports**). A unit palcs refuses is not rewritten here; name the PALCS code. A state machine

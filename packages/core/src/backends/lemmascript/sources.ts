@@ -29,7 +29,7 @@ export const velvetSource: ToolSource = {
   commit: lscPin.velvetCommit,
   places: [
     { path: "Velvet", holds: "the library: its method syntax, its weakest-precondition rules and its tactics" },
-    { path: "CaseStudies", holds: "programs proved with it" },
+    { path: "CaseStudies", holds: "programs proven with it" },
   ],
 };
 

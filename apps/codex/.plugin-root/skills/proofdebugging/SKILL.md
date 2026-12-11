@@ -73,7 +73,7 @@ reordering `open`s. `fstar.exe --print_full_names --print_implicits` shows what 
   concrete values (a length parameter, a value you read) instead.
 - **A loop without `decreases`** (Error 228 `Cannot compose computations in this divergent block`): a `while` in a total
   `fn` needs `decreases <measure>` after its invariants. Don't make the function divergent to silence it: that drops
-  termination from what is proved.
+  termination from what is proven.
 - **A lemma that works in F\* but not in Pulse:** assert its exact precondition just before the call; check equalities are
   in the form it expects (`U64.v x = U64.v y` vs `x == y`); facts established inside one branch or loop body don't
   survive outside it.

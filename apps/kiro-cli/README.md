@@ -1,6 +1,6 @@
 # PDD Kit for Kiro CLI
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The `pdd-kit` power (Kiro's word for a plugin) brings it into Kiro CLI. Kiro turns it on when you use a word such as "prove" or "verify".
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You ask for a proof in plain words, and PDD Kit reports what is [proven](../../docs/reference/glossary.md#proven), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). The `pdd-kit` power (Kiro's word for a plugin) brings it into Kiro CLI. Kiro turns it on when you use a word such as "prove" or "verify".
 
 ## What you get
 
@@ -91,8 +91,8 @@ PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with P
 These words are in the plan and the report:
 
 - **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
-- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
-- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Proven](../../docs/reference/glossary.md#proven)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proven.
 - **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
 
 For your request, PDD Kit does these steps:
@@ -106,7 +106,7 @@ For your request, PDD Kit does these steps:
 
 For one small, pure function, it skips the plan.
 
-The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+The report starts with the outcome. A **pass** means that each part is proven, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proven](../../docs/reference/glossary.md#proven), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
 
 </details>
 

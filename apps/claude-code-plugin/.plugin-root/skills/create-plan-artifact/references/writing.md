@@ -53,7 +53,7 @@ invariant is its title, word for word, so the formal spec says it in the same wo
 
 A caption says what a diagram or a picture shows and the one thing to notice, in one or two sentences with real
 values, and names each color it uses: `**Caption:** One renewal of a loan due on day 10, top to bottom: it is
-checked, then due on day 24. Green: proved with Verus.` The reader understands the figure from its caption alone.
+checked, then due on day 24. Green: proven with Verus.` The reader understands the figure from its caption alone.
 
 ## Use the code's own names
 

@@ -62,7 +62,7 @@ export const progressShowHelp: ToolHelp = {
   usage: "pdd-kit tool progress show [--format line|checklist|json] [--width <n>]",
   details: [
     "It only reads: it never changes the record. A project with no record prints PDD · No verification in progress.",
-    "The record is what pdd-kit noted on this machine as the skills ran, not a proof: the checklist ends by saying so. CI's trust gate decides what's proved.",
+    "The record is what pdd-kit noted on this machine as the skills ran, not a proof: the checklist ends by saying so. CI's trust gate decides what's proven.",
     "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
   ],
   options: [

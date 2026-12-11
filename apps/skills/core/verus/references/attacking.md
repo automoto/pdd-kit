@@ -60,20 +60,20 @@ Work in a sandbox on the project's own code only, against the built crate, never
 model: which input an attacker controls (bytes from the network or a file, arguments, the environment, another tenant), what
 they want (memory, secrets, availability) and where the proof stops. A proof covers what the contracts say about the code in
 `verus!`. It says nothing about `unsafe` blocks beyond their contracts, `external_body` bodies, FFI, unverified callers or time.
-Settle each attempt as blocked by a proved property (name it, cite the command), blocked by something unproved (a runtime check,
+Settle each attempt as blocked by a proven property (name it, cite the command), blocked by something unproven (a runtime check,
 a test), or a working exploit with its reproduction.
 
-| Weakness | Try it with | A proved property that blocks it |
+| Weakness | Try it with | A proven property that blocks it |
 |---|---|---|
 | `unsafe` and FFI: out-of-bounds, use-after-free, an invalid `transmute` | `rg -n 'unsafe\|extern "C"\|transmute' <crate>`; `cargo +nightly miri test`; `RUSTFLAGS=-Zsanitizer=address cargo +nightly test --target x86_64-unknown-linux-gnu` in a separate target dir | no `unsafe` on the path; or `requires`/`ensures` on the unsafe call (vstd's `PPtr` permission model) that prove the access valid |
 | Panics as denial of service: `unwrap`, indexing, overflow, `unimplemented!()` in a stub | `cargo fuzz run <target>` on each entry point; `proptest` on the boundary inputs | Verus proves arithmetic and indexing obligations in `verus!`; a total function with no `requires`, and no `external_body` or stub on the path |
-| Integer casts and truncation at a boundary: `len as u32`, `x as usize` | boundary inputs 0, MAX, MAX+1 through `cargo fuzz` | `requires x <= u32::MAX as usize`, or `ensures r as int == x` on the cast, proved at each caller |
+| Integer casts and truncation at a boundary: `len as u32`, `x as usize` | boundary inputs 0, MAX, MAX+1 through `cargo fuzz` | `requires x <= u32::MAX as usize`, or `ensures r as int == x` on the cast, proven at each caller |
 | Unverified callers that break `requires` | `rg` each caller of the verified API; call it with the violating input | a verified wrapper that validates the input, or a total function |
-| Deserialising attacker data into a verified type: a derived `Deserialize` builds values that violate the type's invariant | feed the type malformed bytes through its `Deserialize`; `cargo fuzz` | a constructor that checks and a `#[verifier::type_invariant]` proved at every construction, with deserialising through it |
+| Deserialising attacker data into a verified type: a derived `Deserialize` builds values that violate the type's invariant | feed the type malformed bytes through its `Deserialize`; `cargo fuzz` | a constructor that checks and a `#[verifier::type_invariant]` proven at every construction, with deserialising through it |
 | Infinite loops and recursion | inputs that grow the loop; deep recursion | a `decreases` clause on each loop and recursive function (not `exec_allows_no_decreases_clause`) |
-| Algorithmic cost: quadratic time, unbounded allocation | `cargo fuzz` with a timeout; a large-input timing run | none: Verus doesn't prove time or space, so report it as unproved |
+| Algorithmic cost: quadratic time, unbounded allocation | `cargo fuzz` with a timeout; a large-input timing run | none: Verus doesn't prove time or space, so report it as unproven |
 | `external_body` and `assume_specification` contracts that the library doesn't keep | test the real function on the contract's boundaries | none: the contract is an assumption, so say which one |
-| Races and TOCTOU around the verified code | `cargo +nightly miri test` with threads; loom if the crate uses it | state the shared state in a contract (vstd atomics, ghost permissions); otherwise unproved |
+| Races and TOCTOU around the verified code | `cargo +nightly miri test` with threads; loom if the crate uses it | state the shared state in a contract (vstd atomics, ghost permissions); otherwise unproven |
 | Information leaks: error messages, logs, timing on a secret | read the error paths; a constant-time comparison test | none, unless the spec states an information-flow property |
 
 An exploit the spec doesn't forbid is a spec gap: send it back to the plan with the property to add.

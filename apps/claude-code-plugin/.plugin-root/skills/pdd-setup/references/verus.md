@@ -41,7 +41,7 @@ there from `cargo verus new`, in the place the code belongs.
 
 ## Connecting the host
 
-Nothing to connect in Rust: the host's router, command table or view tree registers the functions that were proved,
+Nothing to connect in Rust: the host's router, command table or view tree registers the functions that were proven,
 because they are its own. Another language calling the crate keeps its existing bindings or interop, which stay trusted.
 
 An async host needs nothing special: follow the `verus` skill's [async reference](../../verus/references/async.md). The

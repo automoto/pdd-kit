@@ -209,7 +209,7 @@ export function describeTlcOutcome(outcome: TlcOutcome): string {
       return [`COUNTEREXAMPLE: ${printedText(outcome.violation)}, by this trace:`, ...outcome.steps.map(stepLine), ...loop].join("\n");
     }
     case "unchecked":
-      return ["UNCHECKED, never proved:", ...outcome.reasons.map(reason => `  - ${reason}`)].join("\n");
+      return ["UNCHECKED, never proven:", ...outcome.reasons.map(reason => `  - ${reason}`)].join("\n");
     case "error":
       return [`ERROR: TLC couldn't check this: ${printedText(outcome.message) || "no message"}`, ...outcome.steps.length ? ["  The trace up to the error:", ...outcome.steps.map(stepLine)] : []].join("\n");
   }

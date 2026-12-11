@@ -558,7 +558,7 @@ It works for these reasons:
 - `angle_self_right` is marked `[simp]`, so `simp` resolves it at once, with no timeout.
 - It avoids the expensive `angle_self_of_ne`, which needs a non-degeneracy proof.
 - It works entirely in `Real.Angle` (a quotient group), with no `toReal` unwrapping.
-- Helper lemmas, such as `pi_div_nine_ne_pi_div_two`, are proved once and reused everywhere.
+- Helper lemmas, such as `pi_div_nine_ne_pi_div_two`, are proven once and reused everywhere.
 
 It works when α ≠ π/2, which holds for most angle values (π/9, π/3, π/4, 2π/3, and so on). To prove Y ≠ X when
 you know ∠ P X Y = α, take these steps:

@@ -168,14 +168,14 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
     "│   ○ Build and CI check the proof             to do            │",
     "│                                                               │",
     "│ Recorded by pdd-kit on this machine. CI's trust gate decides  │",
-    "│ what's proved.                                                │",
+    "│ what's proven.                                                │",
     "╰─ Esc to close ────────────────────────────────────────────────╯",
   ]);
   const narrow = panelRows(content, 44, plainHost);
   assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
   assert.ok(narrow.includes("│   ● Proof passes security …  now         │"), narrow.join("\n"));
   assert.ok(narrow.includes("│       try 1 of 10                        │"), "a try that doesn't fit beside its step goes on a line of its own");
-  assert.deepEqual(narrow.slice(-3, -1), ["│ Recorded by pdd-kit on this machine.     │", "│ CI's trust gate decides what's proved.   │"], "the footnote wraps to the panel; it never widens it");
+  assert.deepEqual(narrow.slice(-3, -1), ["│ Recorded by pdd-kit on this machine.     │", "│ CI's trust gate decides what's proven.   │"], "the footnote wraps to the panel; it never widens it");
   assert.equal(panelRows({ groups: [] }, 80, plainHost)[1], "│ No verification in progress in this project. │");
   const painted = panelRows(content, 100, { ...plainHost, measure: text => [...untagged(text)].length, paint: tags });
   assert.equal(painted[0], "╭─ <strong>PDD Kit · refundable · 81%</strong> ──────────────────────────────────╮");

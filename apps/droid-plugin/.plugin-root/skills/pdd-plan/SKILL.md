@@ -88,7 +88,7 @@ goes into the user's code and its existing test layout, never into a parallel co
   work in place, and move the old work only when asked, as the backend's skill shows.
 
 The backend's skill and `knowledge` give the exact markers and file names. Writing a contract onto a
-function changes what is proved, never what the code does. Published work on similar code (`pl-research`)
+function changes what is proven, never what the code does. Published work on similar code (`pl-research`)
 often has the invariant or spec shape you need.
 
 - **Spec.** State the behavior from step 1. A precondition only rules out inputs callers really can't
@@ -100,14 +100,14 @@ often has the invariant or spec shape you need.
 - **Model.** When the backend checks a model, have it written from the code by someone who hasn't seen
   the property to prove, so it models what the code does rather than what everyone hopes it does.
 - **Each entrypoint as itself.** Each entrypoint in scope (a route handler, a command, a screen's
-  component) is specified and proved as itself. Its contract states everything it does for its caller,
-  and the proof covers its own body, async code included. A proved core it calls doesn't cover the code
+  component) is specified and proven as itself. Its contract states everything it does for its caller,
+  and the proof covers its own body, async code included. A proven core it calls doesn't cover the code
   around the call, where a missed check, the wrong row or a wrong error mapping hides. A recorded choice
   of backend, by the engineer or an earlier plan, settles the tool and leaves this rule as it is. A
-  method written there that would leave the entrypoint a wrapper (a thin shell over a proved core) is not
+  method written there that would leave the entrypoint a wrapper (a thin shell over a proven core) is not
   behavior the engineer chose: plan the entrypoint itself, and say in the plan where it departs. When the
   tool refuses one construct in the entrypoint, cite its error and change only that construct, so the
-  entrypoint's body stays proved.
+  entrypoint's body stays proven.
 - **Trusted pieces.** What the entrypoint calls outside verification (the database, the network, the
   framework, the browser, bindings, outside libraries) gets a contract the entrypoint's proof relies on,
   even one that says only "it returns" when the proof needs nothing more, so a reader sees it was
@@ -127,7 +127,7 @@ the first survivor, and run the full set once before `spec-quality`, which reads
 An author misses their own misreadings, and one model's blind spots are shared by everything it writes.
 So hand the intent, the code and the spec to two reviewers, separate agents on two model families other
 than yours, and have each judge whether the spec says what the code must do, strongly enough, and
-whether each entrypoint in scope is itself specified and proved, with every call outside verification a
+whether each entrypoint in scope is itself specified and proven, with every call outside verification a
 trusted piece with a contract. Each runs the checker itself and either approves or reports findings with
 evidence (command, exit code, output).
 

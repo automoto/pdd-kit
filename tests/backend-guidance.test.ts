@@ -39,7 +39,7 @@ test("Verus specs and proofs go in place: the contract on the function in the us
   assert.match(verus, /pdd-kit verifies Rust in place: the project's own crate is the verified crate, and the function people run is the function Verus proved/);
   assert.match(verus, /Each crate has one spec module, `src\/verus_specs\.rs`, which only the verifier compiles \(`#\[cfg\(verus_only\)\] mod verus_specs;`\)/);
   assert.match(verus, /Every assumption carries a `\/\/ TRUSTED: <why>` comment directly above it, and the SPOTs are the crate's own tests/);
-  assert.match(verus, /never copy code into a `verified\/` crate and import a proved core from there, since what ships would not be what was proved/);
+  assert.match(verus, /never copy code into a `verified\/` crate and import a proven core from there, since what ships would not be what was proven/);
   assert.match(verus, /\]\(references\/in-place\.md\)/);
 });
 
@@ -95,7 +95,7 @@ test("the trusted-testing reference defines TDD, real boundaries, safe interacti
   assert.match(trusted, /A trusted contract is not one assumption but one per clause, because Verus checks none of its `requires` or `ensures` against the body/);
   assert.match(trusted, /A `requires` weaker than the body needs is the dangerous case: verified callers can pass the input and nothing else would catch it/);
   assert.match(trusted, /report a clause no test reaches as a gap/);
-  assert.match(trusted, /Some properties can't be proved at all, such as what a trusted body really does.*empirical verification is how those get checked, not a weaker proof/);
+  assert.match(trusted, /Some properties can't be proven at all, such as what a trusted body really does.*empirical verification is how those get checked, not a weaker proof/);
   assert.match(await skill("verus"), /\[trusted-testing.md\]\(references\/trusted-testing.md\)/);
 });
 

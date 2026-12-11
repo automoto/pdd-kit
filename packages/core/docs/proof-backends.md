@@ -14,7 +14,7 @@ PDD Kit proves code [in place](../../../docs/reference/glossary.md#in-place) whe
 | C# | **Pulse for C#** | In place with `palcs`, the C# compiler for Pulse. |
 | A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
 | A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
-| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it [trusted](../../../docs/reference/glossary.md#trusted), not [proved](../../../docs/reference/glossary.md#proved). |
+| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it [trusted](../../../docs/reference/glossary.md#trusted), not [proven](../../../docs/reference/glossary.md#proven). |
 
 **Verus on Linux:** Verus's Linux release ships a Z3 solver that needs glibc 2.38 or later, such as on Ubuntu 24.04 or later, or Debian 13 or later. Ubuntu 22.04 and Debian 12 have an older glibc.
 
@@ -254,7 +254,7 @@ To run each gate on your machine, use these commands:
 
 **LemmaScript:**
 
-- Each function that `lsc` reads needs a proved `.spec` theorem.
+- Each function that `lsc` reads needs a proven `.spec` theorem.
 - `//@ skip` fails, except on whole refuted-SPOT functions in test files that nothing imports. An incomplete `//@ verify` fails.
 - Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. For each passing mutant, `mutate` runs its clause check before this check. It reads each unit file's `//@` clauses with the pinned `lsc`, as CI does, and requires them to stay in the faithful subset.
 - `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
@@ -267,13 +267,13 @@ To run each gate on your machine, use these commands:
 - `_pal_admit`, assumes or admits that are not from PAL, and escapes beyond what PAL allows fail.
 - `#line` directives fail, and so does a C standard that differs from the build's. The build must use the C standard PAL reads, and the failure names the `-std` flag that sets it.
 - A file must read the same to PAL and to your compiler, so `#ifdef C2PULSE` or `__clang__` tricks fail.
-- A proved function with external linkage must be the only definition of its symbol.
+- A proven function with external linkage must be the only definition of its symbol.
 - A compilation database fails when its command names a C file differently from the absolute path that PAL receives. PAL keeps nothing of such a file.
-- Each function that a C file defines needs a module that PAL proved for that definition. A function that PAL loses fails with an `UNPROVED` line. PAL leaves out three kinds of function by its own rules, and the account prints a `SKIP` line for each one:
+- Each function that a C file defines needs a module that PAL proved for that definition. A function that PAL loses fails with an `UNPROVEN` line. PAL leaves out three kinds of function by its own rules, and the account prints a `SKIP` line for each one:
   - a function with `_pal_ignore` on every declaration;
   - an anchor function that pal.h writes for a block of Pulse code;
   - a function that a header defines. PAL proves it only where the translated code calls it.
-- Each unproved outside function, each `_include_pulse` module, and each `_inline_pulse` needs a `// TRUSTED:` comment.
+- Each unproven outside function, each `_include_pulse` module, and each `_inline_pulse` needs a `// TRUSTED:` comment.
 
 **Pulse for C#:**
 

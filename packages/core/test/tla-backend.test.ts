@@ -121,7 +121,7 @@ test("a run that hit a bound or may have missed a violation is unchecked, never 
     const truncated = (await output("pass")).split("\n").filter(line => !line.includes("states left on queue")).join("\n");
     assert.match(describeTlcOutcome(parseTlcOutput(truncated, { exitCode: 0 })), /^UNCHECKED[\s\S]*printed no final count of the states/, "a completion line without TLC's final count of states is no pass");
     assert.equal(kind(parseTlcOutput(await output("pass"), { config: "SPECIFICATION Spec\nINVARIANT Bounded\nCHECK_DEADLOCK FALSE\n" })), "pass");
-    assert.match(describeTlcOutcome(parseTlcOutput(await output("simulation"))), /^UNCHECKED, never proved:\n {2}- /);
+    assert.match(describeTlcOutcome(parseTlcOutput(await output("simulation"))), /^UNCHECKED, never proven:\n {2}- /);
 });
 
 test("a spec TLC can't parse or evaluate is an error with TLC's own message", async () => {
@@ -363,7 +363,7 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     assert.match(violated.text, /^COUNTEREXAMPLE: invariant Small is violated/);
     const unchecked = await tlc("pass.cfg", ["-simulate", "num=5", "-depth", "3"]);
     assert.equal(unchecked.code, 1, unchecked.text);
-    assert.match(unchecked.text, /^UNCHECKED, never proved:/);
+    assert.match(unchecked.text, /^UNCHECKED, never proven:/);
     // A spec TLC can't parse checks nothing: TLC exits 150, and the tool 125.
     await writeFile(join(dir, "Broken.tla"), "---- MODULE Broken ----\nVARIABLE x\nInit == x = \n====\n");
     await writeFile(join(dir, "Broken.cfg"), "INIT Init\nNEXT Init\n");
@@ -455,11 +455,11 @@ test("real TLC: the tlc tool reads liveness under symmetry and a check of nothin
     const silenced = await tlc("live.cfg", ["-nowarning"]);
     assert.ok(!silenced.includes("Declaring symmetry during liveness checking is dangerous"), "-nowarning silenced TLC's own warning");
     assert.match(silenced, /Model checking completed\. No error has been found\./);
-    assert.match(silenced, /^UNCHECKED, never proved:\n {2}- the temporal properties were checked under symmetry/);
-    assert.match(await tlc("live.cfg"), /^UNCHECKED, never proved:\n {2}- the temporal properties were checked under symmetry/);
+    assert.match(silenced, /^UNCHECKED, never proven:\n {2}- the temporal properties were checked under symmetry/);
+    assert.match(await tlc("live.cfg"), /^UNCHECKED, never proven:\n {2}- the temporal properties were checked under symmetry/);
 
     assert.match(await tlc("deadlock.cfg"), /^PASS: /, "INIT and NEXT alone check for deadlock");
-    assert.match(await tlc("deadlock.cfg", ["-deadlock"]), /^UNCHECKED, never proved:\n {2}- the configuration names no invariant and no property and deadlock checking is off/);
+    assert.match(await tlc("deadlock.cfg", ["-deadlock"]), /^UNCHECKED, never proven:\n {2}- the configuration names no invariant and no property and deadlock checking is off/);
 
     assert.match(await tlc("named.cfg"), /^PASS: TLC explored all \d+ distinct reachable states/, "SYMMETRY naming an operator of the module is a configuration TLC runs");
 });

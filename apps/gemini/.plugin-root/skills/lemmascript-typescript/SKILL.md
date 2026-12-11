@@ -44,7 +44,7 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 
 - **A function's contract** is its `//@ requires` and `//@ ensures`, on the function in the user's file, immediately
   before the function or before its first statement; `lsc extract` lists the clauses it read, and a clause it doesn't
-  list is one the proof never sees. A plan's stub adds `//@ extern` until it is proved: an `//@ extern` body is never
+  list is one the proof never sees. A plan's stub adds `//@ extern` until it is proven: an `//@ extern` body is never
   checked. Invariants and `decreases` are `//@` lines too.
 - **The plan's words above each promise.** The `//` comment above each `//@ ensures` that states one of the plan's
   invariants, and each `//@ contract` line, is that invariant's sentence, word for word, as the plan titles its fold.
@@ -82,7 +82,7 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   doesn't check, through an import or an `//@ extern`: pdd-kit can't read what that function changes, or whether it
   keeps state, so the gate refuses the call and names the file to add to the files the unit and its gate check. At an
   import, the comment covers a function of a file the gate checks that the gate still can't prove; its `MISSING` line
-  for the import says why. An import is proved
+  for the import says why. An import is proven
   only when its file is one the gate also checks, `lsc` reads the function there, one `tsconfig.json`, the nearest to
   both files, holds both, so `lsc` reads them in one project, and the function's `//@` contract names nothing but its
   parameters: `lsc` resolves the contract's other names, such as a helper or a constant, in the importing file's Lean.
@@ -182,7 +182,7 @@ a contract that names only its parameters, with no TRUSTED comment anywhere else
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
 SPOT and each file's audit is something it must check, and only Lean's own output covers one. A file it can't read, or
-whose `lsc extract` fails, ends in a `SKIPPED` line. Anything left with no evidence ends in an `UNPROVED` line.
+whose `lsc extract` fails, ends in a `SKIPPED` line. Anything left with no evidence ends in an `UNPROVEN` line.
 
 ## What lsc's translation means: check it, then write inside it
 
@@ -248,12 +248,12 @@ shows the gap:
 
 **Scope.** Specify and prove only the functions the plan or request names, and the callees their proofs need. Leave
 every other function as it is, even one the same file or its tests use; when a callee needs a contract the request
-doesn't settle, say so and stop rather than choose one. Every function of a file the unit proves is proved: the trust gate
+doesn't settle, say so and stop rather than choose one. Every function of a file the unit proves is proven: the trust gate
 fails a `//@ verify` that leaves one out, since `lsc` then translates only the functions that carry it. When a file also holds
 functions the plan leaves alone, the plan says whether to prove them too or move them to a file of their own; don't choose
 for it.
 
-**Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
+**Model.** The TypeScript is the program, and `lsc` is the translator: it is not proven, so it is a trusted piece (`lsc-translation`).
 LemmaScript proofs assume the values a unit reads are plain data of the types they declare, with no getters, setters or proxies,
 and an unchanged standard library: `lsc` models every object as plain data, so a getter behind a value can make the TypeScript
 do what the proof rules out. Inside the unit the backend refuses, anywhere in its files, everything that could define or redefine a property: a getter, setter or `accessor`
@@ -278,9 +278,9 @@ and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the sa
 other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
-an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller. Keep its
-I/O out of the proof as a functional core and an imperative shell: the proved function takes each result of the database, the network
-or the framework as a parameter, and a thin unproved shell, in a file outside the unit, does the I/O and calls it. List each shell in the
+an exported function, a component) is annotated and proven as itself, its contract stating everything it does for its caller. Keep its
+I/O out of the proof as a functional core and an imperative shell: the proven function takes each result of the database, the network
+or the framework as a parameter, and a thin unproven shell, in a file outside the unit, does the I/O and calls it. List each shell in the
 plan as a trusted boundary with tests, the same way as code `lsc` refuses. Never make the I/O an `//@ extern`: `lsc` would take it as
 pure, so two reads of the same row prove equal while the database changes between them. Instead of this:
 
@@ -318,7 +318,7 @@ export function handle(user: string, limit: number): number {
 Whether `lsc` takes a construct the entrypoint uses (`async` and
 `await`, a class, a non-integer number) is what its source and a probe say at the installed version (see the end of **The work**), never this
 skill or memory. When `lsc` refuses the entrypoint's body, a state machine goes to a TLA+ model as itself in
-`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proved helper behind an unproved route
+`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proven helper behind an unproven route
 that does more than a shell's I/O;
 the plan cites the refusal.
 
@@ -362,7 +362,7 @@ missing: read the warned lines.
 
 ## A state machine in place
 
-A screen's reducer or store, or a connection's lifecycle, is proved on the TypeScript itself: the invariant is the
+A screen's reducer or store, or a connection's lifecycle, is proven on the TypeScript itself: the invariant is the
 contract of the transition function, `//@ requires` on the incoming state and `//@ ensures` on the result, and the
 initial state satisfies it.
 
@@ -393,10 +393,10 @@ export function step(s: State, e: Event): State {
 
 This covers every order of events: `initial` establishes the invariant, and `step` keeps it for any event from any state
 that has it, so by induction it holds after every sequence of clicks, replies, failures and timers, however they
-interleave. That is the safety a model checker would explore, proved on the code that ships. State the invariant over
+interleave. That is the safety a model checker would explore, proven on the code that ships. State the invariant over
 what the person sees and can do (at most one request in flight, "submitting" exactly while one is), and prove the
 transition function that computes the next state. It makes no calls of its own: it returns each request, timer and
-store write as effect data, a thin unproved shell outside the unit runs them, and their results come back as events.
+store write as effect data, a thin unproven shell outside the unit runs them, and their results come back as events.
 List the shell in the plan as a trusted boundary with tests. Never make a request, a timer or a store an `//@ extern`,
 since `lsc` would take it as pure. Instead of a transition that sends the request itself:
 

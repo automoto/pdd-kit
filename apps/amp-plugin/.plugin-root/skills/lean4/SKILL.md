@@ -59,7 +59,7 @@ Keep scratch files in `/tmp` (or use `lean_run_code`), never in the repository.
 
 ## When the statement is false
 
-Don't change it and don't leave it looking proved. Find a counterexample (`#eval` on small values is quick), then
+Don't change it and don't leave it looking proven. Find a counterexample (`#eval` on small values is quick), then
 make Lean check it beside the original, which keeps its `sorry`:
 
 ```lean

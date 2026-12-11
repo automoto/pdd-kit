@@ -4,7 +4,7 @@ import { blankLean, dotRaws, hasHiddenCharacter, stringBraces, usesLocalInstance
 /** The Lean words whose use a reader should look at: a proof left open, a trust declaration, a construct that changes what other text means, or one that runs code while the file elaborates. */
 const watched: Readonly<Record<string, string>> = {
   sorry: "a proof left open (sorryAx)", admit: "a proof left open",
-  axiom: "an axiom: assumed, not proved", opaque: "an opaque constant: its value is hidden from proofs",
+  axiom: "an axiom: assumed, not proven", opaque: "an opaque constant: its value is hidden from proofs",
   native_decide: "native_decide trusts the compiler (Lean.ofReduceBool)", implemented_by: "compiled code runs another constant", extern: "compiled code runs foreign code",
   partial: "a partial def: no termination proof, opaque to proofs", unsafe: "unsafe code",
   macro: "a macro can change what later text means", macro_rules: "a macro can change what later text means", syntax: "new syntax can change what later text means", notation: "notation can change what later text means",

@@ -1,4 +1,4 @@
-UNCHECKED, never proved:
+UNCHECKED, never proven:
   - TLC ran in simulation mode, which samples behaviors up to a depth and never explores the whole state space
   - TLC never printed "Model checking completed. No error has been found.", so it stopped before it explored every reachable state
   - TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state

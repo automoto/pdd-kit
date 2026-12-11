@@ -170,7 +170,7 @@ One concrete example of an **invariant**, with real values, checked against a **
 _Avoid_: SPOT
 
 **Formal spec**:
-The contract written on the code itself and proved against it.
+The contract written on the code itself and proven against it.
 
 **Formal model**:
 A description of the code's behaviour in a modelling language, checked in place of the code.

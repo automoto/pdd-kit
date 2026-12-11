@@ -6182,7 +6182,7 @@ const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+const uncoveredLine = (fact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 /**
  * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
  * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
@@ -12313,7 +12313,7 @@ async function lemmascriptTrust(options) {
             else if (mismatch.differs.length)
                 fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
+                lines.push(`proven     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
             else {
                 // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
                 // is counted once for both files, so its one TRUSTED comment carries it.
@@ -12387,7 +12387,7 @@ async function lemmascriptTrust(options) {
             const triple = byName.get(`${name}.spec_triple`);
             if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) {
                 ledger.evidence("proof", proofKey(name, show(file)), theorem.module);
-                account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+                account.lines.push(`proven     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
             }
             else
                 account.lines.push(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
@@ -13037,7 +13037,7 @@ async function refuteCheck(options) {
         const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
-        const marker = `pdd-kit refute ${nonce} unproved`;
+        const marker = `pdd-kit refute ${nonce} unproven`;
         const check = [...kept, "", ...attemptTactic, ""];
         /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
@@ -20564,7 +20564,7 @@ async function palTrust(options) {
             && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
         const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
         if (proved !== undefined && proved.origin.file !== undefined) {
-            lines.push(`proved     ${name}  PAL wrote a proved ${proved.module} with the same contract from ${show(proved.origin.file)}`);
+            lines.push(`proven     ${name}  PAL wrote a proven ${proved.module} with the same contract from ${show(proved.origin.file)}`);
             const definer = (readings[proved.run] ?? []).find(reading => reading.raw.some(declaration => declaration.body && declaration.functions[0] === name));
             links.push({ name, binder: definer?.file ?? proved.origin.file });
             sites.push({ label, ...source === undefined ? {} : { source }, anchors: source === undefined ? [] : [origin.start.line], optional: true });
@@ -27683,7 +27683,7 @@ function trustItems(log, scope = {}) {
         if (fn.proxy !== undefined)
             at("assume_specification", false, "the contract of a library function, taken on trust");
         for (const assumption of fn.assumptions)
-            at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproved assumption, never a trusted piece", assumption);
+            at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproven assumption, never a trusted piece", assumption);
         for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee)))
             at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
     }
@@ -31482,7 +31482,7 @@ const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+const uncoveredLine = (fact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 /**
  * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
  * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
@@ -33293,7 +33293,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
     if (unchecked !== undefined)
         problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${printedTail(lastChars(pass.output.trim(), 600))}`);
     else if (pass.reported > shown)
-        problems.push(`WRITTEN RESOLUTION ${label}: Verus with --no-cheating, checked before its resolution inference adds assumes of its own, reports ${pass.reported} assume or admit written in the crate, and its log shows ${shown} as the crate's, so the crate wrote ${pass.reported - shown} of the assume(has_resolved(…)) the log reads as Verus's own (in ${inferred.map(fn => friendlyName(fn.path)).join(", ")}), as a macro can: each is an unproved assumption`);
+        problems.push(`WRITTEN RESOLUTION ${label}: Verus with --no-cheating, checked before its resolution inference adds assumes of its own, reports ${pass.reported} assume or admit written in the crate, and its log shows ${shown} as the crate's, so the crate wrote ${pass.reported - shown} of the assume(has_resolved(…)) the log reads as Verus's own (in ${inferred.map(fn => friendlyName(fn.path)).join(", ")}), as a macro can: each is an unproven assumption`);
     return { lines, problems };
 }
 /**

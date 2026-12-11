@@ -21,7 +21,7 @@ A proof claim needs a real run of PAL and F* on the code that ships. A clean exi
 whatever PAL exits with, F*'s `Verified module:` lines, and what the generated F* assumes, since F* need not say anything
 about Pulse's own `admit()`, `assume_` and `assume val`. Never weaken a contract, a SPOT or a published spec to make a
 proof pass; report a needed change instead. Check how the generated F* translates each loop: where PAL emits a
-`divergent` fn for one, proved means partial correctness and termination is not proved.
+`divergent` fn for one, proven means partial correctness and termination is not proven.
 
 ## Where things go
 
@@ -124,7 +124,7 @@ relative to the command's folder, so `check` and the gate refuse that database: 
 absolute path, as CMake and Bear do. Each function a C file of the run defines needs a module PAL wrote for that
 definition, with a body, which F* verified with no error and no escape, at the line the definition starts on: the gate
 reads the definitions from clang's AST of the file, as PAL's clang reads it, so a translation that lost one, or kept
-nothing, fails with an `UNPROVED` line. PAL leaves out only a function `_pal_ignore` marks on every declaration, its own
+nothing, fails with an `UNPROVEN` line. PAL leaves out only a function `_pal_ignore` marks on every declaration, its own
 anchors for pal.h's Pulse blocks, and a header's definition, which it proves only where the code it translates calls it;
 each prints a `SKIP` line. A unit's own prove sees only its files, so a call
 into a file outside the unit needs a TRUSTED comment there.
@@ -155,7 +155,7 @@ can't call it, and the tests that call it get `_pal_ignore` too and stay runtime
 out and why.
 
 **Model.** There is no model to write for annotated C: the C is the program. Each entrypoint in scope (an exported function, a
-handler, `main`) is annotated and proved as itself; each call it makes outside verification (the C library, I/O, a callback) is an
+handler, `main`) is annotated and proven as itself; each call it makes outside verification (the C library, I/O, a callback) is an
 external declaration with a contract, a trusted piece. Before you decide PAL can't annotate a construct, read its source and probe it
 (see **Find out what PAL supports**). For a rewrite, stay in KaRaMeL's subset (machine integers, ghost code erased, `inline_for_extraction` where
 `krmlextraction` says) and give the extracted C the original's signature. Mark each line you port `// src: <source line>`

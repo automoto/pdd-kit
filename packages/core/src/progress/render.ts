@@ -70,7 +70,7 @@ function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: st
     case "prove.implement": return { now: "Writing the code and its proof", next: "security testing" };
     case "prove.attack": return { now: `Security testing (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };
     case "prove.repair": return { now: "Fixing what the last try found", next: "security testing again" };
-    case "proved": return { now: "Proved", next: "make the build and CI check the proof" };
+    case "proved": return { now: "Proven", next: "make the build and CI check the proof" };
     case "blocked": return { now: `Blocked: ${plan.note ?? "see the chat"}` };
     case "failed": return { now: `Couldn't prove it: ${plan.note ?? "see the chat"}` };
     case "ship.build": return { now: "Wiring the proof into the build", next: "add it to CI" };
@@ -285,7 +285,7 @@ export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | 
 export interface ChecklistContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean }
 
 /** What a checklist ends with, in every surface: the record is pdd-kit's note of the run on this machine, not a proof of it. */
-const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.";
+const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.";
 
 /** The checklist's title: the plan (of how many), or the inline or setup work. */
 export function checklistHeading(record: ProgressRecord): string | undefined {

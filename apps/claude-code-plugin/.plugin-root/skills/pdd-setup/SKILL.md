@@ -10,8 +10,8 @@ license: MIT
 
 # Make verified code usable in this project
 
-Setup gives each unit's backend a working toolchain and sets the user's own code up to be proved where it
-lives, so the code the host calls is the code that was proved. Verified code nothing calls protects nobody.
+Setup gives each unit's backend a working toolchain and sets the user's own code up to be proven where it
+lives, so the code the host calls is the code that was proven. Verified code nothing calls protects nobody.
 
 Setup ends there: when each backend's check runs on real code in the project's layout. It writes no
 contracts, SPOTs or models for the units in scope, since `pdd-plan` settles what those must say first and a
@@ -116,7 +116,7 @@ lemmas several files share (LemmaScript puts each import's contract beside the i
 declaration TypeScript erases); every assumption carries a `// TRUSTED: <why>` comment directly above it;
 and the SPOTs are the project's own tests, each marked `pdd_spot`, that the verifier proves and the test
 runner runs. The model backend, TLA+, keeps its project in `<project root>/models/tla/`. Never copy code
-into a folder of its own and have the host import a proved core from there. Readable plans live at
+into a folder of its own and have the host import a proven core from there. Readable plans live at
 `.pdd-kit/plans/<slug>/` or the requested path, never among source modules. Keep the host building, and never
 change the host's toolchain to suit a backend.
 
@@ -130,7 +130,7 @@ project handles the same case, and report each as an assumed decision the user c
 ## 3. Connect the verified code
 
 In place there is nothing to connect: the host's route table, command table or view tree already calls the
-function that was proved. Check that it does, so what callers reach is what was proved. A model backend
+function that was proven. Check that it does, so what callers reach is what was proven. A model backend
 leaves the host's code as it is and ties model and code by tests. Add a focused integration test that
 calls the verified code the way the host does. Marshalling and I/O are trusted unless separately verified,
 and each trusted piece still gets a written contract, as the backend's skill shows.
@@ -150,5 +150,5 @@ point to `pdd-kit tool <backend> knowledge` rather than copying the versions it 
 reply: a copied version goes stale when pdd-kit updates its tools.
 
 In the final response, report what changed, how the host uses the verified code, each command with its
-exit code, what is trusted and unproved, and any blocker. `pdd-ship` covers wiring CI, running and
+exit code, what is trusted and unproven, and any blocker. `pdd-ship` covers wiring CI, running and
 deploying.

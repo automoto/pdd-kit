@@ -154,7 +154,7 @@ test("the LemmaScript trust account shows each file by one path however the proj
     auditProgram: "PddKitAudit.lean",
     run: fakeRun(answers),
   })).text;
-  assert.match(await account(created!), /^proved {5}bump {2}lib\/bump\.ts {2}/m);
+  assert.match(await account(created!), /^proven {5}bump {2}lib\/bump\.ts {2}/m);
   await sameForEverySpelling(t, "the LemmaScript trust account", spellings, account);
 });
 
@@ -190,7 +190,7 @@ test("the LemmaScript trust account proves a function imported from a file it ch
     run: fakeRun(answers),
     typescript: typescript!,
   })).text;
-  assert.match(await account(created!), /^proved {5}bump {2}imported from lib\/bump\.ts, which this gate checks too$/m);
+  assert.match(await account(created!), /^proven {5}bump {2}imported from lib\/bump\.ts, which this gate checks too$/m);
   await sameForEverySpelling(t, "the LemmaScript trust account, with an import", spellings, account);
 });
 

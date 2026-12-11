@@ -95,5 +95,5 @@ Write it as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the
 - **Build and CI wiring:** how the release artifact calls the verified code, what CI installs, and which step gates the proof.
 - **Usage:** the run command or the library import and call, even when the request didn't ask: shipping
   isn't done until someone can use what shipped.
-- **Limits:** the code the proofs assume works without checking it, and behavior not proved yet, stated once.
+- **Limits:** the code the proofs assume works without checking it, and behavior not proven yet, stated once.
 - **Launch or deploy**, only if authorized: the running process and its stop command, or the verified deployment.

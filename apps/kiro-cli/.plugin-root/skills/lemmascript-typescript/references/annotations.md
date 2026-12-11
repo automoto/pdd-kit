@@ -41,7 +41,7 @@ Several `requires`, `ensures` or `contract` lines on one function are read in or
 | `ghost let x = e`, `ghost x = e` | Proof-only state: a variable the proof tracks and the program doesn't have. |
 | `assert P` | A fact the proof must establish at this point, and may use after it. |
 | `pure` | Treats a function as pure in the call graph, so a contract can call it. |
-| `extern`, `extern NS.name` | Takes a function's signature and its `requires` and `ensures` and skips its body: callers reason against the contract, which is assumed, not proved. The dotted form gives a body-less `declare function` the name of a library call, so the real call uses that contract. |
+| `extern`, `extern NS.name` | Takes a function's signature and its `requires` and `ensures` and skips its body: callers reason against the contract, which is assumed, not proven. The dotted form gives a body-less `declare function` the name of a library call, so the real call uses that contract. |
 | `skip` | Leaves a statement or a top-level declaration out of the model entirely. |
 | `verify` | Selective mode: once one function in a file has it, `lsc` reads only the functions that do. |
 | `declare-type N { … }`, `declare-type N = T` | Declares a record type, or an alias, that `lsc` can't resolve from the imports itself. |

@@ -24,7 +24,7 @@ and asks one question: "Is this what my code must do?" Every word of it, and all
    check ran), "Verus checked" or the backend's own checker (a named check ran and passed), "the proof is not
    written yet" (a stub, `sorry` or `assume`), "tested on N cases with seed S", "shown by an example" (one SPOT
    or test covers that input only), "the proof assumes" (a trusted piece). A test with no recorded run is
-   "planned"; "tested" needs a run. A heading or column that says "Proved" holds only what a checker proved for
+   "planned"; "tested" needs a run. A heading or column that says "Proven" holds only what a checker proved for
    every input.
 3. **Plain words keep the whole promise.** Titles, Gherkin and Glossary entries keep every bound, input
    domain, ordering, failure case, unchanged-state promise and trusted assumption. If some implementation
@@ -124,7 +124,7 @@ the plan as confirmed.
 When someone asks what a term means, what a contract guarantees, or why something is trusted, the first sentence
 answers the question they asked, in terms of their code: the clause, call or value it is about and what it means
 ("`now_ms` isn't checked by the proofs: Verus assumes its promise `now >= previous` without checking the body").
-Then say what the checker proved, what is not proved yet, what is only tested, what the proofs assume without
+Then say what the checker proved, what is not proven yet, what is only tested, what the proofs assume without
 checking, and what breaks if that assumption is wrong, each with an example. Contrast the spec with what the shipped
 code does (machine types, overflow, errors), say whether you ran a check, and link the lines. When the answer shows
 the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
@@ -133,7 +133,7 @@ the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
 
 1. Are the `#` sections present, in order: Summary, Entrypoints, Glossary, each entrypoint numbered?
 2. Is the Summary its two bullets, each entrypoint's entry its Description word for word?
-3. Is each entrypoint itself specified and proved? Its own fold shows its linked full signature and whole
+3. Is each entrypoint itself specified and proven? Its own fold shows its linked full signature and whole
    contract, and each outside call is a trusted piece.
 4. Is each invariant a closed fold under its entrypoint's `### Invariants`, titled with one plain sentence, opening
    with a diagram that fits its rule?

@@ -16,7 +16,7 @@ const agrees = "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this t
 const agreesInitially = "COUNTEREXAMPLE: invariant TraceUnfinished is violated by an initial state, by this trace:\n  1. Initial predicate: i = 0";
 const disagrees = "PASS: TLC explored all 12 distinct reachable states (20 generated, depth 4) and found no violation. This holds for the configuration's constants and constraints only.";
 const otherInvariantMentioningTheEnd = "COUNTEREXAMPLE: invariant TypeOK is violated, by this trace:\n  1. Initial predicate: i = 0\n  2. TraceNext (line 3 of TraceSpecQualityJobs, near TraceUnfinished): i = 1";
-const unchecked = "UNCHECKED, never proved:\n  - TLC stopped with 3 states left on its queue";
+const unchecked = "UNCHECKED, never proven:\n  - TLC stopped with 3 states left on its queue";
 const failed = "ERROR: TLC couldn't check this: TraceUnfinished is not defined";
 
 test("the SpecQualityJobs replay reads a trace's verdict from the outcome TLC printed first: only its end invariant violated agrees, and only a pass disagrees", () => {

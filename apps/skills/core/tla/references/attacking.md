@@ -51,7 +51,7 @@ its bounds. Settle each attempt as blocked by a checked property (name it, cite 
 something unchecked (a runtime check, a test), or a working exploit with its reproduction, as a TLC trace and as a run of
 the real code.
 
-| Weakness | Try it with | A proved property that blocks it |
+| Weakness | Try it with | A proven property that blocks it |
 |---|---|---|
 | Replayed messages | an action that redelivers any message ever sent; replay a recorded message against the real server | an invariant that a nonce or sequence number is accepted at most once, checked with replay in the model |
 | A malicious or compromised actor | add an `Attacker` actor that can send any message the network type allows | the safety properties checked with the attacker in `Next` |

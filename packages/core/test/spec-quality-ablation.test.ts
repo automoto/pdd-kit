@@ -112,7 +112,7 @@ test("spec-quality gate, evidence ablation: on runs that passed it, each field o
     const sites = runMutants([{ file: core, text: processStat.files[core]!, language: "typescript" }], "spec");
     const nine = new Set(mutantOrder(sites, reports.spec!.seed as string).slice(0, 9).map(at => `${core}:${sites[at]!.id}`));
     /** A mutant of `file` the run chose that its report holds no outcome for. */
-    const unproved = (file: string) => new RegExp(`^UNPROVED {3}${file.replaceAll(".", "\\.")}:\\d+ {2}mutant `, "m");
+    const unproved = (file: string) => new RegExp(`^UNPROVEN {3}${file.replaceAll(".", "\\.")}:\\d+ {2}mutant `, "m");
     const ablations: Ablation[] = [
         // A run that can't be read, or isn't a whole, full run, counts nothing, and the gate then has no run of its kind.
         { name: "the spec run's report taken away", judge: "plan", report: { name: "spec", change: () => undefined }, shows: [/ProcessStat: .*spec\.json can't be read: /, /ProcessStat: no spec mutation run /], problems: 2 },

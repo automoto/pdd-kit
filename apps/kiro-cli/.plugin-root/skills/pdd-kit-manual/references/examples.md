@@ -9,11 +9,11 @@ These map typical prompts to the next action. They are not results.
 | "verify our Python billing service" | No backend proves Python in place. Plan a TLA+ model in `models/tla/<Module>/` for each state machine and protocol, tied to the code by trace replay; the rest stays a trusted boundary with tests. Say plainly what is only tested. |
 | "can our Go rate limiter be verified where it is, or do we need a model?" | A which-tool question: answer inline from `pdd-kit tool backend internal/limiter/limiter.go`, never from memory, and say what each route would prove and leave to tests. |
 | "prove src/queue.rs against the contracts I approved" | Set up if needed, then `pdd-prove` with those contracts. Don't plan an adequate, unchanged contract again. |
-| "does `clamp` ever return a value above `hi`?" | One pure function: answer inline with the backend's skill by checking the property or hunting for a counterexample. Say "proved" only if a check you ran passed. |
+| "does `clamp` ever return a value above `hi`?" | One pure function: answer inline with the backend's skill by checking the property or hunting for a counterexample. Say "proven" only if a check you ran passed. |
 | "write the contract for `parseSize`, and also how the upload queue retries it" | Starts with one function, but the queue adds stateful, async behavior: plan the whole request with `pdd-plan`, and say why it isn't inline. |
 | "quickly: what does this precondition rule out?" | Explain inline from the contract and source with `create-plan-artifact`. |
 | "verify every API route and the web app" | Many entry points: one plan per entry point or group that shares state, each in its own `.pdd-kit/plans/<slug>/`, planned one at a time, the riskiest first. Say the order before starting. |
-| "verify the checkout page" | A frontend screen: plan it as a state machine (states, user actions, server replies, failures), proved in place on its component, state handling included, when its backend takes that code, and modelled otherwise. Never call UI out of scope. |
+| "verify the checkout page" | A frontend screen: plan it as a state machine (states, user actions, server replies, failures), proven in place on its component, state handling included, when its backend takes that code, and modelled otherwise. Never call UI out of scope. |
 | "verify this repo by running tests only" | Run the tests and report them as empirical evidence, with no formal claim and no setup. |
 | "plan only: how would we verify this codebase?" | A plan and nothing else: no formal source edits, setup or proving. |
 | "explain only: what does the current proof guarantee?" | Explain existing guarantees and trust limits from `create-plan-artifact` and the source, changing nothing. |

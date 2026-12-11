@@ -865,7 +865,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
     {
         name: "a SPOT's call into its library, proved by the library's own run with the same contract", ci: true, passes: true,
         files: { "inc.h": "#include \"pal.h\"\n#include <stdint.h>\nint32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 1);\n", "inc.c": "#include \"inc.h\"\nint32_t inc(int32_t x) { return x + 1; }\n", "inc_test.c": "#include \"inc.h\"\n// pdd_spot: three comes back as four\nint32_t spot(void) _ensures(return == 4) { return inc(3); }\n" },
-        expect: [/^proved {5}inc {2}PAL wrote a proved Func_inc with the same contract from inc\.c$/m],
+        expect: [/^proven {5}inc {2}PAL wrote a proven Func_inc with the same contract from inc\.c$/m],
     },
 ];
 

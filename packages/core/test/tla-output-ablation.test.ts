@@ -137,7 +137,7 @@ test("TLC output ablation: the captured run passes both readings, and each piece
 });
 
 /** How `pdd-kit tool tla tlc` starts what it prints for each outcome. */
-const printed: Record<TlcOutcome["kind"], RegExp> = { pass: /^PASS: /, unchecked: /^UNCHECKED, never proved:\n/, counterexample: /^COUNTEREXAMPLE: /, error: /^ERROR: / };
+const printed: Record<TlcOutcome["kind"], RegExp> = { pass: /^PASS: /, unchecked: /^UNCHECKED, never proven:\n/, counterexample: /^COUNTEREXAMPLE: /, error: /^ERROR: / };
 
 test("TLC output ablation: pdd-kit tool tla tlc prints the captured run as a pass, and each variant as the outcome parseTlcOutput reads, from what TLC printed, how it exited and the configuration beside the spec", posixOnly, async t => {
   // The tool checks the pinned jar's SHA-256 before it runs, so this needs the real jar; the stand-in java never opens it.

@@ -46,7 +46,7 @@ fstar.exe <same flags> impl/Module.fst                 # ...then its implementat
 ## What a green run proves, and what it hides
 
 `Verified module: M` and `All verification conditions discharged successfully` mean every query F\* sent for `M` was
-proved. They say nothing about what was assumed. Ask the installed F\* which escapes it reports, and scan for the rest:
+proven. They say nothing about what was assumed. Ask the installed F\* which escapes it reports, and scan for the rest:
 
 | Escape | `--report_assumes warn` |
 |---|---|
@@ -55,7 +55,7 @@ proved. They say nothing about what was assumed. Ask the installed F\* which esc
 | Pulse `admit ()`, Pulse `assume_`, `assume val` | **nothing** |
 
 So a module with `admit ()` at the end of a Pulse `fn`, or an `assume val` lemma that is false, still prints `Verified
-module`. Before you call something proved:
+module`. Before you call something proven:
 
 ```bash
 rg -n '\badmit\b|assume_|\bassume\b|assume val|tadmit|admit_smt_queries|--lax|admit_except|\[@@\s*admitted|check_with|z3smtopt' <files>

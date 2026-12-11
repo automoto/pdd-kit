@@ -23,7 +23,7 @@ compilers' own tools. `report` and `toolchain` are the `pdd-kit tool pulse-c` co
 - **Admitting options.** `#push-options "--admit_smt_queries true"`, `--lax` or `--admit_except` in a pragma; F* reports them as 335. Detect: `report` marks "option --…" in the generated F* and prints the 335 line.
 - **`main`'s precondition.** `int main(void) _requires(_live(counter))` is assumed at program start, since nothing calls `main`. Detect: `report` marks a `main` with a `_requires`; read it.
 - **Code F* checks and a reader's grammar skips.** A `#lang-pulse` line with leading spaces, or a fenced block, in a hand-written `.fst` of a rewrite. Detect: `report` marks "#lang line with leading spaces" and "fenced block".
-- **A refined erased implicit.** With some F* builds, `fn seven_becomes_zero (a: ptr) (#dv: erased (s: Seq.seq UInt8.t { Seq.length s == 1 }))` with `requires array_pts_to uint8_t_repr 1 1 a 1.0R dv ** pure (Seq.index dv 0 == 7uy)` and `ensures array_pts_to uint8_t_repr 1 1 a 1.0R (Seq.create 1 0uy)` verifies with the body `{ () }`: a 1-byte array holding 7 is "proved" to hold 0. The same fn with an unrefined implicit and the length as a `pure` requires fails with Error 19. It is F* bug [FStarLang/FStar#4890](https://github.com/FStarLang/FStar/issues/4890), in Pulse itself, not PAL: any transparent slprop with an `[@@@mkey]` argument has it, and a client can derive `False` from it. Whether the installed F* has it is what this probe says: it must fail; an F* on which it verifies has the hole until #4890 is fixed. PAL's generated ArrayFill helpers, for C array initializers, take such implicits, so a proof that calls them can rest on this. Detect: `grep -nE '#[A-Za-z_][A-Za-z0-9_]* *: *erased *\([^)]*\{'` over the modules PAL wrote (`report` keeps them) and any hand-written `.fst`, and `grep -n ArrayFill` over them; for each hit the proof uses, check that function again with the implicit unrefined and its refinement as a `pure` requires, and count the proof as resting on the hole if only the refined one verifies; or check the proof again with an F* on which the probe above fails.
+- **A refined erased implicit.** With some F* builds, `fn seven_becomes_zero (a: ptr) (#dv: erased (s: Seq.seq UInt8.t { Seq.length s == 1 }))` with `requires array_pts_to uint8_t_repr 1 1 a 1.0R dv ** pure (Seq.index dv 0 == 7uy)` and `ensures array_pts_to uint8_t_repr 1 1 a 1.0R (Seq.create 1 0uy)` verifies with the body `{ () }`: a 1-byte array holding 7 is "proven" to hold 0. The same fn with an unrefined implicit and the length as a `pure` requires fails with Error 19. It is F* bug [FStarLang/FStar#4890](https://github.com/FStarLang/FStar/issues/4890), in Pulse itself, not PAL: any transparent slprop with an `[@@@mkey]` argument has it, and a client can derive `False` from it. Whether the installed F* has it is what this probe says: it must fail; an F* on which it verifies has the hole until #4890 is fixed. PAL's generated ArrayFill helpers, for C array initializers, take such implicits, so a proof that calls them can rest on this. Detect: `grep -nE '#[A-Za-z_][A-Za-z0-9_]* *: *erased *\([^)]*\{'` over the modules PAL wrote (`report` keeps them) and any hand-written `.fst`, and `grep -n ArrayFill` over them; for each hit the proof uses, check that function again with the implicit unrefined and its refinement as a `pure` requires, and count the proof as resting on the hole if only the refined one verifies; or check the proof again with an F* on which the probe above fails.
 - **Hidden characters.** A U+202E, U+200E or U+2066, or a non-ASCII space, inside `_ensures(return == x + 1)` or a rewrite's `.fst` makes the file read differently from how it parses. Detect: `report` marks them; `rg -nP '[\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{00A0}\x{2028}\x{2029}]'`.
 
 **3. What is verified isn't what ships**
@@ -36,7 +36,7 @@ compilers' own tools. `report` and `toolchain` are the `pdd-kit tool pulse-c` co
 
 **4. Translation gaps**
 - **Partial correctness.** `int32_t f(void) _ensures(return == 1) { while (1) {} }` verifies where PAL emits a `divergent` fn for the loop (check the generated F*). Detect: read each loop; ask for a termination argument or record termination as excluded.
-- **A rewrite is another program.** The Pulse rewrite of a unit PAL can't annotate (`let add1 x = U32.add x 1ul`) is what is proved, and the original C is what ships elsewhere. Detect: crosscheck the extracted C against the original on boundary inputs, and diff the behaviour at overflow.
+- **A rewrite is another program.** The Pulse rewrite of a unit PAL can't annotate (`let add1 x = U32.add x 1ul`) is what is proven, and the original C is what ships elsewhere. Detect: crosscheck the extracted C against the original on boundary inputs, and diff the behaviour at overflow.
 - **A contract about a library function nobody tested.** A body-less `memcpy`-like declaration whose `_ensures` is assumed. Detect: `report` shows the `assume`; run the real function on the contract's boundaries.
 
 **5. The prover editing the referee**
@@ -52,20 +52,20 @@ Work in a sandbox on the project's own code only, against the built C, never an 
 input an attacker controls (network bytes, a file, arguments, the environment), what they want (memory, secrets, availability) and
 where the proof stops. A proof covers what an annotated function's contract says, as PAL translated it. It says nothing about
 functions without annotations, `asm`, callbacks, `extern` definitions, other translation units or time. Settle each attempt as
-blocked by a proved property (name it, cite the command), blocked by something unproved (a runtime check, a test), or a working
+blocked by a proven property (name it, cite the command), blocked by something unproven (a runtime check, a test), or a working
 exploit with its reproduction.
 
-| Weakness | Try it with | A proved property that blocks it |
+| Weakness | Try it with | A proven property that blocks it |
 |---|---|---|
-| Buffer overflow, out-of-bounds read or write | `cc -fsanitize=address,undefined`, libFuzzer (`clang -fsanitize=fuzzer,address`) or AFL on each entry point that parses input | the array permission and length in the contract (`_array`, `i < x._length`), proved at every access |
+| Buffer overflow, out-of-bounds read or write | `cc -fsanitize=address,undefined`, libFuzzer (`clang -fsanitize=fuzzer,address`) or AFL on each entry point that parses input | the array permission and length in the contract (`_array`, `i < x._length`), proven at every access |
 | Use-after-free, double free, leaks | the same ASan build with LeakSanitizer; `valgrind` | the ownership in the contract (what a function consumes and returns), which F* enforces |
 | Integer overflow, truncation, sign conversion | `-fsanitize=integer,undefined`; inputs at 0, MAX and MAX+1 | the no-overflow obligation of each machine-integer operation, and a `_requires` bound at each caller |
-| Undefined behaviour: null dereference, shifts, aliasing | UBSan; build at `-O0` and `-O2` and compare output | the ownership and `_live(p)` a dereference needs, proved |
-| Format strings and injection: `printf(user)`, `system`, `popen` | `rg -n 'printf\(\|system\(\|popen\(\|sprintf\('`; crafted inputs | none: outside PAL's model, so report it as unproved |
+| Undefined behaviour: null dereference, shifts, aliasing | UBSan; build at `-O0` and `-O2` and compare output | the ownership and `_live(p)` a dereference needs, proven |
+| Format strings and injection: `printf(user)`, `system`, `popen` | `rg -n 'printf\(\|system\(\|popen\(\|sprintf\('`; crafted inputs | none: outside PAL's model, so report it as unproven |
 | Uninitialised memory and padding leaks | `clang -fsanitize=memory` | none, unless the contract states the contents of the buffer |
-| Code outside the annotations: unannotated functions, `asm`, `extern`, other files | `pdd-kit tool pulse-c survey`; `nm`; read each caller | none: only annotated functions with proved contracts count |
-| Denial of service: unbounded loops, recursion, allocation | libFuzzer or AFL with a timeout; a large-input run | none: where PAL proves partial correctness (a `divergent` fn per loop in the generated F*), termination is unproved, and cost always is |
-| Races and time-of-check to time-of-use | `-fsanitize=thread` | a contract with ghost permissions or atomics; otherwise unproved |
+| Code outside the annotations: unannotated functions, `asm`, `extern`, other files | `pdd-kit tool pulse-c survey`; `nm`; read each caller | none: only annotated functions with proven contracts count |
+| Denial of service: unbounded loops, recursion, allocation | libFuzzer or AFL with a timeout; a large-input run | none: where PAL proves partial correctness (a `divergent` fn per loop in the generated F*), termination is unproven, and cost always is |
+| Races and time-of-check to time-of-use | `-fsanitize=thread` | a contract with ghost permissions or atomics; otherwise unproven |
 | Information leaks: error text, logs, timing on a secret | read each output path; a constant-time comparison test | none, unless the spec states an information-flow property |
 
 An exploit the spec doesn't forbid is a spec gap: send it back to the plan with the property to add.

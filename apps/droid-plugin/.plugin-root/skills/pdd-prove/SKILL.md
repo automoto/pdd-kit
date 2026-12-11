@@ -10,7 +10,7 @@ license: MIT
 # Prove code against its plan
 
 A proof counts only when the spec it proves is the approved one, the checker really ran on it, and the
-code people run is the code that was proved. Each step below protects one of those.
+code people run is the code that was proven. Each step below protects one of those.
 
 Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
 (`pdd-kit-manual`, Show the person where the run is):
@@ -28,7 +28,7 @@ Record each step for the person as you reach it, with `pdd-kit tool progress rec
 
 Read the plan and its formal files, and prove those. For a plan in `.pdd-kit/plans/<slug>/`, read `plan.md`
 and `decisions.md`. A status other than `ready to prove` means the plan wasn't approved: say so in the report,
-and prove it only when the person asked for this plan to be proved. Never regenerate contracts from the
+and prove it only when the person asked for this plan to be proven. Never regenerate contracts from the
 plan's prose, weaken a clause, add a precondition, or change approved behavior to make a proof go through: a spec
 that is wrong or can't be met is a plan change, so stop and say so, and revise it with `pdd-plan`
 where you may. `pdd-kit tool <backend> knowledge <source file>` names the backend's skills and
@@ -41,12 +41,12 @@ your best judgment where it records none, and list every judgment call and assum
 
 Prove with the backend's prove command until it exits 0, on the code where it lives, as its skill
 shows. An in-place backend proves the user's own functions in their own files: the plan's stub marker
-comes off and the real body is proved, the contract and SPOTs stay exactly as approved, and nothing is
-copied into a folder of its own (never `verified/`). A model is proved where the plan put it, under
+comes off and the real body is proven, the contract and SPOTs stay exactly as approved, and nothing is
+copied into a folder of its own (never `verified/`). A model is proven where the plan put it, under
 `models/`. Use `ast_grep` for structural code search before text search (see its tool description).
 
 - Prove each entrypoint the plan names as itself: the function the host's router, command table or
-  view tree registers is the one the checker proved, its own body included. A wrapper around a proved
+  view tree registers is the one the checker proved, its own body included. A wrapper around a proven
   core leaves the code around the call unchecked.
 - Add no `assume`, `admit`, `sorry` or unchecked axiom, and trust nothing the plan's TCB doesn't
   list. Each assumption that stays carries its `// TRUSTED: <why>` comment directly above it; the
@@ -54,7 +54,7 @@ copied into a folder of its own (never `verified/`). A model is proved where the
   tools (`report` and `trust`, as its skill says) show what is trusted.
 - When the tool refuses a construct, read its source at the installed version
   (`pdd-kit tool <backend> source`) and probe the construct before you change the code. Change only
-  that construct, and keep the entrypoint's body proved.
+  that construct, and keep the entrypoint's body proven.
 - Keep the project's own tests passing. Tests are evidence, never proof.
 
 ## 3. Let others try to break it
@@ -77,7 +77,7 @@ They also look for an input where the code and the spec disagree, since a checke
 assumption can be wrong. Each runs the checker itself and reports what it finds as a failing test or
 counterexample, with the command, exit code and output, or says it couldn't break the claim and what it
 tried. One check is always theirs: is each entrypoint the host registers itself specified and
-proved, with each call it makes outside verification a trusted piece
+proven, with each call it makes outside verification a trusted piece
 the plan states? Mutation-test the code with the backend's `mutate` tool too: a mutant that survives
 is behavior nothing pins. Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set
 once before `spec-quality`, which reads only a full run. A unit whose only code is the exact text of its strings has no
@@ -108,9 +108,9 @@ the verified code.
 
 ## Report
 
-Lead with the outcome: **pass** (each entrypoint proved as itself, attacked, and integrated, with each
+Lead with the outcome: **pass** (each entrypoint proven as itself, attacked, and integrated, with each
 command and exit code), **blocked** (a concrete blocker such as missing source or a contract the code
 can't meet), or **fail** (rounds ran out, naming what remains). Then give coverage, limitations, the
 trusted pieces, the assumptions and judgment calls, and how the build and CI now gate the proof. Only a
 pass is a proof. Write it as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools):
-"each handler is proved directly in the real code", "the proofs assume SQLite stores what it's given".
+"each handler is proven directly in the real code", "the proofs assume SQLite stores what it's given".

@@ -4,7 +4,7 @@ Verification has two kinds, and both answer different questions. **Formal verifi
 proof: it checks the selected executable contracts under stated assumptions. **Empirical
 verification** is strong tests and computer, browser, or terminal walkthroughs of application code
 whose behavior the proof assumes, including adapters, bindings, I/O, and interactive interfaces.
-Some properties can't be proved at all, such as what a trusted body really does, a screen refreshing, a
+Some properties can't be proven at all, such as what a trusted body really does, a screen refreshing, a
 network call, timing, or a third party's behavior; empirical verification is how those get checked, not a
 weaker proof. Passing empirical verification does not remove the assumptions or establish a proof of an
 excluded body. When reporting to the engineer, say which kind of verification you mean; never write

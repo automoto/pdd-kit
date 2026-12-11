@@ -983,7 +983,7 @@ test("a mutation report naming a mutant of a file it doesn't hash, or a mutant p
     assert.ok(invented.problems.includes(`Increment: the spec mutation reports list ${qualityFiles.spec}:invented@9:9, which pdd-kit's mutate doesn't make of ${qualityFiles.spec}.`));
     // On the ledger, the chosen mutant it replaced has no outcome, and the invented one is evidence for nothing.
     const hash = whole.files[0]!.sha256.slice(0, 12);
-    assert.ok(invented.problems.includes(`UNPROVED   ${qualityFiles.spec}:${whole.mutants[0]!.line}  mutant ${JSON.stringify(spec)} ${whole.mutants[0]!.id}#${hash}: the tools' output holds no evidence for it`), invented.problems.join("\n"));
+    assert.ok(invented.problems.includes(`UNPROVEN   ${qualityFiles.spec}:${whole.mutants[0]!.line}  mutant ${JSON.stringify(spec)} ${whole.mutants[0]!.id}#${hash}: the tools' output holds no evidence for it`), invented.problems.join("\n"));
     assert.ok(invented.problems.includes(`STRAY      ${qualityFiles.spec}:${whole.mutants[0]!.line}  mutant ${JSON.stringify(spec)} ${qualityFiles.spec}:invented@9:9#${hash}: evidence for nothing the account had to check`), invented.problems.join("\n"));
 });
 
@@ -995,8 +995,8 @@ test("a mutation report must hold an outcome for exactly the mutants its run cho
     const spec = given[0]!.mutation[0]!.report;
     const ten = await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 10 });
     const hash = ten.files[0]!.sha256.slice(0, 12);
-    const line = (kind: "UNPROVED" | "STRAY", mutant: { id: string; line: number }) =>
-        kind === "UNPROVED" ? `UNPROVED   ${qualityFiles.spec}:${mutant.line}  mutant ${JSON.stringify(spec)} ${mutant.id}#${hash}: the tools' output holds no evidence for it`
+    const line = (kind: "UNPROVEN" | "STRAY", mutant: { id: string; line: number }) =>
+        kind === "UNPROVEN" ? `UNPROVEN   ${qualityFiles.spec}:${mutant.line}  mutant ${JSON.stringify(spec)} ${mutant.id}#${hash}: the tools' output holds no evidence for it`
             : `STRAY      ${qualityFiles.spec}:${mutant.line}  mutant ${JSON.stringify(spec)} ${mutant.id}#${hash}: evidence for nothing the account had to check`;
     const judged = async (report: object) => {
         await writeFile(spec, JSON.stringify(report));
@@ -1004,26 +1004,26 @@ test("a mutation report must hold an outcome for exactly the mutants its run cho
     };
     // As mutate wrote it, the run is justified, and only its bars speak.
     const asWritten = await judged(ten);
-    assert.deepEqual(asWritten.problems.filter(problem => /^(UNPROVED|STRAY|SKIPPED|EMPTY|UNKNOWN) /.test(problem)), []);
+    assert.deepEqual(asWritten.problems.filter(problem => /^(UNPROVEN|STRAY|SKIPPED|EMPTY|UNKNOWN) /.test(problem)), []);
     // One chosen mutant left out, with the counts made to add up: the run still chose it.
     const lost = ten.mutants[3]!;
     const dropped = await judged({ ...ten, mutants: ten.mutants.filter(mutant => mutant !== lost), generated: 9, killed: 9, planned: 9 });
     assert.equal(dropped.status, "fail");
-    assert.ok(dropped.problems.includes(line("UNPROVED", lost)), dropped.problems.join("\n"));
+    assert.ok(dropped.problems.includes(line("UNPROVEN", lost)), dropped.problems.join("\n"));
     // Another report that holds the lost mutant's outcome doesn't make up for it: each report answers for its own run.
     const whole = join(dirname(spec), "spec-whole.json");
     await writeFile(whole, JSON.stringify(ten));
     const both = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: whole, survivors: [] }, ...given[0]!.mutation] }]);
-    assert.ok(both.problems.includes(line("UNPROVED", lost)), both.problems.join("\n"));
+    assert.ok(both.problems.includes(line("UNPROVEN", lost)), both.problems.join("\n"));
     // One the run didn't choose, swapped in for a chosen one.
     const all = await mutationReport(cwd, "spec", [qualityFiles.spec]);
     const outside = all.mutants.find(mutant => !ten.mutants.some(chosen => chosen.id === mutant.id))!;
     const swapped = await judged({ ...ten, mutants: [...ten.mutants.slice(0, 9), outside] });
     assert.ok(swapped.problems.includes(line("STRAY", outside)), swapped.problems.join("\n"));
-    assert.ok(swapped.problems.includes(line("UNPROVED", ten.mutants[9]!)), swapped.problems.join("\n"));
+    assert.ok(swapped.problems.includes(line("UNPROVEN", ten.mutants[9]!)), swapped.problems.join("\n"));
     // The same outcomes under another seed: that seed's first ten aren't these.
     const reseeded = await judged({ ...ten, seed: "s2" });
-    assert.ok(reseeded.problems.some(problem => problem.startsWith("UNPROVED ")) && reseeded.problems.some(problem => problem.startsWith("STRAY ")), reseeded.problems.join("\n"));
+    assert.ok(reseeded.problems.some(problem => problem.startsWith("UNPROVEN ")) && reseeded.problems.some(problem => problem.startsWith("STRAY ")), reseeded.problems.join("\n"));
     // A plan of more mutants than the files give.
     const overplanned = await judged({ ...all, planned: all.mutants.length + 1, generated: all.mutants.length + 1 });
     assert.equal(overplanned.status, "fail");

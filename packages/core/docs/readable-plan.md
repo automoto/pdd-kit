@@ -51,7 +51,7 @@ Each invariant is a fold whose title is its sentence. Read the titles to see eve
 
 Tests in a plan include its [SPOTs](../../../docs/reference/glossary.md#spot) (Small Proof-Oriented Tests). A SPOT is a small, concrete example that the proof tool, such as Verus for Rust, proves from the spec alone. Your agent runs these checks while it plans, so the `@proved`, `@checked`, and `@refuted` tags are results. A `@refuted` test is a good outcome: it shows that the wrong result cannot happen.
 
-These tags give the status of the example, not of your code. `@proved` means that the formal spec implies the example, and `@refuted` means that the formal spec rules out the wrong result. Your code is proved only later, when your agent proves the plan.
+These tags give the status of the example, not of your code. `@proved` means that the formal spec implies the example, and `@refuted` means that the formal spec rules out the wrong result. Your code is proven only later, when your agent proves the plan.
 
 <details>
 <summary>Exact layout rules</summary>
@@ -87,7 +87,7 @@ A plan becomes ready in this order:
 
 To see what is still missing, read the status in `decisions.md`, run `pdd-kit tool plan check`, and read your agent's report. An open question keeps the status at `draft`. You can still ask your agent to prove the code with the assumption that the plan records. The report then says that you did not approve the plan.
 
-"Ready to prove" means that the plan is complete, the plan check passes, and the reviewers approved the spec. "Proved" means that the proof tool then checked your code against the plan, and the report says so.
+"Ready to prove" means that the plan is complete, the plan check passes, and the reviewers approved the spec. "Proven" means that the proof tool then checked your code against the plan, and the report says so.
 
 ## Check a plan's shape
 

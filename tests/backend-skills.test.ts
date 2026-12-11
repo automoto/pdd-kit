@@ -59,7 +59,7 @@ for (const [id, name] of Object.entries(backendSkill)) {
     }
 
     const attack = section(text, "Attacking it as an attacker");
-    assert.match(attack, /\| Weakness \| Try it with \| A proved property that blocks it \|/, `${name}: the attack table`);
+    assert.match(attack, /\| Weakness \| Try it with \| A proven property that blocks it \|/, `${name}: the attack table`);
     assert.ok(attack.split("\n").filter(line => line.startsWith("| ") && !line.startsWith("| Weakness") && !line.startsWith("|---")).length >= 5, `${name}: the attack table has rows`);
     assert.match(attack, /sandbox/, `${name}: attacks run in a sandbox`);
     assert.match(attack, /spec gap/, `${name}: an exploit the spec doesn't forbid is a spec gap`);

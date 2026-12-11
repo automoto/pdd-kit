@@ -407,7 +407,7 @@ test("pulse-c: an outside function is proved elsewhere only when another run of 
   await definition(plusOne);
   const passed = await gate();
   assert.equal(passed.ok, true, passed.text);
-  assert.match(passed.text, /^proved {5}inc {2}PAL wrote a proved Func_inc with the same contract from lib\/inc\.c$/m);
+  assert.match(passed.text, /^proven {5}inc {2}PAL wrote a proven Func_inc with the same contract from lib\/inc\.c$/m);
   assert.match((await gate(false)).text, /^MISSING {4}the outside function inc, whose contract PAL assumes {2}lib\/inc\.h:4 /m, "a unit's own run can't see the body, so it is an assumption there");
   await definition("True");
   assert.match((await gate()).text, /^MISSING {4}the outside function inc, whose contract PAL assumes {2}lib\/inc\.h:4 /m, "a body proved against another contract proves nothing of this one");
@@ -661,7 +661,7 @@ test("pulse-c: the trust account reads a compilation database only as a regular 
 });
 
 /** The line the account prints for a function a run's C file defines with no module PAL proved for it. */
-const unproved = (file: string, line: number, name: string, emitted = name) => `UNPROVED   ${file}:${line} ${name}  pal-function ${emitted} at ${file}:${line} in run 1: the tools' output holds no evidence for it`;
+const unproved = (file: string, line: number, name: string, emitted = name) => `UNPROVEN   ${file}:${line} ${name}  pal-function ${emitted} at ${file}:${line} in run 1: the tools' output holds no evidence for it`;
 
 test("pulse-c: each function a run's C file defines needs a module PAL proved for that very definition, by its name, file and line, so an empty translation, a lost module, one at another line and one F* rejected leave it unproved", async t => {
   const root = await project(t, {
@@ -778,7 +778,7 @@ test("pulse-c: PAL leaves out only what it documents, each with a SKIP line: a f
   ]) assert.ok(lines.includes(expected), `${expected}\n${result.text}`);
   assert.match(result.text, /^SKIP {7}a\.c:5 {2}__pal_let_anchor_\d+: PAL's anchor for a pal\.h Pulse block, which it reads as Pulse and the build's C never holds$/m);
   assert.equal(lastLine(result.text), "trust account: 5 problem(s): read the lines above", result.text);
-  assert.doesNotMatch(result.text, /^(?:UNPROVED|STRAY) .*(?:user|helper|skipped)\b/m, "a proved function, a header's function PAL proved where it is called, and an ignored one are accounted for");
+  assert.doesNotMatch(result.text, /^(?:UNPROVEN|STRAY) .*(?:user|helper|skipped)\b/m, "a proved function, a header's function PAL proved where it is called, and an ignored one are accounted for");
 });
 
 /** Whether the build's cc is GCC, which compiles a nested function that clang refuses. */
@@ -1416,7 +1416,7 @@ test("pulse-csharp: the account is justified only when every member palcs must v
 
   // palcs emitted nothing for Down, and said nothing: the account can't be justified on Up alone.
   const dropped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up") }, [construct("Up", 5)]);
-  assert.match(dropped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) {2}verified Inc\.cs:6:22: the tools' output holds no evidence for it$/m, dropped.text);
+  assert.match(dropped.text, /^UNPROVEN {3}Inc\.cs:7 Inc\.Down\(int\) {2}verified Inc\.cs:6:22: the tools' output holds no evidence for it$/m, dropped.text);
   assert.match(dropped.text, /^EXEMPT {5}Inc\.cs:9 {2}Inc\.Twice\(int\): ghost: a \[Spec\], \[Lemma\] or \[Model\]$/m);
   assert.match(dropped.text, /^trust account: 1 problem\(s\): read the lines above$/m);
   assert.equal(dropped.ok, false);
@@ -1430,7 +1430,7 @@ test("pulse-csharp: the account is justified only when every member palcs must v
   const escape = JSON.stringify({ msg: ["Assumed: x"], level: "Warning", range: null, number: 335, ctx: [] });
   const escaped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": `${escape}\n${verifiedModule("Func_Inc_Down")}` }, [construct("Up", 5), construct("Down", 6)]);
   assert.match(escaped.text, /^ESCAPE {5}F\* reports 335/m);
-  assert.match(escaped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) /m);
+  assert.match(escaped.text, /^UNPROVEN {3}Inc\.cs:7 Inc\.Down\(int\) /m);
   assert.equal(escaped.ok, false);
 });
 
@@ -1446,8 +1446,8 @@ test("pulse-csharp: a property's getter and setter are each a member to verify, 
     { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
   ];
   const setterDropped = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
-  assert.match(setterDropped.text, /^UNPROVED {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
-  assert.doesNotMatch(setterDropped.text, /UNPROVED {3}Box\.cs:6 Box\.N\.get/);
+  assert.match(setterDropped.text, /^UNPROVEN {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
+  assert.doesNotMatch(setterDropped.text, /UNPROVEN {3}Box\.cs:6 Box\.N\.get/);
   assert.equal(setterDropped.ok, false);
 
   // A getter whose function's name only looks like a setter's (A_set_B.my_set_x) is the getter's evidence: a setter's
@@ -1509,10 +1509,10 @@ test("pulse-csharp, evidence ablation: each piece of evidence palcs and F* leave
   const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
   // Each function palcs emits for a member, where palcs records its C# start (0-based), and how the account names the member.
   const functions = [
-    { name: "Box_Up", line: 7, character: 22, member: /^UNPROVED {3}Box\.cs:8 Box\.Up\(int\) {2}verified /m },
-    { name: "Box_N", line: 9, character: 15, member: /^UNPROVED {3}Box\.cs:10 Box\.N\.get {2}verified /m },
-    { name: "Box_set_N", line: 9, character: 15, member: /^UNPROVED {3}Box\.cs:10 Box\.N\.set {2}verified /m },
-    { name: "Box_Id", line: 13, character: 22, member: /^UNPROVED {3}Box\.cs:14 Box\.Id\(int\) {2}verified /m },
+    { name: "Box_Up", line: 7, character: 22, member: /^UNPROVEN {3}Box\.cs:8 Box\.Up\(int\) {2}verified /m },
+    { name: "Box_N", line: 9, character: 15, member: /^UNPROVEN {3}Box\.cs:10 Box\.N\.get {2}verified /m },
+    { name: "Box_set_N", line: 9, character: 15, member: /^UNPROVEN {3}Box\.cs:10 Box\.N\.set {2}verified /m },
+    { name: "Box_Id", line: 13, character: 22, member: /^UNPROVEN {3}Box\.cs:14 Box\.Id\(int\) {2}verified /m },
   ];
   const constructs = functions.map(entry => ({ module: `Func_${entry.name}`, file: `Func_${entry.name}.fst`, construct: `func_${entry.name}`, source: { file, range: { start: { line: entry.line, character: entry.character }, end: { line: entry.line, character: entry.character + 1 } } } }));
   const ir = "method Box_Id(Int x) : Int\n  requires IrInlinePulse { Loc = Box.cs(13,16), Type = Bool, Text = True }\n";
@@ -1629,7 +1629,7 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
   type Ablation = { name: string; file?: string; change?: (text: string) => string | undefined; adds?: Record<string, string>; shows: RegExp[]; problems: number; windows?: true };
   /** A module of hand-written Pulse that F* verified, beside PAL's target facts and their 335s, as an _include_pulse block of that name makes. */
   const rawPulse = (module: string) => ({ [`out/${module}.fst`]: `${palHeader(module)}${targetFacts}let helper (x: int) : int = x\n`, [`out/${module}.fst.messages`]: targetMessages(module) });
-  const unproved = (name: string, line: number) => new RegExp(`^UNPROVED {3}lib/unit\\.c:${line} ${name} {2}pal-function ${name} at lib/unit\\.c:${line} in run 1: the tools' output holds no evidence for it$`, "m");
+  const unproved = (name: string, line: number) => new RegExp(`^UNPROVEN {3}lib/unit\\.c:${line} ${name} {2}pal-function ${name} at lib/unit\\.c:${line} in run 1: the tools' output holds no evidence for it$`, "m");
   const escape = (module: string, line: number, marker: string, text: string) => new RegExp(`^ESCAPE {5}generated ${module}\\.fst:${line}: ${marker}: ${text}.* {2}\\(an assume or admit is never trusted`, "m");
   const skipped = /^SKIPPED {4}lib\/unit\.c in run 1: no obligation was enumerated from it, and nothing says it holds none$/m;
   const unstated = /^MISSING {4}the outside function ext_double, whose contract PAL assumes {2}lib\/unit\.c:3 {2}\(PAL reads its contract at this declaration, which doesn't state it/m;
@@ -1749,7 +1749,7 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   const passed = await gate(["src/price.ts", "src/bump.ts"]);
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
-  assert.match(passed.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(passed.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
 
   const alone = await gate(["src/price.ts"]);
   assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
@@ -1764,7 +1764,7 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
 
   const renamedMatchers = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "match bump.spec_triple.match_1 x" }), record("bump.spec", "«bump.proof»", "theorem", { type: "match bump.spec.match_1 x" }), states("bump.spec", "bump.spec_triple")] });
   assert.equal(renamedMatchers.ok, true, renamedMatchers.text);
-  assert.match(renamedMatchers.text, /^proved {5}bump {2}src\/bump\.ts {2}«bump\.proof» proves bump\.spec, the generated bump\.spec_triple$/m, "printed types that differ only where Lean's kernel finds them equal, such as each declaration's own matcher names, are the proof");
+  assert.match(renamedMatchers.text, /^proven {5}bump {2}src\/bump\.ts {2}«bump\.proof» proves bump\.spec, the generated bump\.spec_triple$/m, "printed types that differ only where Lean's kernel finds them equal, such as each declaration's own matcher names, are the proof");
 
   const printedAlike = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "triple of bump" })] });
   assert.match(printedAlike.text, /^NO PROOF {3}bump {2}src\/bump\.ts /m, "a printed type alike, with no word from Lean's kernel, isn't the proof");
@@ -1801,7 +1801,7 @@ test("LemmaScript: the gate runs every soundness check resolution runs, so a uni
   assert.doesNotMatch(clean.text, /^UNSOUND/m);
   const unsound = await gate(["src/clamp.ts", "src/state.ts", "src/getter.ts"]);
   assert.equal(unsound.ok, false, unsound.text);
-  assert.match(unsound.text, /^proved {5}add {2}src\/state\.ts /m, "its proof builds");
+  assert.match(unsound.text, /^proven {5}add {2}src\/state\.ts /m, "its proof builds");
   assert.match(unsound.text, /^UNSOUND {4}src\/state\.ts:4 {2}module state: `add` mentions `total`, a module-scope `let` declared on line 1/m);
   assert.match(unsound.text, /^UNSOUND {4}src\/getter\.ts:3 {2}accessor: defines the accessor `get v`/m);
   assert.doesNotMatch(unsound.text, /^UNSOUND {4}src\/clamp\.ts/m);
@@ -1894,7 +1894,7 @@ test("LemmaScript: the account is a ledger's, each function lsc extracts and eac
   const unproved = await gate(["src/bump.ts"], { audit: { bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" })] } });
   assert.equal(unproved.ok, false, unproved.text);
   assert.match(unproved.text, /^NO PROOF {3}bump {2}src\/bump\.ts /m);
-  assert.match(unproved.text, /^UNPROVED {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: the tools' output holds no evidence for it$/m);
+  assert.match(unproved.text, /^UNPROVEN {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: the tools' output holds no evidence for it$/m);
   assert.equal(last(unproved.text), "trust account: 1 problem(s): read the lines above", "a function with no proof is one problem, the obligation its NO PROOF line names");
 
   const unread = await gate(["src/bump.ts", "src/other.ts"]);
@@ -1904,8 +1904,8 @@ test("LemmaScript: the account is a ledger's, each function lsc extracts and eac
 
   const unbuilt = await gate(["src/bump.ts"], { build: { code: 1, stdout: "", stderr: "error: bump.proof.lean:3:2: unsolved goals" } });
   assert.equal(unbuilt.ok, false, unbuilt.text);
-  assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}audit src\/bump\.ts: the tools' output holds no evidence for it$/m, "a file whose audit never ran has its audit left without evidence");
-  assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: /m);
+  assert.match(unbuilt.text, /^UNPROVEN {3}src\/bump\.ts {2}audit src\/bump\.ts: the tools' output holds no evidence for it$/m, "a file whose audit never ran has its audit left without evidence");
+  assert.match(unbuilt.text, /^UNPROVEN {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: /m);
 });
 
 // The evidence-ablation suite for LemmaScript's account. On a unit the account justifies (a file, its test with a SPOT
@@ -2034,7 +2034,7 @@ test("LemmaScript, evidence ablation, before Lean: lsc's reports of each file, e
 });
 
 test("LemmaScript, evidence ablation, Lean: lake build, each line of Lean's audit of each file, and each run that checks the refuted SPOT, changed or taken away in turn, leave the account unjustified, naming why", async t => {
-  const unproved = (file: string, kind: string, name = "") => new RegExp(`^UNPROVED {3}${file.replaceAll(".", "\\.")} {2}${kind} ${name ? `${name} in ` : ""}${file.replaceAll(".", "\\.")}: the tools' output holds no evidence for it$`, "m");
+  const unproved = (file: string, kind: string, name = "") => new RegExp(`^UNPROVEN {3}${file.replaceAll(".", "\\.")} {2}${kind} ${name ? `${name} in ` : ""}${file.replaceAll(".", "\\.")}: the tools' output holds no evidence for it$`, "m");
   const everyUnproved = [unproved("src/clamp.ts", "proof", "clamp"), unproved("src/clamp.ts", "audit"), unproved("src/clamp.test.ts", "proof", "inside"), unproved("src/clamp.test.ts", "audit"), unproved("src/clamp.test.ts", "refuted", "refuted")];
   const unbuilt = (why: string) => ["src/clamp.ts", "src/clamp.test.ts"].map(file => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")} didn't run: lake build of its Lake package's modules ${why}`, "m"));
   const refuted = unproved("src/clamp.test.ts", "refuted", "refuted");
@@ -2082,7 +2082,7 @@ test("LemmaScript, evidence ablation, mutate's check step: each run that checks 
   const root = realpathSync.native(await project(t, lemmascriptUnit));
   const noTools = temporary("pdd-kit-refute-no-tools-");
   const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
-  const refutedUnproved = /^UNPROVED {3}src\/clamp\.test\.ts {2}refuted refuted in src\/clamp\.test\.ts: /m;
+  const refutedUnproved = /^UNPROVEN {3}src\/clamp\.test\.ts {2}refuted refuted in src\/clamp\.test\.ts: /m;
   /** One variant: a change to every run `run` names, or the fake Lean's own answer, or the project or the step's environment. */
   type Variant = { name: string; run?: string; change?: (result: RunResult) => RunResult; refute?: FakeRefute; file?: { path: string; change: (text: string) => string | undefined }; env?: NodeJS.ProcessEnv; shows: RegExp[]; problems: number; refutedOnly?: true; windows?: true };
   const variants: Variant[] = [
@@ -2220,8 +2220,8 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   const gate = (files: string[], extract: Record<string, object> = answers.extract) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, extract }), typescript: checkoutTypeScript });
   const passed = await gate(["src/rules.ts", "src/rules.test.ts", "src/folder.ts"]);
   assert.equal(passed.ok, true, passed.text);
-  assert.match(passed.text, /^proved {5}check {2}imported from src\/rules\.ts, which this gate checks too$/m);
-  assert.match(passed.text, /^proved {5}inside {2}imported from src\/folder\.ts through src\/rules\.ts, which this gate checks too$/m);
+  assert.match(passed.text, /^proven {5}check {2}imported from src\/rules\.ts, which this gate checks too$/m);
+  assert.match(passed.text, /^proven {5}inside {2}imported from src\/folder\.ts through src\/rules\.ts, which this gate checks too$/m);
 
   const unchecked = await gate(["src/rules.ts", "src/rules.test.ts"]);
   assert.equal(unchecked.ok, false, unchecked.text);
@@ -2231,13 +2231,13 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   const otherAxiom = await gate(["src/rules.ts", "src/rules.test.ts", "src/folder.ts"], { ...answers.extract, "rules.test.ts": { functions: [fn("twice")], externs: [extern("check"), extern("inside", ["false"])] } });
   assert.equal(otherAxiom.ok, false, otherAxiom.text);
   assert.match(otherAxiom.text, /^IMPORT {5}src\/rules\.ts:1 {2}imports inside from src\/folder\.ts through src\/rules\.ts, but lsc's axiom inside_spec here states ensures false, and src\/folder\.ts proves ensures \\result >= 0: /m);
-  assert.doesNotMatch(otherAxiom.text, /^proved {5}inside {2}imported from src\/folder\.ts through/m, "the core's own import, which lsc writes the proved contract for, is still proved");
+  assert.doesNotMatch(otherAxiom.text, /^proven {5}inside {2}imported from src\/folder\.ts through/m, "the core's own import, which lsc writes the proved contract for, is still proved");
 
   // A test that reaches two imports of the name from different modules, one through files the gate doesn't check: lsc
   // may write either's contract, so neither is taken, and a TRUSTED comment in an unchecked file carries nothing.
   const shadowed = await gate(["src/rules.ts", "src/shadow.test.ts", "src/folder.ts"]);
   assert.equal(shadowed.ok, false, shadowed.text);
-  assert.doesNotMatch(shadowed.text, /^proved {5}inside {2}imported from src\/folder\.ts through/m, "a nearer import of the name never shadows a deeper one");
+  assert.doesNotMatch(shadowed.text, /^proven {5}inside {2}imported from src\/folder\.ts through/m, "a nearer import of the name never shadows a deeper one");
   assert.match(shadowed.text, /^MISSING {4}imported inside, which no file this gate checks proves/m);
   assert.match(shadowed.text, /^MISSING {4}imported other through src\/wrap\.ts, which no file this gate checks proves/m, "the TRUSTED comment in wrap.ts, which the gate doesn't check, carries nothing");
   assert.doesNotMatch(shadowed.text, /^justified .*TRUSTED: wrap/m);
@@ -2250,7 +2250,7 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     const audit = { ...answers.audit, [`${stem}.test`]: [...provedAudit(`${stem}.test`, "both", ["propext", "check_spec", `${flat}_spec`, "inside_spec"]), ...["check", flat, "inside"].map(name => axiom(`${stem}.test`, name))] };
     const behind = await lemmascriptTrust({ files: ["src/rules.ts", `src/${stem}.test.ts`, "src/folder.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ extract, audit }), typescript: checkoutTypeScript });
     assert.equal(behind.ok, false, behind.text);
-    assert.doesNotMatch(behind.text, /^proved {5}inside {2}imported from src\/folder\.ts through/m, `${stem}: the import behind it is reached`);
+    assert.doesNotMatch(behind.text, /^proven {5}inside {2}imported from src\/folder\.ts through/m, `${stem}: the import behind it is reached`);
     assert.match(behind.text, /^MISSING {4}imported inside, which no file this gate checks proves/m, stem);
   }
 
@@ -2284,7 +2284,7 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     run: fakeRun({ extract: { "defs.ts": { functions: [proving("f")], externs: [] }, "method.ts": { functions: [proving("m")], externs: [extern("c.f")] } }, audit: { defs: provedAudit("defs", "f"), method: [...provedAudit("method", "m", ["propext", "c_f_spec"]), axiom("method", "c_f")] } }),
   });
   assert.equal(method.ok, false, method.text);
-  assert.doesNotMatch(method.text, /^proved {5}c\.f/m, "a method of the same name isn't the function the checked file proves");
+  assert.doesNotMatch(method.text, /^proven {5}c\.f/m, "a method of the same name isn't the function the checked file proves");
 
   // x.f reaches A's f through one checked file and B's f through another: two declarations of one name, so the first
   // file's TRUSTED comment, which speaks for A's, carries neither in the test.
@@ -2381,7 +2381,7 @@ test("LemmaScript: a call into a file the gate doesn't check is UNSOUND whatever
   await writeFile(join(root, "src/core.ts"), core);
   const checked = await gate(["src/core.ts", "src/ext.ts"]);
   assert.equal(checked.ok, true, checked.text);
-  assert.match(checked.text, /^proved {5}ext {2}imported from src\/ext\.ts, which this gate checks too$/m);
+  assert.match(checked.text, /^proven {5}ext {2}imported from src\/ext\.ts, which this gate checks too$/m);
 });
 
 test("LemmaScript: an //@ extern stands in only for a package's function: over a function of the repository outside the files the gate checks, it is UNSOUND when the function keeps state, when it changes what it is handed, and when its file can't be read, and the account says lsc assumes each extern pure", async t => {
@@ -2452,20 +2452,20 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   const refused = (result: { ok: boolean; text: string }, why: RegExp) => {
     assert.equal(result.ok, false, result.text);
     assert.match(result.text, new RegExp(`^IMPORT {5}src/price\\.ts:1 {2}imports bump from src/bump\\.ts, ${why.source}`, "m"));
-    assert.doesNotMatch(result.text, /^proved {5}bump {2}imported/m);
+    assert.doesNotMatch(result.text, /^proven {5}bump {2}imported/m);
   };
   const agrees = { params: [arg("x", int)], tsParams: simple("x") };
 
   // The same Lean types by place, whatever the call's signature names its parameters: proved.
   const same = await importing(agrees, { params: [arg("n", int)] });
   assert.equal(same.ok, true, same.text);
-  assert.match(same.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(same.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
   // lsc resolves the contract's names in price.ts's Lean, where the call's parameters are its own and every other name is
   // price.ts's own function, constant, type or import: a contract naming one is an assumption there, whatever bump.ts proves.
   const contract = (clause: string, call = "x") => importing({ ...agrees, ensures: [clause] }, { params: [arg(call, int)], ensures: [clause] });
   for (const clause of ["\\result >= x && forall(k: nat, 0 <= k && k < x ==> k <= \\result)", "\\result === ({ size: x, ok: x > 0 ? true : null }).size", "x in \\result && 'helper' !== \"x\" && x !== undefined"]) {
     const own = await contract(clause);
-    assert.match(own.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m, `${clause}\n${own.text}`);
+    assert.match(own.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m, `${clause}\n${own.text}`);
   }
   for (const [clause, names] of [["\\result === helper(x)", "`helper`"], ["\\result >= LIMIT || Math.max(x, 0) > 1", "`LIMIT`, `Math.max`"], ["\\result >= y.size() && forall(y, y.size() >= 0)", "`y.size`"], ["forall(k: Width, k <= \\result)", "the type `Width`"], ["forall(k: bump, k >= x)", "the type `bump`"], ["\\result === ({ size: x > 0 ? LIMIT : 0 }).size", "`LIMIT`"], ["forall(x, x >= 0) && x <= \\result", "`x`"], ["\\result === { x }.x && new Set<P>() !== null", "`new`"]] as const) {
     const foreign = await contract(clause, clause.startsWith("forall(x") ? "n" : "x");
@@ -2528,7 +2528,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   });
   assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports bump from src\/bump\.ts, where its parameter p \(argument 1\) is .*, whose P the two files' Lean declares otherwise: /m);
   assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports again from src\/bump\.ts, where its parameter q \(argument 1\) is .*, whose (?:P|Q) the two files' Lean declares otherwise: /m);
-  assert.doesNotMatch(both.text, /^proved {5}again {2}imported/m);
+  assert.doesNotMatch(both.text, /^proven {5}again {2}imported/m);
 
   // A checked file that only assumes the function (an //@ extern there) proves nothing: the import needs its own TRUSTED comment.
   const assumed = await lemmascriptTrust({
@@ -2537,7 +2537,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   });
   assert.equal(assumed.ok, false, assumed.text);
   assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
-  assert.doesNotMatch(assumed.text, /^proved {5}bump {2}imported/m);
+  assert.doesNotMatch(assumed.text, /^proven {5}bump {2}imported/m);
 });
 
 test("LemmaScript: an imported function's contract that names a helper is proved where it is imported only when that file imports the very helper the contract names, since lsc resolves the name in that file's Lean", async t => {
@@ -2572,7 +2572,7 @@ test("LemmaScript: an imported function's contract that names a helper is proved
   const ownHelper = "import { bump } from \"./bump\";\n\nexport function helper(x: number): number {\n  return 0;\n}\n\nexport function total(x: number): number {\n  return bump(x);\n}\n";
   const named = await gate(ownHelper, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(named.ok, false, named.text);
-  assert.doesNotMatch(named.text, /^proved {5}bump {2}imported/m);
+  assert.doesNotMatch(named.text, /^proven {5}bump {2}imported/m);
   assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
   const said = await gate(`// TRUSTED: price.ts's helper is not bump.ts's, and the axiom is taken as it reads here\n${ownHelper}`, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(said.ok, true, said.text);
@@ -2588,8 +2588,8 @@ test("LemmaScript: an imported function's contract that names a helper is proved
   const sameHelper = "import { bump, helper } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x) + helper(x);\n}\n";
   const tied = await gate(sameHelper, { functions: [defined("total")], externs: [bumpHere, helperHere] });
   assert.equal(tied.ok, true, tied.text);
-  assert.match(tied.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
-  assert.match(tied.text, /^proved {5}helper {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(tied.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(tied.text, /^proven {5}helper {2}imported from src\/bump\.ts, which this gate checks too$/m);
 });
 
 test("LemmaScript: an //@ extern of either file never stands for the helper an imported function's contract names, even under the helper's name", async t => {
@@ -2622,16 +2622,16 @@ test("LemmaScript: an //@ extern of either file never stands for the helper an i
     });
   };
   const hijacked = await gate(local, { ...extern("helper", ["\\result === 0"]), ...x });
-  assert.doesNotMatch(hijacked.text, /^proved {5}bump {2}imported/m, "price.ts's helper is its own //@ extern, not the helper bump.ts's proof covers");
+  assert.doesNotMatch(hijacked.text, /^proven {5}bump {2}imported/m, "price.ts's helper is its own //@ extern, not the helper bump.ts's proof covers");
   assert.match(hijacked.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, /m);
   // price.ts imports other.ts's helper itself: lsc's helper there is the very function bump.ts's proof read, so bump is proved.
   const importsHelper = "import { bump } from \"./bump\";\nimport { helper } from \"./other\";\n\nexport function total(x: number): number {\n  return bump(x) + helper(x);\n}\n";
   const shared = await gate(importsHelper, { ...extern("helper", []), ...x });
-  assert.match(shared.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(shared.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
   // bump.ts takes helper by an //@ extern of its own, which lsc reads before the import there: its proof rests on that
   // extern's contract, not on what price.ts's Lean calls helper.
   const assumedThere = await gate(importsHelper, { ...extern("helper", []), ...x }, "import { helper } from \"./other\";\n\n// TRUSTED: other.ts's helper adds one\n//@ extern helper\n//@ ensures \\result === x + 1\ndeclare function helperContract(x: number): number;\n\n//@ ensures \\result === helper(x)\nexport function bump(x: number): number {\n  return helper(x);\n}\n");
-  assert.doesNotMatch(assumedThere.text, /^proved {5}bump {2}imported/m);
+  assert.doesNotMatch(assumedThere.text, /^proven {5}bump {2}imported/m);
   assert.match(assumedThere.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, /m);
 });
 
@@ -2660,9 +2660,9 @@ test("LemmaScript: a call x.m(…) in an imported function's contract is proved 
   for (const clause of ["\\result === s.trim()", "\\result === (s).trim()", "\\result === (s.trim)()"]) {
     const bumpHere = { ...extern("bump", [clause]), ...text };
     const plain = await gate("import { bump } from \"./bump\";\n\nexport function total(t: string): string {\n  return bump(t);\n}\n", [bumpHere], clause);
-    assert.match(plain.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m, `${clause}: neither file's Lean has an extern s.trim, so it is String's trim on the parameter in both`);
+    assert.match(plain.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m, `${clause}: neither file's Lean has an extern s.trim, so it is String's trim on the parameter in both`);
     const namespaced = await gate("import { bump } from \"./bump\";\nimport * as s from \"./other\";\n\nexport function total(t: string): string {\n  return bump(s.trim(t));\n}\n", [bumpHere, { ...extern("s.trim", []), ...text }], clause);
-    assert.doesNotMatch(namespaced.text, /^proved {5}bump {2}imported/m, clause);
+    assert.doesNotMatch(namespaced.text, /^proven {5}bump {2}imported/m, clause);
     assert.match(namespaced.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `s\.trim`, /m, clause);
   }
 });
@@ -2898,7 +2898,7 @@ test("LemmaScript: each Lake package's modules are built before Lean's audit rea
   const broken = await gate({ code: 1, stdout: "✖ [3/5] Building «b.proof»\nerror: ././src/b.proof.lean:6:2: unsolved goals\nx : Int\n⊢ False\nerror: build failed", stderr: "" });
   assert.equal(broken.ok, false);
   for (const file of ["a", "b"]) assert.match(broken.text, new RegExp(`^PROBLEM {4}Lean's audit of src/${file}\\.ts didn't run: lake build of its Lake package's modules exited 1: error: \\./\\./src/b\\.proof\\.lean:6:2: unsolved goals, and the audit would read the \\.olean files an earlier build left$`, "m"), broken.text);
-  assert.doesNotMatch(broken.text, /^proved /m, "no file is audited from what an earlier build left");
+  assert.doesNotMatch(broken.text, /^proven /m, "no file is audited from what an earlier build left");
   assert.deepEqual(broken.lakeRuns.map(argv => argv[1]), ["build"], "the audit never runs");
 
   const sorried = await gate({ code: 0, stdout: "⚠ [4/5] Built «b.proof»\nwarning: ././src/b.proof.lean:4:8: declaration uses 'sorry'\nBuild completed successfully.", stderr: "" });
@@ -2920,7 +2920,7 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   const passed = await run();
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, /^refuted {4}refuted {2}src\/clamp\.test\.ts:12 /m);
-  assert.match(passed.text, /^proved {5}clamp {2}imported from src\/clamp\.ts, which this gate checks too$/m);
+  assert.match(passed.text, /^proven {5}clamp {2}imported from src\/clamp\.ts, which this gate checks too$/m);
   await writeFile(join(root, "src/app.tsx"), "import { refuted } from \"./clamp.test\";\nexport const view = () => refuted();\n");
   await writeFile(join(root, "src/barrel.ts"), "export * from \"./clamp.test\";\n");
   await writeFile(join(root, "src/legacy.cjs"), "const spots = require(\"./clamp.test\");\nmodule.exports = spots;\n");
@@ -2990,7 +2990,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(check, /^#print axioms inside\.spec$/m, "and Lean prints what it proved it with");
   assert.match(check, /^ {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10$/m, "each SPOT's script is an attempt, under the refuted SPOT's name");
   assert.match(check, /^ {8}all_goals \(try simp \(config := \{ decide := true \}\) \[Pure\.refuted, clamp_spec\] at \*\)$/m, "simp with the contracts the scratch types state");
-  assert.match(check, /^ {4}\| pdd_kit_reach \(\n {8}velvet_vcgen \[refuted\]\n {8}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproved"\n {6}\)$/m, "the last step reaches the claim and fails with the marker");
+  assert.match(check, /^ {4}\| pdd_kit_reach \(\n {8}velvet_vcgen \[refuted\]\n {8}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproven"\n {6}\)$/m, "the last step reaches the claim and fails with the marker");
   assert.deepEqual(await scratchLeft(), [], "the scratch files are gone");
   assert.equal(await readFile(join(root, "src/clamp.test.ts"), "utf8"), spots, "the test file is untouched");
 
@@ -3046,7 +3046,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal(proves.ok, false);
   assert.match(proves.text, new RegExp(`^NOT REFUTED ${where("refutedToo", 20)}with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out$`, "m"));
   assert.match(proves.text, new RegExp(`^refuted {4}${where("refuted", 13)}`, "m"), "the other is still judged on its own");
-  for (const [answer, why] of [["unreached", "Unknown constant `refuted`"], ["misplaced", "pdd-kit refute [0-9a-f]{16} unproved"]] as const) {
+  for (const [answer, why] of [["unreached", "Unknown constant `refuted`"], ["misplaced", "pdd-kit refute [0-9a-f]{16} unproven"]] as const) {
     const problem = await gate({ blocks: { refuted: answer } });
     assert.equal(problem.ok, false, answer);
     assert.match(problem.text, new RegExp(`^PROBLEM {4}${where("refuted", 13)}with its //@ skip off, Lean didn't reach its claim: ${why}$`, "m"), answer);
@@ -3059,7 +3059,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await whole({ elsewhere: true }, /Lean reports an error in \S*clamp\.test\.spec\.lean, not the check: unknown identifier 'ghost'$/);
   await whole({ brokenImport: true }, /Lean reports an error outside them, in the test's own Lean the check runs again, at line 1: unknown module prefix 'clamp'$/);
   const control = /the check's control, the SPOT inside, doesn't prove there/;
-  await whole({ blocks: { inside: "refuted" } }, new RegExp(`${control.source}: pdd-kit refute [0-9a-f]{16} unproved, so a refuted SPOT that doesn't prove there says nothing$`));
+  await whole({ blocks: { inside: "refuted" } }, new RegExp(`${control.source}: pdd-kit refute [0-9a-f]{16} unproven, so a refuted SPOT that doesn't prove there says nothing$`));
   await whole({ control: "sorry" }, new RegExp(`${control.source}, so a refuted SPOT that doesn't prove there says nothing$`));
   await whole({ control: "unprinted" }, new RegExp(`${control.source}, so a refuted SPOT that doesn't prove there says nothing$`));
   const stray = await gate({ stray: true });
@@ -3282,7 +3282,7 @@ test("LemmaScript: an import of a file the gate checks only under another name i
     audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
   };
   const result = await lemmascriptTrust({ files: [join(root, "other/price.ts"), join(root, "lib/bump.ts")], root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
-  assert.doesNotMatch(result.text, /^proved {5}bump {2}imported from/m, result.text);
+  assert.doesNotMatch(result.text, /^proven {5}bump {2}imported from/m, result.text);
   assert.match(result.text, /^MISSING {4}imported bump, which this gate checks only as lib\/bump\.ts, another name of that source, which reads its own imports from where that name puts it /m, result.text);
 });
 

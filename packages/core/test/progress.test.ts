@@ -210,7 +210,7 @@ test("proved needs the plan's backend to have passed its trust account on the fi
   assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "lib.rs", folder: false }]));
   const proved = await progress(root, "record", "refunds", "proved");
   assert.equal(proved.code, 0, proved.err);
-  assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proved · Next: make the build and CI check the proof\n");
+  assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proven · Next: make the build and CI check the proof\n");
 });
 
 test("a failed run's receipt records no fingerprint of the files, so passing it off as a pass shows nothing proved", native, async t => {
@@ -426,7 +426,7 @@ test("show's checklist ends by saying it is what pdd-kit recorded on this machin
   const root = await project(t);
   await seed(root, planAt("refunds", "plan.intent-review"));
   const lines = (await progress(root, "show", "--format", "checklist", "--width", "60")).out.split("\n");
-  assert.deepEqual(lines.slice(-4), ["", "Recorded by pdd-kit on this machine. CI's trust gate decides", "what's proved.", ""]);
+  assert.deepEqual(lines.slice(-4), ["", "Recorded by pdd-kit on this machine. CI's trust gate decides", "what's proven.", ""]);
   assert.equal((await progress(root, "show")).out.split("\n").length, 2, "the status line stays one line");
   assert.equal(JSON.parse((await progress(root, "show", "--format", "json")).out).checklist.at(-1), "  ○ Build and CI check the proof             to do", "JSON carries the checklist alone");
 });

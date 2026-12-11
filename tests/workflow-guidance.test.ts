@@ -42,7 +42,7 @@ test("setup installs what a backend needs without asking, never with sudo, and i
 test("a setup guide holds setup instructions only, and the run's evidence goes in the reply", async () => {
   const setup = await skill("pdd-setup");
   assert.match(setup, /only setup instructions: prerequisites and install commands, where the proofs live, the check command and its directory, and the host build and integration test commands\. No walkthroughs, proof coverage, trust analysis, logs or results\./);
-  assert.match(setup, /In the final response, report what changed, how the host uses the verified code, each command with its exit code, what is trusted and unproved, and any blocker/);
+  assert.match(setup, /In the final response, report what changed, how the host uses the verified code, each command with its exit code, what is trusted and unproven, and any blocker/);
   assert.match(await skill("pdd-ship"), /Keep `DEV_SETUP\.md` to setup instructions: no walkthroughs, logs, coverage, trust decisions or run results\./);
 });
 
@@ -85,7 +85,7 @@ test("specs and proofs go in place: one spec module per crate or package, a TRUS
     assert.match(text, /[Ee]ach crate or package has one spec module, inside it/, `${name}: one spec module`);
     assert.match(text, /[Ee]very assumption carries a `\/\/ TRUSTED: <why>` comment directly above it/, `${name}: the reason sits on the assumption`);
     assert.match(text, /TLA\+[^.]*`(?:<project root>\/)?models\/tla\/`/, `${name}: only a TLA+ model has a folder`);
-    assert.match(text, /Never copy code into a folder of its own and have the host import a proved core from there/, `${name}: no copied core`);
+    assert.match(text, /Never copy code into a folder of its own and have the host import a proven core from there/, `${name}: no copied core`);
   }
   assert.match(await skill("pdd-plan"), /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
 });
@@ -166,5 +166,5 @@ test("every workflow skill that writes for people points at pdd-voice and its wo
   const voice = await skill("pdd-voice");
   assert.match(voice, /never sign as the user or anyone else/);
   assert.match(voice, /never claim to be a person/);
-  assert.match(voice, /Never call something proved unless a checker ran and passed\./);
+  assert.match(voice, /Never call something proven unless a checker ran and passed\./);
 });

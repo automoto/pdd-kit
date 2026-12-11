@@ -1163,7 +1163,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const clauses = (contract: { requires: string[]; ensures: string[] }) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
       if (!sameContract) fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input!)} proves ${clauses(own!)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
       else if (mismatch.differs.length) fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
-      else if (proved) lines.push(`proved     ${extern.qualified}  imported from ${show(input!)}${through}, which this gate checks too`);
+      else if (proved) lines.push(`proven     ${extern.qualified}  imported from ${show(input!)}${through}, which this gate checks too`);
       else {
         // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
         // is counted once for both files, so its one TRUSTED comment carries it.
@@ -1228,7 +1228,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const triple = byName.get(`${name}.spec_triple`);
       if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) {
         ledger.evidence("proof", proofKey(name, show(file)), theorem.module);
-        account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+        account.lines.push(`proven     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
       } else account.lines.push(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
     const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]!))];
@@ -1851,7 +1851,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]!))];
     const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]!));
     const nonce = randomBytes(8).toString("hex");
-    const marker = `pdd-kit refute ${nonce} unproved`;
+    const marker = `pdd-kit refute ${nonce} unproven`;
     const check = [...kept, "", ...attemptTactic, ""];
     /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
     const attemptsAt = (name: string): { scope: string[][]; script: string[] }[] => {

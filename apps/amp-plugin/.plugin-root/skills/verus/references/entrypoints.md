@@ -6,7 +6,7 @@ job, or a UI component: code a framework calls, which calls the framework back.
 The entrypoint is what callers run. A proof of a core it calls says nothing about the code around the call:
 the role check before it, the row it reads, the error it maps to a status. Those lines are where such bugs
 live. So the entrypoint goes in `verus!` as itself, its contract states everything it does for its caller,
-and its body is proved. Each call it makes into the framework, the database or the browser gets a contract,
+and its body is proven. Each call it makes into the framework, the database or the browser gets a contract,
 and those contracts are the trusted pieces the entrypoint's proof relies on.
 
 ## How
@@ -43,7 +43,7 @@ entrypoint, each with its `// TRUSTED:` comment.
 ## Example: an async route handler
 
 A `DELETE /api/notes/{id}` handler for axum. The database call and axum's status constant are the trusted pieces.
-The handler's own body is proved: the role check, the call, and the answer it builds from the call's result.
+The handler's own body is proven: the role check, the call, and the answer it builds from the call's result.
 
 ```rust
 use vstd::prelude::*;
@@ -154,7 +154,7 @@ under the verifier is code no proof covers, and `trust` reports it.
 ## Example: a UI component
 
 A Leptos component that shows how many messages are unread. Rendering is the trusted piece; what the component
-decides to show is proved.
+decides to show is proven.
 
 ```rust
 use vstd::prelude::*;
@@ -214,5 +214,5 @@ If your probe says:
   `cfg_attr(verus_keep_ghost, …)`, or any other cfg on Verus's names fails the check.
 
 The component's state handling (signals, effects, the replies it waits for) goes in the same function or in
-transitions it calls, each proved; `spawn_local`, the fetch and the signal reads and writes are trusted
+transitions it calls, each proven; `spawn_local`, the fetch and the signal reads and writes are trusted
 pieces with contracts, as [async.md](async.md) shows for runtime calls.

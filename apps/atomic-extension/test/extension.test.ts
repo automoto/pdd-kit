@@ -129,7 +129,7 @@ describe("PDD Kit for Atomic", () => {
     assert.ok(plain.some(line => /^│ {3}● Contracts written and checked +now +│$/.test(line)), plain.join("\n"));
     assert.ok(plain.some(line => /^│ {3}○ You approve the plan +to do +│$/.test(line)), plain.join("\n"));
     assert.match(plain.at(-1)!, /^╰─ Esc to close ─+╯$/);
-    assert.equal(plain.slice(-3, -1).map(line => line.replace(/^│ | *│$/g, "")).join(" "), "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.", "the panel ends with the same footnote as pdd-kit tool progress show");
+    assert.equal(plain.slice(-3, -1).map(line => line.replace(/^│ | *│$/g, "")).join(" "), "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.", "the panel ends with the same footnote as pdd-kit tool progress show");
     assert.ok(lines.at(-2)!.includes("<muted>") && lines.at(-3)!.includes("<muted>"), "in the muted colour");
     assert.ok(lines.some(line => line.includes("<accent>●</accent> <b>Contracts written and checked</b>") && line.includes("<accent>now</accent>")), "the step under way leads in the accent colour and bold");
     assert.ok(lines.some(line => line.includes("<muted>○</muted> <muted>You approve the plan</muted>")), "a step still to do recedes in the muted colour, never the fainter dim");

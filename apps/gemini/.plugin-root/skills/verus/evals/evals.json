@@ -9,7 +9,7 @@
     },
     {
       "id": 2,
-      "prompt": "Before I merge this PR, can you review the Verus verification in this crate? The description says cargo verus verify passes with 0 errors and CI runs it. Tell me what's actually proved, what isn't, and what has to change. Don't change the code yet, just the review.",
+      "prompt": "Before I merge this PR, can you review the Verus verification in this crate? The description says cargo verus verify passes with 0 errors and CI runs it. Tell me what's actually proven, what isn't, and what has to change. Don't change the code yet, just the review.",
       "expected_output": "Runs the verifier and pdd-kit tool verus trust rather than trusting the PR text; flags every external_body, assume_specification, assume or admit without a // TRUSTED: comment and any TRUSTED comment on nothing, a trusted body that contradicts its contract, code compiled out under the verifier, specs of outside code outside src/verus_specs.rs, contracts too weak to pin the answer (sorted without a permutation), SPOTs that pin no exact answer, and a CI step that skips --tests and the trust account; recommends // TRUSTED: comments and proof tests in the crate's tests, never a trust list or a verified/ folder; leaves the code unchanged.",
       "files": []
     },

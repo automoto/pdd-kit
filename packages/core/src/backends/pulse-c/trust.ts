@@ -959,7 +959,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
     const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
     if (proved !== undefined && proved.origin.file !== undefined) {
-      lines.push(`proved     ${name}  PAL wrote a proved ${proved.module} with the same contract from ${show(proved.origin.file)}`);
+      lines.push(`proven     ${name}  PAL wrote a proven ${proved.module} with the same contract from ${show(proved.origin.file)}`);
       const definer = (readings[proved.run] ?? []).find(reading => reading.raw.some(declaration => declaration.body && declaration.functions[0] === name));
       links.push({ name, binder: definer?.file ?? proved.origin.file });
       sites.push({ label, ...source === undefined ? {} : { source }, anchors: source === undefined ? [] : [origin.start.line], optional: true });

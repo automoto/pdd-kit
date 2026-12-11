@@ -1,6 +1,6 @@
 # PDD Kit for Pi
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to Pi. You ask for a proof in plain words, and PDD Kit reports what is [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). This Pi package brings it into Pi. The package adds everything in the next list.
+Proof-Driven Development Kit (PDD Kit) adds formal verification to Pi. You ask for a proof in plain words, and PDD Kit reports what is [proven](../../docs/reference/glossary.md#proven), [tested](../../docs/reference/glossary.md#tested) and [trusted](../../docs/reference/glossary.md#trusted). This Pi package brings it into Pi. The package adds everything in the next list.
 
 ## What you get
 
@@ -11,7 +11,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Pi. You ask f
 - **Verification progress on screen**: a status line in Pi's footer, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
   - **Progress bar**: fills across eight equal milestones; the active step counts as half, and `✗` means blocked or failed. On narrow screens it drops the next step, then the bar, before it cuts words. When the run waits on you, such as for your approval, that phrase shows in your theme's warning color and bold.
   - **Checklist overlay (`/pdd-status`)**: shows the active and next steps, then each stage (`Set up`, `Plan`, `Prove`, `Ship`). Each step shows a mark and status word (`done`, `now`, `to do`, `stopped`), so color is never the only cue. Press Esc or q to close it.
-  - **Local record**: both views read `.pdd-kit/state/progress.json`, updated by skills and ignored by git. Progress stays local to your machine, and CI's trust gate decides what is proved. Run `pdd-kit tool progress show --format checklist` to print it in a shell.
+  - **Local record**: both views read `.pdd-kit/state/progress.json`, updated by skills and ignored by git. Progress stays local to your machine, and CI's trust gate decides what is proven. Run `pdd-kit tool progress show --format checklist` to print it in a shell.
 
 <details>
 <summary>What each skill does</summary>
@@ -113,8 +113,8 @@ PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with P
 These words are in the plan and the report:
 
 - **[Spec](../../docs/reference/glossary.md#spec)**: what the code must do, as contracts that the [proof tool](../../docs/reference/glossary.md#proof-tool) checks. The proof tool is the checker that a [proof backend](../../docs/reference/glossary.md#proof-backend) installs.
-- **[Proved](../../docs/reference/glossary.md#proved)**: the proof checker ran and passed.
-- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proved.
+- **[Proven](../../docs/reference/glossary.md#proven)**: the proof checker ran and passed.
+- **[Tested](../../docs/reference/glossary.md#tested)**: tests check it, but it is not proven.
 - **[Trusted](../../docs/reference/glossary.md#trusted)**: assumed without proof, with its reason written next to it.
 
 For your request, PDD Kit does these steps:
@@ -128,7 +128,7 @@ For your request, PDD Kit does these steps:
 
 For one small, pure function, it skips the plan.
 
-The report starts with the outcome. A **pass** means that each part is proved, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proved](../../docs/reference/glossary.md#proved), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
+The report starts with the outcome. A **pass** means that each part is proven, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as [proven](../../docs/reference/glossary.md#proven), [tested](../../docs/reference/glossary.md#tested) or [trusted](../../docs/reference/glossary.md#trusted). After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
 
 </details>
 

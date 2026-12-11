@@ -326,7 +326,7 @@ Don't reference "earlier drafts", "previous versions", or development history:
 ```lean
 -- ❌ BAD
 /-! ### Karp's Theorem at universe w (sorry-free)
-    Both directions are now fully proved (no sorry). -/
+    Both directions are now fully proven (no sorry). -/
 
 -- ✅ GOOD
 /-! ### Karp's theorem at universe `w` -/
@@ -353,9 +353,9 @@ During review, flag development-history wording in `@[blueprint]` fields and in 
 
 **Rationale:** Comments should be timeless documentation of current state. History belongs in git commits.
 
-### Avoid discussing Lean `axiom` declarations (after proved)
+### Avoid discussing Lean `axiom` declarations (after proven)
 
-Once a theorem has been proved (removing the `axiom` keyword), don't highlight that it no longer uses axioms:
+Once a theorem has been proven (removing the `axiom` keyword), don't highlight that it no longer uses axioms:
 
 ```lean
 -- ❌ BAD (after development complete)

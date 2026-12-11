@@ -1,6 +1,6 @@
 # Spec quality
 
-This page is for people who want to know how PDD Kit checks that a [spec](../../../docs/reference/glossary.md#spec) promises something real, and what the results mean. A weak spec can pass a proof and still promise nothing. For example, a postcondition of `ensures true` is always proved, and says nothing.
+This page is for people who want to know how PDD Kit checks that a [spec](../../../docs/reference/glossary.md#spec) promises something real, and what the results mean. A weak spec can pass a proof and still promise nothing. For example, a postcondition of `ensures true` is always proven, and says nothing.
 
 ## Who runs the checks
 
@@ -61,7 +61,7 @@ A survivor tells you what is unchecked:
 | --- | --- | --- |
 | Spec | A spec clause | A clause that no SPOT or test checks. |
 | Model | The TLA+ model, or the extracted C | Behavior that neither the differential test nor the model check or proof catches. |
-| Code | The proved code | A change to the code that the proof still accepts. |
+| Code | The proven code | A change to the code that the proof still accepts. |
 
 ## Quality bars
 

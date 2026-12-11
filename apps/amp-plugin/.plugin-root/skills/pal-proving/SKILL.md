@@ -27,7 +27,7 @@ memory or a list. Its own `doc/pal_surface_syntax.md` (every annotation), `palow
 
 ## Where everything goes
 
-Everything lives in the user's C, in the project's own structure. There is no `verified/` folder, no copied "proved
+Everything lives in the user's C, in the project's own structure. There is no `verified/` folder, no copied "proven
 core", no helper `.fst` files and no wrapper scripts.
 
 | What | Where |
@@ -69,7 +69,7 @@ uint16_t adc_sample(uint8_t channel)
 ```
 
 **SPOTs.** A SPOT calls the code at one concrete input and `assert`s the answer. Under `C2PULSE` PAL turns C's `assert`
-into a checked assertion, proved from the contracts the included header declares (never the bodies); in the stock build
+into a checked assertion, proven from the contracts the included header declares (never the bodies); in the stock build
 it is the ordinary assert the test binary runs, so call it from the test runner like any test. Include `<assert.h>`
 before the annotated header: every later `#include <assert.h>` redefines `assert` as the plain one. Each SPOT has a
 refuted twin, marked `// pdd_refute: <NAME>` inside `#ifdef PDD_REFUTE_<NAME>` so no build sees it; turned on for one PAL

@@ -15,7 +15,7 @@ no trust file, no copied code.
 | A plan's stub before the proof | The same function with its contract and `#[verifier::external_body]`, real body kept (`unimplemented!()` for code not written yet), with its `// TRUSTED:` comment | `check` accepts it; the prover removes `external_body` and its comment and proves the body |
 | Specs of outside types and functions (`external_type_specification`, `assume_specification`, `external_fn_specification`, `external_trait_specification`), spec functions and lemmas several files share | The crate's one spec module, `src/verus_specs.rs` (or `src/verus_specs/mod.rs`) beside the crate root, declared `#[cfg(verus_only)] mod verus_specs;` | A second spec of one type anywhere in the crate is a duplicate, which the verifier refuses where its source has that check (`git grep -n 'duplicate specification'` in the checkout `pdd-kit tool verus source` makes), so there is one place for them, and only the verifier compiles it |
 | Why each assumption is safe | A `// TRUSTED: <why>` comment directly above it, where it is written | The reason sits with the assumption, as Rust's `// SAFETY:` comment sits with an `unsafe` block, and no shared file collects them |
-| SPOTs and their refuted variants | The crate's own tests: its inline `#[cfg(test)]` module or `tests/`, each a `#[test]` inside `verus!` marked `pdd_spot` | One test is both proved by Verus and run by `cargo test`, and the project keeps its own structure |
+| SPOTs and their refuted variants | The crate's own tests: its inline `#[cfg(test)]` module or `tests/`, each a `#[test]` inside `verus!` marked `pdd_spot` | One test is both proven by Verus and run by `cargo test`, and the project keeps its own structure |
 | The trust gate CI runs | `.github/pdd-kit/trust-gate.mjs`, run as `node .github/pdd-kit/trust-gate.mjs verus` | Under `.github/`, beside the CI workflows, never in a crate; one file serves every in-place backend the project uses |
 
 A file that uses a spec function from the spec module imports it with `#[cfg(verus_only)] use crate::verus_specs::…;`.
@@ -144,7 +144,7 @@ checks that the build compiles one for that type, by the type's full path, since
 lets such a value go.
 
 An `assume`, an `admit` or an `assume_termination` is never trust: it fails the account whatever comment it has, in code
-and in tests alike, however a macro wrote it. Prove the fact instead, or, when it truly can't be proved, make the
+and in tests alike, however a macro wrote it. Prove the fact instead, or, when it truly can't be proven, make the
 function it is in an `external_body` with a contract, which is trust with a reason. Verus adds an
 `assume(has_resolved(…))` of its own where a `&mut` value goes out of use, which needs nothing; since a macro can write
 one that looks the same, the account then runs Verus with `--no-cheating` to find any the crate wrote, and fails a
@@ -264,4 +264,4 @@ and CI does the same for a crate with a `trusted.txt`, with the project's `node 
 write it with `pdd-kit tool verus trust-gate`. To move it, put each function's contract and proof on the function in
 the user's crate, the outside specs and shared lemmas in the crate's spec module, a TRUSTED comment above each assumption,
 and the SPOTs in the crate's tests. Keep the copy until the in-place version proves, then remove the crate under
-`verified/verus/`, its `trusted.txt` and the host's dependency on it, so the code people run is the code that was proved.
+`verified/verus/`, its `trusted.txt` and the host's dependency on it, so the code people run is the code that was proven.

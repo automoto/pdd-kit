@@ -97,7 +97,7 @@ Find your task in this table:
 | Change the installer, setup or uninstall | [Installing and removing](docs/agent-guides/installing.md) |
 | Cut a release | [Publish a release](docs/agent-guides/releasing.md#publish-a-release) |
 | Fix a failed check on a pull request | [Debug a failing check](#debug-a-failing-check) |
-| Run mutation testing on a proved unit | [Run mutation testing in CI](#run-mutation-testing-in-ci) |
+| Run mutation testing on a proven unit | [Run mutation testing in CI](#run-mutation-testing-in-ci) |
 
 After you add or change a skill, copy it into the plugins, then test:
 
@@ -112,7 +112,7 @@ Every change also follows the hard rules in [AGENTS.md](AGENTS.md).
 
 ### Run mutation testing in CI
 
-Mutation testing of a proved unit takes many builds, so run it on GitHub's runners. Start the `mutate` workflow on your branch, with the unit's files and the files its check reads:
+Mutation testing of a proven unit takes many builds, so run it on GitHub's runners. Start the `mutate` workflow on your branch, with the unit's files and the files its check reads:
 
 ```bash
 gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript \

@@ -32,7 +32,7 @@ answers (an unattended or background run), an open decision is not a stop: use b
 it as unapproved; an approved contract is still never weakened.
 A proof claim requires a real successful verifier run covering the selected executable implementation.
 Tests, --no-verify, syntax checks, and old logs are not proof. Report the command,
-cwd, exit code, checked scope, assumptions, trusted boundaries, and unproved behavior.
+cwd, exit code, checked scope, assumptions, trusted boundaries, and unproven behavior.
 Respect execution permissions, cancellation, explicit budgets, and unrelated work.
 
 ## Where things go
@@ -47,7 +47,7 @@ installed Verus refuses a second one, a probe crate that declares two shows, or 
 `pdd-kit tool verus source` makes).
 Every assumption carries a `// TRUSTED: <why>` comment directly above it, and the SPOTs are the crate's own tests, each a
 `#[test]` Verus proves, marked `pdd_spot`. Nothing goes in a folder of its own: never copy code into a `verified/` crate
-and import a proved core from there, since what ships would not be what was proved. Keep code, contracts and proof
+and import a proven core from there, since what ships would not be what was proven. Keep code, contracts and proof
 helpers in Rust source the crate's build includes, outside `.pdd-kit`, which holds only readable plans.
 
 Every shell that runs `cargo verus` or `verus` needs the Verus pdd-kit installs first on `PATH`. When your agent doesn't
@@ -112,7 +112,7 @@ dependency Verus doesn't check (`external_body`, `assume_specification`, `extern
 uses it yet). Those contracts are the trusted boundary: written down, so a person approves them and a test checks them.
 Each entrypoint in scope (a route handler, a command, a UI component) goes in `verus!` as itself, async or not, with a
 contract that states everything it does for its caller; the calls it makes into the framework, the database or the
-browser are the trusted pieces, and its own body is proved. Start from Verus's own tests for the constructs it uses
+browser are the trusted pieces, and its own body is proven. Start from Verus's own tests for the constructs it uses
 (`pdd-kit tool verus source`), then probe them with the entrypoint's crates. When Verus refuses one construct, cite the refusal and
 change only that construct (for example a named `async fn` in place of an `async` block, if the probe refuses the block,
 or a trusted wrapper around the one framework call it refuses), as [entrypoints.md](references/entrypoints.md) shows. Mark each line you port `// src: <source line>` and each invariant
@@ -178,7 +178,7 @@ the plan's TCB states, each with its `// TRUSTED:` comment.
 3. Run `pdd-kit tool verus build` and read what it prints.
 4. Compare each contract's signature and clauses, and each SPOT, with the plan's accepted commit (`git show <commit>:<the user's file>`
    and the SPOTs in the crate's tests at that commit), never with the worktree's copy.
-5. Check that each entrypoint is proved as itself: find where the host registers it (`rg` the route table, the command
+5. Check that each entrypoint is proven as itself: find where the host registers it (`rg` the route table, the command
    table, the view tree) and confirm it registers the verified function, not a wrapper outside `verus!` that calls it.
 6. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to
    prove it: a proof means the code is wrong on that input, and the input is the counterexample. Run `cargo test` too:
@@ -224,7 +224,7 @@ When the docs and the verifier disagree, the verifier wins: say so, and name wha
 Before a plan or a proof leaves code unverified, or trusted, because Verus does not support a feature, cite
 the error the verifier gave on a probe, or the line of its source or the test that refuses it. An "unsupported"
 entry in the guide is not enough. If you can neither run the verifier nor read its source, say that the claim is
-unconfirmed instead of planning around it. A feature that works is proved in place: do not hoist an `.await`
+unconfirmed instead of planning around it. A feature that works is proven in place: do not hoist an `.await`
 or another construct out of verified code on the guide's word, and do not trade a verifiable function for small helpers
 while the function that calls them stays unverified. Use `pdd-setup` when a missing toolchain blocks verification.
 
@@ -239,7 +239,7 @@ each option you pass, and treat one it calls unsound (such as `-V allow-inline-a
 ## Write useful contracts
 
 The Rust code must implement the behavior, not merely model it beside an unverified implementation. Its dependencies
-stay as they are (a web framework, a database driver, a UI library): each call into them is a trusted piece with a contract, and the entrypoint around those calls stays in `verus!` and is proved. Preserve observable
+stay as they are (a web framework, a database driver, a UI library): each call into them is a trusted piece with a contract, and the entrypoint around those calls stays in `verus!` and is proven. Preserve observable
 results, errors and payloads, state transitions, effect ordering, integer and overflow semantics, and boundary cases.
 Differential tests against the original behavior support a port but do not prove cross-language equivalence.
 
@@ -261,7 +261,7 @@ rather than making everything `open`. Check construction, mutation and failure t
 established and usable, not assumed at every entrypoint. Keep casts, machine bounds and overflow explicit.
 
 Loop invariants cover initialization, preservation, exit facts, bounds and what stays unchanged; recursion and loops
-get a `decreases` measure. A state machine in one program (a connection's or job's lifecycle, a screen's state) is proved on its Rust code, not in a model, because that proof is about the code that ships. Make the
+get a `decreases` measure. A state machine in one program (a connection's or job's lifecycle, a screen's state) is proven on its Rust code, not in a model, because that proof is about the code that ships. Make the
 invariant `spec fn inv(&self) -> bool`, have the constructor `ensures` it, and give each transition
 `requires old(self).inv()` and `ensures final(self).inv()` (or `requires s.inv()` and `ensures r.inv()` when it returns
 the next state): it then holds after every sequence of events. A TLA+ model takes the unit only when Verus refuses its
@@ -277,7 +277,7 @@ linked to the code only by comments, proves nothing about the code; planning may
 Verified code leans on logic Verus doesn't check: library and runtime calls, I/O, FFI, the host's own
 code, an `external` body. **Formal spec annotations** are the Verus declarations that state what you
 assume about that logic, even though you won't prove it. Write them for the external and trusted logic
-the verified code depends on, not only for the code being proved, in the same pass as the contracts for
+the verified code depends on, not only for the code being proven, in the same pass as the contracts for
 the code itself. Planning and proving both do this.
 
 - **Every trusted component gets one,** even when nothing verified calls it yet and the contract adds no
@@ -290,7 +290,7 @@ the code itself. Planning and proving both do this.
 - **The exception is narrow.** A component goes without a contract only when Verus genuinely can't express one, and then you cite the verifier error, or the `rust_verify_test` file that rejects it, for the installed verifier, say why, and
   say that its whole behavior is what is trusted. Verus's own error often names the declaration that would fix it.
 - **Say why it is safe, where it is.** Each carries its `// TRUSTED: <why>` comment directly above it: what is assumed,
-  why it isn't proved, and what checks it (a test, the library's own guarantee). A derive or a trait impl outside
+  why it isn't proven, and what checks it (a test, the library's own guarantee). A derive or a trait impl outside
   `verus!` is trust too; [in-place.md](references/in-place.md) lists every kind.
 - **An annotation records an assumption; it proves nothing.** Never write or strengthen one to make a proof
   pass that the code doesn't earn. Nobody is asked to accept one: the plan states each in its TCB as an assumed decision, with why and its precedent, which the developer can override by comment or in chat, and a proof run that has
@@ -325,7 +325,7 @@ invariant, decreases clause, and frame condition remain in scope even inside an 
 - Place comments at statement boundaries only: never split a quantifier from its body or a bound from its implication.
   Keep embedded triggers intact, and don't explain solver hints as promises.
 - For a trusted boundary, the TRUSTED comment names what is assumed and why; this annotation requirement never authorizes adding trust.
-- For contract-relevant tests, state the scenario and the claim, and keep tested, proved and both apart: a test is not
+- For contract-relevant tests, state the scenario and the claim, and keep tested, proven and both apart: a test is not
   a proof, and a verified `assert` is not a runtime test.
 - A model or lemma statement callers read a guarantee against needs explanation. A helper used only to discharge another proof does not, and neither do proof bodies, `assert … by`, `calc!`, triggers or ghost bookkeeping.
 
@@ -356,7 +356,7 @@ report it and check the agreed plan: neither a comment nor a clause silently ove
 
 For application code whose behavior the proof assumes, read [trusted-testing.md](references/trusted-testing.md): test each
 trusted clause with `cargo test`, the host's runner, or the interactive tool the surface needs, and report tested and
-proved apart.
+proven apart.
 
 When a proof fails, run focused verification, capture the failing obligation, and tell a code defect from a contract
 problem, a missing dependency fact, an environment failure and exhausted effort. A concrete counterexample or a missing

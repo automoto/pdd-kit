@@ -181,7 +181,7 @@ const trustHelp: ToolHelp = {
   summary: "Runs the pulse-c trust gate over PAL outputs, F* messages, preprocessed C, and compiled objects.",
   usage: "pdd-kit tool pulse-c trust --run <out> <file.c>… [options]",
   details: [
-    "Verifies from tool outputs alone that PAL reported no diagnostics, F* verified every module with no unauthorized escapes, preprocessed C matches the build compiler token for token, every proved external function has a single strong definition, and every outside assumption or raw Pulse block carries `// TRUSTED: <why>` with no stray TRUSTED comments. Prints `trust account: justified` only when every check passes.",
+    "Verifies from tool outputs alone that PAL reported no diagnostics, F* verified every module with no unauthorized escapes, preprocessed C matches the build compiler token for token, every proven external function has a single strong definition, and every outside assumption or raw Pulse block carries `// TRUSTED: <why>` with no stray TRUSTED comments. Prints `trust account: justified` only when every check passes.",
   ],
   arguments: [
     { term: "<file.c>…", description: "One or more C source files belonging to the preceding --run <out> directory." },

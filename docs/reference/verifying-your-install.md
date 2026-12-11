@@ -215,7 +215,7 @@ All of this happens in the agent's chat:
 1. **Plan.** For a plan, PDD Kit asks you what the code must do, where the code and tests do not say. It saves the plan in `.pdd-kit/plans/` in your project.
 1. **Approve.** You read the plan, and approve it.
 1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the [spec](glossary.md#spec).
-1. **Report.** The agent reports each claim as [proved](glossary.md#proved), [tested](glossary.md#tested) or [trusted](glossary.md#trusted). A claim is proved only when the [proof tool](glossary.md#proof-tool) ran and passed.
+1. **Report.** The agent reports each claim as [proven](glossary.md#proven), [tested](glossary.md#tested) or [trusted](glossary.md#trusted). A claim is proven only when the [proof tool](glossary.md#proof-tool) ran and passed.
 
 For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Demos](../getting-started/demos.md).
 
@@ -231,8 +231,8 @@ These words appear in the report:
 | --- | --- |
 | [Spec](glossary.md#spec) | What the code must do, written as contracts that a proof can check. The plan holds it. |
 | Claim | One statement in the report about your code. |
-| [Proved](glossary.md#proved) | The proof tool checked the claim for every input that the spec covers. |
-| [Tested](glossary.md#tested) | Tests check the claim, but it is not proved. |
+| [Proven](glossary.md#proven) | The proof tool checked the claim for every input that the spec covers. |
+| [Tested](glossary.md#tested) | Tests check the claim, but it is not proven. |
 | [Trusted](glossary.md#trusted) | PDD Kit assumes the claim without a proof, and gives the reason. |
 
 </details>

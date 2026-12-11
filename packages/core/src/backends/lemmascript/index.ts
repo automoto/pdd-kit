@@ -418,7 +418,7 @@ const lsc: Translator = {
   preference: "preferred",
   languages: ["javascript"],
   run: unit => ({ argv: ["lsc", "gen", "--backend=lean", sourcePath(unit)] }),
-  notes: "Not proved: nothing shows the generated Velvet method has the TypeScript's semantics, so it is the trusted piece lsc-translation. It writes beside the source, not into an output directory.",
+  notes: "Not proven: nothing shows the generated Velvet method has the TypeScript's semantics, so it is the trusted piece lsc-translation. It writes beside the source, not into an output directory.",
 };
 
 /** LemmaScript: the real TypeScript, verified in place on Lean for the subset lsc's Lean path accepts, and the default backend for TypeScript. It refuses plain JavaScript, every unit lsc refuses, and every unit with a closure that captures more than primitive `const` literals and parameters (which lsc accepts and mistranslates). */

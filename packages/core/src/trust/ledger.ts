@@ -17,7 +17,7 @@ import { printedPath } from "../workflows/lib/printed-path.ts";
 export const justifiedLine = "trust account: justified";
 
 /** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact: TrustFact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+const uncoveredLine = (fact: TrustFact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 
 /**
  * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts

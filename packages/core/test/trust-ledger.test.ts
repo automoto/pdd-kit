@@ -62,7 +62,7 @@ test("an obligation with no evidence, or evidence of another kind, and evidence 
   ledger.evidence("proof", "wrap", "PddKitAudit");
   assert.deepEqual(ledger.verdict(), {
     lines: [
-      "UNPROVED   src/clamp.ts:4  proof clamp: the tools' output holds no evidence for it",
+      "UNPROVEN   src/clamp.ts:4  proof clamp: the tools' output holds no evidence for it",
       "STRAY      lake build  refuted clamp: evidence for nothing the account had to check",
       "trust account: 2 problem(s): read the lines above",
     ],
@@ -146,7 +146,7 @@ test("an account compared with a trust list ends matching it only where the ledg
   const ledger = new TrustLedger();
   ledger.source("increment --lib");
   ledger.obligation("increment --lib", "verified", "increment --lib", "increment --lib");
-  assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["UNPROVED   increment --lib  verified increment --lib: the tools' output holds no evidence for it", "trust account: DIFFERS from trusted.txt"], justified: false });
+  assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["UNPROVEN   increment --lib  verified increment --lib: the tools' output holds no evidence for it", "trust account: DIFFERS from trusted.txt"], justified: false });
   ledger.evidence("verified", "increment --lib", "Verus's run of increment --lib");
   assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["trust account: matches trusted.txt"], justified: true });
   ledger.refusal("NOT LISTED external_body app::io::write_output  src/io.rs:3");
