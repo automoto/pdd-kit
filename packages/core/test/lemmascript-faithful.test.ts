@@ -247,6 +247,32 @@ test("every clause lsc extract reads is in lsc's typed IR: a function, its requi
     }
 });
 
+test("an optional chain's index step in a clause is an element read of the value before it, refused unless shown in range, and its steps are never read as expressions of their own", () => {
+    const int = { kind: "int" };
+    const bool = { kind: "bool" };
+    const maybe = (inner: object) => ({ kind: "nullish", inner });
+    const xs = { kind: "var", name: "xs", ty: maybe({ kind: "array", elem: int }) };
+    const chain = (...steps: object[]) => ({ kind: "optChain", obj: xs, chain: steps, ty: maybe(int) });
+    const clause = (read: object) => ({ functions: [{ name: "f", requires: [], ensures: [{ kind: "binop", op: "===", left: read, right: { kind: "num", value: 3, ty: int }, ty: bool }], body: [] }] });
+    const zero = { kind: "num", value: 0, ty: int };
+    const indexed = clauseProblems(clause(chain({ kind: "index", idx: zero, ty: maybe(int) })), faithfulSubset, faithfulSubset.lsc);
+    assert.deepEqual(indexed.map(problem => [problem.construct, problem.read]), [["clause-element-read", "?.[0]"]]);
+    // A step's own expressions are read as any other: here a subtraction of natural numbers inside the index.
+    const nat = { kind: "nat" };
+    const less = { kind: "binop", op: "-", left: { kind: "var", name: "n", ty: nat }, right: { kind: "num", value: 1, ty: nat }, ty: nat };
+    assert.ok(clauseProblems(clause(chain({ kind: "index", idx: less, ty: maybe(int) })), faithfulSubset, faithfulSubset.lsc).some(problem => problem.construct === "clause-subtraction"));
+    // An optional receiver, as lsc keeps one with `fromNullish`, is unwrapped as a nullish one is: an array's element and a
+    // string's character read on it are refused too.
+    const optional = (inner: object, extra: object = {}) => ({ kind: "optional", inner, ...extra });
+    for (const [ty, construct] of [[optional({ kind: "array", elem: int }, { fromNullish: true }), "clause-element-read"], [optional({ kind: "string" }), "clause-element-read"]] as const) {
+        const read = { kind: "optChain", obj: { kind: "var", name: "xs", ty }, chain: [{ kind: "index", idx: zero, ty: maybe(int) }], ty: maybe(int) };
+        assert.deepEqual(clauseProblems(clause(read), faithfulSubset, faithfulSubset.lsc).map(problem => problem.construct), [construct], JSON.stringify(ty));
+    }
+    // A field's or a call's step reads no element.
+    assert.deepEqual(clauseProblems(clause(chain({ kind: "field", name: "length", ty: int })), faithfulSubset, faithfulSubset.lsc), []);
+    assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
+});
+
 test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {
     const loop = (stmt: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [stmt] }] });
     const clauses = (lists: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [], ...lists }] });
