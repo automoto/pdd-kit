@@ -63,6 +63,7 @@ import { leavesFolder } from "../../leaves-folder.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { blankFStar } from "../fstar-kit/fstar-lexer.ts";
+import { definesBody, isTargetFact, palWrote } from "./pal-output-rules.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readClangAst, type AstFunction } from "../../readers/clang-ast.ts";
@@ -88,7 +89,6 @@ export type PalRun = { files: readonly string[]; specs: readonly { file: string;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 export const palIrFile = "pal.ir";
 
-const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The module kinds PAL itself writes, each named for the C declaration it came from (emit_palow.rs at the pinned commit). */
@@ -124,23 +124,6 @@ async function origins(out: string, root: string): Promise<Map<string, ModuleOri
   }
 }
 
-/**
- * Whether a line of generated F* is one of PAL's own facts (`pal`), an outside function's assumed contract (`external`
- * for a body PAL had none of, `pure` for a `_pure` declaration), or neither, by what PAL writes there and in which module.
- */
-function palWrote(lines: readonly string[], index: number, module: string, origin: ModuleOrigin | undefined): "external" | "pure" | "pal" | undefined {
-  const line = lines[index]!;
-  if (targetFact.test(line)) return "pal";
-  if (origin === undefined) return undefined;
-  const name = escapeRegex(origin.declName);
-  if (module === `Global_${origin.declName}` && new RegExp(`^assume val (?:addr_var_${name}|addr_var_${name}_not_null|var_${name}|acquire_var_${name}|elem_off_var_${name}|acquire_elem_var_${name}) :`).test(line)) return "pal";
-  if (module !== `Func_${origin.declName}`) return undefined;
-  if (/^assume val acquire_literal_\d+ : unit -> stt_ghost unit emp_inames emp$/.test(line)) return "pal";
-  if (new RegExp(`^assume val func_${name} `).test(line)) return "pure";
-  if (line === "  assume (pure False);" && lines[index - 1] === "  (* external: the contract is assumed *)" && lines[index - 2] === "{" && lines[index + 1] === "  unreachable ()" && lines[index + 2] === "}") return "external";
-  return undefined;
-}
-
 /** A function module's contract as PAL writes it: its signature with any `divergent` set apart, or a `_pure` one's type. */
 type Contract = { text: string; divergent: boolean };
 
@@ -151,30 +134,6 @@ function contractOf(name: string, fst: string, fsti: string | undefined): Contra
   if (at >= 0) return { text: lines.slice(at).join("\n").trim(), divergent: lines[at - 1] === "divergent" };
   const pure = new RegExp(`^(?:assume val|let(?: rec)?) func_${escapeRegex(name)} ([^]*?)(?: =\\n|\\n\\n|$)`, "m").exec(fst);
   return pure ? { text: pure[1]!.trim(), divergent: false } : undefined;
-}
-
-/**
- * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
- * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
- * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
- */
-function definesBody(text: string, name: string): boolean {
-  const lines = blankFStar(text).split("\n");
-  const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
-  for (const [at, line] of lines.entries()) {
-    const found = head.exec(line);
-    if (found === null) continue;
-    if (found[1] === "let") {
-      // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
-      const end = lines.indexOf("", at);
-      if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" ="))) return true;
-      continue;
-    }
-    let next = at + 1;
-    while (next < lines.length && /^\s+\S/.test(lines[next]!)) next++;
-    if (lines[next] === "{") return true;
-  }
-  return false;
 }
 
 /** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
@@ -740,7 +699,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
           const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
           const reported = /^Admitting a top-level assumption (\S+)\.Palow_(?:little_endian|ptr_64|max_align)$/.exec(message.text.trim());
           const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
-          if (reported?.[1] === about && line !== undefined && targetFact.test(line)) continue;
+          if (reported?.[1] === about && line !== undefined && isTargetFact(line)) continue;
           fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
         }
       }
@@ -759,9 +718,12 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
         if (!lineFeedsOnly) fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
         for (const marker of scanFStarSource(body)) {
           const declaration = /^ */.exec(generated[marker.line - 1]!)![0].length;
-          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
+          // The marker's line, as palWrote's index; a line that isn't one is never PAL's.
+          const index = marker.line - 1;
+          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration && Number.isSafeInteger(index) && index >= 0
+            ? palWrote(generated, index, module, origin?.declName ?? "", origin !== undefined) : "";
           if (wrote === "pal") continue;
-          if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
+          if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote === "external" ? "external" : "pure"; continue; }
           escapes++;
           fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
         }
@@ -777,7 +739,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       if (origin === undefined || module !== `Func_${origin.declName}`) continue;
       functions.push({
         run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
-        proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+        proved: assumed === undefined && definesBody(blankFStar(text).split("\n"), origin.declName) && verified.has(module),
       });
     }
 
