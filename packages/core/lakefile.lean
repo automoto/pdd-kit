@@ -117,6 +117,11 @@ lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
 
+-- src/glibc-floor-rules.ts and its tests
+lean_lib GlibcFloorRules where
+  srcDir := "src"
+  roots := #[`«glibc-floor-rules.types», `«glibc-floor-rules.def», `«glibc-floor-rules.spec», `«glibc-floor-rules.proof», `«glibc-floor-rules.test.def»]
+
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"

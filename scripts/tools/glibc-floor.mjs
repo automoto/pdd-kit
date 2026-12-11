@@ -4,12 +4,15 @@
 // version-needed section, through `readelf -V`), and records the newest per Linux platform, by each ELF's machine (x86-64
 // or AArch64; a library for another machine, such as a jar's loongarch64 one, never runs on a platform pdd-kit has), as
 // "glibc": { "linux-x64": "x.y", "linux-arm64": "x.y" } in the folder's pdd-kit-build.json: the oldest glibc the tool
-// runs on there. A folder with nothing that needs glibc records nothing.
+// runs on there. A folder with nothing that needs glibc records nothing. Which versions readelf names, which of them is
+// the newest, by the order pdd-kit's install compares a machine's glibc against, and which platform a header names are
+// decided by packages/core/src/glibc-floor-rules.ts, proved with LemmaScript.
 import { spawnSync } from "node:child_process";
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { floorIndex, glibcVersions, platformOf } from "../../packages/core/src/glibc-floor-rules.ts";
 import { readZipEntry, zipEntries } from "./zip-read.mjs";
 
 const folder = process.argv[2];
@@ -56,36 +59,37 @@ const walkJars = dir => {
 };
 const labels = new Map();
 walkJars(folder);
-const newer = (a, b) => {
-  const [x, y] = [a, b].map(v => v.split(".").map(Number));
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-};
-/** The Linux platform an ELF file runs on, from its machine field, or undefined for any other machine. */
-const platformOf = path => {
+/** The Linux platform an ELF file runs on, from its header's byte order and machine field, or "" for any other machine. */
+const platformOfFile = path => {
   const fd = openSync(path, "r");
   try {
     const head = Buffer.alloc(20);
     readSync(fd, head, 0, 20, 0);
-    const machine = head[5] === 2 ? head.readUInt16BE(18) : head.readUInt16LE(18);
-    return { 62: "linux-x64", 183: "linux-arm64" }[machine];
+    return platformOf(head[5], head[18], head[19]);
   } finally {
     closeSync(fd);
   }
 };
-const floors = {};
-const from = {};
+// Every glibc version each platform's files need, in the order they are read, and the file that needs each.
+const needed = {};
+const neededBy = {};
 for (const file of files) {
-  const platform = platformOf(file);
-  if (platform === undefined) continue;
+  const platform = platformOfFile(file);
+  if (platform === "") continue;
   const run = spawnSync("readelf", ["-V", "-W", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`readelf -V ${file} failed: ${run.stderr}`);
-  for (const [, version] of run.stdout.matchAll(/Name: GLIBC_([0-9]+(?:\.[0-9]+)+)\b/g)) {
-    if (floors[platform] === undefined || newer(version, floors[platform])) {
-      floors[platform] = version;
-      from[platform] = labels.get(file) ?? file.slice(folder.length + 1);
-    }
+  for (const version of glibcVersions(run.stdout)) {
+    (needed[platform] ??= []).push(version);
+    (neededBy[platform] ??= []).push(labels.get(file) ?? file.slice(folder.length + 1));
   }
+}
+// Each platform's floor is the first of its versions that is at least every one of them.
+const floors = {};
+const from = {};
+for (const [platform, versions] of Object.entries(needed)) {
+  const best = floorIndex(versions);
+  floors[platform] = versions[best];
+  from[platform] = neededBy[platform][best];
 }
 if (Object.keys(floors).length > 0) {
   const buildFile = join(folder, "pdd-kit-build.json");
