@@ -1523,6 +1523,9 @@ async function fixture(modules: readonly string[], files: Record<string, string>
     await mkdir(join(cwd, "src"));
     await writeTrustGate(join(cwd, ".github", "pdd-kit"), "lemmascript");
     await writeFile(join(cwd, "package.json"), "{ \"name\": \"fixture\" }\n");
+    // One tsconfig.json that holds src/, with lsc's own options for a file that has none: lsc reads the files in one
+    // project, so one's proof of a function covers another's import of it.
+    await writeFile(join(cwd, "tsconfig.json"), `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", lib: ["ESNext"] }, include: ["src"] })}\n`);
     await writeFile(join(pkg, "lean-toolchain"), await readFile(join(checkout!, "lean-toolchain"), "utf8").catch(() => `${lscPin.lean}\n`));
     await writeFile(join(pkg, "lakefile.lean"), [
         "import Lake", "open Lake DSL", "",
