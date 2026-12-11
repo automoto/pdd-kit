@@ -2,20 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { chooseAlias, compiledSource, encloses, fillTarget, hasNodeModulesSegment, hasSuffix, isRelativeSpecifier, isTypeScriptPath, splitAtStar, staysInRoot } from "../src/backends/lemmascript/import-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // Each import rule's contract, read as JavaScript, holds on JavaScript's own strings: UTF-16 code units, characters outside
 // the BMP and lone surrogates included. The proofs read strings as Unicode characters, which can't hold a lone surrogate,
 // so these inputs are checked here rather than proved.
 
-/** A small seeded generator, so a failure names an input that comes back on the next run. */
+/**
+ * `count` words of up to `longest` pieces each, from a fixed seed, so a failure names an input that comes back on the
+ * next run.
+ */
 function words(seed: number, pieces: readonly string[], count: number, longest: number): string[] {
-  let state = seed;
-  const next = () => (state = (state * 1103515245 + 12345) % 2147483648);
+  const next = seeded(seed);
   const out: string[] = [];
   for (let n = 0; n < count; n++) {
     let word = "";
-    const length = next() % (longest + 1);
-    for (let k = 0; k < length; k++) word += pieces[next() % pieces.length];
+    const length = next(longest + 1);
+    for (let k = 0; k < length; k++) word += pieces[next(pieces.length)];
     out.push(word);
   }
   return out;

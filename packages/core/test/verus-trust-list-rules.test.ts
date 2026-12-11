@@ -5,6 +5,7 @@ import { compareTrust, type TrustItem } from "../src/backends/verus/trust.ts";
 import { attributeItem, bodylessSpec, crateOf, datatypeAudited, endsComment, externalAudited, functionAudited, isBenignAttribute, isListSpace, isStructuralAttribute, isToolchainCrate, isVstdPath, lineKey, trustFlagId } from "../src/backends/verus/trust-list-rules.ts";
 import { friendlyName, type VirPathText } from "../src/backends/verus/vir.ts";
 import { printedPath } from "../src/workflows/lib/printed-path.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The trust list rules restate regular expressions and table lookups as character loops and literal comparisons, which
 // LemmaScript proves. The proofs read a string as Unicode characters, and Node runs it as UTF-16, lone surrogates
@@ -12,17 +13,8 @@ import { printedPath } from "../src/workflows/lib/printed-path.ts";
 // is its own definition, to the regular expressions they replaced; each rule with a contract to that contract read in
 // JavaScript; and the comparison that prints the lines to what it printed before.
 
-/** A small seeded generator, so a failure names an input that reproduces. */
-function generator(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
-const pick = <T>(next: () => number, from: readonly T[]): T => from[Math.floor(next() * from.length)]!;
-const text = (next: () => number, pieces: readonly string[], most: number): string => Array.from({ length: Math.floor(next() * (most + 1)) }, () => pick(next, pieces)).join("");
+const pick = <T>(next: (below: number) => number, from: readonly T[]): T => from[next(from.length)]!;
+const text = (next: (below: number) => number, pieces: readonly string[], most: number): string => Array.from({ length: next(most + 1) }, () => pick(next, pieces)).join("");
 
 const oldLineKey = (line: string): string => line.replace(/#.*/, "").trim().split(/\s+/).join(" ");
 
@@ -37,7 +29,7 @@ test("the list's white space is \\s, and a comment ends where . stops, on every 
 
 test("a line's key is its words without its comment, joined by single spaces, as the regular expressions read it", () => {
   const pieces = ["a", "b", "app::io", "#", "##", " ", "  ", "\t", "\r", "\n", "\u000b", "\u000c", "\u00a0", "\u2028", "\u2029", "\u3000", "\ufeff", "\u200a", "\u2000", "😀", "\ud800", "\udc00", "\udc00\ud800", "é", "e\u0301", "external_body"];
-  const next = generator(31);
+  const next = seeded(31);
   for (let round = 0; round < 2000; round++) {
     const line = text(next, pieces, 14);
     assert.equal(lineKey(line), oldLineKey(line), JSON.stringify(line));
@@ -48,12 +40,12 @@ test("on UTF-16 text, lone surrogates and astral characters among it, each rule 
   const pieces = ["vstd", "std", "core", "app", "::", ":", "x", "_", "😀", "\ud800", "\udc00", "é", "(ItemKind Function", ")", " ", "Spec", "true", "false", ""];
   const toolchain = (name: string) => ["std", "core", "alloc", "vstd", "verus_builtin", "verus_builtin_macros", "verus_state_machines_macros"].includes(name);
   const word = (c: string) => c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_");
-  const next = generator(5);
+  const next = seeded(5);
   for (let round = 0; round < 3000; round++) {
     const path = text(next, pieces, 6);
     const other = text(next, pieces, 3);
-    const named = next() < 0.5;
-    const declared = next() < 0.5;
+    const named = next(2) === 0;
+    const declared = next(2) === 0;
     const crate = path.indexOf("::") < 0 ? path : path.slice(0, path.indexOf("::"));
     const vstd = path === "vstd" || path.slice(0, 6) === "vstd::";
     const input = JSON.stringify({ path, other, named, declared });
@@ -114,13 +106,13 @@ function compareTrustBefore(items: readonly TrustItem[], expected: string, file:
 test("the trust list comparison prints what it printed before, line for line, on generated accounts and lists", () => {
   const ids = ["external_body", "external", "assume", "drop", "assume_specification"];
   const paths = ["app::io::read_input", "app::io::write", "app::m::f", "app::t%io::read_input", "app::f%m::g"] as VirPathText[];
-  const next = generator(77);
+  const next = seeded(77);
   for (let round = 0; round < 1000; round++) {
-    const items: TrustItem[] = Array.from({ length: Math.floor(next() * 6) }, () => {
-      const assumption = next() < 0.15;
-      return { id: pick(next, ids), path: pick(next, paths), file: next() < 0.5 ? "src/lib.rs" : "", line: 1 + Math.floor(next() * 40), assumption, ignored: !assumption && next() < 0.3, detail: "" };
+    const items: TrustItem[] = Array.from({ length: next(6) }, () => {
+      const assumption = next(100) < 15;
+      return { id: pick(next, ids), path: pick(next, paths), file: next(2) === 0 ? "src/lib.rs" : "", line: 1 + next(40), assumption, ignored: !assumption && next(10) < 3, detail: "" };
     });
-    const lines = Array.from({ length: Math.floor(next() * 6) }, () => {
+    const lines = Array.from({ length: next(6) }, () => {
       const id = pick(next, ids);
       const name = friendlyName(pick(next, paths));
       return pick(next, ["", " ", "\t", "  "]) + id + pick(next, [" ", "  ", "\t"]) + name + pick(next, ["", " # why", "  #", "\r", " # a\r# b"]);

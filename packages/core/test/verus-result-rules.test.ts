@@ -19,6 +19,7 @@ import {
   type FunctionEntry,
   type ReportSummary,
 } from "../src/backends/verus/verus-result-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of verus-result-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each
 // rule tests a text only against ASCII characters, cuts it only at an ASCII character and returns no position in it, so
@@ -29,11 +30,7 @@ import {
 
 /** A fixed-seed generator, so a failure names an input that comes back on every run. */
 function generator(seed: number) {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state % n;
-  };
+  const next = seeded(seed);
   const text = (pieces: readonly string[], most: number) => {
     let out = "";
     for (let k = next(most + 1); k > 0; k--) out += pieces[next(pieces.length)]!;

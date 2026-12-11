@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { gnuC17, gnuC23, isoC17, isoC23, readCText } from "../src/backends/trust-kit/c-rules.ts";
 import { maskSource } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
+import { seeded } from "./support/seeded.ts";
 
 // clang's raw lexer is the oracle: `clang -cc1 -dump-raw-tokens` prints each token of a C file as the dialect -std
 // names lexes it, comments included, with no macro expanded and no #if read.
@@ -37,7 +38,13 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
   }
   const starts: number[] = [];
   for (const match of (dump.stdout + dump.stderr).matchAll(/^comment '\/\/[\s\S]*?\tLoc=<[^>]*:(\d+):(\d+)>$/gm)) {
-    let at = lineStarts[Number(match[1]) - 1]! + Number(match[2]) - 1;
+    // clang's column counts the line's bytes in UTF-8, and `at` counts UTF-16 code units.
+    let at = lineStarts[Number(match[1]) - 1]!;
+    for (let bytes = Number(match[2]) - 1; bytes > 0; ) {
+      const unit = text.codePointAt(at)!;
+      bytes -= Buffer.byteLength(String.fromCodePoint(unit));
+      at += unit > 0xffff ? 2 : 1;
+    }
     for (;;) {
       const splice = /^(?:\\|\?\?\/)[ \t\v\f]*(?:\r\n|\n\r|\r|\n)/.exec(text.slice(at));
       if (splice === null || (splice[0].startsWith("??/") && std !== "c17")) break;
@@ -50,11 +57,7 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
 
 /** `count` texts of up to `longest` pieces, from a seed. */
 function seededTexts(seed: number, count: number, pieces: string[], longest: number): string[] {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return Math.floor(state / 65536) % n;
-  };
+  const next = seeded(seed);
   return Array.from({ length: count }, () => Array.from({ length: 1 + next(longest) }, () => pieces[next(pieces.length)]).join(""));
 }
 
@@ -69,6 +72,13 @@ test("in each C dialect, the reading records a line comment exactly where clang'
     for (const text of seededTexts(20261210, 60, pieces, 12)) {
       assert.deepEqual(readCText(text, read).starts, clangLineComments(text, std, folder), JSON.stringify([name, text]));
     }
+  }
+});
+
+test("a comment after a character of two, three or four bytes in UTF-8 starts where clang's column, which counts bytes, puts it", { skip }, () => {
+  const folder = temporary("pdd-kit-c-comments-");
+  for (const [text, start] of [["\u00a9// c$)$\"u8", 1], ["x\u00e9// c", 2], ["\u20ac // c", 2], ["\u{1F600}// c", 2], ["a\n\u00e9\u00e9// c", 4]] as const) {
+    assert.deepEqual(clangLineComments(text, "c17", folder), [start], JSON.stringify(text));
   }
 });
 

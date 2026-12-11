@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { closest, commentsOf, holds, isNote, keepingOnly, readsAs, sentence, sentencesOf } from "../src/plans/promise-comments.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The comment above a promising clause is the plan's invariant, word for word, in every backend's own contract syntax.
 // Each language marks a promise its own way, and a doc comment or a requires comment is never one.
@@ -132,7 +133,6 @@ test("keepingOnly keeps a block comment's delimiters when it drops some of its s
   assert.equal(keepingOnly(tla, "tla", "A loan that isn't overdue is due 14 days later", titles), "    (* A loan that isn't overdue is due 14 days later *)\n    Renewed == TRUE");
 });
 
-
 // A match or an if inside an ensures clause ends its line with `{`: it opens an expression, never the body.
 test("Verus: a match or an if inside an ensures clause keeps the clauses after it", () => {
   const code = [
@@ -210,11 +210,7 @@ test("the reading, splitting and nearest-sentence rules answer as the loops they
   // Words a comment's lines are made of: plain words, a closing period, spaces, and text where UTF-16 and Unicode
   // characters part ways (an astral character, each half of its surrogate pair alone, a combining accent).
   const pieces = ["a", "loan", "is", "due", "Due", "later.", ".", " ", "  ", "\t", "😀", "\uD83D", "\uDE00", "e\u0301", "é", "14", "the"];
-  let seed = 7;
-  const next = (below: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 4294967296) * below);
-  };
+  const next = seeded(7);
   const line = () => Array.from({ length: next(4) }, () => pieces[next(pieces.length)]!).join(next(2) ? " " : "");
   let compared = 0;
   for (let round = 0; round < 3000; round++) {
@@ -296,11 +292,7 @@ test("commentsOf reads each line's comment text as the regular expressions it re
     "(*", "*)", "\\*", "--", "/-", "-/", "/--", "!", " ", "  ", "\t", "\u00a0", "\u3000", "\u200b", "x", "Note:", "ensures", "😀",
     "\uD83D", "\uDE00", "é", "_", "1"];
   const languages = ["rust", "ts", "c", "csharp", "tla", "python"];
-  let seed = 11;
-  const next = (below: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 4294967296) * below);
-  };
+  const next = seeded(11);
   const line = () => Array.from({ length: next(6) }, () => pieces[next(pieces.length)]!).join("");
   let compared = 0;
   for (let round = 0; round < 6000; round++) {

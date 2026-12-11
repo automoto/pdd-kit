@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
+import { seeded } from "./support/seeded.ts";
 
 // lean-kit/markers.ts splits the lines, trims the text, and holds the watched words and the space and hidden
 // characters that it gives the proved rules in marker-rules.ts. So its answers are compared with the regular expressions
@@ -43,6 +44,12 @@ function regexMarkers(source: string): string[] {
 
 const reported = (source: string) => leanMarkers(source).map(marker => `${marker.line} ${marker.marker.split(":")[0]} ${marker.text}`);
 
+/**
+ * A ' right after a numeric literal, as in 0x' or 1.', which opens a character literal, as the pinned Lean reads it,
+ * while the regular expressions read on past the '.
+ */
+const quoteAfterNumber = /(?:^|[^A-Za-z0-9_'.])(?:0[xXoObB][0-9A-Fa-f_]*|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9_]+)?)'/;
+
 test("the Lean marker scan reports what its regular expressions did, on every code unit and on generated source with no string gap, character literal, raw string or guillemets", () => {
   for (let unit = 0; unit <= 0xffff; unit++) {
     const c = String.fromCharCode(unit);
@@ -53,16 +60,27 @@ test("the Lean marker scan reports what its regular expressions did, on every co
     "x'", "sorry'", "local", "scoped", "instance", "set_option", "maxRecDepth", "pp.", "linter.x", "theorem t := by",
     "\u00a0", "\u2028", "\u200e", "\u{1F600}", "\uD800", "\uDC00",
   ];
-  let seed = 20261209;
-  const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const next = seeded(20261209);
   let compared = 0;
   for (let n = 0; n < 30000; n++) {
     const source = Array.from({ length: 1 + next(16) }, () => pieces[next(pieces.length)]).join("");
-    if (/\\\n/.test(source) || /(?:^|[^A-Za-z_'])'|r["#]|«/.test(source)) continue;
+    if (/\\\n/.test(source) || /(?:^|[^A-Za-z_'])'|r["#]|«/.test(source) || quoteAfterNumber.test(source)) continue;
     assert.deepEqual(reported(source), regexMarkers(source), JSON.stringify(source));
     compared++;
   }
   assert.ok(compared > 15000);
+});
+
+test("a ' right after a numeric literal opens a character literal, as the pinned Lean v4.34.0 reads it", () => {
+  // Lean refuses 0x' ("unexpected character; expected hexadecimal number"), so no file it builds holds one.
+  assert.deepEqual(reported("0x'sorry"), []);
+  assert.deepEqual(reported("0x'\uD800sorry"), []);
+  assert.deepEqual(regexMarkers("0x'\uD800sorry"), ["1 sorry 0x'\uD800sorry"], "the regular expressions read on past the '");
+  // Lean reads 1.'b' as the number 1. and the character literal 'b', so a quote inside such a literal opens no string.
+  assert.deepEqual(reported("1.'b' sorry"), ["1 sorry 1.'b' sorry"]);
+  assert.deepEqual(reported("1.'\"' sorry"), ["1 sorry 1.'\"' sorry"]);
+  for (const source of ["0x'sorry", "0b1'x", "1_'x", "x 1.'b'", "1e5'x"]) assert.ok(quoteAfterNumber.test(source), source);
+  for (const source of ["x'sorry", "x0x'y", "a1'b", "s.1x'y", "0 x'y"]) assert.ok(!quoteAfterNumber.test(source), source);
 });
 
 test("a string gap keeps the lines after it: the sorry on line 4 is reported on line 4, with line 4's text", () => {

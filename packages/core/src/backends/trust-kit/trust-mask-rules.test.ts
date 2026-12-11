@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { seeded } from "../../../test/support/seeded.ts";
 import {
   attributeLineFlags, attributeLinesRule, isWhite, lineCommentsRule, lineEndRule, maskText, newlinesBefore,
   spotAttributeLine, spotBlockBlankedInBoth, spotBracketAfterCode, spotCommentAfterBlock, spotCommentEndsAtLine,
@@ -69,11 +70,7 @@ test("spotWhiteAfterList", () => assert.equal(spotWhiteAfterList(), true));
 test("in Node, the masking records the line comments and blanks the comments its rules read, one UTF-16 code unit at a time", () => {
   const pieces = ["/", "*", "\n", "\r", "\\", "\"", "'", "`", "#", "@", "$", " ", "\t", "x", "0", "//", "/*", "*/", "\"\"\"", "@\"", "$@\"",
     "'\\x41'", "'\\u0041'", "'\\0'", "'a'", "\\\n", "\uD800", "\uDC00", "\u{1F600}", "'\u{1F600}'", "\u2028", "\u2029", "\u0085"];
-  let seed = 20261210;
-  const next = (n: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor(seed / 65536) % n;
-  };
+  const next = seeded(20261210);
   for (let round = 0; round < 3000; round++) {
     let text = "";
     // `% pieces.length` makes the index a number by how it is built, as the trust gate's accessor check asks of a key.
@@ -94,11 +91,7 @@ test("in Node, the masking records the line comments and blanks the comments its
 // unit at a time, and its white space is JavaScript's own.
 test("in Node, the attribute scan flags the lines its rule flags, one UTF-16 code unit at a time, with JavaScript's white space", () => {
   const pieces = ["[", "]", "\n", " ", "\t", "x", "[A]", "[B(\"  \")]", "    [", "]\n", "\u00a0", "\u2028", "\uD800", "\u{1F600}"];
-  let seed = 20261211;
-  const next = (n: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor(seed / 65536) % n;
-  };
+  const next = seeded(20261211);
   for (let round = 0; round < 3000; round++) {
     let code = "";
     for (let count = next(14); count > 0; count--) code += pieces[next(pieces.length) % pieces.length];

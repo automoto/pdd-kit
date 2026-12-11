@@ -10,6 +10,7 @@ import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProbl
 import { disagreementsOf, runVerdict as setupRunVerdict, tlcResult as setupTlcResult } from "../../../models/tla/SetupProtocol/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of replay-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // only compare whole strings for equality and count array elements, never a length or a position in a string, so the
@@ -33,8 +34,7 @@ test("each verdict keeps its contract in Node on any outcome, invariant and trac
 });
 
 test("the replay's count and pass keep their contracts in Node on verdict lists of any strings", () => {
-  let state = 7;
-  const next = (n: number) => (state = (state * 1103515245 + 12345) % 2147483648) % n;
+  const next = seeded(7);
   for (let n = 0; n < 2000; n++) {
     const verdicts = Array.from({ length: next(7) }, () => words[next(words.length)]!);
     const where = JSON.stringify(verdicts);

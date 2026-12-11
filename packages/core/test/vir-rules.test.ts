@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { describeTrustItems, trustItems } from "../src/backends/verus/trust.ts";
 import { parseVir, readImplNames, readVirLog, readVirPath, VirLogError, type VirNode } from "../src/backends/verus/vir.ts";
 import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src/backends/verus/vir-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of vir-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each rule tests a
 // character only against ASCII characters and a fixed list of others in the BMP, so the two halves of an astral
@@ -16,11 +17,7 @@ import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src
 
 /** A fixed-seed generator, so a failure names an input that comes back on every run. */
 function generator(seed: number) {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state % n;
-  };
+  const next = seeded(seed);
   const text = (pieces: readonly string[], most: number) => {
     let out = "";
     for (let k = next(most + 1); k > 0; k--) out += pieces[next(pieces.length)]!;

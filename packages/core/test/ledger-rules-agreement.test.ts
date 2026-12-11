@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { justified, problemCount, type Ledger, type TrustFact } from "../src/trust/ledger-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 /** Names a caller can pass: empty, plain, differing only past the BMP, and lone surrogates of either half. */
 const names = ["", "a", "a.ts", "\u{1F600}", "\u{1F601}", "\uD83D", "\uDE00", "\uDE00\uD83D"];
@@ -9,10 +10,9 @@ const kinds = ["proof", "refuted", "\u{1D4AB}"];
 
 /** A deterministic generator, so a failure names the same ledger on every run. */
 function generator(seed: number) {
-  let state = seed >>> 0;
-  const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-  const pick = <T>(from: readonly T[]) => from[Math.floor(next() * from.length)]!;
-  const list = <T>(make: () => T, most: number) => Array.from({ length: Math.floor(next() * (most + 1)) }, make);
+  const next = seeded(seed);
+  const pick = <T>(from: readonly T[]) => from[next(from.length)]!;
+  const list = <T>(make: () => T, most: number) => Array.from({ length: next(most + 1) }, make);
   return { pick, list };
 }
 

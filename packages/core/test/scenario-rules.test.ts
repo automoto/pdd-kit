@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { computerUseTags, empiricalTags, statusTags, testTag } from "../src/plans/fold-shape.ts";
 import { isEvidenceTag, isLineBreak, isSpace, linkTargetsOf, readScenarios, testNamesOf } from "../src/plans/scenario-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of scenario-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each rule
 // tests a character only against ASCII and a fixed list of BMP characters, so the halves of an astral character, and a
@@ -49,11 +50,7 @@ test("the evidence tags are fold-shape.ts's: test, the statuses, the empirical k
 
 /** A fixed-seed generator, so a failure names an input that comes back. */
 function generator(seed: number) {
-  let state = seed >>> 0;
-  const next = (n: number) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % n;
-  };
+  const next = seeded(seed);
   const text = (pieces: readonly string[], most: number) => {
     let out = "";
     for (let k = next(most + 1); k > 0; k--) out += pieces[next(pieces.length)]!;

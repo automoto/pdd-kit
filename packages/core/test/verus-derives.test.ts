@@ -8,6 +8,7 @@ import { aroundIndex, aroundLookup, deriveEntries, derivingExpansion, readHygien
 import { implsIn, implTraitWritten } from "../src/backends/verus/expand.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { assertLinearTime } from "./support/linear-time.ts";
+import { seeded } from "./support/seeded.ts";
 
 /**
  * record.rs, and what the pinned toolchain's rustc prints for it with `-Zunpretty=expanded,hygiene -Zverbose-internals`
@@ -123,11 +124,7 @@ test("anything that isn't rustc's record reads as none", async () => {
 
 test("the lookup of an attribute around a derive finds one of another macro exactly when one starts at or before the derive and ends at or after it, as a check of every place finds", () => {
     // A generator of small numbers from a fixed seed, so every run checks the same 2,000 cases.
-    let seed = 7;
-    const next = (below: number) => {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-        return seed % below;
-    };
+    const next = seeded(7);
     for (let round = 0; round < 2_000; round++) {
         const places: Placed<string>[] = Array.from({ length: next(6) }, () => {
             const start = next(20);

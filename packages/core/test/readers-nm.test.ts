@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { readPosixLine } from "../src/readers/nm-line.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, symbolClass, type SymbolClass, type SymbolListing } from "../src/readers/nm.ts";
+import { seeded } from "./support/seeded.ts";
 
 const corpus = fileURLToPath(new URL("./fixtures/readers/nm/", import.meta.url));
 
@@ -232,15 +233,6 @@ test("readers: the build's prefix is read from a probe's listing: underscores on
   assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
   for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
 });
-
-/** A seeded generator of 32-bit numbers, read from its high bits, so each run draws the same texts. */
-function seeded(seed: number): (below: number) => number {
-  let state = seed >>> 0;
-  return below => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor((state / 2 ** 32) * below);
-  };
-}
 
 /** How the regular expression the line grammar replaced read one line of `nm -P`, for the differential test below. */
 function regexLine(line: string): { ok: boolean; name: string; letter: string; value: string; size: string } {

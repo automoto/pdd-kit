@@ -5,6 +5,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { temporary } from "../../../test/support/hermetic.ts";
+import { seeded } from "../../../test/support/seeded.ts";
 import { auditedFStarCommits, blankFStar } from "./fstar-lexer.ts";
 import { isEscapeName, isHarmlessOption, isHiddenChar, isSolverOverride, isSpace, optionNames } from "./fstar-scan-rules.ts";
 import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
@@ -111,15 +112,11 @@ test("what F* doesn't read as code stays unmarked: comment bodies, nested commen
 
 test("blanking keeps the source's length and every line feed, and changes characters only to spaces", () => {
   const pieces = ["(*", "*)", "//", "\"", "\\", "'", "`", "``", "```pulse", "```", "\n", "\r", "\u2028", " ", "admit", "x", "'\"'", "// IN F*:", "#set-options", "\u{1F600}", "\ud800"];
-  let seed = 11;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor((seed / 2147483648) * 65536);
-  };
+  const next = seeded(11);
   for (let n = 0; n < 3000; n++) {
     let source = "";
-    const length = next() % 14;
-    for (let k = 0; k < length; k++) source += pieces[next() % pieces.length];
+    const length = next(14);
+    for (let k = 0; k < length; k++) source += pieces[next(pieces.length)];
     const blanked = blankFStar(source);
     assert.equal(blanked.length, source.length, JSON.stringify(source));
     for (let k = 0; k < source.length; k++) {
@@ -152,16 +149,12 @@ test("on text without strings, character literals, backticks, nested comments, o
   };
   const words = ["admit", "magic", "Prims.magic", "FStar.Tactics.V2.set_options", "x.admit", "Foo.Bar", "Foo.bar.admit", "admit_all", "_assume", "assume_", "check_with", "z3smtopt", "A..b", "V2.admit1", "tadmit'", "x1", "Upper", "set_vconfig"];
   const glue = [" ", "  ", "(", ")", ".", ";", "\n", "\n  ", "\t", "\u00a0", "\u202e", "+", "=", "#lang-pulse", "\n  #lang-pulse", "(* ", " *)", "// ", "\u{1F600}", "\ud800", "-"];
-  let seed = 5;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor((seed / 2147483648) * 65536);
-  };
+  const next = seeded(5);
   let compared = 0;
   for (let n = 0; n < 4000; n++) {
     let source = "";
-    const length = next() % 10;
-    for (let k = 0; k < length; k++) source += k % 2 === 0 ? words[next() % words.length] : glue[next() % glue.length];
+    const length = next(10);
+    for (let k = 0; k < length; k++) source += k % 2 === 0 ? words[next(words.length)] : glue[next(glue.length)];
     let depth = 0;
     let nested = false;
     for (let k = 0; k < source.length; k++) {

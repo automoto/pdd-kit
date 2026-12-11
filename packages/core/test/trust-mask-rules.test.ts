@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { maskText } from "../src/backends/trust-kit/trust-mask-rules.ts";
 import { maskSource, readSourceText, type Language, type LineComment } from "../src/backends/trust-kit/sites.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The masking as sites.ts wrote it before its rules had a core of their own, with regular expressions for character
 // literals and white space. The core's masking must read every source the same. sites.ts reads a C source otherwise,
@@ -147,7 +148,6 @@ function earlierAttributeOnlyLines(code: string): Set<number> {
   return only;
 }
 
-
 const languages: Language[] = ["typescript", "c", "csharp"];
 
 /** What the core's masking gives `text` in `language`, as maskSource gives it. */
@@ -158,11 +158,7 @@ function coreMask(text: string, language: Language): { code: string; uncommented
 
 /** Seeded texts built from the pieces the masking looks for, lone surrogates and astral characters among them. */
 function seededTexts(seed: number, count: number, pieces: string[], longest: number): string[] {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return Math.floor(state / 65536) % n;
-  };
+  const next = seeded(seed);
   return Array.from({ length: count }, () => Array.from({ length: next(longest) }, () => pieces[next(pieces.length)]).join(""));
 }
 

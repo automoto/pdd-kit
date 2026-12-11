@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { seeded } from "../../../test/support/seeded.ts";
 import {
   hasHiddenChar,
   isFenceLine,
@@ -122,15 +123,11 @@ test("on UTF-16 text node can hold and the proofs can't, the option, line and hi
   };
   const earlierStart = (line: string) => line.length - line.replace(/^\s+/, "").length;
   const pieces = ["-", "--", "a", "z", "A", "Z", "_", "0", "9", " ", "\t", "\u00a0", "\u202e", "#lang-", "```", "\u{1F600}", "\ud800", "\udfff", "é", "\u2028", "\ufeff", "x"];
-  let seed = 11;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor((seed / 2147483648) * 65536);
-  };
+  const next = seeded(11);
   for (let n = 0; n < 4000; n++) {
     let text = "";
-    const length = next() % 10;
-    for (let k = 0; k < length; k++) text += pieces[next() % pieces.length];
+    const length = next(10);
+    for (let k = 0; k < length; k++) text += pieces[next(pieces.length) % pieces.length];
     assert.deepEqual(optionNames(text), earlierOptions(text), JSON.stringify(text));
     const start = earlierStart(text);
     assert.equal(isIndentedLang(text), start > 0 && text.slice(start, start + 6) === "#lang-", JSON.stringify(text));
@@ -145,16 +142,12 @@ test("on UTF-16 text node can hold and the proofs can't, the option, line and hi
 });
 
 test("a position's line is one more than the number of line feeds before it, as a count of them gives it", () => {
-  let seed = 5;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor((seed / 2147483648) * 1000);
-  };
+  const next = seeded(5);
   for (let n = 0; n < 2000; n++) {
     const feeds: number[] = [];
     let at = 0;
-    for (let k = next() % 8; k > 0; k--) {
-      at += 1 + (next() % 5);
+    for (let k = next(8); k > 0; k--) {
+      at += 1 + next(5);
       feeds.push(at);
     }
     for (let position = 0; position <= at + 2; position++) assert.equal(lineOf(feeds, position), 1 + feeds.filter(feed => feed < position).length, JSON.stringify([feeds, position]));

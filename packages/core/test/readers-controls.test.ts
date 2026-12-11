@@ -16,6 +16,7 @@ import { readProcessList } from "../src/readers/process-list.ts";
 import { readLscGen } from "../src/readers/lsc-gen.ts";
 import { readMacAcl } from "../src/readers/macos-acl.ts";
 import { readFolderAcls, readWhoamiUser } from "../src/readers/windows-acl.ts";
+import { seeded } from "./support/seeded.ts";
 
 // A reader names what it can't read, and pdd-kit prints those names, and a report of what a tool said, to a person. A
 // tool's output can hold any character, and a terminal acts on a C0 or C1 control (ESC and U+009B start a sequence, a
@@ -23,11 +24,7 @@ import { readFolderAcls, readWhoamiUser } from "../src/readers/windows-acl.ts";
 
 /** A fixed-seed generator, so a failure names an input that comes back on every run. */
 function generator(seed: number) {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state % n;
-  };
+  const next = seeded(seed);
   const pick = <T>(choices: readonly T[]): T => choices[next(choices.length)]!;
   const text = (pieces: readonly string[], most: number) => {
     let out = "";

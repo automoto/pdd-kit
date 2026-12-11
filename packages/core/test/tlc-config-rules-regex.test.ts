@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { readTlcConfig, tlcConfigGaps, tlcModelProblems, type TlcConfigFacts, type TlcModel } from "../src/backends/tla/config.ts";
 import { blockCommentEnd, isConstantName, isOperatorName, isSpaceChar, isWordChar, stringEnd, tlcConfigTokens } from "../src/backends/tla/tlc-config-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 /**
  * The configuration reader and the name checks were regular expressions, a `Set` and a table before they were
@@ -110,14 +111,10 @@ const earlierIsOperatorName = (text: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(
 
 /**
  * Texts of up to `longest` pieces, from a fixed seed so every run asks the same, each piece followed by one of
- * `separators`. The generator multiplies in 32-bit integers and draws from the state's high bits.
+ * `separators`.
  */
 function* randomTexts(count: number, pieces: readonly string[], longest: number, separators: readonly string[] = [""]) {
-  let seed = 0x7c0f;
-  const next = (bound: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return (seed >>> 16) % bound;
-  };
+  const next = seeded(0x7c0f);
   for (let n = 0; n < count; n++) {
     const length = next(longest + 1);
     let text = "";

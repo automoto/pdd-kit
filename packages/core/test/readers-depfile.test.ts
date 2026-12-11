@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { ruleNames, unescapeName } from "../src/readers/depfile-names.ts";
 import { readDepfile } from "../src/readers/depfile.ts";
+import { seeded } from "./support/seeded.ts";
 
 /** The files a dependency file names, read whole: a line the reader can't read fails the test. */
 const openedFiles = (text: string, cwd: string) => {
@@ -84,15 +85,6 @@ test("readers: a dependency file is read whole: a line that isn't a rule, a rule
   // What a rule names is still read beside what can't be: the caller refuses on the unread line, never on a guess.
   assert.deepEqual(readDepfile("a.o: a.c\njunk\n", repo).records, [join(repo, "a.c")]);
 });
-
-/** A seeded generator of 32-bit numbers, read from its high bits, so each run draws the same texts. */
-function seeded(seed: number): (below: number) => number {
-  let state = seed >>> 0;
-  return below => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor((state / 2 ** 32) * below);
-  };
-}
 
 /** How the regular expressions the rule grammar replaced split a rule into names, and undid each name's escapes. */
 function regexRule(rule: string): { names: string[]; dangling: boolean; unescaped: string[] } {
