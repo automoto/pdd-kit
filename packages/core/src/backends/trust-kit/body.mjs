@@ -14707,8 +14707,8 @@ function entriesFrom(text, separator, i, entry, count, records, empties) {
 }
 /** A listing read: each entry the separator ended, in order, the empty ones by number, and what follows the last separator. */
 function readEntries(text, separator) {
-    // Any listing reads, in order, as each entry the separator ends, every non-empty one a record and every empty one unread, with an entry no separator ends left over.
     //@ type i nat
+    // Any listing reads, in order, as each entry the separator ends, every non-empty one a record and every empty one unread, with an entry no separator ends left over.
     //@ ensures \result === entriesFrom(text, separator, 0, "", 0, [], [])
     //@ ensures \result.rest === "" <==> (text === "" || text.slice(text.length - 1, text.length) === separator)
     //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
@@ -19175,9 +19175,9 @@ function trimSpec(text) {
 }
 /** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
 function trimmed(text) {
-    // Any text loses exactly the white space and line ends JavaScript's trim takes off its two ends, and keeps everything between.
     //@ type start nat
     //@ type end nat
+    // Any text loses exactly the white space and line ends JavaScript's trim takes off its two ends, and keeps everything between.
     //@ ensures \result === trimSpec(text)
     let start = 0;
     while (start < text.length) {
@@ -19237,10 +19237,10 @@ function sdkVersionSpec(line) {
 }
 /** The version a line of `dotnet --list-sdks` names as `<version> [<folder>]`, or "" when the line isn't one. */
 function sdkVersion(line) {
-    // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
     //@ type w nat
     //@ type p nat
     //@ type last nat
+    // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
     //@ ensures \result === sdkVersionSpec(line)
     let w = 0;
     while (w < line.length) {
@@ -19297,8 +19297,8 @@ function sdkListingFrom(text, i, line, listing) {
  * anything, trimmed, so a listing that can't be read is told from one that lists no SDK.
  */
 function readSdkLines(text) {
-    // Any listing reads, line by line in order, as the version of each line that is a version and a bracketed folder, and every other line that isn't blank, unread.
     //@ type i nat
+    // Any listing reads, line by line in order, as the version of each line that is a version and a bracketed folder, and every other line that isn't blank, unread.
     //@ ensures \result === sdkListingFrom(text, 0, "", { records: [], unread: [] })
     //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
     const records = [];

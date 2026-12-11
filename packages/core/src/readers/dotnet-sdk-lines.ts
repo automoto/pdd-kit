@@ -57,9 +57,9 @@ export function trimSpec(text: string): string {
 
 /** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
 export function trimmed(text: string): string {
-  // Any text loses exactly the white space and line ends JavaScript's trim takes off its two ends, and keeps everything between.
   //@ type start nat
   //@ type end nat
+  // Any text loses exactly the white space and line ends JavaScript's trim takes off its two ends, and keeps everything between.
   //@ ensures \result === trimSpec(text)
   let start = 0;
   while (start < text.length) {
@@ -117,10 +117,10 @@ export function sdkVersionSpec(line: string): string {
 
 /** The version a line of `dotnet --list-sdks` names as `<version> [<folder>]`, or "" when the line isn't one. */
 export function sdkVersion(line: string): string {
-  // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
   //@ type w nat
   //@ type p nat
   //@ type last nat
+  // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
   //@ ensures \result === sdkVersionSpec(line)
   let w = 0;
   while (w < line.length) {
@@ -179,8 +179,8 @@ export function sdkListingFrom(text: string, i: number, line: string, listing: S
  * anything, trimmed, so a listing that can't be read is told from one that lists no SDK.
  */
 export function readSdkLines(text: string): SdkListing {
-  // Any listing reads, line by line in order, as the version of each line that is a version and a bracketed folder, and every other line that isn't blank, unread.
   //@ type i nat
+  // Any listing reads, line by line in order, as the version of each line that is a version and a bracketed folder, and every other line that isn't blank, unread.
   //@ ensures \result === sdkListingFrom(text, 0, "", { records: [], unread: [] })
   //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
   const records: string[] = [];

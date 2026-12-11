@@ -36,8 +36,8 @@ export function entriesFrom(text: string, separator: string, i: number, entry: s
 
 /** A listing read: each entry the separator ended, in order, the empty ones by number, and what follows the last separator. */
 export function readEntries(text: string, separator: string): Entries {
-  // Any listing reads, in order, as each entry the separator ends, every non-empty one a record and every empty one unread, with an entry no separator ends left over.
   //@ type i nat
+  // Any listing reads, in order, as each entry the separator ends, every non-empty one a record and every empty one unread, with an entry no separator ends left over.
   //@ ensures \result === entriesFrom(text, separator, 0, "", 0, [], [])
   //@ ensures \result.rest === "" <==> (text === "" || text.slice(text.length - 1, text.length) === separator)
   //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
