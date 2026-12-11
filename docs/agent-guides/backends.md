@@ -294,7 +294,7 @@ Pulse for C# proves C# that carries `[Requires]` and `[Ensures]`, with `palcs` a
 
 TLA+ checks protocols between several actors, and state machines that no in-place backend takes, UI screens included. It uses TLC (`tla2tools.jar`), and Apalache for optional symbolic checks.
 
-- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing. It exits `0` only on `PASS`, `125` when TLC couldn't read the spec or configuration, and `1` otherwise.
+- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing. It exits `0` only on `PASS`, `125` when TLC could not read the spec or configuration, and `1` otherwise.
 - **`cfg`:** Writes a validated TLC configuration from a JSON model.
 - **`apalache`:** Runs the pinned Apalache with the arguments that you give.
 

@@ -79,7 +79,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
   | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
 
 - **How it renders:** `render.ts` draws the status line and checklist for every integration. Each step has a mark and a text status, so nothing depends on color. `pdd-kit tool progress show` colors terminal output unless `NO_COLOR` is set, prints plain text when output is not a terminal, and fits width to the terminal or `--width`. It uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a non-UTF-8 locale. Like the `/pdd-status` panel, the checklist ends with a note that this record is local and CI's trust gate decides what is proved.
-- **Receipts:** After `trust`, `tlc`, or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`. It keeps the last run of each set of targets, each with the exit code (for `tlc`, TLC's verdict: 0 only on `PASS`) and the checked targets (files, Verus crate, or TLC spec folder). A target binds only files that git reads as files of the project, so a file git ignores or a link binds nothing, and a TLC run binds its spec's folder only when git reads its spec and its configuration. It also stores a SHA-256 of project files outside `.pdd-kit` that git does not ignore. A failed run's receipt has no SHA-256, so it matches no files. It writes one only in a project that already has `.pdd-kit/state/`, so running a tool elsewhere changes nothing.
+- **Receipts:** After `trust`, `tlc`, or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`. It keeps each target set's last run: checked targets (files, Verus crate, or TLC folder) and exit code (for `tlc`, `0` only on `PASS`). A target binds only project files git reads, never ignored files or links. A TLC run binds its spec folder only when git reads both the spec and its configuration. Each passing receipt stores a SHA-256 of non-ignored project files outside `.pdd-kit`; a failed run omits it and matches nothing. Receipts are written only when `.pdd-kit/state/` already exists, so running a tool elsewhere changes nothing.
 
 ## Pins live in code only
 
@@ -124,7 +124,7 @@ To move a proof tool to a new release, follow these steps:
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
 1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
-1. For LemmaScript, also write the lockfile again. PDD Kit installs `lsc` with `npm ci` from `src/backends/lemmascript/lsc-lock.json`, so every package that `lemmascript` pulls in is pinned too:
+1. For LemmaScript, also write the lockfile again. PDD Kit installs `lsc` with `npm ci` from `src/backends/lemmascript/lsc-lock.json`, so every package that `lemmascript` depends on is pinned too:
 
    ```bash
    cd "$(mktemp -d)"
