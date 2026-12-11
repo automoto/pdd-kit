@@ -88,6 +88,11 @@ function setTo(name: Node): Node[] {
   });
 }
 
+/** Whether `node` is a template that interpolates a path as it is, not through printedPath or shownPath. */
+function heldTemplate(node: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
+  return Node.isTemplateExpression(node) && node.getTemplateSpans().some(span => !callsDeclared(span.getExpression(), printers) && pathValue(span.getExpression(), pathCalls, depth));
+}
+
 /**
  * Whether `node` gives a path. It does when it is:
  * - a call that makes one, or a path's names joined with `/`;
@@ -97,6 +102,8 @@ function setTo(name: Node): Node[] {
  * - a string named for a path;
  * - either branch of a condition, or either side of `??` or `||`, that is one of these;
  * - an element of a list of paths, such as `files[0]`, or what `.catch` keeps of a promised path;
+ * - a name declared once and set to a template that interpolates one of these as it is, such as the `${file}:${line}`
+ *   `where` holds until a message prints `${where}`;
  * - a name declared once and set to any of these, or a parameter some call of its function gives one of these.
  */
 function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
@@ -131,7 +138,7 @@ function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean
   }
   if (Node.isIdentifier(node)) {
     if (!computedString(node)) return false;
-    return pathName.test(node.getText()) || depth < followed && (setTo(node).some(value => pathValue(value, pathCalls, depth + 1)) || givenPath(node, pathCalls, depth + 1));
+    return pathName.test(node.getText()) || depth < followed && (setTo(node).some(value => pathValue(value, pathCalls, depth + 1) || heldTemplate(value, pathCalls, depth + 1)) || givenPath(node, pathCalls, depth + 1));
   }
   if (Node.isPropertyAccessExpression(node)) return pathName.test(node.getName()) && computedString(node);
   return false;
@@ -631,10 +638,15 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  problems.push(`DRIFT at ${keyOf(file)}`);",
       // None: a list a person reads through printedPath.
       "  if (outside.length) throw new Error(`${outside.map(printedPath).join(\", \")} are outside`);",
+      // One hit: a path a name holds in a template until a message prints it. None: one held through printedPath.
+      "  const where = `${file}:1`;",
+      "  problems.push(`DRIFT at ${where}`);",
+      "  const shownWhere = `${printedPath(file)}:1`;",
+      "  problems.push(`DRIFT at ${shownWhere}`);",
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 18);
+  }, 19);
 });
 
 test("PI-6 finds a comparison that reads what printedPath prints, and not one of the path itself", () => {

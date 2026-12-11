@@ -40,5 +40,26 @@
     "symbol": "<module>",
     "count": 1,
     "reason": "A build script in plain JavaScript that runs without pdd-kit's TypeScript sources. The folder it prints is the agent plugin's own skills folder in pdd-kit's checkout, not a path a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "packages/core/src/backends/pulse-csharp/dotnet.ts",
+    "symbol": "dotnetProgram",
+    "count": 1,
+    "reason": "sdkInstallHint names dotnetSdkFolder, a shell expression pdd-kit writes for its own tools folder (\"${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/…\"), not a path a project chose; printedPath would quote it as JSON."
+  },
+  {
+    "rule": "PI-5",
+    "file": "packages/core/src/backends/pulse-csharp/dotnet.ts",
+    "symbol": "dotnetSdk",
+    "count": 1,
+    "reason": "sdkInstallHint names dotnetSdkFolder, a shell expression pdd-kit writes for its own tools folder (\"${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/…\"), not a path a project chose; printedPath would quote it as JSON."
+  },
+  {
+    "rule": "PI-5",
+    "file": "packages/core/src/readers/fstar-rules.ts",
+    "symbol": "issueLine",
+    "count": 3,
+    "reason": "The proved F* report rules print the file their caller hands them, which keeps printedPath out of the proved core: describeFStarOutput (fstar-kit/report.ts) hands them printedPath(issue.file)."
   }
 ]
