@@ -687,13 +687,18 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       if (messages === undefined) { fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`); errored.add(module); continue; }
       const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
       if (name.endsWith(".fst") && discharged && modules.includes(module)) verified.add(module);
-      for (const line of unreadable) fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      // A line nothing reads may be anything F* said, so the module's run is no longer clean.
+      for (const line of unreadable) { fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`); errored.add(module); }
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
       if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
       for (const message of read_) {
         const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
         if (message.level === "Error") { fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`); errored.add(basename(message.file ?? name).replace(/\.fsti?$/, "")); }
-        else if (message.number === tacticAdmit) fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
+        // An escape makes both runs unclean: the module it is in, and the module whose run took it as checked.
+        else if (message.number === tacticAdmit) {
+          fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
+          errored.add(module).add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
+        }
         else if (message.number === escapeReport) {
           // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
           const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
@@ -701,6 +706,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
           const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
           if (reported?.[1] === about && line !== undefined && isTargetFact(line)) continue;
           fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
+          errored.add(module).add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
         }
       }
     }
