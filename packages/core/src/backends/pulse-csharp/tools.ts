@@ -14,6 +14,7 @@ import { csharpMarkers } from "./markers.ts";
 import { palcsHome, palcsLine, runPalcs } from "./palcs.ts";
 import { palcsPaths } from "./setup.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";
+import { printedText } from "../../workflows/lib/printed-path.ts";
 
 const csharpArguments = (args: readonly string[], cwd: string) => args.filter(argument => !argument.startsWith("--")).map(file => resolve(cwd, file));
 
@@ -52,7 +53,7 @@ const report: BackendTool = {
       const palcs = await runPalcs(home, files, out, cwd, signal);
       requireStarted("palcs", palcsPaths(home).palcs, palcs.startError, fix);
       lines.push(`$ ${palcs.command}`, `exit ${palcs.exitCode ?? "none"}`, ...palcs.problems.map(problem => `PROBLEM ${problem}`));
-      lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${diagnostic.severity.toUpperCase()} ${palcsLine(diagnostic, cwd)}`));
+      lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${printedText(diagnostic.severity.toUpperCase())} ${palcsLine(diagnostic, cwd)}`));
       for (const file of files) lines.push(...csharpMarkers(await readFile(file, "utf8").catch(() => "")).map(marker => `C# ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));
       const paths = palcsPaths(home);
       for (const name of palcs.modules) {

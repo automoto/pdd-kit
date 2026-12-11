@@ -407,6 +407,15 @@ test("the C# scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trus
     }
 });
 
+test("pdd-kit tool pulse-csharp report prints a palcs diagnostic's severity with each C0 or C1 control in it written as \\u{…}", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const file = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")], diagnostics: [{ severity: "warning\u001b[2J\u009b31m", code: "PALCS0900", message: "[Admit] assumes the contract", line: 4 }] });
+    const out: string[] = [];
+    assert.equal(await runTool("pulse-csharp", "report", [file], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+    assert.match(out.join(""), /palcs diagnostics:\n {2}WARNING\\u\{1b\}\[2J\\u\{9b\}31M PALCS0900 src\/Inc\.cs:4: \[Admit\] assumes the contract/);
+    assert.doesNotMatch(out.join(""), /[\u0000-\u0009\u000b-\u001f\u0080-\u009f]/);
+});
+
 test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {
     const { project } = await fakes(t);
     const file = await csFile(project, "src/Inc.cs", "using PalLang;\npublic static class Counter\n{\n    [Admit]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x) => x + 1;\n#if TRACE\n#endif\n}\n", {

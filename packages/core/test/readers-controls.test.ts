@@ -12,6 +12,7 @@ import { readNulList } from "../src/readers/git-list.ts";
 import { readLeanCommands } from "../src/readers/lean-commands.ts";
 import { coffSymbols, machOSymbols, posixSymbols } from "../src/readers/nm.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
+import { readProcessList } from "../src/readers/process-list.ts";
 
 // A reader names what it can't read, and pdd-kit prints those names, and a report of what a tool said, to a person. A
 // tool's output can hold any character, and a terminal acts on a C0 or C1 control (ESC and U+009B start a sequence, a
@@ -59,6 +60,8 @@ test("a C0 or C1 control in a tool's output is written as \\u{…} in each line 
     noRawControl(readDotnetSdks(sdks).unread, sdks);
     const listing = `${word()}\0\0${word()}${pick(["", "\0"])}`;
     noRawControl(readNulList(listing).unread, listing);
+    const processes = `1 0\n${word()}\n${pick(["", "2 1\n", word()])}`;
+    noRawControl(readProcessList(processes).unread, processes);
     // nm's listings in each format, and the weak externals of a COFF object.
     const symbol = word() || "s";
     noRawControl(posixSymbols(`0000 T main\n${word()}\n0000 ${pick(["T", "U", "?"])} ${symbol}`, "").unread, symbol);
@@ -84,6 +87,7 @@ test("a C0 or C1 control in a tool's output is written as \\u{…} in each line 
 
 test("a reader quotes the tool's text it can't read with each control written as \\u{…} and every other character as the tool wrote it", () => {
   assert.deepEqual(readDotnetSdks("8.0.100 [/usr/share/dotnet/sdk]\n\u001b[2Jcafé\u009b31m\n").unread, ["\"\\u{1b}[2Jcafé\\u{9b}31m\" isn't an SDK's version and folder"]);
+  assert.deepEqual(readProcessList("1 0\n\u001b[2J 2\u009b\n3 1").unread, ["\"3 1\" ends the list without a line break, so it may be cut short", "\"\\u{1b}[2J 2\\u{9b}\" isn't a process's id and its parent's"]);
   assert.deepEqual(readFStarOutput("{\"not\": \"an issue\u001b[2J\"}").unread, ["{\"not\": \"an issue\\u{1b}[2J\"}"], "an unread line keeps its leading {");
   assert.deepEqual(describeFStarOutput(JSON.stringify({ msg: ["Assertion failed\u001b[2J"], level: "Error", range: null, number: 19, ctx: [] })), ["ERROR 19 ?:0: Assertion failed\\u{1b}[2J"]);
   assert.equal(describeTlcOutcome(parseTlcOutput("Error: Invariant Inv\u009b31m is violated by the initial state:\nx = \u001b[2J\n", { exitCode: 12 })), "COUNTEREXAMPLE: invariant Inv\\u{9b}31m is violated by an initial state, by this trace:\n  1. Initial predicate: x = \\u{1b}[2J");
