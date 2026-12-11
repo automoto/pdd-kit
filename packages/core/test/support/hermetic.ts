@@ -22,6 +22,17 @@ const windows = process.platform === "win32";
  */
 export const pinnedTools = resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools"));
 
+/**
+ * The person's own home and Rust homes, as they were when this module loaded, before support/setup.ts or a test gave the
+ * process a home of its own: a test that runs a real tool hands on the toolchains the person installed, which a fresh
+ * home lacks.
+ */
+export const personal = {
+  home: homedir(),
+  rustup: process.env.RUSTUP_HOME || join(homedir(), ".rustup"),
+  cargo: process.env.CARGO_HOME || join(homedir(), ".cargo"),
+};
+
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
 const inherited = tmpdir();

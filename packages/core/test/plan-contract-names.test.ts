@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpathSync } from "node:fs";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -18,6 +18,7 @@ import { calledNames, unexplainedContractNames, unexplainedNamesMessage, verusCl
 import { glossaryFoldTitle, groupLabel } from "../src/plans/fold-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
+import { temporary } from "./support/hermetic.ts";
 
 /** The names a plan leaves unexplained, when every language's tool was read. */
 async function misses(markdown: string): Promise<UnexplainedName[]> {
@@ -437,7 +438,7 @@ test("in PAL's C, characters outside ASCII and comments before a declaration cha
 test("an edit in the checkout of a tool's source never changes what is read of it", { skip: needsNativeAddon }, async t => {
   const shared = await withToolSource(t, palSource);
   if (shared === undefined) return;
-  const tools = await mkdtemp(join(tmpdir(), "pdd-kit-edited-tool-sources-"));
+  const tools = temporary("pdd-kit-edited-tool-sources-");
   t.after(() => rm(tools, { recursive: true, force: true }));
   const checkout = join(`${palSource.name}-source`, palSource.commit!);
   await cp(join(shared, checkout), join(tools, checkout), { recursive: true, verbatimSymlinks: true });
@@ -448,7 +449,7 @@ test("an edit in the checkout of a tool's source never changes what is read of i
 });
 
 test("a PAL clause macro expands to an annotation capturing its argument, or to another clause macro; a pure marker to the annotation PAL's front end marks pure", { skip: needsNativeAddon }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pal-source-"));
+  const dir = temporary("pal-source-");
   await mkdir(join(dir, "test"));
   await mkdir(join(dir, "cpp"));
   await writeFile(join(dir, "test", "pal.h"), [
@@ -513,21 +514,11 @@ test("every clause keyword of the pinned Verus's parser has its clause node kind
 
 // macOS's temporary folder is behind a link (/var is /private/var), and Windows can name it in 8.3 form: plan check
 // writes the plan's code to files there, and must find what the native search reports of them by their real paths.
-test("pdd-kit tool plan check reads a plan alike when the temporary folder is behind a link", { skip: needsNativeAddon }, async t => {
-  const scratch = await mkdtemp(join(tmpdir(), "plan-check-linked-"));
-  await mkdir(join(scratch, "real"));
-  await symlink(join(scratch, "real"), join(scratch, "linked"), process.platform === "win32" ? "junction" : "dir");
-  const saved = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
-  process.env.TMPDIR = process.env.TEMP = process.env.TMP = join(scratch, "linked");
-  t.after(async () => {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    await rm(scratch, { recursive: true, force: true });
-  });
-  // The plan and its repository live there too, as they do in a project under a linked folder.
-  const dir = await mkdtemp(join(tmpdir(), "plan-check-"));
+test("pdd-kit tool plan check reads a plan alike when the temporary folder is behind a link", { skip: needsNativeAddon }, async () => {
+  // support/hermetic.ts puts this process's temporary folder behind a link (a junction on Windows). The plan and its
+  // repository live there too, as they do in a project under a linked folder.
+  const dir = temporary("plan-check-");
+  assert.notEqual(realpathSync.native(dir), dir, "the plan's folder is named through a link");
   await writeFile(join(dir, "bad.md"), unexplained);
   await mkdir(join(dir, "tests"));
   await writeFile(join(dir, "tests", "loans.rs"), "verus! {\nproof fn spot_renew_on_day_3() {}\n}\n");
@@ -539,7 +530,7 @@ test("pdd-kit tool plan check reads a plan alike when the temporary folder is be
 });
 
 test("pdd-kit tool plan check exits 1 naming each unexplained name or a plan it couldn't read, and 0 for a plan that passes", { skip: needsNativeAddon }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "plan-check-"));
+  const dir = temporary("plan-check-");
   await writeFile(join(dir, "bad.md"), unexplained);
   await writeFile(join(dir, "good.md"), explained);
   // The plan's repository holds the test its scenario names.

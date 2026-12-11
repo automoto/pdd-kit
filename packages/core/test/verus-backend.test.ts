@@ -4,7 +4,6 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,7 +30,7 @@ import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/a
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { temporary, withVariables } from "./support/hermetic.ts";
+import { personal, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -1261,7 +1260,7 @@ test("the trust account refuses a build configuration that can make rustc compil
     // A CARGO_HOME elsewhere, as a cache, keeps cargo's default home's programs trusted.
     const home = join(dir, "home");
     await program(join(home, ".cargo", "bin"), "cargo");
-    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
+    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: personal.rustup, PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
     assert.deepEqual(cached.problems, []);
     assert.ok(cached.env.PATH!.split(delimiter).includes(join(home, ".cargo", "bin")));
 

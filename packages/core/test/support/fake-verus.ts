@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { platformOf } from "../../src/backends/install.ts";
 import { verusBundleName } from "../../src/backends/verus/account.ts";
 import { verusRelease } from "../../src/backends/verus/release.ts";
-import { setVariables, temporary } from "./hermetic.ts";
+import { personal, setVariables, temporary } from "./hermetic.ts";
 import { systemFolders, writeStandIn } from "./stand-in.ts";
 import { zip } from "./zip.ts";
 
@@ -79,9 +78,11 @@ export async function fakeVerus(t: TestContext, options: FakeVerusOptions = {}):
   setFor(t, "PATH", [bin, ...system].join(delimiter));
   setFor(t, "FAKE_VERUS_LOG", log);
   setFor(t, "PDD_KIT_TOOLS_HOME", tools);
-  // A home of its own, so a Verus unpacked in this machine's ~/.local/verus isn't found; Rust's own homes are kept.
-  setFor(t, "RUSTUP_HOME", process.env.RUSTUP_HOME || join(homedir(), ".rustup"));
-  setFor(t, "CARGO_HOME", process.env.CARGO_HOME || join(homedir(), ".cargo"));
+  // A home of its own, so a Verus unpacked in this machine's ~/.local/verus isn't found. rustup's home is kept, so its
+  // toolchains are found; Cargo's is the runner's CARGO_HOME when it names one, else one of the test's own, never the
+  // person's ~/.cargo, whose configuration would reach the test.
+  setFor(t, "RUSTUP_HOME", personal.rustup);
+  setFor(t, "CARGO_HOME", process.env.CARGO_HOME || join(root, "cargo-home"));
   setFor(t, "HOME", join(root, "home"));
   setFor(t, "VERUS_RELEASES_URL", pathToFileURL(releases).href);
   if (options.online) setFor(t, "ATOMIC_OFFLINE", undefined);

@@ -1,11 +1,10 @@
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 
@@ -585,7 +584,7 @@ test("a comment between any two tokens of a Rust or C file changes no mutant's k
 
 /** The bin folder of the pinned Rust release's toolchain (verusRust), as rustup installed it for this machine; undefined when it isn't installed. */
 const pinnedRust = (() => {
-    const toolchains = join(process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"), "toolchains");
+    const toolchains = join(personal.rustup, "toolchains");
     const toolchain = existsSync(toolchains) ? readdirSync(toolchains).find(name => name.startsWith(`${verusRust.version}-`)) : undefined;
     const bin = toolchain === undefined ? undefined : join(toolchains, toolchain, "bin");
     return bin !== undefined && existsSync(join(bin, process.platform === "win32" ? "cargo.exe" : "cargo")) ? bin : undefined;

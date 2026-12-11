@@ -1,10 +1,9 @@
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -53,8 +52,11 @@ esac
 
 const otherCommit = "0123456789abcdef0123456789abcdef01234567";
 
-/** Rust's own homes, kept when a test moves HOME, so rustup and Cargo still find their toolchains and registry. */
-const rustHomes = { RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), CARGO_HOME: process.env.CARGO_HOME || join(homedir(), ".cargo") };
+/**
+ * rustup's home, kept when a test moves HOME, so rustup still finds its toolchains; and Cargo's, the runner's CARGO_HOME
+ * when it names one, else one of this file's own, never the person's ~/.cargo, whose configuration would reach the tests.
+ */
+const rustHomes = { RUSTUP_HOME: personal.rustup, CARGO_HOME: process.env.CARGO_HOME || join(temporary("pdd-kit-cargo-home-"), ".cargo") };
 
 /** `body` with HOME and PATH set as given, and process.env restored after. On Windows, where os.homedir() reads USERPROFILE, HOME's folder is USERPROFILE's too. */
 async function withEnv<T>(env: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> {

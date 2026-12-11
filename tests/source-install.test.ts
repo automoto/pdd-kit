@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
+import { personal, shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
 
 // Installs PDD Kit from its source, as a contributor does from a checkout: a fresh worktree of this commit, installed in
 // place by its own installer, which builds the native module that ast_grep uses. Then it checks the module loads. It
@@ -46,8 +45,8 @@ test(`installs from source with ${shell ?? "the installer"}, with a native modul
   mkdirSync(localAppData, { recursive: true });
   const env = {
     ...process.env,
-    RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"),
-    CARGO_HOME: process.env.CARGO_HOME ?? join(homedir(), ".cargo"),
+    RUSTUP_HOME: personal.rustup,
+    CARGO_HOME: personal.cargo,
     HOME: home,
     USERPROFILE: home,
     LOCALAPPDATA: localAppData,
