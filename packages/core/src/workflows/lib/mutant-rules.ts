@@ -123,13 +123,17 @@ export function restByInsertion(firsts: number[], keys: number[]): number[] {
     //@ decreases keys.length - i
     if (!firsts.includes(i)) {
       let at = 0;
-      while (at < rest.length && keys[Math.trunc(rest[at]!)]! <= keys[i]!) {
+      let more = true;
+      while (more && at < rest.length) {
         //@ invariant at <= rest.length
         //@ invariant forall(p: nat, p < at ==> keys[rest[p]] <= keys[i])
         //@ invariant i < keys.length
         //@ invariant forall(p: nat, p < rest.length ==> 0 <= rest[p] && rest[p] < keys.length)
-        //@ decreases rest.length - at
-        at = at + 1;
+        //@ invariant !more ==> at < rest.length && keys[i] < keys[rest[at]]
+        //@ decreases rest.length - at + (more ? 1 : 0)
+        const r = Math.trunc(rest[at]!);
+        if (0 <= r && r < keys.length && keys[r]! <= keys[i]!) at = at + 1;
+        else more = false;
       }
       rest = [...rest.slice(0, at), index, ...rest.slice(at)];
     }

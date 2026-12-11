@@ -115,14 +115,20 @@ method restByInsertion (firsts : Array Int) (keys : Array Int) returns (res : Ar
     do
       if !(firsts.contains i) then
         let mut «at» : Nat := 0
-        while «at» < rest.size && keys[(rest[«at»]!).toNat]! ≤ keys[i]!
+        let mut more : Bool := true
+        while more && «at» < rest.size
           invariant invariant_7: («at» ≤ rest.size : Prop)
           invariant invariant_8: (∀ p : Nat, p < «at» → keys[(rest[p]!).toNat]! ≤ keys[i]! : Prop)
           invariant invariant_9: (i < keys.size : Prop)
           invariant invariant_10: (∀ p : Nat, p < rest.size → 0 ≤ rest[p]! ∧ rest[p]! < keys.size : Prop)
-          decreasing rest.size - «at»
+          invariant invariant_11: (¬(more) → «at» < rest.size ∧ keys[i]! < keys[(rest[«at»]!).toNat]! : Prop)
+          decreasing rest.size - «at» + (if more then 1 else 0)
         do
-          «at» := «at» + 1
+          let r := rest[«at»]!
+          if 0 ≤ r && r < keys.size && keys[r.toNat]! ≤ keys[i]! then
+            «at» := «at» + 1
+          else
+            more := false
         rest := rest.extract 0 «at» ++ #[index] ++ rest.extract «at» rest.size
       index := index + 1
       i := i + 1

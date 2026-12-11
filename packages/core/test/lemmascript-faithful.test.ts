@@ -212,7 +212,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/workflows/lib/mask-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 4, rows: ["LF-C2"] },
+    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 3, rows: ["LF-C2"] },
 };
 
 test("every pending unit names the open subset rows its refusals wait on", () => {
