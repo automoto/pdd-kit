@@ -15,9 +15,12 @@ untar() { # <archive> <folder> [<member>...]: Windows' own tar.exe there, which 
 	esac
 }
 record() { printf '%s\n' "$1" >>"$work/inputs-$row.txt"; }
-fetch() { # <name> <url> <sha256> <file>: downloaded once, checked, and recorded as an input of $row.
+download_from() { # <file> <url> [<mirror>]: from <url>, or from <mirror> when <url> doesn't answer. The caller checks the SHA-256.
+	curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$2" || { [ -n "${3:-}" ] && curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$3"; }
+}
+fetch() { # <name> <url> <sha256> <file> [<mirror>]: downloaded once, checked, and recorded as an input of $row by <url>.
 	if [ ! -f "$4" ] || [ "$(hash "$4")" != "$3" ]; then
-		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$4" "$2"
+		download_from "$4" "$2" "${5:-}"
 	fi
 	check "$1 ($2)" "$(hash "$4")" "$3"
 	record "$1|$2|sha256|$3"
@@ -41,14 +44,17 @@ fetch_license_inputs() {
 library_source() { # <name> -> "version url sha256 dylib"
 	printf '%s\n' "$darwin_libraries" | while read -r name rest; do [ "$name" = "$1" ] && printf '%s\n' "$rest"; done
 }
+library_mirror() { # <name> -> the mirror its source is fetched from when its own server doesn't answer, or nothing
+	printf '%s\n' "$library_mirrors" | while read -r name mirror; do [ "$name" = "$1" ] && printf '%s\n' "$mirror"; done
+}
 fetch_library_inputs() { # GMP's source on Windows (its licenses) and macOS (built), zstd's on macOS (built).
 	local name version url sha256 dylib
 	case "$PLATFORM" in
-		win32-*) read -r version url sha256 dylib <<<"$(library_source gmp)"; fetch "gmp $version source" "$url" "$sha256" "$(download gmp.tar.xz)" ;;
+		win32-*) read -r version url sha256 dylib <<<"$(library_source gmp)"; fetch "gmp $version source" "$url" "$sha256" "$(download gmp.tar.xz)" "$(library_mirror gmp)" ;;
 		darwin-*)
 			for name in gmp zstd; do
 				read -r version url sha256 dylib <<<"$(library_source "$name")"
-				fetch "$name $version source" "$url" "$sha256" "$(download "$name.tar.${url##*.tar.}")"
+				fetch "$name $version source" "$url" "$sha256" "$(download "$name.tar.${url##*.tar.}")" "$(library_mirror "$name")"
 			done
 			;;
 	esac

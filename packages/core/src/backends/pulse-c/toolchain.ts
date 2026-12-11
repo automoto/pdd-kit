@@ -116,10 +116,11 @@ export const fstarReleases: Readonly<Record<FStarPlatform, { asset: string; chec
  * (`/opt/homebrew/opt/gmp/lib/libgmp.10.dylib`, `…/zstd/lib/libzstd.1.dylib`, `/usr/local/…` on Intel), the versions
  * whose library versions they record (GMP 16.0.0, zstd 1.5.7). pdd-kit's build compiles these and ships them beside the
  * binaries, so F* starts on a Mac without Homebrew's. Linux loads the distribution's own libgmp.so.10 and libzstd.so.1;
- * Windows' archive carries its libgmp-10.dll.
+ * Windows' archive carries its libgmp-10.dll. GMP's source comes from GNU's own server, or from `mirror`, a mirror of it
+ * the build tries when GNU's doesn't answer; the file must have the pinned SHA-256 from either.
  */
 export const fstarDarwinLibraries = [
-    { name: "gmp", version: "6.3.0", url: "https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz", sha256: "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898", dylib: "libgmp.10.dylib" },
+    { name: "gmp", version: "6.3.0", url: "https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz", mirror: "https://mirrors.kernel.org/gnu/gmp/gmp-6.3.0.tar.xz", sha256: "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898", dylib: "libgmp.10.dylib" },
     { name: "zstd", version: "1.5.7", url: "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz", sha256: "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3", dylib: "libzstd.1.dylib" },
 ] as const;
 

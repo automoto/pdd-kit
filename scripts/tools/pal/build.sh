@@ -34,8 +34,8 @@ tools="$work/tools"
 fail() { echo "build.sh ($PLATFORM): $*" >&2; exit 1; }
 need() { [ -e "$1" ] || fail "PAL's build needs $1, $2"; }
 # Downloads $2 to $1 and keeps it only when its SHA-256 is $3.
-fetch_pinned() {
-  curl -sSfL --retry 3 --proto '=https' --tlsv1.2 -o "$1.part" "$2"
+fetch_pinned() { # <file> <url> <sha256> [<mirror>]: from <url>, or from <mirror> when <url> doesn't answer, with the pinned SHA-256
+  curl -sSfL --retry 3 --proto '=https' --tlsv1.2 -o "$1.part" "$2" || { [ -n "${4:-}" ] && curl -sSfL --retry 3 --proto '=https' --tlsv1.2 -o "$1.part" "$4"; }
   local found
   found="$(shasum -a 256 "$1.part" | cut -d' ' -f1)"
   [ "$found" = "$3" ] || { rm -f "$1.part"; fail "$2 has SHA-256 $found, not the pinned $3"; }
@@ -44,7 +44,7 @@ fetch_pinned() {
 # The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library a PAL package bundles
 # (palLlvmDarwinX64.sources, palWindowsSources), which the release carries unchanged beside the tool set.
 if [ "$PLATFORM" = any ]; then
-  while read -r file url sha256; do fetch_pinned "$OUT/$file" "$url" "$sha256"; done <<<"$PAL_SOURCES"
+  while read -r file url sha256 mirror; do fetch_pinned "$OUT/$file" "$url" "$sha256" "$mirror"; done <<<"$PAL_SOURCES"
   exit 0
 fi
 # Windows: a command in MSYS2's UCRT64 shell, which reads Windows paths (C:/…) as Git Bash's own folders aren't its own.

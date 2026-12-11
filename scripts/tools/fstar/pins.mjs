@@ -15,9 +15,9 @@ const set = (name, value) => lines.push(`${name}=${quote(value)}`);
 
 if (row === "sources") {
 	// GMP's, which the Windows and macOS archives bundle (and PAL's, which carry F*), and whose LGPL asks for its source
-	// beside them: one "file url sha256" a line.
+	// beside them: one "file url sha256 mirror" a line.
 	const gmp = fstarDarwinLibraries.find(library => library.name === "gmp");
-	set("sources", `${gmp.url.slice(gmp.url.lastIndexOf("/") + 1)} ${gmp.url} ${gmp.sha256}`);
+	set("sources", `${gmp.url.slice(gmp.url.lastIndexOf("/") + 1)} ${gmp.url} ${gmp.sha256} ${gmp.mirror}`);
 	process.stdout.write(`${lines.join("\n")}\n`);
 	process.exit(0);
 }
@@ -44,6 +44,8 @@ set("release_krmllib_sha256", release.checksums.krmllib);
 set("release_z3_sha256", release.checksums.z3);
 set("license_inputs", fstarLicenseInputs.map(input => `${input.name} ${input.url} ${input.sha256}`).join("\n"));
 set("darwin_libraries", fstarDarwinLibraries.map(library => `${library.name} ${library.version} ${library.url} ${library.sha256} ${library.dylib}`).join("\n"));
+// The mirror each library's source is fetched from when its own server doesn't answer: one "name mirror" a line.
+set("library_mirrors", fstarDarwinLibraries.flatMap(library => "mirror" in library ? [`${library.name} ${library.mirror}`] : []).join("\n"));
 if (row === "release") {
 	set("version", fstarPin.version);
 	set("commit", fstarPin.commit);

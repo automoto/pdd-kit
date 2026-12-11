@@ -81,7 +81,9 @@ SHA-256, and SHA-512 when one is pinned, are the pinned ones. Which arguments it
 
 The script does these things:
 
-- It downloads each upstream input, and stops unless the input's SHA-256, or its Git commit, is the one in code.
+- It downloads each upstream input, and stops unless the input's SHA-256, or its Git commit, is the one in code. When
+  the code gives an input a `mirror`, such as GMP's and libiconv's sources from GNU, it downloads the input from the
+  mirror if the input's own server doesn't answer. The same SHA-256 applies.
 - It builds with no network after that.
 - It stages each tool folder as `$OUT/<archive name without .zip>/`. Each folder holds `pdd-kit-build.json` (the tool,
   version, platform, inputs, and the tools it uses) and `licenses/`.

@@ -25,8 +25,9 @@ repo="$(cd "$here/../../.." && pwd)"
 if [ "$PLATFORM" = any ]; then
 	mkdir -p "$OUT"
 	eval "$(node "$here/pins.mjs" sources)"
-	while read -r file url sha256; do
-		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$OUT/$file.part" "$url"
+	. "$here/lib.sh"
+	while read -r file url sha256 mirror; do
+		download_from "$OUT/$file.part" "$url" "$mirror"
 		found="$(node "$here/sha256.mjs" file "$OUT/$file.part")"
 		[ "$found" = "$sha256" ] || { echo "$url has SHA-256 $found, not the pinned $sha256" >&2; rm -f "$OUT/$file.part"; exit 1; }
 		mv "$OUT/$file.part" "$OUT/$file"

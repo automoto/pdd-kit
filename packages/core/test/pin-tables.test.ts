@@ -25,6 +25,7 @@ const allowedHosts = new Set([
   "raw.githubusercontent.com",
   "static.rust-lang.org",
   "ftp.gnu.org",
+  "mirrors.kernel.org",
   "builds.dotnet.microsoft.com",
   "opam.ocaml.org",
   "dot.net",
@@ -64,11 +65,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const gitRepository = (url: string) => url.endsWith(".git") || /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(url);
 /**
  * Whether the object `parent` pins the URL it holds at `key`: by the digest of that very file (its `sha256` beside a
- * `url`, or its own entry in `checksums`); by the commit that selects a git repository's checkout (beside it, or as the
+ * `url`, or beside the `mirror` the same file is fetched from when `url` doesn't answer, or its own entry in `checksums`); by the commit that selects a git repository's checkout (beside it, or as the
  * version of the tool it is the source of); or, for a tool's source `resolvers` names, by the tool's exact version.
  */
 function pinnedBy(parent: Record<string, unknown>, key: string, url: string, resolvers: ReadonlyMap<string, string>): boolean {
-  if (key === "url" && typeof parent.sha256 === "string" && sha256.test(parent.sha256)) return true;
+  if ((key === "url" || key === "mirror") && typeof parent.sha256 === "string" && sha256.test(parent.sha256)) return true;
   if (isRecord(parent.checksums) && typeof parent.checksums[key] === "string" && sha256.test(parent.checksums[key])) return true;
   const source = typeof parent.tool === "string" && key === "source";
   if (gitRepository(url) && ((typeof parent.commit === "string" && commit.test(parent.commit)) || (source && typeof parent.version === "string" && commit.test(parent.version)))) return true;

@@ -171,11 +171,13 @@ export async function survey(files: readonly string[], cwd: string, signal: Abor
  * set release carries unchanged as `file`, so a person can rebuild that library and put it in place of the bundled one.
  * libiconv's is GNU's release the package was built from, and conda-forge's recipe with its patch at the feedstock commit
  * the package records (info/recipe/meta.yaml, extra.sha). The build stops on a bundled LGPL or GPL package with no source here.
+ * A source with a `mirror` is fetched from it when `url` doesn't answer, as GNU's server sometimes doesn't, and must
+ * have the pinned SHA-256 from either.
  */
 export const palLlvmDarwinX64 = {
     micromamba: { version: "2.10.0-0", url: "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64", sha256: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172" },
     sources: [
-        { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
+        { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", mirror: "https://mirrors.kernel.org/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
         { package: "libiconv", file: "libiconv-feedstock-c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", url: "https://github.com/conda-forge/libiconv-feedstock/archive/c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", sha256: "2b622d73b331f3129445323170d2d0c9b8a4779ad0325916b19fde143f65cd22" },
     ],
     packages: [

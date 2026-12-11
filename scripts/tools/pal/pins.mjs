@@ -27,8 +27,9 @@ const lines = {
   MICROMAMBA_SHA256: palLlvmDarwinX64.micromamba.sha256,
   LLVM_CONDA: palLlvmDarwinX64.packages.map(({ url, sha256 }) => `${url} ${sha256}`).join("\n"),
   // The source of each LGPL library a PAL package bundles, which the release carries: every file, one "file url sha256"
-  // a line, and as JSON for the licenses each platform's package names them in.
-  PAL_SOURCES: [...palLlvmDarwinX64.sources, ...palWindowsSources].map(({ file, url, sha256 }) => `${file} ${url} ${sha256}`).join("\n"),
+  // a line, with the mirror it is fetched from when its server doesn't answer after it, and as JSON for the licenses each
+  // platform's package names them in.
+  PAL_SOURCES: [...palLlvmDarwinX64.sources, ...palWindowsSources].map(source => `${source.file} ${source.url} ${source.sha256}${"mirror" in source ? ` ${source.mirror}` : ""}`).join("\n"),
   LLVM_CONDA_SOURCES_JSON: JSON.stringify(palLlvmDarwinX64.sources),
   PAL_WINDOWS_SOURCES_JSON: JSON.stringify(palWindowsSources),
   RUST_VERSION: verusRust.version,
