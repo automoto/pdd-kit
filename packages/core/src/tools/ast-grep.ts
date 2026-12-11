@@ -340,10 +340,17 @@ function validatePattern(value: string): string {
 
 function validateSkip(value: number | undefined): number {
   if (value === undefined) return 0;
-  if (!Number.isFinite(value) || !validSkip(value)) {
+  // Number.isFinite refuses a skip that isn't a number before Math.floor could read it as one, and a fraction past the
+  // maximum fails on its own value. The skip rule is proved over integers, so it's asked of the floored skip, once
+  // that is a safe integer.
+  if (!Number.isFinite(value) || value > maxSkip) {
     throw new ToolError(`ast_grep skip must be a number from 0 to ${maxSkip}`);
   }
-  return Math.floor(value);
+  const skip = Math.floor(value);
+  if (!Number.isSafeInteger(skip) || !validSkip(skip)) {
+    throw new ToolError(`ast_grep skip must be a number from 0 to ${maxSkip}`);
+  }
+  return skip;
 }
 
 interface ResolvedAstScope {
