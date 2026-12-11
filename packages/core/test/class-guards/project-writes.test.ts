@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { Node, ts, type Project } from "ts-morph";
 
-import { callsTo, checkAllowlist, guardMessage, guardRule, hit, plantedViolation, readAllowlist, repositoryRoot, type GuardRule, type Hit } from "./support/guard.ts";
+import { callsTo, checkAllowlist, guardMessage, guardRule, hit, plantedViolation, readAllowlist, repositoryRoot, sourceProject, type AllowEntry, type GuardRule, type Hit } from "./support/guard.ts";
 
 const allowlist = new URL("./project-writes.allow.json", import.meta.url);
 const fsModules = ["fs", "node:fs", "fs/promises", "node:fs/promises"];
@@ -267,8 +269,142 @@ const sharedTemporaryNames: GuardRule = {
   ],
 };
 
+/** The file system calls that read what a file holds, or a folder's names, by the path they are given first. */
+const readNames = ["readFile", "readdir", "opendir", "createReadStream", "open"].flatMap(name => [name, `${name}Sync`]);
+
+/** The shipped code whose reads PW-5 holds: the backends, the images and the plans, in either repository's layout. */
+const readArea = /^(packages\/core\/)?src\/(backends|images|plans)\//;
+
+/** PW-5: a read whose content pdd-kit trusts goes through a folder handle, unless it is in a private temporary folder. */
+const trustedReads: GuardRule = {
+  id: "PW-5",
+  why: "a read pdd-kit trusts in a project (a trust gate's input, a plan, a record) goes through a folder handle bound once (containedWrites(start).read or .list), so no link committed in the project, or put on the way while pdd-kit reads, can hand it a file from elsewhere",
+  fix: "read through containedWrites(start).read or .list; a read in a scratch folder from mkdtemp(join(tmpdir(), prefix)) is exempt, and a read whose content decides nothing pdd-kit trusts goes in the allowlist with its kind",
+  find: project => callsTo(project, fsModules, readNames).filter(call => {
+    const args = (call as Node & { getArguments(): Node[] }).getArguments();
+    if (/^open(Sync)?$/.test(exportedName(call)) && args[1] !== undefined && !readsOnly(args[1])) return false;
+    return args[0] === undefined || !underPrivateFolder(args[0]);
+  }).map(call => hit(call)).filter(found => readArea.test(found.file)),
+};
+
 guardRule(rawWrites, allowlist);
 guardRule(sharedTemporaryNames, allowlist);
+guardRule(trustedReads, allowlist);
+
+/** A PW-5 entry, with the code of each read it allows, as `hit` shows it: the entry holds those reads, not a count of any. */
+type ReadEntry = AllowEntry & { reads?: string[] };
+
+const placeOf = (file: string, symbol: string) => `${file} in ${symbol}`;
+
+/**
+ * What differs between the reads `hits` finds in the places `entries` list and the reads they name: a read an entry
+ * doesn't name (UNNAMED), and a read it names that isn't there (GONE). A read swapped for another in the same place is
+ * one of each, though the count stays. A place with no entry is the class guard's NEW.
+ */
+function unnamedReads(hits: readonly Hit[], entries: readonly ReadEntry[]): string[] {
+  const named = new Map(entries.map(entry => [placeOf(entry.file, entry.symbol), [...entry.reads ?? []]]));
+  const problems = entries.filter(entry => entry.reads?.length !== entry.count)
+    .map(entry => `COUNT  ${placeOf(entry.file, entry.symbol)} names ${entry.reads?.length ?? 0} read(s) and counts ${entry.count}`);
+  for (const found of hits) {
+    const left = named.get(placeOf(found.file, found.symbol));
+    if (left === undefined) continue;
+    const at = left.indexOf(found.text);
+    if (at < 0) problems.push(`UNNAMED ${found.file}:${found.line} in ${found.symbol}: ${found.text}`);
+    else left.splice(at, 1);
+  }
+  for (const [place, left] of named) problems.push(...left.map(text => `GONE   ${place}: ${text}`));
+  return problems;
+}
+
+/**
+ * Each read `current` lists to migrate that `base` didn't list to migrate in the same place: the backlog only shrinks,
+ * so a read added, or one changed, where a read waits for its migration fails, whatever the count says.
+ */
+function grownBacklog(current: readonly ReadEntry[], base: readonly ReadEntry[]): string[] {
+  const waiting = (entries: readonly ReadEntry[]) => entries.filter(entry => entry.reason.startsWith("to migrate: "));
+  const before = new Map(waiting(base).map(entry => [placeOf(entry.file, entry.symbol), [...entry.reads ?? []]]));
+  return waiting(current).flatMap(entry => {
+    const left = before.get(placeOf(entry.file, entry.symbol)) ?? [];
+    return (entry.reads ?? []).flatMap(text => {
+      const at = left.indexOf(text);
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0 ? [] : [`GROWN  ${placeOf(entry.file, entry.symbol)}: ${text}`];
+    });
+  });
+}
+
+const git = (...args: string[]) => {
+  try {
+    return execFileSync("git", args, { cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The commit a run compares its backlog with: the main a pull request's or merge group's merge commit merges onto, or
+ * where a local branch left `origin/main`; none in another run on GitHub Actions, such as a push to main.
+ */
+function baseCommit(): string | undefined {
+  if (process.env.GITHUB_ACTIONS !== "true") return git("merge-base", "HEAD", "origin/main")?.trim();
+  return ["pull_request", "pull_request_target", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "") ? "HEAD^1" : undefined;
+}
+
+test(`class guard ${trustedReads.id}: each entry names the reads it allows, so a read swapped for another in its place fails`, () => {
+  const problems = unnamedReads(trustedReads.find(sourceProject()), readAllowlist(trustedReads.id, allowlist));
+  assert.deepEqual(problems, [], `${trustedReads.id}'s entries in ${fileURLToPath(allowlist)} name each read they allow in "reads", the code the guard shows for it:\n${problems.join("\n")}`);
+});
+
+/**
+ * The PW-5 entries of the allowlist at `path` as the commit `base` holds it, read through `git`: none with no base, or
+ * where the base's allowlist has none. A base the checkout lacks throws, so a run that should compare never passes
+ * without comparing.
+ */
+function baseBacklog(base: string | undefined, path: string, git: (...args: string[]) => string | undefined): ReadEntry[] {
+  if (base === undefined) return [];
+  if (git("cat-file", "-e", `${base}^{commit}`) === undefined) {
+    throw new Error(`the base commit ${base} isn't in this checkout, so the backlog can't be compared with it: fetch it (actions/checkout's fetch-depth: 2)`);
+  }
+  const text = git("show", `${base}:${path}`);
+  return text === undefined ? [] : (JSON.parse(text) as ReadEntry[]).filter(entry => entry.rule === trustedReads.id);
+}
+
+test(`class guard ${trustedReads.id}: the reads to migrate only shrink from the base's`, t => {
+  const base = baseCommit();
+  const before = baseBacklog(base, relative(repositoryRoot, fileURLToPath(allowlist)).split(sep).join("/"), git);
+  if (!before.length) {
+    t.diagnostic(`no ${trustedReads.id} backlog to compare with${base === undefined ? "" : ` at ${base}`}`);
+    return;
+  }
+  const grown = grownBacklog(readAllowlist(trustedReads.id, allowlist), before);
+  assert.deepEqual(grown, [], `${trustedReads.id}'s backlog grew from ${base}'s: migrate the read to containedWrites(start).read or .list instead of listing it:\n${grown.join("\n")}`);
+});
+
+test("PW-5's entries hold their reads by code: a read swapped for another at the same count, or added with the count raised, fails", () => {
+  const entry = (count: number, reads: string[], reason = "to migrate: the plan"): ReadEntry => ({ rule: "PW-5", file: "src/plans/a.ts", symbol: "load", count, reason, reads });
+  const at = (text: string): Hit => ({ file: "src/plans/a.ts", symbol: "load", line: 3, text });
+  assert.deepEqual(unnamedReads([at("readFile(plan)")], [entry(1, ["readFile(plan)"])]), []);
+  assert.deepEqual(unnamedReads([at("readFile(other)")], [entry(1, ["readFile(plan)"])]), [
+    "UNNAMED src/plans/a.ts:3 in load: readFile(other)",
+    "GONE   src/plans/a.ts in load: readFile(plan)",
+  ], "a read swapped for another at the same count");
+  assert.deepEqual(unnamedReads([at("readFile(plan)")], [entry(1, [])]), ["COUNT  src/plans/a.ts in load names 0 read(s) and counts 1", "UNNAMED src/plans/a.ts:3 in load: readFile(plan)"]);
+  assert.deepEqual(grownBacklog([entry(2, ["readFile(plan)", "readFile(more)"])], [entry(1, ["readFile(plan)"])]), [
+    "GROWN  src/plans/a.ts in load: readFile(more)",
+  ], "a read added with the count raised");
+  assert.deepEqual(grownBacklog([entry(1, ["readFile(plan)"])], [entry(2, ["readFile(plan)", "readFile(more)"])]), [], "a read migrated");
+  assert.deepEqual(grownBacklog([entry(1, ["readFile(new)"], "tools home: the pin")], []), [], "a read of another kind isn't the backlog");
+});
+
+test("PW-5's backlog is read from the base's allowlist, and a base the checkout lacks fails the run rather than skip the comparison", () => {
+  const listed = JSON.stringify([{ rule: "PW-5", file: "src/plans/a.ts", symbol: "load", count: 1, reason: "to migrate: the plan", reads: ["readFile(plan)"] }, { rule: "PW-1", file: "src/a.ts", symbol: "save", count: 1, reason: "scratch: x" }]);
+  const checkout = (commits: string[], files: Record<string, string>) => (...args: string[]) =>
+    args[0] === "cat-file" ? (commits.includes(args[2]!.replace("^{commit}", "")) ? "" : undefined) : files[args[1]!];
+  assert.deepEqual(baseBacklog(undefined, "allow.json", checkout([], {})), [], "no base, as in a push to main");
+  assert.deepEqual(baseBacklog("HEAD^1", "allow.json", checkout(["HEAD^1"], {})), [], "a base whose allowlist has no PW-5 backlog");
+  assert.deepEqual(baseBacklog("HEAD^1", "allow.json", checkout(["HEAD^1"], { "HEAD^1:allow.json": listed })).map(entry => entry.reads), [["readFile(plan)"]]);
+  assert.throws(() => baseBacklog("HEAD^1", "allow.json", checkout([], {})), /the base commit HEAD\^1 isn't in this checkout/, "a shallow checkout without the merge commit's first parent");
+});
 
 /** The native module's Rust sources (the addon's and its kernel's), and the two modules that are its only way to change files. */
 const nativeSources = (root: string) => {
@@ -319,10 +455,16 @@ const kinds = [
   "image build: ", "pool host: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
 ];
 
+/**
+ * The kinds a PW-5 read may have besides those: a read in the committed trust gate, which loads no native module and so
+ * reads by path, as a check before the use; and a read whose content decides nothing pdd-kit trusts.
+ */
+const readKinds = ["the committed gate: ", "not trusted: "];
+
 test("each project-writes allowlist entry says which kind of folder it changes, so the ones to migrate are the backlog", t => {
-  const entries = [rawWrites.id, sharedTemporaryNames.id, nativeWrites.id].flatMap(rule => readAllowlist(rule, allowlist));
+  const entries = [rawWrites.id, sharedTemporaryNames.id, nativeWrites.id, trustedReads.id].flatMap(rule => readAllowlist(rule, allowlist));
   for (const entry of entries) {
-    assert.ok(kinds.some(kind => entry.reason.startsWith(kind)), `${entry.file} ${entry.symbol} (${entry.rule}) says which kind of folder it changes, one of: ${kinds.map(kind => kind.trim()).join(", ")}`);
+    assert.ok([...kinds, ...entry.rule === trustedReads.id ? readKinds : []].some(kind => entry.reason.startsWith(kind)), `${entry.file} ${entry.symbol} (${entry.rule}) says which kind of folder it changes, one of: ${kinds.map(kind => kind.trim()).join(", ")}`);
   }
   const backlog = entries.filter(entry => entry.reason.startsWith("to migrate: "));
   t.diagnostic(`to migrate: ${backlog.reduce((sum, entry) => sum + entry.count, 0)} hit(s) in ${backlog.length} place(s)`);
@@ -455,6 +597,35 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
     'src/scratch.ts:32 mkdtemp(join(tmpdir(), "."))',
     'src/scratch.ts:34 writeFile(nameOf("x"), "x")',
     'src/scratch.ts:35 mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"))',
+  ]);
+});
+
+test("PW-5 finds reads by a path in the backends, the images and the plans, however fs was reached, and not those in a mkdtemp folder, elsewhere, or by an open that writes", () => {
+  const hits = plantedViolation(trustedReads, {
+    "src/backends/gate.ts": [
+      'import { mkdtemp, open, readdir, readFile as read } from "node:fs/promises";',
+      'import * as fs from "node:fs";',
+      'import { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      "export async function gate(project: string) {",
+      '  await read(join(project, "gate.json"), "utf8");',
+      "  await readdir(project);",
+      '  fs.readFileSync(join(project, "plan.json"));',
+      '  fs.createReadStream(join(project, "log"));',
+      '  await fs.promises.opendir(join(project, "units"));',
+      '  await open(join(project, "record"), "r");',
+      '  await open(join(project, "record"));',
+      '  await open(join(project, "out"), "w");',
+      '  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-gate-"));',
+      '  await read(join(scratch, "copy"));',
+      "}",
+    ].join("\n"),
+    "src/images/image.ts": ['import { readFile } from "node:fs";', "export const image = (path: string) => readFile(path, () => undefined);"].join("\n"),
+    "src/workflows/elsewhere.ts": ['import { readFile } from "node:fs/promises";', "export const elsewhere = (path: string) => readFile(path);"].join("\n"),
+  }, 8);
+  assert.deepEqual(hits.map(found => `${found.file}:${found.line}`), [
+    "src/backends/gate.ts:6", "src/backends/gate.ts:7", "src/backends/gate.ts:8", "src/backends/gate.ts:9", "src/backends/gate.ts:10",
+    "src/backends/gate.ts:11", "src/backends/gate.ts:12", "src/images/image.ts:2",
   ]);
 });
 
