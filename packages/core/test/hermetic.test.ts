@@ -127,6 +127,29 @@ test("setVariables gives a test's variables back the values they had before it f
   delete process.env.PDD_KIT_HERMETIC_A;
 });
 
+test("where the environment reads names in any case, as Windows' does, setVariables saves a variable once however a test spells it, so PATH set as PATH and then as Path ends as it began", () => {
+  const real = process.env;
+  const store: Record<string, string> = { Path: "original" };
+  const named = (key: string | symbol) => typeof key === "string" ? Object.keys(store).find(own => own.toUpperCase() === key.toUpperCase()) ?? key : key;
+  process.env = new Proxy(store, {
+    get: (target, key) => typeof key === "string" ? target[named(key) as string] : undefined,
+    set: (target, key, value) => { target[named(key) as string] = String(value); return true; },
+    deleteProperty: (target, key) => delete target[named(key) as string],
+    has: (target, key) => named(key) in target,
+  }) as NodeJS.ProcessEnv;
+  try {
+    const hooks: Array<() => void> = [];
+    const t = { after: (hook: () => void) => void hooks.push(hook) };
+    setVariables(t, { PATH: "first" });
+    setVariables(t, { Path: "second" });
+    assert.equal(store.Path, "second");
+    hooks[0]!();
+    assert.deepEqual(store, { Path: "original" }, "one variable, back to its value before the test");
+  } finally {
+    process.env = real;
+  }
+});
+
 test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test in it or in a module it imports, and passes one that registers every test first, #! line and all", () => {
   const dir = temporary("pdd-kit-force-exit-");
   // Each late await never settles: once the tests before it are done, --test-force-exit ends the file there, every time.

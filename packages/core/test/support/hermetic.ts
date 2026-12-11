@@ -153,23 +153,39 @@ function assign(values: Readonly<Record<string, string | undefined>>): void {
   }
 }
 
-// For each test that set variables through setVariables, the value each had before the test first set it.
-const before = new WeakMap<object, Record<string, string | undefined>>();
+/** Whether this process's environment reads a variable's name in any case, as Windows' does, where PATH and Path are one. */
+function namesInAnyCase(): boolean {
+  const probe = "PDD_KIT_HERMETIC_CASE_PROBE";
+  const had = process.env[probe];
+  process.env[probe] = "1";
+  const anyCase = process.env[probe.toLowerCase()] === "1";
+  if (had === undefined) delete process.env[probe];
+  else process.env[probe] = had;
+  return anyCase;
+}
+
+// For each test that set variables through setVariables, the name and the value each had before the test first set
+// it, by the variable it is: its name, or its name in upper case where the environment reads names in any case.
+const before = new WeakMap<object, Map<string, [string, string | undefined]>>();
 
 /**
  * Sets each of `values` in this process's environment for the rest of test `t`, deleting a variable given undefined.
  * When the test ends, each variable it set this way gets back the value it had before the test first set it, however
- * many times it was set.
+ * many times it was set, and on Windows however its name was spelled each time.
  */
 export function setVariables(t: { after(fn: () => void): void }, values: Readonly<Record<string, string | undefined>>): void {
   let saved = before.get(t);
   if (saved === undefined) {
-    const restore: Record<string, string | undefined> = {};
+    const restore = new Map<string, [string, string | undefined]>();
     before.set(t, restore);
-    t.after(() => assign(restore));
+    t.after(() => assign(Object.fromEntries(restore.values())));
     saved = restore;
   }
-  for (const name of Object.keys(values)) if (!Object.hasOwn(saved, name)) saved[name] = process.env[name];
+  const anyCase = namesInAnyCase();
+  for (const name of Object.keys(values)) {
+    const variable = anyCase ? name.toUpperCase() : name;
+    if (!saved.has(variable)) saved.set(variable, [name, process.env[name]]);
+  }
   assign(values);
 }
 
