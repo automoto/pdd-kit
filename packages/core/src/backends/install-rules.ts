@@ -84,8 +84,8 @@ export function stemOf(name: string): string {
  */
 export function isPortableName(name: string): boolean {
   // The portable-name rule takes a tool's name or version only when it is lowercase letters, digits, . _ - and +, not empty, doesn't end in ., and isn't a Windows device name with or without an extension
-  //@ type i nat
   //@ ensures \result <==> (name.length >= 1 && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
+  //@ type i nat
   if (name.length < 1 || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
   let portable = true;
   let i = 0;
@@ -224,10 +224,10 @@ export function nextStart(s: string, start: number): number {
 /** Whether glibc `version` is at least `floor`, each compared a number at a time. */
 export function glibcAtLeast(version: string, floor: string): boolean {
   // The glibc rule takes a version as at least a floor when the first dot-separated number that differs, a missing one 0, is larger, or none differs, and fails at an unreadable field it reaches first
+  //@ ensures \result === atLeastFrom(version, floor, 0)
   //@ type k nat
   //@ type h nat
   //@ type n nat
-  //@ ensures \result === atLeastFrom(version, floor, 0)
   let k = 0;
   let h = 0;
   let n = 0;
@@ -262,8 +262,8 @@ export function glibcAtLeast(version: string, floor: string): boolean {
  */
 export function glibcAllows(hasHost: boolean, host: string, floors: string[]): boolean {
   // The floor rule installs a Linux build only on a machine with a glibc at least each floor its parts name, and on any Linux when they name none
-  //@ type k nat
   //@ ensures \result <==> ((floors.length === 0 || hasHost) && forall(j: nat, j < floors.length ==> atLeastFrom(host, floors[j], 0)))
+  //@ type k nat
   if (floors.length === 0) return true;
   if (!hasHost) return false;
   let allowed = true;
