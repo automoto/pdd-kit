@@ -19,7 +19,7 @@ import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { manifestInPlace, rootWithSpecModule, scaffoldCrate } from "../src/backends/verus/scaffold.ts";
 import { commandCrate, crateFolder } from "../src/backends/verus/support.ts";
-import { trustItems, trustMatches } from "../src/backends/verus/trust.ts";
+import { trustItems } from "../src/backends/verus/trust.ts";
 import { ghostPaths, readImplNames, readVirLog, rustName, type RustName, type VirFunction, type VirLog, type VirPathText } from "../src/backends/verus/vir.ts";
 import { runProcess } from "../src/workflows/lib/processes.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
@@ -1688,7 +1688,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     const list = join(dir, "trusted.txt");
     await writeFile(list, "# nothing is trusted here\n");
     const listed = await trustAccount(dir, list, spawnCommand, verusRelease);
-    assert.equal(listed.lines.at(-1), trustMatches(list), listed.lines.join("\n"));
+    assert.equal(listed.lines.at(-1), `trust account: matches ${list}`, listed.lines.join("\n"));
     // An impl of another Verus-known trait by the same last name, written by hand for the same type through an alias,
     // is no derive's: it still needs its line, while the derive's PartialEq still needs none.
     await writeFile(join(dir, "src", "lib.rs"), `${everydayVerus}\nmod other {\n    use vstd::prelude::*;\n    verus! {\n    pub trait PartialEq { fn eq2(&self) -> u64; }\n    }\n}\n\npub type Alias = Kind;\n\nimpl other::PartialEq for Alias { fn eq2(&self) -> u64 { 7 } }\n`);

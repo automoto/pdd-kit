@@ -92,9 +92,10 @@ export class TrustLedger {
    * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
    * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
    * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-   * has no problem at all, else how many.
+   * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+   * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
    */
-  verdict(): { lines: string[]; justified: boolean } {
+  verdict(against?: string): { lines: string[]; justified: boolean } {
     const facts = this.#facts;
     const lines: string[] = [];
     if (facts.sources.length === 0) lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
@@ -102,7 +103,8 @@ export class TrustLedger {
     for (const fact of facts.obligations) if (!hasMatch(fact, facts.evidence)) lines.push(uncoveredLine(fact));
     for (const fact of facts.evidence) if (!hasMatch(fact, facts.obligations)) lines.push(strayLine(fact));
     const holds = justified(facts);
-    lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+    if (against !== undefined) lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+    else lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
     return { lines, justified: holds };
   }
 }

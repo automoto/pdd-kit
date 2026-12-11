@@ -39,7 +39,7 @@ import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribu
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
-import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
+import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
@@ -2802,8 +2802,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // every target it runs, with nothing refused, unread or incomplete.
   const ledger = new TrustLedger();
   /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
-  const differs = `trust account: DIFFERS from ${expectFile}`;
-  const unread = (line: string): TrustAccount => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
+  const unread = (line: string): TrustAccount => ({ lines: [ledger.incomplete(line), ...ledger.verdict(expectFile).lines], matches: false });
   const noVerus = missingVerus(environment, release);
   if (noVerus !== undefined) return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
   // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
@@ -3071,21 +3070,23 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const declared = all.filter(item => outsideSpecs.has(item.id));
   if (declared.length) lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
   if (glue.length) lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
-  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
+  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems.map(problem => ledger.refusal(problem)));
   const ignored = all.filter(item => item.ignored);
   if (ignored.length) lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
   if (expectFile !== undefined) {
     const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
-    if (expected === undefined) lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
-    else if (!complete) lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${expectFile}`);
+    if (expected === undefined) lines.push(ledger.incomplete(`--- ${expectFile} can't be read, so nothing was compared`));
+    else if (!complete) lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
     else {
+      // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+      // target's run verified whole too.
       const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-      if (problems.length && compared.at(-1) === trustMatches(expectFile)) compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
-      lines.push(...compared);
+      lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
     }
-    const matches = lines.at(-1) === trustMatches(expectFile);
-    return { lines, matches, ...matches ? {} : refusal };
+    const verdict = ledger.verdict(expectFile);
+    lines.push(...verdict.lines);
+    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
   }
   // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
   const known = new Set(sources.map(source => source.path));
