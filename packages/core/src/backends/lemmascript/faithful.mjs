@@ -995,6 +995,48 @@ const comparedWith = (ts, node) => {
 const plainType = (context, node) => ["number", "string", "boolean"].includes(context.checker.typeToString(context.typeOf(node)));
 
 /**
+ * The literal a function's `//@ ensures \\result === <literal>` line says `read` is, when the function returns `read`,
+ * or a chain of field reads from it (`xs[0]!.reason`), as it is and that is a number, string or boolean: a proof of a
+ * literal that isn't Lean's default shows Lean's read was in range (a record's default holds its fields' defaults), and
+ * so is Node's. The clause holds only where it is proved, as a callee's ensures does for calleeFacts: lsc extracts
+ * every function but a `//@ skip` one, and the trust gate fails a unit with an extracted function it has no proof of.
+ * A `//@ skip` function's clause is never proved, as a refuted SPOT's must not be, so it bounds nothing. A literal of a
+ * string-literal type is left out, as Lean's default of such a type is one of its members.
+ */
+function ensuredLiteral(context, read) {
+  const { ts, source } = context;
+  let returned = read;
+  while (ts.isPropertyAccessExpression(returned.parent) && returned.parent.expression === returned && !returned.parent.questionDotToken && !ts.isCallExpression(returned.parent.parent)) returned = returned.parent;
+  if (!ts.isReturnStatement(returned.parent) || !plainType(context, returned)) return undefined;
+  const fn = context.functionOf(read);
+  if (!fn || !ts.isFunctionDeclaration(fn)) return undefined;
+  // As lsc's extract.ts reads `//@ skip` (hasLeadingDirective): on a line of a comment leading the declaration.
+  if ((ts.getLeadingCommentRanges(source.text, fn.getFullStart()) ?? []).some(range => /^[ \t]*\/\/@ skip\b/m.test(source.text.slice(range.pos, range.end)))) return undefined;
+  for (const text of annotationLines(ts, fn, source, "ensures")) {
+    const match = /^\\result\s*===\s*(.+)$/.exec(text);
+    const parsed = match && ts.createSourceFile("ensures.ts", `(${match[1]});`, ts.ScriptTarget.ESNext, true);
+    const statement = parsed?.statements.length === 1 ? parsed.statements[0] : undefined;
+    if (!statement || !ts.isExpressionStatement(statement)) continue;
+    let literal = unwrap(ts, statement.expression);
+    if (ts.isPrefixUnaryExpression(literal) && literal.operator === ts.SyntaxKind.MinusToken) literal = unwrap(ts, literal.operand);
+    if (ts.isNumericLiteral(literal) || ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) || literal.kind === ts.SyntaxKind.TrueKeyword || literal.kind === ts.SyntaxKind.FalseKeyword) return literal;
+    // String literals joined with +, `"gh-release-" + "shim"`: as a string literal of their text, for isLeanDefault.
+    const joined = joinedText(ts, literal);
+    if (joined !== undefined) return ts.factory.createStringLiteral(joined);
+  }
+  return undefined;
+}
+
+/** The text of string literals joined with `+`, or nothing for any other expression. */
+function joinedText(ts, node) {
+  node = unwrap(ts, node);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.PlusToken) return undefined;
+  const [left, right] = [joinedText(ts, node.left), joinedText(ts, node.right)];
+  return left === undefined || right === undefined ? undefined : left + right;
+}
+
+/**
  * Whether `read`, an element of `xs.slice(a, b)` (or `xs.slice(a)`) at a literal index k, is one of the slice's where
  * it is: `a` at least 0, and `a + k` below `b` and below xs's length.
  */
@@ -1328,6 +1370,9 @@ const rules = {
     if (plain && is.boolean(read) && testedOnly(ts, read)) return { walk: [node.expression, node.argumentExpression] };
     const literal = plain && comparedWith(ts, read);
     if (literal && !isLeanDefault(ts, literal)) return { walk: [node.expression, node.argumentExpression] };
+    // Returned as it is by a function whose ensures says the result is such a literal: a proof of that reads in range.
+    const ensured = nonNegative && ensuredLiteral(context, read);
+    if (ensured && !isLeanDefault(ts, ensured)) return { walk: [node.expression, node.argumentExpression] };
     return "reads an element where nothing shows the index is in range: out of range, JavaScript gives undefined and lsc's Lean the element type's default (0, \"\" or false). Guard the read with `i < xs.length` (an if, `&&`, a loop condition, an early return or a `//@ requires`), or compare the element with `===` to a literal that isn't 0, \"\" or false";
   },
   "non-null": (node, { ts }) => ts.isElementAccessExpression(unwrap(ts, node.expression)) ? undefined : "asserts a value isn't undefined, which lsc's Lean takes on trust",
