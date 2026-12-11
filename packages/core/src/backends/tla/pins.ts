@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pinnedToolHome, toolsHome, ToolInstallStop, type PinnedTool } from "../install.ts";
+import { matchesPin, pinnedInstallLines, verifiedDownloadLines } from "../pinned-download-rules.ts";
 import type { Platform } from "../install.ts";
 
 /** The TLA+ tools release the backend is pinned to: the jar holding TLC and SANY, its SHA-256, and the commit its tag names. */
@@ -62,13 +63,16 @@ export const tlaJar = (home = toolsHome()) => join(home, tlaToolsPin.tool, tlaTo
 /** The same place as a shell word, so a command, a CI step and pdd-setup find the jar the backend installs without pdd-kit. */
 export const tlaJarInShell = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${tlaToolsPin.tool}/${tlaToolsPin.version}/tla2tools.jar"`;
 
-/** Shell lines that download `url` to `file` in the working directory and keep it only when its SHA-256 is `sha256`. */
-export const verifiedDownload = (file: string, url: string, sha256: string) => [
-  `curl -sSfL --retry 3 -o ${shellQuote(`${file}.part`)} ${shellQuote(url)}`,
-  `sum=$( (sha256sum ${shellQuote(`${file}.part`)} 2>/dev/null || shasum -a 256 ${shellQuote(`${file}.part`)}) | cut -d' ' -f1)`,
-  `if [ "$sum" != ${sha256} ]; then echo "${file} from ${url} has sha256 $sum, not the pinned ${sha256}" >&2; rm -f ${shellQuote(`${file}.part`)}; exit 1; fi`,
-  `mv ${shellQuote(`${file}.part`)} ${shellQuote(file)}`,
-];
+/**
+ * Shell lines that download `url` to `file` in the working directory and keep it only when its SHA-256 is `sha256`
+ * (pinned-download-rules.ts decides them, from the words quoted here).
+ */
+export const verifiedDownload = (file: string, url: string, sha256: string) =>
+  verifiedDownloadLines(shellQuote(`${file}.part`), shellQuote(file), shellQuote(url), sha256);
+
+/** A pinned install's shell script: under `set -eu`, `file` downloaded from `url` and kept only with `sha256`, then `after`. */
+const pinnedInstall = (file: string, url: string, sha256: string, after: string[] = []) =>
+  pinnedInstallLines(shellQuote(`${file}.part`), shellQuote(file), shellQuote(url), sha256, after).join("\n");
 
 /** The SHA-256 of a file, or undefined when it can't be read. */
 export async function fileSha256(path: string): Promise<string | undefined> {
@@ -85,8 +89,11 @@ export async function fileSha256(path: string): Promise<string | undefined> {
 export const tlaToolsTool = (url: string = tlaToolsPin.url): PinnedTool => ({
   tool: tlaToolsPin.tool,
   version: tlaToolsPin.version,
-  installed: async dir => await fileSha256(join(dir, "tla2tools.jar")) === tlaToolsPin.sha256,
-  install: () => [{ argv: ["sh", "-c", ["set -eu", ...verifiedDownload("tla2tools.jar", url, tlaToolsPin.sha256)].join("\n")] }],
+  installed: async dir => {
+    const sum = await fileSha256(join(dir, "tla2tools.jar"));
+    return matchesPin(sum !== undefined, sum ?? "", tlaToolsPin.sha256);
+  },
+  install: () => [{ argv: ["sh", "-c", pinnedInstall("tla2tools.jar", url, tlaToolsPin.sha256)] }],
   hosts: releaseHosts,
   relocatable: true,
   timeoutMs: installTimeoutMs,
@@ -104,7 +111,7 @@ export const apalacheTool = (url: string = apalachePin.url): PinnedTool => ({
   version: apalachePin.version,
   installed: async dir => await access(apalacheBinary(dir), constants.X_OK).then(() => true, () => false)
     && await access(join(dir, apalacheFolder, "lib", "apalache.jar")).then(() => true, () => false),
-  install: () => [{ argv: ["sh", "-c", ["set -eu", ...verifiedDownload("apalache.tgz", url, apalachePin.sha256), "tar xzf apalache.tgz", "rm apalache.tgz"].join("\n")] }],
+  install: () => [{ argv: ["sh", "-c", pinnedInstall("apalache.tgz", url, apalachePin.sha256, ["tar xzf apalache.tgz", "rm apalache.tgz"])] }],
   hosts: releaseHosts,
   relocatable: true,
   timeoutMs: installTimeoutMs,

@@ -281,10 +281,10 @@
   },
   {
     "rule": "SL-1",
-    "file": "packages/core/src/backends/tla/pins.ts",
-    "symbol": "verifiedDownload",
+    "file": "packages/core/src/backends/pinned-download-rules.ts",
+    "symbol": "verifiedDownloadLines",
     "count": 4,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+    "reason": "the proved pinned-download rule, moved from tla/pins.ts's verifiedDownload: lsc reads no sh template, so it joins words its callers have quoted with shellQuote, the proved shQuote"
   },
   {
     "rule": "SL-1",
