@@ -47,8 +47,12 @@ const nativeLoaders = new Set(["packages/natives/index.js", "packages/natives/bi
 /** This plan and the module reader it imports: they run only in the plan job, and read the families' files as text. */
 const planFiles = new Set([".github/scripts/tools-plan.ts", ".github/scripts/test-plan.ts"]);
 
-/** scripts/tools' own scripts that only the checksums job runs, which runs only when every family builds: their imports are no family's input. */
-const checksumsOnly = new Set(["scripts/tools/inventory.mjs", "scripts/tools/manifest.mjs"]);
+/**
+ * Files whose own change builds every family but whose imports are no family's input: scripts/tools' own scripts that
+ * only the checksums job runs, which runs only when every family builds, and the CI plans, which run only in the plan
+ * jobs (test-plan.ts's own plans import much of the core, none of which a family build runs).
+ */
+const sharedNotFollowed = new Set(["scripts/tools/inventory.mjs", "scripts/tools/manifest.mjs", ".github/scripts/tools-plan.ts", ".github/scripts/test-plan.ts"]);
 
 const code = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const scriptName = /\.(?:sh|ts|mts|cts|js|mjs|cjs|json)$/;
@@ -166,13 +170,13 @@ export function familyInputs(repository: Repository): { inputs: Map<string, Set<
   for (const folder of folders) {
     const own = repository.files.filter(file => file.startsWith(`scripts/tools/${folder}/`));
     if (own.length === 0) unresolved.push({ file: `scripts/tools/${folder}/`, name: "no tracked file" });
-    const found = reads(repository, own, edges, checksumsOnly);
+    const found = reads(repository, own, edges, sharedNotFollowed);
     inputs.set(folder, found.files);
     unresolved.push(...found.unresolved);
   }
   const topLevel = repository.files.filter(file => /^scripts\/tools\/[^/]+$/.test(file));
   const manifests = repository.files.filter(file => workspaceManifest.test(file));
-  const common = reads(repository, [...sharedEntries.filter(file => repository.files.includes(file)), ...manifests, ...topLevel], edges, checksumsOnly);
+  const common = reads(repository, [...sharedEntries.filter(file => repository.files.includes(file)), ...manifests, ...topLevel], edges, sharedNotFollowed);
   unresolved.push(...common.unresolved);
   const shared = new Set(common.files);
   const counts = new Map<string, number>();

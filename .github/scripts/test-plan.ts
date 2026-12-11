@@ -195,33 +195,76 @@ function paths(text: string): string[] {
   return text.split("\0").filter(path => path !== "");
 }
 
-function main(): void {
+/** A change as `git diff --name-status -z` lists it: a status, then its path; undefined when git can't list it. */
+function listedChanges(): { path: string; deleted: boolean }[] | undefined {
+  try {
+    const fields = paths(git("diff", "--name-status", "--no-renames", "-z", "HEAD^1", "HEAD"));
+    const changes: { path: string; deleted: boolean }[] = [];
+    for (let index = 0; index + 1 < fields.length; index += 2) changes.push({ path: fields[index + 1]!, deleted: fields[index]!.startsWith("D") });
+    return changes;
+  } catch {
+    return undefined;
+  }
+}
+
+async function main(): Promise<void> {
   const event = process.env.GITHUB_EVENT_NAME ?? "";
   const files = paths(git("ls-files", "-z"));
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   const tests = [...new Set(testGlobs(readFileSync("package.json", "utf8")).flatMap(pattern => globSync(pattern)))].sort();
   if (tests.length === 0) throw new Error("package.json's test globs match no file, so there is nothing to test");
-  const selection: Selection = event === "pull_request"
-    ? affectedTests(repository, tests, paths(git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD")))
+  const pullRequest = event === "pull_request";
+  const prLegs = await import("./pr-legs.ts");
+  const listed = pullRequest ? listedChanges() : undefined;
+  const changes = listed === undefined ? undefined : prLegs.markGlobal(listed, path => readFileSync(path, "utf8"), path => {
+    try {
+      return git("show", `HEAD^1:${path}`);
+    } catch {
+      return undefined;
+    }
+  });
+  const selection: Selection = pullRequest
+    ? changes === undefined ? { full: true, reason: "git can't list what the pull request changes" } : affectedTests(repository, tests, changes.map(change => change.path))
     : { full: true, reason: `a ${event || "local"} run tests everything` };
   const chosen = selection.full ? tests : selection.tests;
   const legs = (os: string, node: string, perShard: number, most: number) => {
     const shards = shardCount(chosen.length, perShard, most);
     return Array.from({ length: shards }, (_, index) => ({ os, node, shard: index + 1, shards }));
   };
+  const diff = (() => {
+    try {
+      return git("diff", "--no-renames", "--no-color", "-U0", "HEAD^1", "HEAD");
+    } catch {
+      return undefined;
+    }
+  })();
+  const windows = pullRequest ? prLegs.windowsTests(changes, diff) : `a ${event || "local"} run tests on every platform`;
+  const lemmascript = pullRequest ? prLegs.lemmascriptRunnerCount(repository, changes) : { count: prLegs.lemmascriptRunners.full, why: `a ${event || "local"} run proves every unit` };
+  const clauses = pullRequest ? prLegs.clausePlan(repository, changes) : { runners: prLegs.clauseRunners.full, why: `a ${event || "local"} run reads every unit` };
   const outputs = {
     tests: JSON.stringify(chosen),
     ubuntu: JSON.stringify(legs("ubuntu-latest", "24", 15, 8)),
     more: JSON.stringify([
       ...legs("ubuntu-latest", "current", 30, 4),
       ...legs("macos-latest", "24", 60, 2),
-      ...legs("windows-latest", "24", 10, 10),
+      ...windows === undefined ? [] : legs("windows-latest", "24", 10, 10),
     ]),
+    "lemmascript-runners": String(lemmascript.count),
+    "lemmascript-shards": JSON.stringify(Array.from({ length: lemmascript.count }, (_, index) => index + 1)),
+    "clause-units": clauses.units === undefined ? "" : JSON.stringify(clauses.units),
+    "clause-runners": String(clauses.runners),
+    "clause-shards": JSON.stringify(Array.from({ length: clauses.runners }, (_, index) => index + 1)),
   };
   console.log(selection.full ? `${selection.reason}: all ${tests.length} test files` : `${chosen.length} of ${tests.length} test files depend on a changed file`);
   for (const test of chosen) console.log(`  ${test}`);
+  console.log(windows === undefined ? "Windows test runners: none, since no line the change adds or removes names a platform." : `Windows test runners: ${windows}.`);
+  console.log(`LemmaScript runners: ${lemmascript.count}, since ${lemmascript.why}.`);
+  console.log(`Clause check runners: ${clauses.runners}, reading ${clauses.why}.`);
   const output = process.env.GITHUB_OUTPUT;
   if (output) appendFileSync(output, Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(""));
 }
 
-if (import.meta.main) main();
+if (import.meta.main) main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});
