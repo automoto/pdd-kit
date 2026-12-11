@@ -286,8 +286,27 @@ const downloaders = new Set(["curl", "wget"]);
 const processLaunches = /(^|\.)(execFile|execFileSync|spawn|spawnSync)$|^promisify\(\s*execFile\s*\)$/;
 const loopbackHost = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
 
-/** The hosts outside this machine that a URL written in `node` names: the whole host, a bracketed IPv6 address included. */
-const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/(\[[^\]\s]*\]|[^/\s"'`:$?#\[]+)/gi)].map(match => match[1]!).filter(host => !loopbackHost.test(host));
+/** Where a part a template fills in stood in a URL, while its host is read. */
+const filled = "\uE000";
+
+/**
+ * The hosts outside this machine that a URL written in `node` names, as the URL parser reads each: credentials, port and
+ * path aside, a bracketed IPv6 address whole. A host a template fills any part of is unknown, so it counts as outside,
+ * even when what fills it could make it loopback (`[::${x}]`); a template elsewhere, such as the port, reads as "1". A URL
+ * the parser refuses counts as outside too.
+ */
+const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/[^\s"'`]+/gi)].map(([url]) => {
+  const marked = url.replace(/\$\{[^}]*\}/g, filled);
+  const authority = marked.slice(marked.indexOf("//") + 2).split(/[/?#]/)[0]!;
+  const hostAndPort = authority.slice(authority.lastIndexOf("@") + 1);
+  const host = hostAndPort.startsWith("[") ? hostAndPort.slice(0, hostAndPort.indexOf("]") + 1) : hostAndPort.split(":")[0]!;
+  if (host.includes(filled)) return url;
+  try {
+    return new URL(marked.replaceAll(filled, "1")).hostname;
+  } catch {
+    return url;
+  }
+}).filter(host => !loopbackHost.test(host));
 
 /** HT-5: a test that starts curl or wget on a URL outside this machine, so a slow or failing server can fail it. */
 const networkDownloads: GuardRule = {
@@ -479,11 +498,16 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
       'execFileSync("curl", ["--max-time", "5", "http://localhost:8080/health"]);',
       'execFileSync("curl", ["-g", "http://[::1]:8080/health"]);',
       'execFileSync("curl", ["-g", "http://[2001:db8::1]:8080/x"]);',
+      'execFileSync("curl", ["http://localhost@evil.example/x"]);',
+      'execFileSync("curl", ["http://localhost:80@evil.example/x"]);',
+      'spawn("curl", [`http://127.0.0.1:${9}/x`]);',
+      'spawn("curl", [`http://[::${1}]:8080/x`]);',
+      'spawn("curl", [`http://127.0.0.${1}/x`]);',
       'execFileSync("git", ["clone", "https://github.com/o/r"]);',
       'const stage = { fake: (name: string, script: string) => [name, script] };',
       'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
     ].join("\n"),
-  }, 3);
+  }, 7);
 });
 
 test("HT-6 finds a module-level await after a test or suite registers, or one that waits again in a loop that registers one, through any import of node:test, and not one before the first, one read once before a loop, one inside a function, or another module's test", () => {
