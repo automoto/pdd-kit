@@ -153,21 +153,22 @@ export function refuteTwoAttributes(): number {
 //@ skip
 //@ ensures \result === false
 export function refuteAsciiWordChars(): boolean {
-  return spotAsciiWordChars()[3]!;
+  return spotAsciiWordChars()[3] === true;
 }
 
 // pdd_refute: first_uppercase_hex_digit_missed
 //@ skip
 //@ ensures \result === false
 export function refuteHexDigits(): boolean {
-  return spotHexDigits()[4]!;
+  return spotHexDigits()[4] === true;
 }
 
 // pdd_refute: escaped_line_separator_is_a_char
 //@ skip
 //@ ensures \result === 4
 export function refuteEscapedLineBreaks(): number {
-  return spotEscapedLineBreaks()[0]!;
+  const breaks = spotEscapedLineBreaks();
+  return breaks.length > 0 ? breaks[0]! : -1;
 }
 
 test("spots", () => {

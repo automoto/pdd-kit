@@ -40,18 +40,31 @@ def spotFirstHasSmallestKey  : Int :=
   (operatorFirsts #["a", "b", "a"] #[5, 7, 3])[0]!
 
 def spotEqualKeysTakeEarlier  : Int :=
-  (operatorFirsts #["a", "a"] #[4, 4])[0]!
+  let firsts := operatorFirsts #["a", "a"] #[4, 4]
+  if firsts.size > 0 then
+    firsts[0]!
+  else
+    -1
 
 def spotRestBySmallerKey  : Int :=
   (restByKey #[0] #[1, 9, 5] #[0, 2, 1])[0]!
 
 def spotRestEqualKeysInFileOrder  : Int :=
-  (restByKey #[] #[4, 4] #[1, 0])[0]!
+  let rest := restByKey #[] #[4, 4] #[1, 0]
+  if rest.size > 0 then
+    rest[0]!
+  else
+    -1
 
 def spotFirstTwoDiffer  : Bool :=
   let operators := #["x", "x", "y"]
   let order := keyOrder operators #[1, 2, 3] #[0, 1, 2]
-  operators[(order[0]! - 0).toNat]! ≠ operators[(order[1]! - 0).toNat]!
+  if order.size < 2 then
+    false
+  else
+    let p := order[0]! - 0
+    let q := order[1]! - 0
+    p ≥ 0 ∧ p < operators.size ∧ q ≥ 0 ∧ q < operators.size ∧ operators[p.toNat]! ≠ operators[q.toNat]!
 
 def spotSampleTakesOrderHead  : Int :=
   (sampledIndices #[2, 0, 1] 2)[1]!

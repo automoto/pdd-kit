@@ -262,14 +262,16 @@ export function refuteSharedContractNamedTwice(): number {
 //@ skip
 //@ ensures \result === "later"
 export function refuteLaterReasonKept(): string {
-  return mergeUnread([], [{ contracts: "c", reason: "earlier" }, { contracts: "c", reason: "later" }])[0]!.reason;
+  const merged = mergeUnread([], [{ contracts: "c", reason: "earlier" }, { contracts: "c", reason: "later" }]);
+  return merged.length > 0 ? merged[0]!.reason : "";
 }
 
 // pdd_refute: new_contracts_reordered
 //@ skip
 //@ ensures \result === "c"
 export function refuteNewContractsReordered(): string {
-  return mergeUnread([{ contracts: "a", reason: "r" }], [{ contracts: "b", reason: "r" }, { contracts: "c", reason: "r" }, { contracts: "b", reason: "r" }])[1]!.contracts;
+  const merged = mergeUnread([{ contracts: "a", reason: "r" }], [{ contracts: "b", reason: "r" }, { contracts: "c", reason: "r" }, { contracts: "b", reason: "r" }]);
+  return merged.length > 1 ? merged[1]!.contracts : "";
 }
 
 // pdd_refute: unclosed_bold_is_label

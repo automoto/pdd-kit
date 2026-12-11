@@ -27,9 +27,11 @@ prove_correct spotWrappedSentenceFirst by
   have a1 := h1 1 (by decide)
   have a2 := h1 2 (by decide)
   simp (config := { decide := true }) at a1 a2
-  obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
-  rw [h2 2 (by simp [hs1])]
-  simp [a1, a2]
+  obtain ⟨hs2, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
+  split
+  · rw [h2 2 (by simp [hs1])]
+    simp [a1, a2]
+  · simp_all
 
 prove_correct spotStackedSentences by
   velvet_vcgen [spotStackedSentences]
@@ -56,9 +58,11 @@ prove_correct spotWrappedWhole by
   velvet_vcgen [spotWrappedWhole]
   unfold Pure.spotWrappedWhole
   dsimp only
-  obtain ⟨_, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
-  rw [h1 2 (by decide)]
-  decide
+  obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
+  split
+  · rw [h1 2 (by decide)]
+    decide
+  · simp_all
 
 prove_correct spotUnreadLine by
   velvet_vcgen [spotUnreadLine]

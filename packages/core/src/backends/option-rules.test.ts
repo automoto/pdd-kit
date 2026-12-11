@@ -115,49 +115,51 @@ export function refuteAccentedOption(): boolean {
 //@ skip
 //@ ensures \result === true
 export function refuteOptionWords(): boolean {
-  return spotOptionWords()[4]!;
+  return spotOptionWords()[4] === true;
 }
 
 // pdd_refute: no_break_space_missed
 //@ skip
 //@ ensures \result === false
 export function refuteSpaceCharacters(): boolean {
-  return spotSpaceCharacters()[6]!;
+  return spotSpaceCharacters()[6] === true;
 }
 
 // pdd_refute: letter_range_bound_excluded
 //@ skip
 //@ ensures \result === false
 export function refuteAsciiLetters(): boolean {
-  return spotAsciiLetters()[0]!;
+  return spotAsciiLetters()[0] === true;
 }
 
 // pdd_refute: later_angle_wins_over_first_brace
 //@ skip
 //@ ensures \result === 3
 export function refuteValueStarts(): number {
-  return spotValueStarts()[2]!;
+  const starts = spotValueStarts();
+  return starts.length > 2 ? starts[2]! : -1;
 }
 
 // pdd_refute: digit_missed
 //@ skip
 //@ ensures \result === false
 export function refuteDigitCharacters(): boolean {
-  return spotDigitCharacters()[2]!;
+  return spotDigitCharacters()[2] === true;
 }
 
 // pdd_refute: dash_ends_a_name
 //@ skip
 //@ ensures \result === false
 export function refuteNameCharacters(): boolean {
-  return spotNameCharacters()[5]!;
+  return spotNameCharacters()[5] === true;
 }
 
 // pdd_refute: name_cut_at_inner_dash
 //@ skip
 //@ ensures \result === "--dry"
 export function refuteNamesWithDigitsAndDashes(): string {
-  return spotNamesWithDigitsAndDashes()[1]!;
+  const names = spotNamesWithDigitsAndDashes();
+  return names.length > 1 ? names[1]! : "";
 }
 
 // pdd_refute: choices_read_as_a_flag
@@ -171,14 +173,15 @@ export function refuteChoicesTakeValue(): boolean {
 //@ skip
 //@ ensures \result === 1
 export function refuteKinds(): number {
-  return spotKinds()[0]!;
+  const kinds = spotKinds();
+  return kinds.length > 0 ? kinds[0]! : -1;
 }
 
 // pdd_refute: choices_term_takes_no_value
 //@ skip
 //@ ensures \result === false
 export function refuteTermsTakeValue(): boolean {
-  return spotTermsTakeValue()[0]!;
+  return spotTermsTakeValue()[0] === true;
 }
 
 test("spotPlainWordsPass", () => assert.deepEqual(spotPlainWordsPass(), { ok: true, words: ["spec.tla", "-", "-1", "--"], problem: "", name: "" }));

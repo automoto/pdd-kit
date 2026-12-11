@@ -108,13 +108,15 @@ prove_correct spotEqualKeysTakeEarlier by
   generalize operatorFirsts _ _ = res at *
   obtain ⟨k, hk, hke⟩ := h2 0 (by decide)
   have hsz : 0 < res.size := by omega
-  obtain ⟨hlo, hhi⟩ := h1 0 hsz
-  simp only [List.size_toArray, List.length_cons, List.length_nil] at hhi
-  rcases (by omega : res[0]! = 0 ∨ res[0]! = 1) with h | h
-  · exact h
-  · have := h4 0 0 hsz (by decide) (by rw [h]; decide)
-    rw [h] at this
-    simp at this
+  split
+  · obtain ⟨hlo, hhi⟩ := h1 0 hsz
+    simp only [List.size_toArray, List.length_cons, List.length_nil] at hhi
+    rcases (by omega : res[0]! = 0 ∨ res[0]! = 1) with h | h
+    · exact h
+    · have := h4 0 0 hsz (by decide) (by rw [h]; decide)
+      rw [h] at this
+      simp at this
+  · omega
 
 prove_correct spotRestBySmallerKey by
   velvet_vcgen [spotRestBySmallerKey] with (expose_names)
@@ -145,18 +147,20 @@ prove_correct spotRestEqualKeysInFileOrder by
   generalize restByKey _ _ _ = res at *
   obtain ⟨k, hk, hke⟩ := (contains_iff_getElem! res 0).mp (h2 0 (by decide) (by simp))
   have hsz : 0 < res.size := by omega
-  obtain ⟨hlo, hhi, hnot⟩ := h1 0 hsz
-  simp only [List.size_toArray, List.length_cons, List.length_nil] at hhi
-  rcases (by omega : res[0]! = 0 ∨ res[0]! = 1) with h | h
-  · exact h
-  · have hk0 : k ≠ 0 := by
-      intro e
-      subst e
-      rw [h] at hke
-      simp at hke
-    have := h3 0 k (by omega) hk
-    rw [h, hke] at this
-    simp at this
+  split
+  · obtain ⟨hlo, hhi, hnot⟩ := h1 0 hsz
+    simp only [List.size_toArray, List.length_cons, List.length_nil] at hhi
+    rcases (by omega : res[0]! = 0 ∨ res[0]! = 1) with h | h
+    · exact h
+    · have hk0 : k ≠ 0 := by
+        intro e
+        subst e
+        rw [h] at hke
+        simp at hke
+      have := h3 0 k (by omega) hk
+      rw [h, hke] at this
+      simp at this
+  · omega
 
 prove_correct spotFirstTwoDiffer by
   velvet_vcgen [spotFirstTwoDiffer] with (expose_names)
@@ -171,15 +175,21 @@ prove_correct spotFirstTwoDiffer by
     rw [hpe] at hqe
     simp at hqe
   have h1sz : 1 < res.size := by omega
-  simp only [decide_eq_true_eq]
-  intro heq
-  simp only [Int.sub_zero] at heq
-  obtain ⟨k0, hk0, hx⟩ := h4 0 1 (by decide) h1sz heq 0 (by decide)
-  obtain ⟨k2, hk2, hy⟩ := h4 0 1 (by decide) h1sz heq 2 (by decide)
-  obtain rfl : k0 = 0 := by omega
-  obtain rfl : k2 = 0 := by omega
-  rw [hx] at hy
-  simp at hy
+  obtain ⟨hlo0, hhi0⟩ := h1 0 (by omega)
+  obtain ⟨hlo1, hhi1⟩ := h1 1 h1sz
+  simp only [List.size_toArray, List.length_cons, List.length_nil] at hhi0 hhi1
+  split
+  · exfalso
+    omega
+  · simp only [decide_eq_true_eq, Int.sub_zero]
+    refine ⟨hlo0, by simp; omega, hlo1, by simp; omega, ?_⟩
+    intro heq
+    obtain ⟨k0, hk0, hx⟩ := h4 0 1 (by decide) h1sz heq 0 (by decide)
+    obtain ⟨k2, hk2, hy⟩ := h4 0 1 (by decide) h1sz heq 2 (by decide)
+    obtain rfl : k0 = 0 := by omega
+    obtain rfl : k2 = 0 := by omega
+    rw [hx] at hy
+    simp at hy
 
 prove_correct spotSampleTakesOrderHead by
   velvet_vcgen [spotSampleTakesOrderHead] with (expose_names)

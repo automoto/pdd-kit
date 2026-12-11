@@ -69,13 +69,15 @@ test("spotFirstHasSmallestKey", () => assert.equal(spotFirstHasSmallestKey(), 2)
 //@ skip
 //@ ensures \result === 0
 export function refuteFirstIsEarliestInFile(): number {
-  return operatorFirsts(["a", "b", "a"], [5, 7, 3])[0]!;
+  const firsts = operatorFirsts(["a", "b", "a"], [5, 7, 3]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 
 // pdd_spot: with equal keys, the earlier mutant of operator a comes first.
 //@ ensures \result === 0
 export function spotEqualKeysTakeEarlier(): number {
-  return operatorFirsts(["a", "a"], [4, 4])[0]!;
+  const firsts = operatorFirsts(["a", "a"], [4, 4]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 test("spotEqualKeysTakeEarlier", () => assert.equal(spotEqualKeysTakeEarlier(), 0));
 
@@ -83,7 +85,8 @@ test("spotEqualKeysTakeEarlier", () => assert.equal(spotEqualKeysTakeEarlier(), 
 //@ skip
 //@ ensures \result === 1
 export function refuteEqualKeysTakeLater(): number {
-  return operatorFirsts(["a", "a"], [4, 4])[0]!;
+  const firsts = operatorFirsts(["a", "a"], [4, 4]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 
 // pdd_spot: the rest leaves out the first, index 0, and lists index 2's smaller key before index 1's, from the sorted order.
@@ -97,13 +100,15 @@ test("spotRestBySmallerKey", () => assert.equal(spotRestBySmallerKey(), 2));
 //@ skip
 //@ ensures \result === 1
 export function refuteRestInFileOrder(): number {
-  return restByKey([0], [1, 9, 5], [0, 2, 1])[0]!;
+  const rest = restByKey([0], [1, 9, 5], [0, 2, 1]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 
 // pdd_spot: with equal keys, the rest lists the earlier index first, even when the order it is handed doesn't.
 //@ ensures \result === 0
 export function spotRestEqualKeysInFileOrder(): number {
-  return restByKey([], [4, 4], [1, 0])[0]!;
+  const rest = restByKey([], [4, 4], [1, 0]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileOrder(), 0));
 
@@ -111,7 +116,8 @@ test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileO
 //@ skip
 //@ ensures \result === 1
 export function refuteRestEqualKeysReversed(): number {
-  return restByKey([], [4, 4], [1, 0])[0]!;
+  const rest = restByKey([], [4, 4], [1, 0]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 
 // pdd_spot: of operators x, x and y, the order's first two mutants are one of each.
@@ -119,8 +125,11 @@ export function refuteRestEqualKeysReversed(): number {
 export function spotFirstTwoDiffer(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
+  if (order.length < 2) return false;
   // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
-  return operators[order[0]! - 0] !== operators[order[1]! - 0];
+  const p = order[0]! - 0;
+  const q = order[1]! - 0;
+  return p >= 0 && p < operators.length && q >= 0 && q < operators.length && operators[p] !== operators[q];
 }
 test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 
@@ -130,8 +139,11 @@ test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 export function refuteFirstTwoShareOperator(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
+  if (order.length < 2) return false;
   // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
-  return operators[order[0]! - 0] !== operators[order[1]! - 0];
+  const p = order[0]! - 0;
+  const q = order[1]! - 0;
+  return p >= 0 && p < operators.length && q >= 0 && q < operators.length && operators[p] !== operators[q];
 }
 
 // pdd_spot: a sample of at most 2 of 3 mutants whose order is 2, 0, 1 is 0 and 2, in file order.
@@ -145,7 +157,8 @@ test("spotSampleTakesOrderHead", () => assert.equal(spotSampleTakesOrderHead(), 
 //@ skip
 //@ ensures \result === 1
 export function refuteSampleTakesFileHead(): number {
-  return sampledIndices([2, 0, 1], 2)[1]!;
+  const sample = sampledIndices([2, 0, 1], 2);
+  return sample.length > 1 ? sample[1]! : -1;
 }
 
 // pdd_spot: a sample of at most 5 of 2 mutants is both of them.

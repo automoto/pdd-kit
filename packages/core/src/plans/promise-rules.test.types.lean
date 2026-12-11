@@ -33,7 +33,11 @@ namespace Pure
 
 def spotWrappedSentenceFirst  : Int :=
   let start := #[0, -1, -1]
-  (readFrom (readFrom start 0 #[false, true, true]) 1 #[false, false, true])[2]!
+  let reached := readFrom (readFrom start 0 #[false, true, true]) 1 #[false, false, true]
+  if reached.size > 2 then
+    reached[2]!
+  else
+    -1
 
 def spotStackedSentences  : Int :=
   let start := #[0, -1, -1]
@@ -45,7 +49,11 @@ def spotWrappedFirstLineAlone  : Int :=
 
 def spotWrappedWhole  : Int :=
   let start := #[0, -1, -1]
-  (readFrom start 0 #[false, false, true])[2]!
+  let reached := readFrom start 0 #[false, false, true]
+  if reached.size > 2 then
+    reached[2]!
+  else
+    -1
 
 def spotUnreadLine  : Int :=
   let start := #[0, -1, -1]

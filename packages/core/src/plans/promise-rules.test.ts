@@ -6,7 +6,8 @@ import { bestIndex, commentCut, cutsOf, isSpaceIn, isWordChar, readFrom, type Cu
 //@ ensures \result === 0
 export function spotWrappedSentenceFirst(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true])[2]!;
+  const reached = readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_refute: wrapped_sentence_split
@@ -14,7 +15,8 @@ export function spotWrappedSentenceFirst(): number {
 //@ ensures \result === 1
 export function refuteWrappedSentenceSplit(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true])[2]!;
+  const reached = readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_spot: two stacked sentences are read as two, the second starting at the second line.
@@ -35,7 +37,8 @@ export function spotWrappedFirstLineAlone(): number {
 //@ ensures \result === 0
 export function spotWrappedWhole(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(start, 0, [false, false, true])[2]!;
+  const reached = readFrom(start, 0, [false, false, true]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_spot: a line no sentence covers leaves the end unreached.
@@ -50,7 +53,8 @@ export function spotUnreadLine(): number {
 //@ ensures \result !== -1
 export function refuteUnreadLineReached(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(readFrom(start, 0, [false, true, false]), 1, [false, false, false])[2]!;
+  const reached = readFrom(readFrom(start, 0, [false, true, false]), 1, [false, false, false]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_spot: an allowed run from a line no reading reaches leaves its end unreached.
@@ -65,7 +69,8 @@ export function spotUnreachedStart(): number {
 //@ ensures \result !== -1
 export function refuteUnreachedStartRead(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(readFrom(start, 0, [false, false, false]), 1, [false, false, true])[2]!;
+  const reached = readFrom(readFrom(start, 0, [false, false, false]), 1, [false, false, true]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_spot: two stacked sentences are cut at the end, at the second line and at the start.
