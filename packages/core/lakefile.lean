@@ -167,6 +167,11 @@ lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
 
+-- src/trust/ledger-record-rules.ts and its tests
+lean_lib LedgerRecordRules where
+  srcDir := "src/trust"
+  roots := #[`«ledger-record-rules.types», `«ledger-record-rules.def», `«ledger-record-rules.proof», `«ledger-record-rules.test.types», `«ledger-record-rules.test.def», `«ledger-record-rules.test.proof»]
+
 -- src/trust/ledger-rules.ts and its tests
 lean_lib LedgerRules where
   srcDir := "src/trust"

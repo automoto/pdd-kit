@@ -6,8 +6,10 @@
  * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
  * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
  */
+import { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } from "./ledger-record-rules.ts";
 import { accountedFor, hasMatch, justified, problemCount, type Ledger, type TrustFact } from "./ledger-rules.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
 
@@ -45,19 +47,22 @@ function displayed(entry: string): string {
   return shown;
 }
 
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name: string) => `UNKNOWN    ${name}: not a source the account was given`;
+
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact: TrustFact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
 export class TrustLedger {
-  readonly #facts: Ledger = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+  #facts: Ledger = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
 
   /**
    * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-   * by its obligation source's word that it holds nothing to check.
+   * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
    */
   source(name: string): void {
-    this.#facts.sources.push(name);
+    this.#facts = withSource(name, this.#facts);
   }
 
   /**
@@ -66,30 +71,32 @@ export class TrustLedger {
    * account wasn't given is a problem, and the line naming it comes back for the account to print.
    */
   obligation(from: string, kind: string, key: string, where: string): string | undefined {
-    this.#facts.obligations.push({ kind, key, source: from, where });
-    return this.#unknown(from);
+    const line = unknownLine(from);
+    const known = this.#facts.sources.includes(from);
+    this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+    return known ? undefined : line;
   }
 
   /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
   evidence(kind: string, key: string, where: string): void {
-    this.#facts.evidence.push({ kind, key, source: "", where });
+    this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
   }
 
   /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
   refusal(line: string): string {
-    this.#facts.refusals.push(line);
+    this.#facts = withRefusal(line, this.#facts);
     return line;
   }
 
   /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
   unread(line: string): string {
-    this.#facts.unread.push(line);
+    this.#facts = withUnread(line, this.#facts);
     return line;
   }
 
   /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
   incomplete(line: string): string {
-    this.#facts.incomplete.push(line);
+    this.#facts = withIncomplete(line, this.#facts);
     return line;
   }
 
@@ -120,13 +127,10 @@ export class TrustLedger {
    * wasn't given is a problem, and the line naming it comes back for the account to print.
    */
   nothingToCheck(name: string): string | undefined {
-    this.#facts.empty.push(name);
-    return this.#unknown(name);
-  }
-
-  /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-  #unknown(name: string): string | undefined {
-    return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    const line = unknownLine(name);
+    const known = this.#facts.sources.includes(name);
+    this.#facts = withNothingToCheck(name, this.#facts, line);
+    return known ? undefined : line;
   }
 
   /**
