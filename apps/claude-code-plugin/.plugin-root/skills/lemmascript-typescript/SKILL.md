@@ -34,7 +34,9 @@ compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 
 subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
 outside the Basic Multilingual Plane, so a proof says nothing about `node` outside them. A unit whose callers pass numbers from outside
 checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain. Bigints have no such bound,
-but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value.
+but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value. To compare a string
+with a character outside the Basic Multilingual Plane, write a range, `lo <= c && c <= hi`, whose two bounds are each one such
+character: one comparison alone orders the string differently in `node` and in Lean.
 
 ## Where things go
 

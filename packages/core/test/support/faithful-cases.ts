@@ -163,6 +163,33 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(s: string): string {", "  return s + \"é☃\";", "}")],
         refuses: [[lines("export function f(s: string): number {", "  return (s + \"😀\").length;", "}"), "string-literal"]],
     },
+    "astral-range": {
+        admits: [
+            lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"),
+            lines("export function f(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}"),
+            lines("export function f(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}"),
+            // As the Lean marker scan reads a letter of Lean's script range: one pair among other tests.
+            lines("export function f(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}"),
+        ],
+        refuses: [
+            // One comparison alone: a string that starts in U+E000 to U+FFFF is after it in JavaScript's UTF-16 order and
+            // before it in Lean's order of code points.
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair whose other bound is in the BMP, or outside it with a second character.
+            [lines("export function f(c: string): boolean {", "  return c >= \"a\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair joined by ||, two bounds of the same side, or bounds on two strings.
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d49c}\" || c > \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c > \"\\u{1d4a0}\";", "}"), "astral-range"],
+            [lines("export function f(c: string, d: string): boolean {", "  return c >= \"\\u{1d49c}\" && d <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair inside a longer conjunction, which reads as (x && lo <= c) && c <= hi.
+            [lines("export function f(p: boolean, c: string): boolean {", "  return p && c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // Equality, and a character outside the BMP anywhere but a comparison.
+            [lines("export function f(c: string): boolean {", "  return c === \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(s: string): number {", "  return (s + \"\\u{1d49c}\").length;", "}"), "string-literal"],
+        ],
+    },
     "boolean-literal": {
         admits: [lines("export function f(p: boolean): boolean {", "  return p === true;", "}")],
         refuses: [],
@@ -641,6 +668,10 @@ export const regressionRows: Record<string, Row> = {
         source: lines("export function f(): boolean {", "  const d = 0n - 3n;", "  return d < 0n;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "bigint-arithmetic",
     },
+    "a string compared with one character outside the BMP alone": {
+        source: lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"),
+        call: ["f", ["\ue000"]], atPin: "diverges", refusedBy: "astral-range",
+    },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#461",
@@ -985,6 +1016,22 @@ export const families: Record<string, Family> = {
         files: { "helper.ts": lines("export function twice(x: number): number {", "  return x * 2;", "}") },
         calls: [-5, -1, 0, 1, 2, 3, 9, 12, 40, -40, 7, 6, 5, 4, 8, 10, 11, -2, -3, -4].map((x, i) => [i % 2 ? "g" : "f", [x]] as Call),
     },
+    // A range whose bounds are each one character outside the BMP, in each form the astral-range entry admits, on strings
+    // on both sides of the two orders' split: the empty string, ASCII, the last BMP character before the surrogates and
+    // the first and last after them, characters outside the BMP below, at, inside, at the top of and above the range,
+    // and longer strings that start with one of them. Unlike the other families, these inputs hold characters outside the
+    // BMP, which is what the entry is about; none holds a lone surrogate, which Lean's String can't hold.
+    "astral-ranges": {
+        source: lines(
+            "export function inRange(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}",
+            "export function inOpenRange(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}",
+            "export function inMixedRange(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}",
+            "export function letterLike(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}",
+        ),
+        calls: ["", "a", "z", "~", "\ud7ff", "\ue000", "\uffff", "\u{10000}", "\u{1d49b}", "\u{1d49c}", "\u{1d500}", "\u{1d59f}", "\u{1d5a0}", "\u{1f600}",
+            "\u{1d49c}x", "\u{1d59f}a", "\u{1d49b}\u{1d500}", "\u{1d49c}\ue000", "a\u{1d49c}", "\ue000\u{1d49c}", "\u{1d500}\u{1d500}", "\uffff\uffff"]
+            .flatMap(c => [["inRange", [c]], ["inOpenRange", [c]], ["inMixedRange", [c]], ["letterLike", [c]]] as Call[]),
+    },
     "spots": {
         file: "case.test.ts",
         source: lines(
@@ -1016,7 +1063,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions", "astral-ranges"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
