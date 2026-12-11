@@ -121,10 +121,10 @@ prove_correct spotCommentsReadUpward by
   decide +kernel
 
 prove_correct spotCodeLineStopsReading by
-  velvet_vcgen [spotCodeLineStopsReading] with (expose_names; try finish)
-  -- The reading's own contract, its fourth clause, at a count of 1: the line above is code, so nothing is read.
-  rw [syntax_eq a ensures_1 ensures_2 ensures_3] at ensures_4
-  exact ensures_4 (by decide) (by decide) (by decide) (by decide +kernel) (by decide +kernel)
+  velvet_vcgen [spotCodeLineStopsReading]
+  unfold Pure.spotCodeLineStopsReading
+  -- A count of 1 reads the line above, which is code, so the reading stops at once with nothing read.
+  rw [commentsAbove_stop _ 1 _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel)]
 
 prove_correct spotMarkedByLineComment by
   velvet_vcgen [spotMarkedByLineComment] with (expose_names; try finish)

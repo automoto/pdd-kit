@@ -59,4 +59,7 @@ def nextPlace (has : Bool) (prev : String) (annotated : Bool) (place : String) :
 def spotCommentsReadUpward  : String :=
   commentsAbove #["fn other() {}", "// a", "// b", "fn renews() {}"] 3 false (commentSyntax)
 
+def spotCodeLineStopsReading  : String :=
+  commentsAbove #["fn other() {}"] 1 false (commentSyntax)
+
 end Pure

@@ -213,50 +213,46 @@ method spotCommentsReadUpward  returns (res : String)
 method spotCodeLineStopsReading  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t8 ← commentSyntax
-    let «syntax» := _t8
-    let mut text : String := "unread"
-    text ← commentsAbove #["fn other() {}"] 1 false «syntax»
-    return text
+    return Pure.spotCodeLineStopsReading
 
 method spotMarkedByLineComment  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t10 ← commentSyntax
-    let _t9 ← isMarkedAbove #["/// pdd_spot: a loan due on day 10 renewed on day 3 is due on day 24.", "proof fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t10
-    return _t9
+    let _t9 ← commentSyntax
+    let _t8 ← isMarkedAbove #["/// pdd_spot: a loan due on day 10 renewed on day 3 is due on day 24.", "proof fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t9
+    return _t8
 
 method spotBlankLineEndsReading  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t12 ← commentSyntax
-    let _t11 ← isMarkedAbove #["// pdd_spot: renews", "", "fn renews() {}"] 2 #["pdd_spot", "pdd_refute"] _t12
-    return _t11
+    let _t11 ← commentSyntax
+    let _t10 ← isMarkedAbove #["// pdd_spot: renews", "", "fn renews() {}"] 2 #["pdd_spot", "pdd_refute"] _t11
+    return _t10
 
 method spotMarkedByBlockComment  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t14 ← commentSyntax
-    let _t13 ← isMarkedAbove #["/*", "pdd_spot: renews", "*/", "void renews(void);"] 3 #["pdd_spot", "pdd_refute"] _t14
-    return _t13
+    let _t13 ← commentSyntax
+    let _t12 ← isMarkedAbove #["/*", "pdd_spot: renews", "*/", "void renews(void);"] 3 #["pdd_spot", "pdd_refute"] _t13
+    return _t12
 
 method spotMarkedByAttribute  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t16 ← commentSyntax
-    let _t15 ← isMarkedAbove #["#[cfg(pdd_refute = \"renews twice\")]", "fn renews_twice() {}"] 1 #["pdd_spot", "pdd_refute"] _t16
-    return _t15
+    let _t15 ← commentSyntax
+    let _t14 ← isMarkedAbove #["#[cfg(pdd_refute = \"renews twice\")]", "fn renews_twice() {}"] 1 #["pdd_spot", "pdd_refute"] _t15
+    return _t14
 
 method spotMarkerInCodeUnread  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t18 ← commentSyntax
-    let _t17 ← isMarkedAbove #["let pdd_spot = 1;", "fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t18
-    return _t17
+    let _t17 ← commentSyntax
+    let _t16 ← isMarkedAbove #["let pdd_spot = 1;", "fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t17
+    return _t16
 
 method spotFirstLineUnmarked  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t20 ← commentSyntax
-    let _t19 ← isMarkedAbove #["fn renews() {}"] 0 #["pdd_spot", "pdd_refute"] _t20
-    return _t19
+    let _t19 ← commentSyntax
+    let _t18 ← isMarkedAbove #["fn renews() {}"] 0 #["pdd_spot", "pdd_refute"] _t19
+    return _t18

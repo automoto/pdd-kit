@@ -292,10 +292,7 @@ export function spotCommentsReadUpward(): string {
 // pdd_spot: a code line right above stops the reading at once, as the upward reading's contract states.
 //@ ensures \result === ""
 export function spotCodeLineStopsReading(): string {
-  const syntax = commentSyntax();
-  let text = "unread";
-  text = commentsAbove(["fn other() {}"], 1, false, syntax);
-  return text;
+  return commentsAbove(["fn other() {}"], 1, false, commentSyntax());
 }
 
 // pdd_spot: a pdd_spot comment right above a declaration marks it as a test.
