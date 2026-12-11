@@ -57,8 +57,9 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       with: [
         { run: "node .github/pdd-kit/trust-gate.mjs verus --crate packages/natives/kernel" },
         { run: "cargo +1.100.0 test --locked -p pdd-kit-natives-kernel", cwd: "packages/natives" },
+        { run: "npm ci --ignore-scripts --no-audit --no-fund\nnpm run build:native\nsource=\"$(node bin/pdd-kit.mjs tool verus source | sed -n 's/^.* is checked out at //p')\"\nPDD_KIT_VERUS_SOURCE=\"$source\" node --test --test-reporter=tap --test-name-pattern \"Rust lexer reads the same tokens\" packages/core/test/spec-quality.test.ts | tee \"$RUNNER_TEMP/rust-lexer.tap\"\ngrep -qx '# pass 2' \"$RUNNER_TEMP/rust-lexer.tap\"" },
       ],
-      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with",
+      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with; with that Rust and the pinned Verus's source, mutants.ts's Rust lexer is compared with rustc's, whose two tests skip on the test job's runners, which have neither",
     }],
   },
   "proofs-tla": {
