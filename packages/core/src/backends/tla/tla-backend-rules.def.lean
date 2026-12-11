@@ -18,6 +18,7 @@ method isOptionWord (arg : String) returns (res : Bool)
     return Pure.isOptionWord arg
 
 method isOptionOrValue (args : Array String) (name : String) (k : Nat) returns (res : Bool)
+  requires require_1: (k < args.size : Prop)
   ensures ensures_1: (res ↔ args[k]! = name ∨ k > 0 ∧ args[k - 1]! = name : Prop)
   do
     return Pure.isOptionOrValue args name k

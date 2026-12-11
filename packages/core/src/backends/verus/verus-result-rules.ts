@@ -178,6 +178,7 @@ export function describeReports(reports: ReportSummary[]): string[] {
       //@ invariant k <= functions.length
       //@ invariant lines.length > 0 && lines[0] === "result 1: " + reports[0].header
       //@ invariant reportLinesFrom(reports, r + 1, functionLinesFrom(functions, k, lines)) === reportLinesFrom(reports, 0, [])
+      //@ invariant reports.length > 0
       //@ decreases functions.length - k
       lines.push(functionLine(functions[k]!));
       k = k + 1;

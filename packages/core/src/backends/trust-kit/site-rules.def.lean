@@ -67,6 +67,7 @@ method isTrustedText (text : String) returns (res : Bool)
 
 method blockStart (inBlock : Array Bool) (line : Nat) returns (res : Int)
   requires require_1: (line ≥ 1 : Prop)
+  requires require_2: (line ≤ inBlock.size + 1 : Prop)
   ensures ensures_1: (res ≥ 1 : Prop)
   ensures ensures_2: (res ≤ line : Prop)
   ensures ensures_3: (∀ k : Int, k ≥ res → k < line → inBlock[(k - 1).toNat]! : Prop)

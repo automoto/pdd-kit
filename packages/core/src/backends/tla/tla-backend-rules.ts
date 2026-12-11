@@ -35,6 +35,7 @@ export function isOptionWord(arg: string): boolean {
 export function isOptionOrValue(args: string[], name: string, k: number): boolean {
   //@ type k nat
   // Note: the rule itself, which the spec rule's and the options rule's contracts name.
+  //@ requires k < args.length
   //@ ensures \result <==> (args[k] === name || (k > 0 && args[k - 1] === name))
   return args[k] === name || (k > 0 && args[k - 1] === name);
 }

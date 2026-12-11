@@ -67,6 +67,7 @@ export function blockStart(inBlock: boolean[], line: number): number {
   //@ type line nat
   //@ type top nat
   //@ requires line >= 1
+  //@ requires line <= inBlock.length + 1
   // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
   //@ ensures \result >= 1 && \result <= line
   //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])

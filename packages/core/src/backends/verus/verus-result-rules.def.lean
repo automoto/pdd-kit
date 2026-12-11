@@ -126,6 +126,7 @@ method describeReports (reports : Array ReportSummary) returns (res : Array Stri
         invariant invariant_6: (lines.size > 0 : Prop)
         invariant invariant_7: (lines[0]! = "result 1: " ++ (reports[0]!).header : Prop)
         invariant invariant_8: (Pure.reportLinesFrom reports (r + 1) (Pure.functionLinesFrom functions k lines) = Pure.reportLinesFrom reports 0 #[] : Prop)
+        invariant invariant_9: (reports.size > 0 : Prop)
         decreasing functions.size - k
       do
         let _t1 ← functionLine functions[k]!

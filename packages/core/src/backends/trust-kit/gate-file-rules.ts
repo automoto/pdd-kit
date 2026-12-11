@@ -75,6 +75,7 @@ export function gateStanding(gateFound: boolean, serves: boolean, retired: boole
   //@ ensures \result.state === "missing" && gateFound ==> ((files.length === 0 && \result.missing === 0) || (\result.missing < files.length && !files[\result.missing].found && forall(j: nat, j < \result.missing ==> holdsWritten(files[j]))))
   //@ ensures \result.state !== "missing" || gateFound || \result.missing === 0
   //@ ensures \result.state === "missing" || \result.missing === 0
+  //@ ensures \result.missing >= 0
   //@ type k nat
   if (!gateFound) return { state: "missing", missing: 0 };
   if (!serves) return { state: "unserved", missing: 0 };

@@ -41,6 +41,7 @@ method gateStanding (gateFound : Bool) (serves : Bool) (retired : Bool) (files :
   ensures ensures_6: (res.state = "missing" → gateFound → files.size = 0 ∧ res.missing = 0 ∨ res.missing < files.size ∧ ¬((files[(res.missing).toNat]!).found) ∧ (∀ j : Nat, j < res.missing → Pure.holdsWritten files[j]!) : Prop)
   ensures ensures_7: (res.state ≠ "missing" ∨ gateFound ∨ res.missing = 0 : Prop)
   ensures ensures_8: (res.state = "missing" ∨ res.missing = 0 : Prop)
+  ensures ensures_9: (res.missing ≥ 0 : Prop)
   do
     if !(gateFound) then
       return { state := "missing", missing := 0 }
