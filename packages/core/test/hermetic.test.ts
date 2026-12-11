@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { eventually, untilExit } from "./support/eventually.ts";
 import { home, setVariables, shortSocketFolder, temporary, withVariables } from "./support/hermetic.ts";
 
 const hermetic = new URL("./support/hermetic.ts", import.meta.url).href;
@@ -85,6 +86,41 @@ test("a folder from temporary() or shortSocketFolder() is there for the test's a
   // A test runner of its own, not one inside this file's: Node skips a run whose environment says it's inside a test file.
   const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: "utf8" });
   assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
+});
+
+test("a run leaves nothing in its runner's temporary folder when a test fails, or when SIGINT, SIGTERM or SIGHUP stops a test file's process, which the signal still stops", async t => {
+  const fixtures = temporary();
+  const ready = join(fixtures, "ready.json");
+  const fixture = join(fixtures, "folders.test.mjs");
+  writeFileSync(fixture, [
+    'import { renameSync, writeFileSync } from "node:fs";',
+    'import { test } from "node:test";',
+    `import { shortSocketFolder, temporary } from ${JSON.stringify(hermetic)};`,
+    'test("makes its folders, then fails or waits to be stopped", async () => {',
+    "  temporary();",
+    "  const short = shortSocketFolder();",
+    "  writeFileSync(`${process.env.READY}.part`, JSON.stringify({ pid: process.pid, short }));",
+    "  renameSync(`${process.env.READY}.part`, process.env.READY);",
+    '  if (process.env.END === "fail") throw new Error("the test fails");',
+    "  await new Promise(resolve => setTimeout(resolve, 30_000));",
+    "});",
+  ].join("\n"));
+  // How a run of the fixture ends, and what it leaves: anything in its runner's temporary folder, and the short socket
+  // folder if it's still there. A test file's process the signal didn't stop would pass once its wait is over.
+  const leftover = async (end: "fail" | NodeJS.Signals): Promise<{ code: number | null; left: string[] }> => {
+    const runner = temporary("pdd-kit-runner-");
+    rmSync(ready, { force: true });
+    const env = { ...process.env, NODE_TEST_CONTEXT: undefined, TMPDIR: runner, TEMP: runner, TMP: runner, READY: ready, END: end };
+    const run = spawn(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", fixture], { env, stdio: "ignore" });
+    await eventually(() => existsSync(ready) || run.exitCode !== null || run.signalCode !== null, t);
+    assert.ok(existsSync(ready), `the fixture's test ran and made its folders (${end})`);
+    const { pid, short } = JSON.parse(readFileSync(ready, "utf8")) as { pid: number; short: string };
+    if (end !== "fail") process.kill(pid, end);
+    const { code } = await untilExit(run, t);
+    return { code, left: [...readdirSync(runner), ...(existsSync(short) ? [short] : [])] };
+  };
+  assert.deepEqual(await leftover("fail"), { code: 1, left: [] }, "a failing test");
+  if (!windows) for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) assert.deepEqual(await leftover(signal), { code: 1, left: [] }, `a test file's process stopped by ${signal}`);
 });
 
 test("home() is a home a git commit takes its author from, whose shell start-up files are empty", () => {
