@@ -3,6 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -73,7 +74,7 @@ test("readers: every letter GNU and LLVM nm document has a class, and anything e
 
 // Each listing the corpus holds is what that nm printed of that object, unedited: the readers read every line of it, and
 // every symbol's class agrees with the C.
-const manifest = JSON.parse(await readFile(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
+const manifest = JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
 for (const listing of manifest.listings) {
   test(`readers: ${listing.nm} ${listing.flag} of ${listing.source} for ${listing.target ?? `the host's ${listing.format}`} reads whole and agrees with the C`, async () => {
     const text = await readFile(join(corpus, listing.file), "utf8");

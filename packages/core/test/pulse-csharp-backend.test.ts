@@ -595,7 +595,7 @@ const csProbes: { name: string; files: Record<string, string>; expect: RegExp[];
 test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp's trusted attributes as the compiler binds them in palcs's own compilation and InlinePulse in palcs's IR, and fails each of the review's probes for its own reason", { skip: realPalcs, timeout: 1_800_000 }, async t => {
     const root = temporary("pdd-kit-real-palcs-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
-    const env = { ...process.env, PATH: `${await pddKitShim()}:${process.env.PATH ?? ""}` };
+    const env = { ...process.env, PATH: `${pddKitShim()}:${process.env.PATH ?? ""}` };
     for (const [index, probe] of csProbes.entries()) {
         const project = join(root, String(index));
         await mkdir(project, { recursive: true });

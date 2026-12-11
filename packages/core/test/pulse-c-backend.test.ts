@@ -864,7 +864,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
 test("real PAL and F*: prove and the CI step end with the trust gate, which fails each of the review's probes for its own reason, reading only PAL's and F*'s output, and passes the clean libraries", { skip: realPal, timeout: 1_800_000 }, async t => {
     const root = temporary("pdd-kit-real-pal-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
-    const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
+    const env = { ...process.env, PATH: `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
     for (const [index, probe] of palProbes.entries()) {
         const project = join(root, String(index));
         await mkdir(project, { recursive: true });
@@ -888,7 +888,7 @@ test("real PAL and F*: a compilation database whose command names a C file relat
     // The project by its real path: a database's folder names it so, as CMake and Bear write it, under the linked TMPDIR too.
     const root = await realpath(temporary("pdd-kit-real-pal-database-"));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
+    const env = { ...process.env, PATH: `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
     const pal = await readFile(join(process.env.PDD_KIT_PAL_HOME!, "test", "pal.h"), "utf8");
     // "file" relative to "directory" is the format's own; what PAL goes by is how the command's arguments name the source.
     const spellings = { relative: ["../", "../"], "relative file, absolute argument": ["../", "/"], absolute: ["/", "/"] } as const;

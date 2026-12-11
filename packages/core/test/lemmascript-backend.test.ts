@@ -4,7 +4,7 @@ import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -1506,14 +1506,14 @@ const real = (() => {
 })();
 
 // The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
-if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
+if (real === false) process.env.PATH = `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
 
 // The shared setup gives this file a home and a tools folder of its own, empty. The real tests run the person's own
 // Lean, from their Elan home, and the trust gate runs the pinned lsc from their tools folder, linked into this file's.
 if (real === false) {
     process.env.ELAN_HOME = personalHomes.elan;
-    await mkdir(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
-    await symlink(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+    mkdirSync(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
+    symlinkSync(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
 }
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
