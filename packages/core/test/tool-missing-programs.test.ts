@@ -53,13 +53,14 @@ test("a program a checkout should hold that is a folder, can't be run, or can't 
   await writeFile(join(home, "a.c"), "int f(int x) { return x; }\n");
   await writeFile(join(home, "a.cs"), "class A {}\n");
   const pal = join(home, "pal", "target", "debug", "pal");
-  const palcs = join(home, "palcs", "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs");
+  // palcs runs as palcs.dll, an assembly the pinned SDK's dotnet runs, which needs no execute permission of its own.
+  const palcs = join(home, "palcs", "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll");
   const run = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(done => {
     execFile(process.execPath, [bin, "tool", ...args], { cwd: home, env: { HOME: home, PATH: onlyNode, PDD_KIT_TOOLS_HOME: join(home, "tools"), PDD_KIT_PAL_HOME: join(home, "pal"), PDD_KIT_PALCS_HOME: join(home, "palcs") }, timeout: 120_000 }, (error, stdout, stderr) =>
       done({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }));
   });
-  const check = async (what: string, message: RegExp) => {
-    for (const args of [["pulse-c", "survey", "a.c"], ["pulse-c", "report", "a.c"], ["pulse-csharp", "report", "a.cs"]]) {
+  const check = async (what: string, message: RegExp, commands = [["pulse-c", "survey", "a.c"], ["pulse-c", "report", "a.c"], ["pulse-csharp", "report", "a.cs"]]) => {
+    for (const args of commands) {
       const result = await run(args);
       assert.equal(result.code, 1, `${what}, ${args.join(" ")}: ${result.stdout}${result.stderr}`);
       assert.equal(result.stdout, "", `${what}, ${args.join(" ")}`);
@@ -74,12 +75,17 @@ test("a program a checkout should hold that is a folder, can't be run, or can't 
     await rm(path, { recursive: true });
     await writeFile(path, "#!/bin/sh\n");
   }
-  await check("a file without execute permission", /can't be run: the file has no execute permission for this user\./);
-  for (const path of [pal, palcs]) {
-    await writeFile(path, "#!/no/such/interpreter\n");
-    await chmod(path, 0o755);
-  }
-  await check("a program that can't start", /at \S+ couldn't start \(.*ENOENT.*\)\./);
+  const pulseC = [["pulse-c", "survey", "a.c"], ["pulse-c", "report", "a.c"]];
+  await check("a file without execute permission", /can't be run: the file has no execute permission for this user\./, pulseC);
+  await writeFile(pal, "#!/no/such/interpreter\n");
+  await chmod(pal, 0o755);
+  await check("a program that can't start", /at \S+ couldn't start \(.*ENOENT.*\)\./, pulseC);
+  // A built palcs.dll, and no pinned SDK in the tools folder to run it, which setup's install can't download with no curl
+  // on PATH: the report stops naming the SDK, and palcs runs on nothing else.
+  const noSdk = await run(["pulse-csharp", "report", "a.cs"]);
+  assert.equal(noSdk.code, 1, `${noSdk.stdout}${noSdk.stderr}`);
+  assert.equal(noSdk.stdout, "");
+  assert.match(noSdk.stderr, /^pulse-csharp report couldn't run: palcs runs only on \.NET SDK \d+\.\d+\.\d+ in \S+, which doesn't have it, and installing it there failed: /);
 });
 
 test("a folder option that names no folder exits 2 naming the folder, even with the program installed", posix, async t => {

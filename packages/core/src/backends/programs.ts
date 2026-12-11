@@ -25,13 +25,14 @@ export async function requireFolder(folder: { path: string; option?: string }): 
 
 /**
  * Throws, naming `fix`, unless the program a tool runs from a checkout pdd-kit builds is built at `path`: a file there
- * that this user may run, not a folder or a file without execute permission.
+ * that this user may run, not a folder or a file without execute permission; or, with `executable` false, a file another
+ * program runs, such as a .NET assembly dotnet runs.
  */
-export async function requireBuilt(name: string, path: string, fix: string): Promise<void> {
+export async function requireBuilt(name: string, path: string, fix: string, executable = true): Promise<void> {
   const found = await stat(path).catch(() => undefined);
   if (found === undefined) throw new Error(`${name} isn't built at ${printedPath(path)}. ${fix}`);
   if (!found.isFile()) throw new Error(`${name} isn't built at ${printedPath(path)}: a folder is there, not the program. ${fix}`);
-  if (!await access(path, constants.X_OK).then(() => true, () => false)) throw new Error(`${name} at ${printedPath(path)} can't be run: the file has no execute permission for this user. ${fix}`);
+  if (executable && !await access(path, constants.X_OK).then(() => true, () => false)) throw new Error(`${name} at ${printedPath(path)} can't be run: the file has no execute permission for this user. ${fix}`);
 }
 
 /** Throws, naming `fix`, when the program at `path` the tool ran couldn't start (`error`), however it passed requireBuilt. */

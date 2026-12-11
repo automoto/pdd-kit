@@ -47,12 +47,12 @@ const report: BackendTool = {
     const files = csharpArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C# files to check: pdd-kit tool pulse-csharp report <file.cs>…");
     const fix = "Run pdd-setup, which builds pal-csharp's palcs at its pin.";
-    await requireBuilt("palcs", palcsPaths(home).palcs, fix);
+    await requireBuilt("palcs", palcsPaths(home).palcsDll, fix, false);
     const out = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-report-"));
     const lines: string[] = [];
     try {
       const palcs = await runPalcs(home, files, out, cwd, signal);
-      requireStarted("palcs", palcsPaths(home).palcs, palcs.startError, fix);
+      requireStarted("palcs's dotnet", palcs.program, palcs.startError, fix);
       lines.push(`$ ${palcs.command}`, `exit ${palcs.exitCode ?? "none"}`, ...palcs.problems.map(problem => `PROBLEM ${problem}`));
       lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${printedText(diagnostic.severity.toUpperCase())} ${palcsLine(diagnostic, cwd)}`));
       for (const file of files) lines.push(...csharpMarkers(await readFile(file, "utf8").catch(() => "")).map(marker => `C# ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));

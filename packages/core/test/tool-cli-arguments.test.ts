@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { mkdir, readdir, readFile, realpath, rm, symlink, truncate, writeFile } 
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
+import { palcsSdkPin, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { registry } from "../src/backends/registry.ts";
 import { shArgv, shProgram } from "../src/backends/sh.ts";
@@ -750,8 +750,15 @@ async function standInDotnet(dir: string, sdk: string, compile: readonly string[
 
 // palcs compiles only the files it's given: a unit's sources are its project's Compile items, and its SPOTs are translated
 // beside them, never a test of the runner's own. A weakened Ensures verifies against the code, and only the SPOT kills it.
-test("pulse-csharp's own check covers the unit's project and its SPOTs, never another test, so a SPOT kills a weakened contract", async t => {
+test("pulse-csharp's own check covers the unit's project and its SPOTs, never another test, so a SPOT kills a weakened contract", { skip: process.platform === "win32" && "palcs runs only on the pinned SDK in pdd-kit's tools folder, which pdd-kit installs on no Windows machine, as pal-csharp has no Windows build" }, async t => {
   const dir = await folder(t);
+  // The pinned SDK where pdd-setup installs it, the only dotnet palcs runs on: it runs the palcs.dll it is given as a script.
+  const tools = join(dir, "tools");
+  const sdk = join(tools, palcsSdkPin.tool, palcsSdkPin.version);
+  await mkdir(sdk, { recursive: true });
+  writeStandIn(join(sdk, "dotnet"), `#!/bin/sh\ncase "$1" in --list-sdks) echo "${palcsSdkPin.version} [${sdk}/sdk]";; --version) echo ${palcsSdkPin.version};; *) dll="$1"; shift; exec sh "$dll" "$@";; esac\n`);
+  await writeFile(join(sdk, sdkInstalledMark), "");
+  setVariables(t, { PDD_KIT_TOOLS_HOME: tools });
   const project = join(dir, "project");
   for (const folder of ["src", "Counter.Tests"]) await mkdir(join(project, folder), { recursive: true });
   await writeFile(join(project, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
@@ -765,7 +772,8 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   const vendored = join(project, ".pdd-kit", "vendor", "pal-csharp");
   const palcs = join(vendored, "src", "Pal.Tool", "bin", "Debug", "net10.0");
   await mkdir(palcs, { recursive: true });
-  await writeFile(join(palcs, "palcs"), [
+  await writeFile(join(palcs, "palcs"), "#!/bin/sh\necho \"palcs's own launcher ran\" >&2\nexit 99\n", { mode: 0o755 });
+  await writeFile(join(palcs, "palcs.dll"), [
     "#!/bin/sh",
     'mkdir -p "$2" && echo \'{}\' > "$2/diagnostics.json"',
     'case " $* " in *" src/Step.cs "*) ;; *) echo "error CS0103: The name \'Step\' does not exist"; exit 1;; esac',
@@ -795,7 +803,9 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   assert.ok(report.mutants.some(({ after }) => after.includes("Ensures")), "the Ensures has mutants");
   const unread = [["[Ensures(\"Result == x - 1\")]", "unviable"]];
   assert.deepEqual(report.mutants.filter(({ outcome }) => outcome !== "killed").map(({ after, outcome }) => [after.trim(), outcome]), unread, "each the check judged, the Ensures' included, is killed; the one palcs can't read is unviable");
-  // No 10.0 SDK, or no Compile item: it stops before anything is copied.
+  // No 10.0 SDK, or no Compile item: it stops before anything is copied. With no SDK in the tools folder, the SDK
+  // checked is PATH's dotnet's.
+  setVariables(t, { PDD_KIT_TOOLS_HOME: join(dir, "no-tools") });
   for (const [name, sdks, compile, says] of [["old", "8.0.100", [join(project, "src", "Counter.cs")], new RegExp(`\\.NET SDK ${palcsSdkPin.version.replaceAll(".", "\\.")} exactly`)], ["empty", palcsSdkPin.version, [], /with no Compile item outside obj and bin/]] as const) {
     await rm(join(dir, "work"), { recursive: true, force: true });
     const refused = await run(await standInDotnet(join(dir, name), sdks, compile));
@@ -803,6 +813,7 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
     assert.match(refused.err, says);
     assert.equal(existsSync(join(dir, "work")), false, "nothing is copied");
   }
+  setVariables(t, { PDD_KIT_TOOLS_HOME: tools });
   // A SPOT the unit's project compiles is translated with it, as the CI step translates that project, with no --input.
   await writeFile(join(project, "src", "InlineSpots.cs"), "public class InlineSpots { public static void pdd_spot_inc() => Pal.Assert(Counter.Inc(1) == 2); }\n");
   await rm(join(dir, "work"), { recursive: true, force: true });

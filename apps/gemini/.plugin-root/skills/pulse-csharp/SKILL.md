@@ -123,6 +123,10 @@ Two .NET SDKs can be in play. pdd-kit's own .NET projects (palcs's build, the pr
 compilation with, and the `il` tool's stock build) run only the SDK pdd-kit pins: each writes a `global.json` that pins it
 with no roll-forward. pdd-setup installs that SDK in its own folder in pdd-kit's tools folder, and these projects take
 its `dotnet` from there, else from PATH; when neither runs the pinned SDK, they stop and name how to install it.
+palcs itself runs only on that folder's `dotnet`, never on the machine's .NET or through its own launcher. When the
+folder doesn't have the SDK, pdd-kit installs it there first; when that install fails, it stops and names the SDK, its
+version and the error. That `dotnet` keeps its first-run setup and NuGet's packages in a folder inside the SDK's own, not
+in HOME, so a fresh or sandboxed HOME doesn't break it.
 The project's own build, and the gate's `dotnet msbuild` evaluation of it, use the SDK the project's own `global.json`
 selects, the one its real build uses, so what the gate compares is what ships. The `compared` line of the trust account
 names that SDK. For the project's own build, `dotnet` comes from PATH's absolute folders only.
