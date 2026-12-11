@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
+import { sessionFolders } from "../packages/core/src/session-rules.ts";
 
 type Json = Record<string, any>;
 
@@ -411,6 +412,30 @@ test("the session-start hook does nothing when the agent gives it no env file", 
   const result = runSessionEnv({ PATH: scratch("empty") }, project);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "");
+});
+
+test("each plugin's session-start hook gives the shell exactly the session rule's folders, then the shell's own PATH, and no folder of the session's own", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
+  const pddKitBinDirectory = realpathSync(join(repoRoot, "packages", "core", "bin"));
+  for (const plugin of pluginsWithSessionHook) {
+    const home = scratch("home");
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    symlinkSync(join(pddKitBinDirectory, "pdd-kit"), join(bin, "pdd-kit"));
+    const project = scratch("project");
+    const envFile = join(home, "env.sh");
+    const result = spawnSync(process.execPath, [join(repoRoot, plugin, "scripts", "session-env.mjs")], {
+      cwd: project,
+      encoding: "utf8",
+      env: { PATH: bin, HOME: home, PDD_KIT_TOOLS_HOME: join(home, "tools"), CLAUDE_ENV_FILE: envFile, CLAUDE_PROJECT_DIR: project },
+      timeout: 60_000,
+    });
+    assert.equal(result.status, 0, `${plugin}: ${result.stderr}`);
+    const shell = spawnSync("/bin/sh", ["-c", '. "$1"; printf %s "$PATH"', "sh", envFile], { cwd: project, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    assert.equal(shell.status, 0, `${plugin}: ${shell.stderr}`);
+    const path = shell.stdout.split(":");
+    assert.deepEqual(path, [...sessionFolders(false, "", pddKitBinDirectory), "/usr/bin", "/bin"], plugin);
+    assert.ok(!path.includes(project), `${plugin}: the session's own folder went on PATH`);
+  }
 });
 
 test("the launcher's table of agent variables comes from the plugin entries, in their order (run npm run sync:skill-copies after editing them)", async () => {

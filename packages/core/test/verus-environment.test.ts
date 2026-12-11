@@ -162,6 +162,15 @@ test("every session puts the pinned Verus first on PATH from pdd-kit's tools fol
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("without the pinned Verus, a session reads no VERUS_Z3_PATH from the environment it is given", async () => {
+  const root = temporary("pdd-kit-verus-session-");
+  const env: NodeJS.ProcessEnv = { PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  Object.defineProperty(env, "VERUS_Z3_PATH", { enumerable: true, get: () => { throw new Error("VERUS_Z3_PATH was read"); } });
+  const { pathPrepend, env: variables } = await sessionEnvironment({ cwd: root, env, home: join(root, "home") });
+  assert.deepEqual(pathPrepend, [join(import.meta.dirname, "..", "bin")]);
+  assert.deepEqual(variables, {});
+});
+
 // The build's first task spent its attempts writing the crate by trial; and a fan-out's builds each wrote their own specs
 // of the same outside types into one crate, which the verifier then refused once two of them merged.
 test("scaffold sets the host's own crate up in place from what the installed cargo verus new writes, in a build's worktree: the manifest and the one spec module, nothing under verified/, no trust list, no toolchain file, and the host's workspace as it is", { skip: needsNativeAddon }, async () => {

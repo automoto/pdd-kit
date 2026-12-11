@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
+import { sessionFolders, verusZ3Setting } from "./session-rules.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
 /**
@@ -34,16 +35,15 @@ export interface SessionEnvironmentOptions {
  * (pdd-setup does), and never takes a program from the session's folder.
  */
 export async function sessionEnvironment({ env = process.env, home = homedir() }: SessionEnvironmentOptions): Promise<SessionEnvironment> {
-  const pathPrepend: string[] = [];
-  const variables: Record<string, string> = {};
   const verus = userPinnedVerus(env, home);
-  if (verus !== undefined) {
-    pathPrepend.push(verus);
-    const z3 = join(verus, process.platform === "win32" ? "z3.exe" : "z3");
-    if (!env.VERUS_Z3_PATH && existsSync(z3)) variables.VERUS_Z3_PATH = z3;
-  }
-  pathPrepend.push(pddKitBinDirectory);
-  return { pathPrepend, env: variables };
+  const hasVerus = verus !== undefined;
+  const z3 = hasVerus ? join(verus, process.platform === "win32" ? "z3.exe" : "z3") : "";
+  const current = hasVerus ? env.VERUS_Z3_PATH ?? "" : "";
+  const z3Path = verusZ3Setting(hasVerus, hasVerus && current === "" && existsSync(z3), current, z3);
+  return {
+    pathPrepend: sessionFolders(hasVerus, verus ?? "", pddKitBinDirectory),
+    env: z3Path === "" ? {} : { VERUS_Z3_PATH: z3Path },
+  };
 }
 
 /** The shells `pdd-kit tool env` writes for. */
