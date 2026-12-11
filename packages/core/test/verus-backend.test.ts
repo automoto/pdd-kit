@@ -2002,6 +2002,44 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
 });
 
+test("the account's folder rule reads what lstat and getuid say of each folder: a file where one of its folders goes is refused, a sticky folder anyone may write in is a way through, as /tmp is, one of its own folders another user's is refused, and seen by another user the folders on the way are another user's", { skip: process.platform === "win32" }, async t => {
+    const dir = realpathSync.native(temporary("pdd-kit-account-folders-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // The state folder sits in a folder anyone may write in, made sticky, so no one can move another's folder there.
+    const shared = join(dir, "shared");
+    await mkdir(shared);
+    await chmod(shared, 0o1777);
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(shared, "state", "tools") });
+    const project = join(dir, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const crate = join(project, "crates", "lone");
+    await mkdir(crate, { recursive: true });
+    const mine = accountTarget(crate, {});
+    // A file where one of the account's folders goes is no folder of its own.
+    await rm(`${mine}-ascii`, { recursive: true });
+    await writeFile(`${mine}-ascii`, "");
+    assert.match(accountTargetProblem(crate, {}) ?? "", /^ACCOUNT TARGET: .*-ascii isn't a folder of its own \(a link, or not a folder\)/);
+    await rm(`${mine}-ascii`);
+    assert.equal(accountTargetProblem(crate, {}), undefined);
+    // One of the account's own folders that lstat says is another user's, every folder on its way as it is, is refused.
+    const uid = process.getuid!();
+    const real = fs.lstatSync;
+    t.mock.method(fs, "lstatSync", (path: fs.PathLike, options?: fs.StatSyncOptions) => {
+        const found = real(path, options as never) as fs.Stats | undefined;
+        return String(path) === mine && found !== undefined && options?.bigint !== true ? Object.assign(Object.create(Object.getPrototypeOf(found) as object) as fs.Stats, found, { uid: uid + 1 }) : found;
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    assert.match(accountTargetProblem(crate, {}) ?? "", new RegExp(`^ACCOUNT TARGET: .* belongs to another user \\(uid ${uid + 1}\\): `));
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    // Seen by another user, the folders this one made on the way, the test's own folder first, are another user's.
+    t.mock.method(process as { getuid: () => number }, "getuid", () => uid + 1);
+    const seen = accountTargetProblem(crate, {}) ?? "";
+    if (uid !== 0) assert.match(seen, new RegExp(`^ACCOUNT TARGET: .*, on the way to the account's builds, belongs to another user \\(uid ${uid}\\)`));
+    else assert.match(seen, /^ACCOUNT TARGET: .* belongs to another user \(uid 0\)/);
+});
+
 test("a system tool the account asks about a folder that doesn't answer in time is stopped, and says so, never waited on", () => {
   const ran = boundedRun(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {}, 300);
   assert.equal(ran.status, null);

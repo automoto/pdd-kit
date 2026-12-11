@@ -32501,6 +32501,63 @@ function spotDriftForm() {
 return { firstFrom, digitsEndFrom, decimalFrom, codesEndFrom, errorLineReading, warningsTail, closingValue, findFrom, digitsEnd, decimal, endsWithWarnings, closingCount, codesEnd, isErrorLine, runCut, driftOf, spotClosingOneError, spotClosingWithWarnings, spotClosingOneWarning, spotClosingLeadingZero, spotClosingTrailingText, spotClosingNoName, spotClosingNoCount, spotErrorPlain, spotErrorCode, spotNotErrors, spotRunExitZero, spotRunCounted, spotRunCountShort, spotRunTwoClosings, spotRunNoClosing, spotRunTruncated, spotRunSignalled, spotRunDeadline, spotRunCouldNot, spotDriftSame, spotDriftCount, spotDriftForm };
 })();
 
+// account-folder-rules.ts
+const module_backends_verus_account_folder_rules = (() => {
+/**
+ * The verdict account.ts's folderProblem gives a folder on the way to the Verus account's builds, from what lstat and
+ * process.getuid say of it, kept apart from them so that it is proved: the folder must be a folder itself, not a link;
+ * and, where the system has owners and modes, one the account builds in must be this user's and private to them, and
+ * one on the way this user's or root's and writable by no one else unless it is sticky. account.ts reads the folder,
+ * words each refusal, and on macOS reads its access list after a folder passes here (macAccessListProblem).
+ *
+ * Value domain: whole numbers from 0. A mode is the folder's permission bits, 0 to 0o7777 (account.ts passes the
+ * stat's mode & 0o7777), and the rules read its bits with %, which JavaScript and Lean compute alike on whole
+ * numbers from 0; test/account-folder-rules-domain.test.ts checks every mode against the bit masks account.ts
+ * tested, and the verdict against the code it replaces.
+ */
+/**
+ * Why the folder can't be on the way to the account's builds, by the first fact that fails, or 0 when it can: 1 it
+ * isn't a folder of its own (it isn't there, is a link, or isn't a folder); for one the account builds in (`own`), 2 it
+ * belongs to another user, 3 its mode & 0o777 isn't 0o700; for one on the way, 4 it belongs to a user other than this
+ * one and root, 5 its group or anyone may write in it (mode & 0o022) and it isn't sticky (mode & 0o1000). `there` is
+ * whether lstat found it, `hasUid` the system has owners (process.getuid), `uid` this user's, `folderUid` and `mode` the folder's.
+ */
+function folderVerdict(there, isLink, isDirectory, folderUid, hasUid, uid, mode, own) {
+    //@ requires mode >= 0
+    // A folder that isn't there, is a link or isn't a folder is never on the way to the account's builds
+    //@ ensures !(there && !isLink && isDirectory) ==> \result === 1
+    // Where the system has no owners and modes, a folder of its own passes on them
+    //@ ensures there && !isLink && isDirectory && !hasUid ==> \result === 0
+    // A folder the account builds in passes only when it is this user's and its mode & 0o777 is exactly 0o700
+    //@ ensures there && !isLink && isDirectory && hasUid && own ==> (\result === 0 <==> (folderUid === uid && mode % 512 === 448))
+    //@ ensures there && !isLink && isDirectory && hasUid && own && folderUid !== uid ==> \result === 2
+    //@ ensures there && !isLink && isDirectory && hasUid && own && folderUid === uid && mode % 512 !== 448 ==> \result === 3
+    // A folder on the way passes only when it is this user's or root's, and its group or anyone may write in it only when it is sticky
+    //@ ensures there && !isLink && isDirectory && hasUid && !own ==> (\result === 0 <==> ((folderUid === uid || folderUid === 0) && !((mode % 32 >= 16 || mode % 4 >= 2) && mode % 1024 < 512)))
+    //@ ensures there && !isLink && isDirectory && hasUid && !own && folderUid !== uid && folderUid !== 0 ==> \result === 4
+    //@ ensures there && !isLink && isDirectory && hasUid && !own && (folderUid === uid || folderUid === 0) && (mode % 32 >= 16 || mode % 4 >= 2) && mode % 1024 < 512 ==> \result === 5
+    if (!there || isLink || !isDirectory)
+        return 1;
+    if (!hasUid)
+        return 0;
+    if (own) {
+        if (folderUid !== uid)
+            return 2;
+        if (mode % 512 !== 448)
+            return 3;
+        return 0;
+    }
+    if (folderUid !== uid && folderUid !== 0)
+        return 4;
+    const othersWrite = mode % 32 >= 16 || mode % 4 >= 2;
+    const sticky = mode % 1024 >= 512;
+    if (othersWrite && !sticky)
+        return 5;
+    return 0;
+}
+return { folderVerdict };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { AsyncLocalStorage } = node_async_hooks;
@@ -32526,6 +32583,7 @@ const { itemHeads } = module_backends_verus_expand_rules;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
+const { folderVerdict } = module_backends_verus_account_folder_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
 const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
@@ -32666,32 +32724,31 @@ const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Ve
  * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
  * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
  * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
- * another's folder.
+ * another's folder. account-folder-rules.ts's folderVerdict decides; this reads the folder and words the refusal.
  */
 function folderProblem(folder, found, own) {
     const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
-    if (found === undefined || found.isSymbolicLink() || !found.isDirectory())
-        return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
     const uid = process.getuid?.();
-    if (uid === undefined)
-        return undefined;
-    const mode = found.mode & 0o7777;
-    if (own) {
-        if (found.uid !== uid)
-            return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
-        if ((mode & 0o777) !== 0o700)
-            return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
-        // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
-        return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
-    }
-    if (found.uid !== uid && found.uid !== 0)
-        return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
+    const mode = found === undefined ? 0 : found.mode & 0o7777;
+    const folderUid = found?.uid ?? 0;
+    const userUid = uid ?? 0;
+    // stat and getuid give whole numbers; anything else is refused rather than read.
+    if (!Number.isSafeInteger(folderUid) || !Number.isSafeInteger(userUid) || !Number.isSafeInteger(mode))
+        return `ACCOUNT TARGET: ${printedPath(folder)}'s owner or mode isn't a whole number: ${fix}`;
     // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
     // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
-    // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
-    if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)
-        return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
+    // this refuses any of them that may write too (and the 700, any that may reach one of the account's own).
+    switch (folderVerdict(found !== undefined, found?.isSymbolicLink() ?? false, found?.isDirectory() ?? false, folderUid, uid !== undefined, userUid, mode, own)) {
+        case 1: return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
+        case 2: return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
+        case 3: return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+        case 4: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
+        case 5: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
+    }
+    if (uid === undefined)
+        return undefined;
+    // The account's builds make files and folders in one of its own, so on macOS what they would inherit counts too.
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix, own ? "all" : "itself") : undefined;
 }
 /** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
 const systemToolTimeoutMs = 10_000;

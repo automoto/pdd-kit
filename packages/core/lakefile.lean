@@ -10,6 +10,12 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/backends/verus/account-folder-rules.ts and its tests
+lean_lib AccountFolderRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«account-folder-rules.types», `«account-folder-rules.def», `«account-folder-rules.proof», `«account-folder-rules.test.types»,
+    `«account-folder-rules.test.def», `«account-folder-rules.test.proof»]
+
 -- src/backends/verus/account-run-rules.ts and its tests
 lean_lib AccountRunRules where
   srcDir := "src/backends/verus"

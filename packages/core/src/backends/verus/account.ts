@@ -44,6 +44,7 @@ import { itemHeads } from "./expand-rules.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
+import { folderVerdict } from "./account-folder-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
@@ -224,26 +225,29 @@ export const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD K
  * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
  * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
  * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
- * another's folder.
+ * another's folder. account-folder-rules.ts's folderVerdict decides; this reads the folder and words the refusal.
  */
 function folderProblem(folder: string, found: Stats | undefined, own: boolean): string | undefined {
   const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
-  if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
   const uid = process.getuid?.();
-  if (uid === undefined) return undefined;
-  const mode = found.mode & 0o7777;
-  if (own) {
-    if (found.uid !== uid) return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
-    if ((mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
-    // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
-    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
-  }
-  if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
+  const mode = found === undefined ? 0 : found.mode & 0o7777;
+  const folderUid = found?.uid ?? 0;
+  const userUid = uid ?? 0;
+  // stat and getuid give whole numbers; anything else is refused rather than read.
+  if (!Number.isSafeInteger(folderUid) || !Number.isSafeInteger(userUid) || !Number.isSafeInteger(mode)) return `ACCOUNT TARGET: ${printedPath(folder)}'s owner or mode isn't a whole number: ${fix}`;
   // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
   // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
-  // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
-  if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-  return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
+  // this refuses any of them that may write too (and the 700, any that may reach one of the account's own).
+  switch (folderVerdict(found !== undefined, found?.isSymbolicLink() ?? false, found?.isDirectory() ?? false, folderUid, uid !== undefined, userUid, mode, own)) {
+    case 1: return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
+    case 2: return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found!.uid}): ${fix}`;
+    case 3: return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+    case 4: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found!.uid}): ${fix}`;
+    case 5: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
+  }
+  if (uid === undefined) return undefined;
+  // The account's builds make files and folders in one of its own, so on macOS what they would inherit counts too.
+  return process.platform === "darwin" ? macAccessListProblem(folder, fix, own ? "all" : "itself") : undefined;
 }
 
 /** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
