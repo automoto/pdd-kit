@@ -76,7 +76,8 @@ test("in Node, the masking records the line comments and blanks the comments its
   };
   for (let round = 0; round < 3000; round++) {
     let text = "";
-    for (let count = next(16); count > 0; count--) text += pieces[next(pieces.length)];
+    // `% pieces.length` makes the index a number by how it is built, as the trust gate's accessor check asks of a key.
+    for (let count = next(16); count > 0; count--) text += pieces[next(pieces.length) % pieces.length];
     for (const [cLike, csharp] of [[false, false], [true, false], [true, true]] as const) {
       const masked = maskText(text, cLike, csharp);
       const comments = lineCommentsRule(text, cLike, csharp, 0, 0, true);
@@ -100,7 +101,7 @@ test("in Node, the attribute scan flags the lines its rule flags, one UTF-16 cod
   };
   for (let round = 0; round < 3000; round++) {
     let code = "";
-    for (let count = next(14); count > 0; count--) code += pieces[next(pieces.length)];
+    for (let count = next(14); count > 0; count--) code += pieces[next(pieces.length) % pieces.length];
     assert.deepEqual(attributeLineFlags(code), attributeLinesRule(code, 0, 0, 0, false, true), JSON.stringify(code));
   }
   for (let unit = 0; unit < 0x10000; unit++) {

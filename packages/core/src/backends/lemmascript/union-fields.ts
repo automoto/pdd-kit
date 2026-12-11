@@ -59,23 +59,20 @@
  * pipeline emits must be the Lean `gen` wrote, byte for byte, so the clauses checked are the ones that Lean proves. The
  * check runs only for a file whose types, as `lsc info --typed` reports them, include a discriminated union or an alias.
  *
- * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the closure,
- * default, module-state and warning checks beside it: the trust gate (`lemmascriptTrust` and the CI gate) doesn't run
- * any of them yet, so a unit already on LemmaScript keeps proving there until it does.
+ * It runs wherever the checks beside it run (soundness.ts): the backend's resolution (`supports()`), `pdd-kit tool
+ * lemmascript report`, and the trust gate (`lemmascriptTrust`, and so the CI gate), which fails a unit it refuses.
  */
 import { basename, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
-import { lscPin, runLsc, type LscReport } from "./lsc.ts";
+import type { LscReport } from "./lsc.ts";
+import type { LscRunner } from "./lsc-gen.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
-import type { UnionProblem } from "./union-fields.mjs";
+import { lscPin } from "./pins.ts";
+import { unionProbe, type UnionProblem } from "./union-fields.mjs";
 
-const probe = fileURLToPath(new URL("union-fields.mjs", import.meta.url));
-
-/** Whether lsc's own types for `file`, a path from `root`, include a discriminated union or an alias, which may be one; an `lsc info` that fails counts as yes. */
-export async function declaresUnion(file: string, root: string, signal: AbortSignal): Promise<boolean> {
-  const run = await runLsc(["info", "--typed", file], root, signal);
+/** Whether lsc's own types for `file`, as `lsc` (the pinned lsc, run where `file` is a path from) reads them, include a discriminated union or an alias, which may be one; an `lsc info` that fails counts as yes. */
+export async function declaresUnion(lsc: LscRunner, file: string): Promise<boolean> {
+  const run = await lsc(["info", "--typed", file]);
   if (!run.ok) return true;
   try {
     const decls = (JSON.parse(run.stdout) as { typeDecls?: { kind?: unknown }[] }).typeDecls;
@@ -153,26 +150,19 @@ function unlike(generated: ReadonlyMap<string, string>, emitted: Readonly<Record
  * its function's, from `report`); or, when the pinned lsc can't be asked or its Lean isn't `generated`, the Lean `lsc
  * gen` wrote for `file` by path, one problem saying why.
  */
-export async function unionFieldProblems(file: string, root: string, report: LscReport, generated: ReadonlyMap<string, string>, signal: AbortSignal): Promise<{ line?: number; detail: string }[]> {
+export async function unionFieldProblems(file: string, root: string, report: LscReport, generated: ReadonlyMap<string, string>): Promise<{ line?: number; detail: string }[]> {
   const asked = (why: string) => [{ detail: `it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: ${why}` }];
-  // The pinned package's files, found here where pdd-kit's own modules load, and handed to the probe, which runs as a
-  // plain Node.js script.
+  // The pinned package's files, found where pdd-kit's own modules load, whose pipeline the probe runs in this process.
   let lsc: { entry: string; dist: string; morph: string };
   try {
     lsc = lscPackage(lscPin.version, lscHome());
   } catch (error) {
     return asked(error instanceof Error ? error.message : String(error));
   }
-  const result = await runProcess([process.execPath, probe, lsc.entry, lsc.dist, lsc.morph, resolve(root, file)], { cwd: root, signal });
-  const failure = processFailure(result);
-  let answer: { problems?: UnionProblem[]; lean?: Record<string, string>; problem?: string } | undefined;
-  try {
-    answer = failure === undefined ? JSON.parse(result.stdout) as typeof answer : undefined;
-  } catch {
-    answer = undefined;
-  }
-  const why = answer?.problems === undefined || answer.lean === undefined ? failure ?? answer?.problem ?? "it printed no answer" : unlike(generated, answer.lean);
-  if (why !== undefined || answer?.problems === undefined) return asked(why ?? "it printed no answer");
+  const answer = await unionProbe(lsc.entry, lsc.dist, lsc.morph, resolve(root, file));
+  if ("problem" in answer) return asked(answer.problem);
+  const why = unlike(generated, answer.lean);
+  if (why !== undefined) return asked(why);
   const lines = new Map(report.functions.map(entry => [entry.name, entry.line]));
   return answer.problems
     .map(problem => ({ line: problem.line ?? lines.get(problem.function), detail: detail(problem) }))

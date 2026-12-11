@@ -6,7 +6,7 @@
  */
 import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { Run } from "../../src/backends/lemmascript/trust.ts";
 import { pinnedTools, temporary } from "./hermetic.ts";
@@ -31,7 +31,13 @@ export async function fakeLscTools(): Promise<string> {
 }
 
 /** `argv` as the stand-ins read it: the pinned lsc, which the gate runs as this Node.js and the stand-in package's entry, as `lsc`. */
-export const asLsc = (argv: readonly string[]): string[] => argv[0] === process.execPath && argv[1] === fakeLsc ? ["lsc", ...argv.slice(2)] : [...argv];
+export const asLsc = (argv: readonly string[]): string[] => {
+  if (argv[0] !== process.execPath) return [...argv];
+  // Node.js's own flags before lsc's entry, as the capture of lsc gen runs it (lsc-gen.ts, generateLeanWith).
+  let at = 1;
+  while (at < argv.length && argv[at] !== fakeLsc && argv[at]!.startsWith("--")) at++;
+  return argv[at] === fakeLsc ? ["lsc", ...argv.slice(at + 1)] : [...argv];
+};
 
 /** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
 export const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lake"));
@@ -159,7 +165,7 @@ export async function fakeCommands(kind: string, file: string, required: string,
  * name. `lake build` answers `build`, a clean build by default.
  */
 export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute; build?: { code: number | null; stdout: string; stderr: string } }): Run {
-  return async (run, cwd) => {
+  return async (run, cwd, env) => {
     const argv = asLsc(run);
     const [tool, command] = argv;
     if (tool === pinnedLake() && command === "build") return answers.build ?? { code: 0, stdout: "Build completed successfully.", stderr: "" };
@@ -168,11 +174,24 @@ export function fakeRun(answers: { extract: Record<string, object>; audit: Recor
       if (refute.gen !== undefined) return { ...refute.gen, stdout: "" };
       const stem = argv[3]!.replace(/\.ts$/, "");
       fakeRead.set(argv[3]!, await readFile(argv[3]!, "utf8"));
-      await writeFile(`${stem}.types.lean`, "import LemmaScript\n\nopaque clamp (x : Int) (lo : Int) (hi : Int) : Int\n@[grind] axiom clamp_spec (x : Int) (lo : Int) (hi : Int) : clamp x lo hi ≤ hi\n\nnamespace Pure\n\ndef refuted  : Int :=\n  clamp 5 0 10\n\nend Pure\n");
-      await writeFile(`${stem}.def.lean`, `import «${stem.split(/[\\/]/).at(-1)}.types»\n`);
+      const texts = new Map<string, string>([[`${stem}.types.lean`, "import LemmaScript\n\nopaque clamp (x : Int) (lo : Int) (hi : Int) : Int\n@[grind] axiom clamp_spec (x : Int) (lo : Int) (hi : Int) : clamp x lo hi ≤ hi\n\nnamespace Pure\n\ndef refuted  : Int :=\n  clamp 5 0 10\n\nend Pure\n"], [`${stem}.def.lean`, `import «${stem.split(/[\\/]/).at(-1)}.types»\n`]]);
       const generated = [`${stem}.types.lean`, `${stem}.def.lean`, ...refute.extraGenerated === undefined ? [] : [join(cwd, refute.extraGenerated)]];
+      // Run under the capture (lsc-gen.ts, generateLeanWith), lsc writes nothing: what it would write is printed on the
+      // run's nonce lines, as the preload prints it.
+      const nonce = env?.PDD_KIT_LSC_GEN_NONCE;
+      if (nonce !== undefined) {
+        // Named as lsc names them: by the file's first //@ lean-module, else its own name.
+        const base = /\/\/@ lean-module ([A-Za-z0-9_.\-]+)/.exec(fakeRead.get(argv[3]!) ?? "")?.[1];
+        const named = (path: string) => base === undefined ? path : join(dirname(path), path.endsWith(".types.lean") ? `${base}.types.lean` : path.endsWith(".def.lean") ? `${base}.def.lean` : basename(path));
+        const outputs = generated.map(path => ({ path: named(path), text: texts.get(path) ?? "" }));
+        const captured = outputs.map(({ path, text }) => `${nonce} ${JSON.stringify({ path: resolve(path), bytes: Buffer.from(text).toString("base64") })}`);
+        return { code: 0, stdout: [...captured, ...outputs.map(({ path }) => `Generated: ${path}`)].join("\n"), stderr: "" };
+      }
+      for (const [path, text] of texts) await writeFile(path, text);
       return { code: 0, stdout: generated.map(path => `Generated: ${path}`).join("\n"), stderr: "" };
     }
+    // lsc's own types of a stand-in file: no union for the union check to read.
+    if (tool === "lsc" && command === "info") return { code: 0, stdout: JSON.stringify({ typeDecls: [] }), stderr: "" };
     if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
     if (tool === pinnedLake() && command === "env" && argv[3] === "--run" && basename(argv[4] ?? "") === "PddKitCommands.lean") return fakeCommands(argv[5]!, argv[6]!, argv[7]!, argv.slice(8), answers.refute ?? {});
     if (tool === "lsc" && command === "extract") {

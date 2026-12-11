@@ -55,7 +55,8 @@ The specification describes more forms for its Dafny backend, such as `assume`, 
 
 pdd-kit's trust gate is stricter than the language. It fails a `//@ verify` that leaves a function of the file out,
 any `//@ skip` except a refuted SPOT's, and a refuted SPOT that Lean proves with its `//@ skip` off, and it wants a
-`// TRUSTED: <why>` comment above every `//@ extern`. The skill's **Where things go** says where each piece goes.
+`// TRUSTED: <why>` comment above every `//@ extern`. An extern is pure in `lsc`'s Lean, so never extern a function that
+keeps state, has an effect or changes its arguments. The skill's **Where things go** says where each piece goes.
 
 ## Writing a clause
 

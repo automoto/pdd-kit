@@ -122,8 +122,8 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const generated = await generateLean(file, cwd, signal);
   lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
   for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
-  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(shown, cwd, signal)) {
-    for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files, signal)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(args => runLsc(args, cwd, signal), shown)) {
+    for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   }
   const drift = driftOf(generated);
   lines.push(drift.length ? `DIFFERS from the committed files: ${drift.join(", ")} (a generated file was edited, or the source changed since it was generated)` : "The generated files are what the project holds.");
@@ -146,7 +146,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, signal)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   for (const assumption of faithfulAssumptionsIn(file)) lines.push(`ASSUMES ${shown}:${assumption.line}: ${assumption.detail}`);
   // A call to a function lsc leaves out of a file of the unit is refused.
-  for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)), undefined, cwd)) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
 
   // The Lean files written for the file, named as lsc names its modules (after its //@ lean-module when it has one).
   const base = leanBase(file, source ?? "");

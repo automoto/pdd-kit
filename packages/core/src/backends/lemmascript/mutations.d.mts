@@ -16,6 +16,10 @@ export interface MutationProblem {
   detail: string;
   /** The use that shares or walks the name before a change, or the function a call is handed. */
   by?: { text: string; line: number };
+  /** For a call pdd-kit can't read: the file outside the unit's its callee is declared in, which the unit must take in. */
+  from?: string;
+  /** For a call pdd-kit can't read: whether an `//@ extern` line of the file names its callee. */
+  extern?: true;
 }
 
 export const mutators: readonly string[];

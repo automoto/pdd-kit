@@ -60,7 +60,9 @@ const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node
  *   `nonAliasing`, is a for-of's iterable, a spread, a bare `return name;`, or binds the name again to a new object or
  *   array or to itself (`out = []`, `out = full ? [] : out`).
  * - A call (a tagged template too) is admitted only to a function lsc translates in a file of the unit, or one inside
- *   it, whose body the check reads; a name or dotted name in `externs`, which are trusted; `Math.*`, `Array.isArray`,
+ *   it, whose body the check reads; a name or dotted name in `externs`, which are trusted when the function they call
+ *   is a package's (declared in a declaration file or under node_modules), never one of a file of the program's own
+ *   outside the unit's, whose body the check doesn't read; `Math.*`, `Array.isArray`,
  *   `String.fromCharCode`; a method of a string, number, boolean or bigint; or a method in `mutators`, `nonAliasing` or
  *   `sharing` of a standard-library array, map or set. A `new` only of a standard-library collection or error. A
  *   standard-library call is handed only values no one can call, arrow or function expressions written in place, and
@@ -72,6 +74,22 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const fromLibrary = symbol => (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(declaredInTypeScriptLibrary);
   const resolved = symbol => symbol && (symbol.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(symbol) : symbol;
+  /**
+   * The file a call's callee is declared in, when it is a function of a TypeScript file of the program's own (not a
+   * declaration file, nor a package's under node_modules) outside the unit's files: the file to add to the unit.
+   */
+  const outsideOf = call => {
+    if (!ts.isCallExpression(call)) return undefined;
+    const callee = skipWrappers(ts, call.expression);
+    const at = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    const declaration = (resolved(checker.getSymbolAtLocation(at))?.declarations ?? []).find(candidate => ts.isFunctionDeclaration(candidate) || ts.isVariableDeclaration(candidate));
+    const file = declaration?.getSourceFile().fileName;
+    return file !== undefined && !/\.d\.[cm]?ts$/.test(file) && !/(?:^|[\\/])node_modules[\\/]/.test(file) && !files.has(file) ? file : undefined;
+  };
+  const outsideFile = call => {
+    const file = outsideOf(call);
+    return file === undefined ? {} : { from: file };
+  };
   const report = (node, fn, rule, fields) => found.push({ line: lineOf(node), function: nameOf(ts, fn), rule, ...fields });
   const text = node => node.getText(source).replace(/\s+/g, " ");
 
@@ -316,7 +334,7 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   /** Whether the call or `new` `call` (or the tagged template) is one this check admits; "library" when the standard library's. */
   const knownCall = call => {
     const callee = skipWrappers(ts, ts.isTaggedTemplateExpression(call) ? call.tag : call.expression);
-    if (!ts.isNewExpression(call) && externs.has(dotted(callee))) return "extern";
+    if (!ts.isNewExpression(call) && externs.has(dotted(callee))) return outsideOf(call) === undefined ? "extern" : false;
     if (ts.isNewExpression(call)) return ts.isIdentifier(callee) && constructors.includes(callee.text) && fromLibrary(checker.getSymbolAtLocation(callee)) ? "library" : false;
     if (ts.isIdentifier(callee)) return readable(checker.getSymbolAtLocation(callee));
     if (!ts.isPropertyAccessExpression(callee)) return false;
@@ -398,7 +416,7 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
       if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
         const known = knownCall(node);
         const callee = ts.isCallExpression(node) ? skipWrappers(ts, node.expression) : undefined;
-        if (!known) report(node, fn, "unread-callee", { detail: text(node) });
+        if (!known) report(node, fn, "unread-callee", { detail: text(node), ...outsideFile(node), ...callee !== undefined && externs.has(dotted(callee)) ? { extern: true } : {} });
         else if (callee && ts.isPropertyAccessExpression(callee) && mutators.includes(callee.name.text) && !admitted.has(node)) report(node, fn, "changes", { ...kindOf(callee.expression), detail: text(node) });
         if (known === "library") {
           const callback = unreadCallback(node);

@@ -31,6 +31,8 @@ export interface Binding {
   readonly callable?: boolean;
   readonly value?: FunctionLike;
   readonly from?: ImportOf;
+  /** For `import x = require("…")`: the module it names. */
+  readonly required?: string;
 }
 
 /** A closure over state it can't be trusted with, or a function that uses module-scope state, on its line, and the closure or function it is about. */
@@ -59,10 +61,11 @@ export interface Findings {
   typed(fn: FunctionLike): readonly { readonly name: string; readonly type: string; readonly line: number }[];
   /** The first problem in `fn` or a function inside it. */
   problemIn(fn: FunctionLike): Finding | undefined;
+  problemsIn(fn: FunctionLike): Finding[];
 }
 
 /** The names a file states an extern contract for: each `//@ extern <name>` whose comment lines end at a function declaration. */
 export function externContracts(source: string): Set<string>;
 
-/** Reads `text`, the TypeScript of `file`, with `ts`, the TypeScript compiler API lsc carries; `importReason` says why a function may not use an import binding, or nothing when it may. */
-export function fileFindings(ts: unknown, file: string, text: string, importReason: (binding: Binding) => Promise<string | undefined>): Promise<Findings | { unreadable: { line: number; reason: string; parse: boolean } }>;
+/** Reads `text`, the TypeScript of `file`, with `ts`, the TypeScript compiler API lsc carries; `importReason` says why a function may not use an import binding, or nothing when it may, given the member an `//@ extern` line names for the mention (`""` for the binding itself). */
+export function fileFindings(ts: unknown, file: string, text: string, importReason: (binding: Binding, extern?: string) => Promise<string | undefined>): Promise<Findings | { unreadable: { line: number; reason: string; parse: boolean } }>;

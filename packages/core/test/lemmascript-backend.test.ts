@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync 
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
@@ -902,7 +902,9 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
-            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+            // check and prove generate. The trust gate's soundness check generates too, on the file by its full path, under the
+            // capture (generateLeanWith), where the stand-in writes nothing, its log included.
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).map(line => line.replace(/^gen --backend=lean .*src\/clamp\.ts$/, "gen --backend=lean src/clamp.ts")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
 
             // A build that fails judged the contract, so the check exits 1; lsc refusing the file is no contract checked, so
             // check and prove exit 125, which mutate counts as unviable, never killed.
@@ -1970,16 +1972,20 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
             assert.equal(refused.backend, null, "the closure keeps the unit off LemmaScript");
             assert.match(refused.why, /a closure captures `n`, a `let` variable declared on line 3/);
 
-            // lsc accepts it, and the false postcondition proves: node returns 6.
+            // lsc accepts it, and the false postcondition builds: node returns 6.
             execFileSync("lsc", ["gen", "--backend=lean", "src/pddlate.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddlate.proof.lean"), proof("pddlate", "velvet_vcgen [late] with finish").replace("prove_correct clamp", "prove_correct late"));
             const command = ls.commands.prove(lateUnit);
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddlate\.ts:4 {2}closure: a closure captures `n`, a `let` variable declared on line 3/m);
             assert.equal(execFileSync("node", ["-e", "function late(){ let n = 1; const f = (x) => x + n; n = 5; return f(1); } console.log(late())"], { encoding: "utf8" }).trim(), "6");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlate.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0);
             assert.match(out.join(""), /CLOSURE src\/pddlate\.ts:4: a closure captures `n`, a `let` variable declared on line 3/);
-            assert.match(out.join(""), /late: has a prove_correct/, "the proof is there and the build passes: only the report's closure line and node's 6 say it is about another program");
+            assert.match(out.join(""), /late: has a prove_correct/, "the proof is there and the build passes: the closure lines and node's 6 say it is about another program");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2025,11 +2031,15 @@ test("real LemmaScript: a default parameter that isn't a literal keeps the unit 
             assert.equal(refused.backend, null, "the default keeps the unit off LemmaScript");
             assert.match(refused.why, /size's parameter n defaults to `a\.push\(9\)`/);
 
-            // lsc accepts it, and the postcondition proves, though node returns 2 for size([7]).
+            // lsc accepts it, and the postcondition builds, though node returns 2 for size([7]).
             execFileSync("lsc", ["gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with (expose_names; try finish)\n  all_goals (simp_all [Pure.size])").replace("prove_correct clamp", "prove_correct size"));
             const command = ls.commands.prove(sizeUnit);
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddsize\.ts:3 {2}default: size's parameter n defaults to `a\.push\(9\)`/m);
             assert.equal(execFileSync("node", ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
         });
     } finally {
@@ -2062,7 +2072,11 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
             // The Lean builds and the false postcondition proves: node returns 1.
             await writeFile(join(cwd, "src", "pddlog.proof.lean"), "import «pddlog.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct push1 by\n  velvet_vcgen [push1] with finish\n\nprove_correct record by\n  velvet_vcgen [record]\n  all_goals simp_all [log]\n");
             const command = ls.commands.prove(unit({ name: "record", source: "src/pddlog.ts::record", files: ["src/pddlog.ts"] }));
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddlog\.ts:5 {2}module state: `record` mentions `log`, a module-scope `const` declared on line 1/m);
             assert.equal(execFileSync("node", ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
         });
     } finally {
@@ -2142,7 +2156,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const narrowed = await lemmascript.supports(unit({ name: "squareName", source: "src/pddnarrowed.ts::squareName", files: ["src/pddnarrowed.ts"] }), signal());
             assert.ok(narrowed.ok, "an if, a switch, an ==> and an && narrow each read to its variant");
             const report = { functions: [{ name: "label", line: 7, params: [], returnType: "string", requires: [], ensures: [], contract: [] }], externs: [] };
-            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]), signal());
+            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]));
             assert.match(stale.map(problem => problem.detail).join("\n"), /can't be asked: the Lean lsc gen wrote isn't what that pipeline emits \(pddlabel\.def\.lean, pddlabel\.types\.lean\), so the lsc gen ran isn't the one asked$/, "the reads are checked only in the Lean gen wrote");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlabel.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
@@ -2465,7 +2479,7 @@ test("real LemmaScript: an imported helper is an opaque function whose contract 
             const proved = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
             assert.equal(proved.code, 1, proved.out);
             assert.match(proved.out, /^proved {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
-            assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pdddiff\.ts:1 /m);
+            assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pdddiff\.ts:1 /m);
             assert.equal(execFileSync("node", ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
         });
     } finally {
@@ -2589,9 +2603,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
     }
 });
 
-test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
-    // Its real path: the probe runs its main block only when the path it's started by is its own, as on macOS, where the
-    // temporary folder is behind a link, a path through the link isn't.
+test("union-fields.mjs loads where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
     const project = await realpath(temporary("pdd-kit-union-probe-"));
     try {
         // pdd-kit's sources where npm puts the package: Node strips no TypeScript types there.
@@ -2600,10 +2612,9 @@ test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit
         const entry = await fakeLscPackage(join(project, "tools"), "");
         const morph = join(await realpath(join(project, "tools")), "lemmascript", lscPin.version, "node_modules", "ts-morph", "index.js");
         await writeFile(join(project, "a.ts"), "export function a(x: number): number {\n  return x;\n}\n");
-        const run = spawnSync(process.execPath, [join(installed, "src", "backends", "lemmascript", "union-fields.mjs"), entry, dirname(entry), morph, join(project, "a.ts")], { encoding: "utf8" });
-        assert.equal(run.status, 0, run.stderr);
+        const { unionProbe } = await import(pathToFileURL(join(installed, "src", "backends", "lemmascript", "union-fields.mjs")).href) as typeof import("../src/backends/lemmascript/union-fields.mjs");
         // It loaded, and went as far as the fake package's missing pipeline.
-        assert.match((JSON.parse(run.stdout) as { problem: string }).problem, /config\.js/);
+        assert.match((await unionProbe(entry, dirname(entry), morph, join(project, "a.ts")) as { problem: string }).problem, /config\.js/);
     } finally { await rm(project, { recursive: true, force: true }); }
     // Node's own modules, and .mjs files beside it that import only Node's own modules themselves.
     const importsOf = (file: string) => [...readFileSync(fileURLToPath(new URL(`../src/backends/lemmascript/${file}`, import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]!);
@@ -2953,7 +2964,7 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         };
         const trusted = await prove("pddtotal");
         assert.equal(trusted.code, 0, trusted.out);
-        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
         assert.match(trusted.out, /^proved {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
         assert.match(trusted.out, /\ntrust account: justified\n/);
         await writeFile(join(cwd, "src", "pddtotal.ts"), total.replace(/\/\/ TRUSTED: .*\n/, ""));
@@ -3219,11 +3230,20 @@ test("real LemmaScript: an imported function no checked file proves needs its TR
         };
         const opaque = await prove("pddctr");
         assert.equal(opaque.code, 1, opaque.out);
-        assert.match(opaque.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pddctr\.ts:1 /m, "next() - next() proves 0 through the opaque's determinism while node returns -1");
-        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next is taken as deterministic and pure, which it isn't: the account now says so\n${counter}`);
+        assert.match(opaque.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddctr\.ts:1 /m, "next() - next() proves 0 through the opaque's determinism while node returns -1");
+        assert.match(opaque.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}module state: `diff` mentions `next`, imported on line 1 from `\.\/pddhelpers`, whose `next` in src\/pddhelpers\.ts isn't a function of its arguments alone/m, "the soundness checks see that next keeps state");
+        // A comment can't make a function that keeps state pure: the gate still refuses it.
+        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next is taken as deterministic and pure, which it isn't\n${counter}`);
         const said = await prove("pddctr");
-        assert.equal(said.code, 0, said.out);
-        assert.match(said.out, /^justified {2}imported next, .* {2}src\/pddctr\.ts:2 {2}\/\/ TRUSTED: next is taken as deterministic and pure/m);
+        assert.equal(said.code, 1, said.out);
+        assert.match(said.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}module state: `diff` mentions `next`/m);
+        // Nor a pure next with a contract, while its file isn't one the gate checks: the change check reads only the
+        // unit's files, so it can't tell what next may change, and refuses the call, naming the file to check.
+        await writeFile(join(cwd, "src", "pddhelpers.ts"), "//@ ensures \\result === 1\nexport function next(): number { return 1; }\n");
+        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next gives back 1 every time\n${counter}`);
+        const pure = await prove("pddctr");
+        assert.equal(pure.code, 1, pure.out);
+        assert.match(pure.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}change: `diff` calls `next\(\)`, .*add src\/pddhelpers\.ts to the files the unit and its trust gate check/m);
 
         const clean = await prove("pddspot");
         assert.equal(clean.code, 0, clean.out);

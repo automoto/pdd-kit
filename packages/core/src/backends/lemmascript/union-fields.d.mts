@@ -46,3 +46,6 @@ export function leanProblems(decls: unknown, typeDecls: readonly unknown[], allo
 
 /** The ids of lsc's builtins (its `BUILTINS` table) it lowers to a pure expression whose result can't hold an argument. */
 export function pureBuiltins(builtins: Record<string, unknown>): string[];
+
+/** The union reads and bindings in a file outside the allowlist, and the Lean the pinned lsc's pipeline emits for it by file name; or why the pipeline couldn't be run. */
+export function unionProbe(entry: string, dist: string, morphFile: string, file: string): Promise<{ problems: UnionProblem[]; lean: Record<string, string> } | { problem: string }>;

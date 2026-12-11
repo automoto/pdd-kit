@@ -2,13 +2,9 @@ import { extname, resolve } from "node:path";
 
 import { filesOnDisk } from "../planned.ts";
 import type { Support, Unit } from "../types.ts";
-import { accessorProblemsIn } from "./accessors.ts";
-import { closureProblems } from "./closures.ts";
-import { defaultProblems } from "./defaults.ts";
 import { isTypeScript, sourcePath, unitFiles } from "./unit.ts";
-import { generateLean, lscExtract, pinnedLsc, type LscReport } from "./lsc.ts";
-import { changeProblems } from "./mutations.ts";
-import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
+import { lscExtract, pinnedLsc, runLsc } from "./lsc.ts";
+import { soundnessProblems } from "./soundness.ts";
 
 /** What each JavaScript-family extension is, for the reason a refused unit gives. */
 const notTypeScript = (file: string) => extname(file) === ".tsx"
@@ -40,28 +36,8 @@ export async function lemmascriptSupports(unit: Unit, root: string, signal: Abor
   }
   const { existing: files } = await filesOnDisk(unitFiles(unit), root);
   if (files.length) await pinnedLsc(signal);
-  const closures: string[] = [];
-  for (const file of files) {
-    for (const problem of accessorProblemsIn(resolve(root, file), files.map(other => resolve(root, other)))) closures.push(`${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`);
-    for (const problem of await closureProblems(resolve(root, file), signal, { root, unit: files })) closures.push(problem.kind === "unreadable" ? `${file} ${problem.detail}` : `${file} line ${problem.line}: ${problem.detail}`);
-  }
-  if (closures.length) return { ok: false, reasons: closures };
-  const reports = new Map<string, LscReport>();
-  for (const file of files) {
-    const extracted = await lscExtract(resolve(root, file), root, signal);
-    if ("problem" in extracted) return { ok: false, reasons: [`${file}: ${extracted.problem}`] };
-    const defaults = defaultProblems(extracted.report);
-    if (defaults.length) return { ok: false, reasons: defaults.map(problem => `${file} line ${problem.line}: ${problem.detail}`) };
-    reports.set(file, extracted.report);
-  }
-  for (const file of files) {
-    const generated = await generateLean(resolve(root, file), root, signal);
-    if (generated.refused !== undefined) return { ok: false, reasons: [`lsc gen --backend=lean refuses ${file}: ${generated.refused}`] };
-    if (generated.warnings.length) return { ok: false, reasons: [...new Set(generated.warnings)].map(warning => `lsc gen --backend=lean warns about ${file}: ${warning}`) };
-    // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
-    const problems = changeProblems(resolve(root, file), new Map(files.map(other => [resolve(root, other), reports.get(other)!.functions])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)));
-    if (await declaresUnion(file, root, signal)) problems.push(...await unionFieldProblems(file, root, reports.get(file)!, generated.files, signal));
-    if (problems.length) return { ok: false, reasons: problems.map(problem => `${file}${problem.line === undefined ? "" : ` line ${problem.line}`}: ${problem.detail}`) };
-  }
+  // Every soundness check (soundness.ts), as the trust gate runs them again before a proof counts.
+  const problems = await soundnessProblems(files, root, { extract: file => lscExtract(resolve(root, file), root, signal), run: (args, options) => runLsc(args, root, signal, undefined, options) }, signal);
+  if (problems.length) return { ok: false, reasons: problems.map(problem => problem.reason) };
   return { ok: true, relation: { kind: "in-place", erasure: { argv: ["tsc", "--noEmit", ...unitFiles(unit)], cwd: root } } };
 }

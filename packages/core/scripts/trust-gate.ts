@@ -35,7 +35,7 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
   const visiting = new Set<string>();
   const nodeImports = new Map<string, Set<string>>();
   const bodies = new Map<string, string>();
-  const variable = (path: string) => `module_${path.replace(/\.js$/, "").replace(/[^A-Za-z0-9]/g, "_")}`;
+  const variable = (path: string) => `module_${path.replace(/\.m?js$/, "").replace(/[^A-Za-z0-9]/g, "_")}${path.endsWith(".mjs") ? "_mjs" : ""}`;
   const visit = (path: string) => {
     if (bodies.has(path) || visiting.has(path)) return;
     const text = emitted.get(path);
@@ -45,13 +45,13 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
     const exported: string[] = [];
     for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
       const node = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
-      const local = /^import \{ (.+) \} from "(\.{1,2}\/[^"]+\.js)";$/.exec(line);
+      const local = /^import \{ (.+) \} from "(\.{1,2}\/[^"]+\.m?js)";$/.exec(line);
       if (node) for (const binding of node[1]!.split(", ")) nodeImports.set(node[2]!, (nodeImports.get(node[2]!) ?? new Set()).add(binding));
       else if (local) {
         const target = posix.normalize(posix.join(posix.dirname(path), local[2]!));
         visit(target);
         lines.push(`const { ${local[1]!.replace(/ as /g, ": ")} } = ${variable(target)};`);
-      } else if (/^import\b/.test(line) || /^export .* from /.test(line)) throw new Error(`${printedPath(path)} imports something trust-gate.mjs can't carry: ${line}`);
+      } else if (/^import\b/.test(line) || /^export (?:\*|\{[^}]*\})(?: as [\w$]+)? from "/.test(line)) throw new Error(`${printedPath(path)} imports something trust-gate.mjs can't carry: ${line}`);
       else if (/^export \{\s*\};?$/.test(line)) continue;
       else {
         const named = /^export (?:async )?function\*? ?([\w$]+)|^export (?:const|let|var|class) ([\w$]+)/.exec(line);
@@ -111,7 +111,10 @@ export async function emittedTrustGateBody(): Promise<string> {
       "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
       join(repository, "src", ...trustGateEntry.replace(/\.js$/, ".ts").split("/")),
     ], { cwd: repository });
-    const bundle = bundleEmitted(await filesUnder(out));
+    // The plain JavaScript modules beside the sources (.mjs), which the compiler doesn't emit, go in as they are.
+    const emitted = await filesUnder(out);
+    for (const [path, text] of await filesUnder(join(repository, "src"))) if (path.endsWith(".mjs") && !emitted.has(path)) emitted.set(path, text);
+    const bundle = bundleEmitted(emitted);
     return bundle + await bundledLicenses(bundle);
   } finally {
     await rm(out, { recursive: true, force: true });

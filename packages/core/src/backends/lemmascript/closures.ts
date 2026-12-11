@@ -75,13 +75,16 @@
  * a declaration that is a statement of the body itself; one declared in a block inside it doesn't hide the module's
  * binding beside that block, so the rule refuses the mention.
  *
- * An import the file states a contract for is the one import the check takes without reading its code: a
+ * An import the file states a contract for is the one import the check takes without its own contract: a
  * `//@ extern <name>` (or `//@ extern <name>.<member>`) on a function declaration of the same file, which lsc turns
  * into an opaque function whose contract is an axiom and to which it sends the call by that name
  * (tools/src/extract.ts, `externName`). The declaration is best a type-only `declare function`, which TypeScript
  * erases, so nothing ships for it. The contract is then a trusted piece the plan states, as an `external_body` is in
  * Verus; a mention of the import that no such contract names (another member of a namespace import, say) is still
- * refused.
+ * refused. The opaque function is pure, as every one lsc writes, so an extern still states that the function keeps no
+ * state of its own: a package's, whose code the check can't read, is taken on trust (the trust gate's account says
+ * so), while one that leads to a TypeScript file of the repository is read there, and refused unless its function
+ * uses no state of its own (`externVerdict`).
  */
 import { readFile } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -96,7 +99,13 @@ import { printedPath } from "../../workflows/lib/printed-path.ts";
 export { externContracts };
 
 /** What is wrong with a file's closures and functions: a closure over state it can't be trusted with, a function that uses module-scope state, or a name lsc may tie to another binding (`scope`: a block on its own that declares one, or a declaration that hides one), on its line, or a file the check can't read whole, which can't be vouched for. `detail` has no file name and no final full stop. */
-export type ClosureProblem = { kind: "closure" | "module-state" | "scope" | "unreadable"; line: number; detail: string };
+/**
+ * One thing the check refuses. `contract` marks a finding about an imported function only because it carries a `//@`
+ * contract the unit doesn't prove: the function is pure, and the axiom lsc writes for its contract is an assumption a
+ * reader can state, which the trust gate's own import accounting carries (proved by a file it checks, or a TRUSTED
+ * comment at the import). A finding about an impure import never has it, whatever else the import carries.
+ */
+export type ClosureProblem = { kind: "closure" | "module-state" | "scope" | "unreadable"; line: number; detail: string; contract?: true };
 
 /** A file the check can't read whole: the TypeScript compiler reports a syntax error (`parse`), or the file holds what the rule doesn't classify. */
 class Unreadable {
@@ -111,10 +120,17 @@ class Unreadable {
 }
 
 /** What reading a file leaves for a file that imports from it. */
-type Analysis = Findings & { importReason: (binding: Binding) => Promise<string | undefined> };
+type Analysis = Findings & {
+  importReason: (binding: Binding, extern?: string) => Promise<string | undefined>;
+  /** Why the function an import binding leads to isn't pure, for an extern that leads through this file (`importVerdict` with `purity`). */
+  purityReason: (binding: Binding) => Promise<string | undefined>;
+};
 
 /** Where imports are read: the TypeScript compiler, the repository root they must resolve inside and its tsconfig aliases, the unit's own files, whose `//@` contracts the unit proves, and the files read so far or being read. */
-type Scope = { ts: unknown; root: string; aliases: Awaited<ReturnType<typeof tsconfigAliases>>; unit: ReadonlySet<string>; signal: AbortSignal; read: Map<string, Analysis | Unreadable>; reading: Set<string> };
+type Scope = { ts: unknown; root: string; aliases: Awaited<ReturnType<typeof tsconfigAliases>>; unit: ReadonlySet<string>; signal: AbortSignal; read: Map<string, Analysis | Unreadable>; reading: Set<string>; contracts: Set<string> };
+
+/** Whether a finding's reason is one only an imported function's unproved contract gives (`ClosureProblem.contract`). */
+const contractOnly = (scope: Scope, detail: string) => [...scope.contracts].some(why => detail.includes(why));
 
 /**
  * Why the TypeScript in `file` has a closure that captures what it may not, or a function that uses module-scope
@@ -127,9 +143,10 @@ export async function closureProblems(file: string, signal: AbortSignal, where: 
   const morph = lscMorph(lscHome());
   if (typeof morph === "string") return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   let analysis: Analysis | Unreadable;
+  let scope: Scope;
   try {
     const root = resolve(where.root ?? dirname(file));
-    const scope: Scope = { ts: morph.ts, root, aliases: await tsconfigAliases(root), unit: new Set((where.unit ?? []).map(path => resolve(root, path))), signal, read: new Map(), reading: new Set() };
+    scope = { ts: morph.ts, root, aliases: await tsconfigAliases(root), unit: new Set((where.unit ?? []).map(path => resolve(root, path))), signal, read: new Map(), reading: new Set(), contracts: new Set() };
     analysis = await analyze(resolve(file), scope);
   } catch (error) {
     if (signal.aborted) throw error;
@@ -139,7 +156,7 @@ export async function closureProblems(file: string, signal: AbortSignal, where: 
     const what = analysis.parse ? `can't be read whole by the TypeScript grammar (${analysis.reason}, from line ${analysis.line})` : `holds ${analysis.reason}, on line ${analysis.line}`;
     return [{ kind: "unreadable", line: analysis.line, detail: `${what}, so what its closures capture and its functions use can't be checked` }];
   }
-  return [...analysis.problems, ...analysis.scoped].map(({ kind, line, detail }) => ({ kind, line, detail }));
+  return [...analysis.problems, ...analysis.scoped].map(({ kind, line, detail }) => ({ kind, line, detail, ...kind === "module-state" && contractOnly(scope, detail) ? { contract: true as const } : {} }));
 }
 
 /** `file` read once per check, or why it can't be read whole. */
@@ -153,13 +170,19 @@ async function analyze(file: string, scope: Scope): Promise<Analysis | Unreadabl
     const text = await readFile(file, "utf8").catch((error: unknown) => new Unreadable(1, `it can't be read: ${error instanceof Error ? error.message : String(error)}`, true));
     if (text instanceof Unreadable) analysis = text;
     else {
-      const reasons = new Map<Binding, Promise<string | undefined>>();
-      const importReason = (binding: Binding) => {
-        if (!reasons.has(binding)) reasons.set(binding, importVerdict(binding, file, scope));
-        return reasons.get(binding)!;
+      const reasons = new Map<Binding, Map<string, Promise<string | undefined>>>();
+      const once = (binding: Binding, key: string, reason: () => Promise<string | undefined>) => {
+        const known = reasons.get(binding) ?? new Map<string, Promise<string | undefined>>();
+        reasons.set(binding, known);
+        if (!known.has(key)) known.set(key, reason());
+        return known.get(key)!;
       };
+      const importReason = (binding: Binding, extern?: string) => extern === undefined
+        ? once(binding, "import", () => importVerdict(binding, file, scope))
+        : once(binding, `extern ${extern}`, () => externVerdict(binding, file, scope, extern));
+      const purityReason = (binding: Binding) => once(binding, "purity", () => importVerdict(binding, file, scope, true));
       const found = await fileFindings(scope.ts, file, text, importReason);
-      analysis = "unreadable" in found ? new Unreadable(found.unreadable.line, found.unreadable.reason, found.unreadable.parse) : { ...found, importReason };
+      analysis = "unreadable" in found ? new Unreadable(found.unreadable.line, found.unreadable.reason, found.unreadable.parse) : { ...found, importReason, purityReason };
     }
   } finally {
     scope.reading.delete(file);
@@ -177,23 +200,27 @@ const shown = (scope: Scope, file: string) => relative(scope.root, file).split(s
  * clampCount_spec (n : Int) : (clampCount n ≥ 0)`). So `next` that counts calls proves `next() - next() === 0` while
  * node returns -1, and a false contract proves whatever the importer claims from it. An imported function is
  * therefore faithful only when it uses no state of its own (the same check as the unit's own functions, in its file)
- * and carries no contract the unit doesn't prove (none, or one in a file of the unit).
+ * and carries no contract the unit doesn't prove (none, or one in a file of the unit). With `purity`, for an extern,
+ * whose own `//@` contract and types stand in for the function's, only the first matters.
  */
-function functionVerdict(analysis: Analysis, fn: FunctionLike, file: string, scope: Scope, label: string): { why?: string } {
+function functionVerdict(analysis: Analysis, fn: FunctionLike, file: string, scope: Scope, label: string, purity = false): { why?: string; contract?: true } {
   const path = shown(scope, file);
-  const own = analysis.problemIn(fn);
-  if (own !== undefined) return { why: `whose \`${label}\` in ${printedPath(path)} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
+  const owns = analysis.problemsIn(fn);
+  // Its own findings make it impure unless each is only an import's unproved contract, which leaves it pure.
+  const own = purity ? owns.find(problem => !contractOnly(scope, problem.detail)) : owns[0];
+  if (purity && own === undefined) return {};
+  if (own !== undefined) return { ...owns.every(problem => contractOnly(scope, problem.detail)) ? { contract: true as const } : {}, why: `whose \`${label}\` in ${printedPath(path)} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
   const typed = analysis.typed(fn);
   if (typed.length) {
     const given = typed.map(entry => `${entry.name === "\\result" ? "its result" : `its parameter \`${entry.name}\``} the type \`${entry.type}\` (line ${entry.line})`).join(" and ");
     return { why: `whose \`${label}\` in ${printedPath(path)} gives ${given} with a \`//@ type\` line, which the importing file's Lean drops: lsc writes an opaque \`${label}\` over the types TypeScript declares, and its \`//@\` contract as an axiom over every value of them, values the proof never covered, which can prove anything (upstream LemmaScript#469). Drop the \`//@ type\` line and state the bound as a \`//@ requires\`, or don't import the function` };
   }
-  if (analysis.annotated(fn) && !scope.unit.has(file)) return { why: `whose \`${label}\` in ${printedPath(path)} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${printedPath(path)} to the unit` };
+  if (analysis.annotated(fn) && !scope.unit.has(file)) return { contract: true, why: `whose \`${label}\` in ${printedPath(path)} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${printedPath(path)} to the unit` };
   return {};
 }
 
-/** Whether `file` exports `name` as something another module may use: nothing when it doesn't export it, `{}` when it may, and why not otherwise. */
-async function exportVerdict(file: string, name: string, scope: Scope): Promise<{ why?: string } | undefined> {
+/** Whether `file` exports `name` as something another module may use: nothing when it doesn't export it, `{}` when it may, and why not otherwise; with `purity`, as `functionVerdict` reads it for an extern. */
+async function exportVerdict(file: string, name: string, scope: Scope, purity = false): Promise<{ why?: string; contract?: true } | undefined> {
   const path = shown(scope, file);
   if (scope.reading.has(file)) return { why: `which leads back to ${printedPath(path)} through an import cycle the check doesn't follow` };
   const analysis = await analyze(file, scope);
@@ -203,7 +230,7 @@ async function exportVerdict(file: string, name: string, scope: Scope): Promise<
     for (const star of stars) {
       const target = await resolveImport(star, file, scope.root, scope.aliases);
       if (target === undefined) return { why: `which ${printedPath(path)} may re-export from \`${star}\`, which doesn't lead to a TypeScript file of the repository` };
-      const verdict = await exportVerdict(target, name, scope);
+      const verdict = await exportVerdict(target, name, scope, purity);
       if (verdict !== undefined) return verdict;
     }
     return undefined;
@@ -212,16 +239,16 @@ async function exportVerdict(file: string, name: string, scope: Scope): Promise<
   if ("reexport" in found) {
     const target = await resolveImport(found.reexport.specifier, file, scope.root, scope.aliases);
     if (target === undefined) return { why: `which ${printedPath(path)} re-exports from \`${found.reexport.specifier}\`, which doesn't lead to a TypeScript file of the repository` };
-    return await exportVerdict(target, found.reexport.name, scope) ?? { why: `which ${printedPath(path)} re-exports from ${printedPath(shown(scope, target))}, which doesn't export it in a form the check can follow` };
+    return await exportVerdict(target, found.reexport.name, scope, purity) ?? { why: `which ${printedPath(path)} re-exports from ${printedPath(shown(scope, target))}, which doesn't export it in a form the check can follow` };
   }
-  if ("fn" in found) return functionVerdict(analysis, found.fn, file, scope, name);
+  if ("fn" in found) return functionVerdict(analysis, found.fn, file, scope, name, purity);
   const binding = found.binding;
   const fn = analysis.functionOf(binding);
-  if (fn !== undefined) return functionVerdict(analysis, fn, file, scope, binding.name);
+  if (fn !== undefined) return functionVerdict(analysis, fn, file, scope, binding.name, purity);
   if (binding.kind === "const" && binding.primitive) return {};
   if (binding.kind === "import") {
-    const why = await analysis.importReason(binding);
-    return why === undefined ? {} : { why: `which ${printedPath(path)} imports in turn, ${why}` };
+    const why = purity ? await analysis.purityReason(binding) : await analysis.importReason(binding);
+    return why === undefined ? {} : { ...scope.contracts.has(why) ? { contract: true as const } : {}, why: `which ${printedPath(path)} imports in turn, ${why}` };
   }
   if (binding.kind === "let" || binding.kind === "var") return { why: `which ${printedPath(path)} declares as a \`${binding.kind}\` on line ${binding.line}, so that module may reassign it` };
   if (binding.kind === "const") return { why: `which ${printedPath(path)} declares on line ${binding.line} as a \`const\` whose value isn't a primitive literal or a function` };
@@ -232,9 +259,10 @@ async function exportVerdict(file: string, name: string, scope: Scope): Promise<
  * Why a function may not use the import `binding` of `file` in a value, or nothing when it may: a type-only import, or
  * a function or a primitive `const` literal that a TypeScript file of the repository exports as one, found through a
  * relative path or a tsconfig `paths` alias and through any re-exports, whose function passes `functionVerdict`. A
- * package, a namespace import, an `export let` or `var`, and an export the check can't follow are refused.
+ * package, a namespace import, an `export let` or `var`, and an export the check can't follow are refused. With
+ * `purity`, for an extern that leads through `file`, the function need only be pure (`functionVerdict`).
  */
-async function importVerdict(binding: Binding, file: string, scope: Scope): Promise<string | undefined> {
+async function importVerdict(binding: Binding, file: string, scope: Scope, purity = false): Promise<string | undefined> {
   const from: ImportOf | undefined = binding.from;
   if (from === undefined) return `an import on line ${binding.line} in a form the check can't read`;
   if (from.typeOnly) return undefined;
@@ -242,7 +270,33 @@ async function importVerdict(binding: Binding, file: string, scope: Scope): Prom
   if (from.name === "*") return `${where} as a whole module, whose members the check doesn't follow`;
   const target = await resolveImport(from.specifier, file, scope.root, scope.aliases);
   if (target === undefined) return `${where}, which no relative path or tsconfig \`paths\` alias leads to a TypeScript file of the repository, so its code can't be read`;
-  const verdict = await exportVerdict(target, from.name, scope);
+  const verdict = await exportVerdict(target, from.name, scope, purity);
+  if (verdict === undefined) return `${where}, which ${shown(scope, target)} doesn't export in a form the check can follow`;
+  if (verdict.why === undefined) return undefined;
+  const why = `${where}, ${verdict.why}`;
+  if (verdict.contract) scope.contracts.add(why);
+  return why;
+}
+
+/**
+ * Why a function may not use the import `binding` of `file` where an `//@ extern` line names it (`member` when the line
+ * names `<binding>.<member>`, else `""`), or nothing when it may. lsc takes the extern's contract as an axiom, which the
+ * TRUSTED comment above it states, and the function as an opaque Lean function of its arguments: pure, changing neither
+ * its arguments nor any other state. For a package, whose code the check can't read, the trust gate's account says so
+ * and the extern is taken on trust. An import that leads to a TypeScript file of the repository is read there instead,
+ * and refused unless the function it leads to uses no state of its own (whether it changes its arguments is the change
+ * check's, mutations.ts), as is one whose module or member can't be told.
+ */
+async function externVerdict(binding: Binding, file: string, scope: Scope, member: string): Promise<string | undefined> {
+  const specifier = binding.from?.specifier ?? binding.required;
+  const where = `imported on line ${binding.line}${specifier === undefined ? "" : ` from \`${specifier}\``}, which an \`//@ extern\` line names`;
+  if (specifier === undefined) return `${where}, in a form the check can't read, so it can't tell a package's function from one of the repository that keeps state`;
+  if (binding.from?.typeOnly) return undefined;
+  const target = await resolveImport(specifier, file, scope.root, scope.aliases);
+  if (target === undefined) return undefined;
+  const name = binding.from === undefined || binding.from.name === "*" ? member : binding.from.name;
+  if (name === "") return `${where} as a whole module of the repository, whose members the check doesn't follow`;
+  const verdict = await exportVerdict(target, name, scope, true);
   if (verdict === undefined) return `${where}, which ${shown(scope, target)} doesn't export in a form the check can follow`;
   return verdict.why === undefined ? undefined : `${where}, ${verdict.why}`;
 }

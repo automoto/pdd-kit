@@ -1472,15 +1472,15 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   const gate = (files: string[], audit = answers.audit) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, audit }), typescript: typescript! });
   const passed = await gate(["src/price.ts", "src/bump.ts"]);
   assert.equal(passed.ok, true, passed.text);
-  assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+  assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
 
   const alone = await gate(["src/price.ts"]);
-  assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
+  assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("import { bump }", "// TRUSTED: bump only adds one\nimport { bump }"));
   assert.match((await gate(["src/price.ts"])).text, /^justified {2}imported bump, .* {2}src\/price\.ts:3 {2}\/\/ TRUSTED: bump only adds one$/m);
   const opaque = await lemmascriptTrust({ files: [join(root, "src/price.ts")], root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: fakeRun({ ...answers, extract: { ...answers.extract, "price.ts": { functions: [fn("total")], externs: [extern("roundUp"), extern("next", [])] } } }) });
-  assert.match(opaque.text, /^MISSING {4}next .*|^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\)/m, "an opaque with no contract still assumes the function is deterministic and pure");
+  assert.match(opaque.text, /^MISSING {4}next .*|^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\)/m, "an opaque with no contract still assumes the function is deterministic and pure");
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("// TRUSTED: bump only adds one\n", ""));
 
   const unproved = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "True" })] });
@@ -1499,6 +1499,37 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("// TRUSTED: the package's rounding returns a non-negative number\n", ""));
   const untrusted = await gate(["src/price.ts", "src/bump.ts"]);
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
+});
+
+test("LemmaScript: the gate runs every soundness check resolution runs, so a unit with module-scope state or an accessor doesn't count, though its proof builds", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number): number {\n  return x < lo ? lo : x;\n}\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    // lsc makes total a def that never changes, so add's Lean proves what node, which adds, falsifies.
+    "src/state.ts": "let total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n",
+    "src/state.def.lean": "", "src/state.proof.lean": "",
+    // lsc drops the getter, and its Lean reads o.v as plain data.
+    "src/getter.ts": "//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n",
+    "src/getter.def.lean": "", "src/getter.proof.lean": "",
+  });
+  const gate = (files: string[]) => lemmascriptTrust({
+    files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({
+      extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "state.ts": { functions: [fn("add")], externs: [] }, "getter.ts": { functions: [fn("one")], externs: [] } },
+      audit: { clamp: provedAudit("clamp", "clamp"), state: provedAudit("state", "add"), getter: provedAudit("getter", "one") },
+    }),
+  });
+  const clean = await gate(["src/clamp.ts"]);
+  assert.equal(clean.ok, true, clean.text);
+  assert.doesNotMatch(clean.text, /^UNSOUND/m);
+  const unsound = await gate(["src/clamp.ts", "src/state.ts", "src/getter.ts"]);
+  assert.equal(unsound.ok, false, unsound.text);
+  assert.match(unsound.text, /^proved {5}add {2}src\/state\.ts /m, "its proof builds");
+  assert.match(unsound.text, /^UNSOUND {4}src\/state\.ts:4 {2}module state: `add` mentions `total`, a module-scope `let` declared on line 1/m);
+  assert.match(unsound.text, /^UNSOUND {4}src\/getter\.ts:3 {2}accessor: defines the accessor `get v`/m);
+  assert.doesNotMatch(unsound.text, /^UNSOUND {4}src\/clamp\.ts/m);
+  assert.match(unsound.text, /\ntrust account: 2 problem\(s\)/);
 });
 
 test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
@@ -1686,7 +1717,7 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
 
   const unchecked = await gate(["src/rules.ts", "src/rules.test.ts"]);
   assert.equal(unchecked.ok, false, unchecked.text);
-  assert.match(unchecked.text, /^MISSING {4}imported inside through src\/rules\.ts, which no file this gate checks proves \(lsc's opaque inside, assumed deterministic and pure, whose contract is the axiom inside_spec\) {2}src\/rules\.ts:1 /m, "the core's import is where the assumption is carried");
+  assert.match(unchecked.text, /^MISSING {4}imported inside through src\/rules\.ts, which no file this gate checks proves \(lsc's opaque inside, whose contract is the axiom inside_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/rules\.ts:1 /m, "the core's import is where the assumption is carried");
 
   // The axiom lsc writes must be the contract the checked definition proves.
   const otherAxiom = await gate(["src/rules.ts", "src/rules.test.ts", "src/folder.ts"], { ...answers.extract, "rules.test.ts": { functions: [fn("twice")], externs: [extern("check"), extern("inside", ["false"])] } });
@@ -1715,16 +1746,20 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     assert.match(behind.text, /^MISSING {4}imported inside, which no file this gate checks proves/m, stem);
   }
 
-  // The core's import carries the one assumption both files' Lean make of ext, with its one TRUSTED comment.
+  // The core's import carries the one assumption both files' Lean make of ext, with its one TRUSTED comment. Each
+  // function is on the line it starts on, as lsc reports it, so the soundness checks read its body: core's call into
+  // ext.ts, a file the gate doesn't check, is UNSOUND whatever the comment says, since the change check can't read what
+  // ext may change. (This case once gave core line 1, so no check read its body, and it passed for that reason alone.)
   const shared = await lemmascriptTrust({
     files: ["src/core.ts", "src/core.test.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
     run: fakeRun({
-      extract: { "core.ts": { functions: [proving("core")], externs: [extern("ext")] }, "core.test.ts": { functions: [fn("once")], externs: [extern("core"), extern("ext")] } },
+      extract: { "core.ts": { functions: [{ ...proving("core"), line: 5 }], externs: [extern("ext")] }, "core.test.ts": { functions: [{ ...fn("once"), line: 4 }], externs: [extern("core"), extern("ext")] } },
       audit: { core: [...provedAudit("core", "core", ["propext", "ext_spec"]), axiom("core", "ext")], "core.test": [...provedAudit("core.test", "once", ["propext", "core_spec", "ext_spec"]), axiom("core.test", "core"), axiom("core.test", "ext")] },
     }),
   });
-  assert.equal(shared.ok, true, shared.text);
+  assert.equal(shared.ok, false, shared.text);
   assert.equal(shared.text.split("\n").filter(line => /^justified {2}imported ext\b/.test(line)).length, 1, shared.text);
+  assert.match(shared.text, /^UNSOUND {4}src\/core\.ts:6 {2}change: `core` calls `ext\(x\)`, .*add src\/ext\.ts to the files the unit and its trust gate check/m);
 
   // `lib.ext` called through a parameter named lib, as well as through the import: the import's TRUSTED comment
   // carries only calls bound by that import, so the assumption has no anchor.
@@ -1794,6 +1829,92 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   });
   assert.equal(unconfigured.ok, false, unconfigured.text);
   assert.match(unconfigured.text, /^MISSING {4}imported inner, which this gate checks in inner\.ts, but lsc reads the two in no one project/m);
+});
+
+test("LemmaScript: a call into a file the gate doesn't check is UNSOUND whatever comment its import has, naming the file to check; a contract there never hides that the function keeps state; and checking the file proves the import", async t => {
+  const core = "import { ext } from \"./ext\";\n\n//@ ensures \\result >= 0\nexport function core(x: number): number {\n  return ext(x);\n}\n";
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+    // ext is pure and carries a contract, but the change check reads only the files the unit checks, so it can't tell
+    // what ext may change: a call to it is refused until its file is checked too.
+    "src/ext.ts": "//@ ensures \\result >= 0\nexport function ext(x: number): number {\n  return x < 0 ? 0 : x;\n}\n",
+    "src/ext.def.lean": "", "src/ext.proof.lean": "",
+    "src/core.ts": `// TRUSTED: ext gives back a number at least 0, as its own tests show\n${core}`,
+    "src/core.def.lean": "", "src/core.proof.lean": "", "src/core.types.lean": "",
+    // next counts its calls and carries a contract too: lsc's Lean takes it as a pure function, so next() - next() proves 0,
+    // which node falsifies, and no comment makes that true.
+    "src/counter.ts": "let n = 0;\n\n//@ ensures \\result >= 1\nexport function next(): number {\n  n = n + 1;\n  return n;\n}\n",
+    "src/ctr.ts": "// TRUSTED: next is taken as deterministic and pure\nimport { next } from \"./counter\";\n\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n",
+    "src/ctr.def.lean": "", "src/ctr.proof.lean": "", "src/ctr.types.lean": "",
+  });
+  const x = { params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] };
+  // Each function on the line it starts on, as lsc reports it, so the change check reads its body.
+  const answers = {
+    extract: {
+      "core.ts": { functions: [{ ...fn("core"), line: 5 }], externs: [{ ...extern("ext", ["\\result >= 0"]), params: x.params }] },
+      "ext.ts": { functions: [{ ...fn("ext"), line: 2, ...x, ensures: ["\\result >= 0"] }], externs: [] },
+      "ctr.ts": { functions: [{ ...fn("diff"), line: 5 }], externs: [extern("next", ["\\result >= 1"])] },
+    },
+    audit: {
+      core: [...provedAudit("core", "core", ["propext", "ext_spec"]), record("ext_spec", "«core.types»", "axiom", { axioms: ["ext_spec"] })],
+      ext: provedAudit("ext", "ext"),
+      ctr: [...provedAudit("ctr", "diff", ["propext", "next_spec"]), record("next_spec", "«ctr.types»", "axiom", { axioms: ["next_spec"] })],
+    },
+  };
+  const gate = (files: string[]) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run: fakeRun(answers) });
+  const unchecked = await gate(["src/core.ts"]);
+  assert.equal(unchecked.ok, false, unchecked.text);
+  assert.match(unchecked.text, /^UNSOUND {4}src\/core\.ts:6 {2}change: `core` calls `ext\(x\)`, which pdd-kit can't read: .*`ext\(x\)` calls a function of src\/ext\.ts, a file outside the unit's: add src\/ext\.ts to the files the unit and its trust gate check, so pdd-kit reads its body$/m);
+  assert.doesNotMatch(unchecked.text, /^UNSOUND .*module state/m, "ext's unproved contract is the import's to carry, not a finding of its own");
+  const stateful = await gate(["src/ctr.ts"]);
+  assert.equal(stateful.ok, false, stateful.text);
+  assert.match(stateful.text, /^UNSOUND {4}src\/ctr\.ts:\d+ {2}module state: `diff` mentions `next`, imported on line 2 from `\.\/counter`, whose `next` in src\/counter\.ts isn't a function of its arguments alone/m, "its contract doesn't hide that next keeps state");
+  // ext's file checked too: the unit reads ext's body, and the gate proves the import, so no comment is needed.
+  await writeFile(join(root, "src/core.ts"), core);
+  const checked = await gate(["src/core.ts", "src/ext.ts"]);
+  assert.equal(checked.ok, true, checked.text);
+  assert.match(checked.text, /^proved {5}ext {2}imported from src\/ext\.ts, which this gate checks too$/m);
+});
+
+test("LemmaScript: an //@ extern stands in only for a package's function: over a function of the repository outside the files the gate checks, it is UNSOUND when the function keeps state, when it changes what it is handed, and when its file can't be read, and the account says lsc assumes each extern pure", async t => {
+  const pure = "lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state";
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    // next counts its calls: lsc's opaque for the extern gives the same result each time, so next() - next() proves 0,
+    // which node falsifies, and no TRUSTED comment on the extern makes that true.
+    "src/counter.ts": "let n = 0;\n\nexport function next(): number {\n  n = n + 1;\n  return n;\n}\n",
+    "src/ctr.ts": "import { next } from \"./counter\";\n\n// TRUSTED: next gives back at least 1\n//@ extern next\n//@ ensures \\result >= 1\ndeclare function nextContract(): number;\n\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n",
+    "src/ctr.def.lean": "", "src/ctr.proof.lean": "", "src/ctr.types.lean": "",
+    // push1 keeps no state, but pushes into the array it is handed, which lsc's Lean leaves as it was: grew proves 0
+    // while node returns 1.
+    "src/mut.ts": "export function push1(a: number[]): number {\n  a.push(1);\n  return 0;\n}\n",
+    "src/grow.ts": "import { push1 } from \"./mut\";\n\n// TRUSTED: push1 gives back 0\n//@ extern push1\n//@ ensures \\result === 0\ndeclare function push1Contract(a: number[]): number;\n\n//@ ensures \\result === 0\nexport function grew(a: number[]): number {\n  const n = a.length;\n  push1(a);\n  return a.length - n;\n}\n",
+    "src/grow.def.lean": "", "src/grow.proof.lean": "", "src/grow.types.lean": "",
+    // half's file doesn't parse, so whether half keeps state can't be read.
+    "src/broken.ts": "export function half(x: number): number {\n  return x / 2;\n",
+    "src/halve.ts": "import { half } from \"./broken\";\n\n// TRUSTED: half gives back half of x\n//@ extern half\n//@ ensures \\result === x / 2\ndeclare function halfContract(x: number): number;\n\n//@ ensures \\result === x / 2\nexport function halve(x: number): number {\n  return half(x);\n}\n",
+    "src/halve.def.lean": "", "src/halve.proof.lean": "", "src/halve.types.lean": "",
+  });
+  const answers = {
+    extract: {
+      "ctr.ts": { functions: [{ ...fn("diff"), line: 9 }], externs: [extern("next", ["\\result >= 1"])] },
+      "grow.ts": { functions: [{ ...fn("grew"), line: 9 }], externs: [extern("push1", ["\\result === 0"])] },
+      "halve.ts": { functions: [{ ...fn("halve"), line: 9 }], externs: [extern("half", ["\\result === x / 2"])] },
+    },
+    audit: Object.fromEntries([["ctr", "diff", "next"], ["grow", "grew", "push1"], ["halve", "halve", "half"]].map(([file, name, used]) => [file, [...provedAudit(file!, name!, ["propext", `${used}_spec`]), record(`${used}_spec`, `«${file}.types»`, "axiom", { axioms: [`${used}_spec`] })]])),
+  };
+  const gate = (file: string) => lemmascriptTrust({ files: [join(root, file)], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run: fakeRun(answers) });
+  const stateful = await gate("src/ctr.ts");
+  assert.equal(stateful.ok, false, stateful.text);
+  assert.match(stateful.text, /^UNSOUND {4}src\/ctr\.ts:9 {2}module state: `diff` mentions `next`, imported on line 1 from `\.\/counter`, which an `\/\/@ extern` line names, whose `next` in src\/counter\.ts isn't a function of its arguments alone/m);
+  assert.ok(stateful.text.includes(`justified  //@ extern next (lsc's opaque next, whose contract is the axiom next_spec; ${pure})  src/ctr.ts:6`), stateful.text);
+  const grows = await gate("src/grow.ts");
+  assert.equal(grows.ok, false, grows.text);
+  assert.match(grows.text, /^UNSOUND {4}src\/grow\.ts:11 {2}change: `grew` calls `push1\(a\)`, .*which its `\/\/@ extern` line doesn't vouch for: .*add src\/mut\.ts to the files the unit and its trust gate check/m);
+  assert.doesNotMatch(grows.text, /^UNSOUND .*module state/m, "push1 keeps no state of its own");
+  const unread = await gate("src/halve.ts");
+  assert.equal(unread.ok, false, unread.text);
+  assert.match(unread.text, /^UNSOUND {4}src\/halve\.ts:9 {2}module state: `halve` mentions `half`, imported on line 1 from `\.\/broken`, which an `\/\/@ extern` line names, whose src\/broken\.ts the TypeScript grammar can't read whole/m);
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {
@@ -1907,7 +2028,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
     run: fakeRun({ audit, extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] }, "bump.ts": { functions: [], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] } } }),
   });
   assert.equal(assumed.ok, false, assumed.text);
-  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
   assert.doesNotMatch(assumed.text, /^proved {5}bump {2}imported/m);
 });
 
@@ -1944,7 +2065,7 @@ test("LemmaScript: an imported function's contract that names a helper is proved
   const named = await gate(ownHelper, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(named.ok, false, named.text);
   assert.doesNotMatch(named.text, /^proved {5}bump {2}imported/m);
-  assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
   const said = await gate(`// TRUSTED: price.ts's helper is not bump.ts's, and the axiom is taken as it reads here\n${ownHelper}`, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(said.ok, true, said.text);
   assert.match(said.text, /^justified {2}imported bump, .* {2}src\/price\.ts:2 {2}\/\/ TRUSTED: price\.ts's helper is not bump\.ts's/m);
@@ -2118,8 +2239,10 @@ test("LemmaScript: a file named through a link to a folder inside the project is
   const account = async (file: string) => {
     const read: string[] = [];
     const run: Run = async (argv, cwd, env) => {
-      const [tool, , path] = asLsc(argv);
-      if (tool === "lsc" && path !== undefined) read.push(relative(root, dirname(path)));
+      // The file each lsc run reads is its last argument: extract and gen, and the soundness checks' info --typed.
+      const [tool, ...rest] = asLsc(argv);
+      const path = rest.at(-1);
+      if (tool === "lsc" && path?.endsWith(".ts")) read.push(relative(root, dirname(path)));
       return fake(argv, cwd, env);
     };
     return { ...await lemmascriptTrust({ files: [file], root, auditProgram: "PddKitAudit.lean", run }), read };
@@ -2338,10 +2461,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.ok(audited.includes("«clampspots.def»") && audited.includes("«clampspots.proof»") && !audited.some(module => module.startsWith("«clamp.test.")), `the audit reads the test's modules by the name its //@ lean-module gives them: ${audited.join(" ")}`);
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refuted", 13)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refutedToo", 20)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
-  assert.equal(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length, 1, "one lsc gen for the file's two refuted SPOTs");
+  // The soundness checks run lsc gen on each file too; the refuted SPOTs' run is on the scratch copy.
+  const refuteGen = (argv: string[]) => argv[0] === "lsc" && argv[1] === "gen" && /pdd-kit-refute/.test(argv[3] ?? "");
+  assert.equal(runs.filter(refuteGen).length, 1, "one lsc gen for the file's two refuted SPOTs");
   assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
   assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
-  const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
+  const scratch = runs.find(refuteGen)![3]!;
   assert.match(scratch, /src[\\/]pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/, "the scratch copy is named apart from the test file, beside it");
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
@@ -2442,7 +2567,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await whole({ blocks: { refuted: "proves", refutedToo: "proves" }, exit: 1 }, /lake lean exited 1 with 0 error\(s\)/);
   await whole({ extraGenerated: "src/clamp.def.lean" }, /lsc gen wrote src\/clamp\.def\.lean, not only the scratch copy's own files$/);
   await writeFile(join(root, "src/clamp.test.ts"), spots.replace("\"//@ lean-module\"", "\"//@ lean-module clamp\""));
-  const gens = () => runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length;
+  const gens = () => runs.filter(refuteGen).length;
   const before = gens();
   await whole({}, /line 24 holds `\/\/@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states$/);
   assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
@@ -2536,7 +2661,8 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     const scratch: string[][] = [];
     const run: Run = async (argv, cwd, env) => {
       const [program, command] = asLsc(argv);
-      if (program !== "lsc" || command !== "gen") return await fake(argv, cwd, env);
+      // The refuted SPOTs' own lsc gen; the soundness checks' runs under the capture (generateLeanWith), on the file itself.
+      if (program !== "lsc" || command !== "gen" || env?.PDD_KIT_LSC_GEN_NONCE !== undefined) return await fake(argv, cwd, env);
       running++;
       most = Math.max(most, running);
       // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.

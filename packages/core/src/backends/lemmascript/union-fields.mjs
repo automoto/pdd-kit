@@ -1,14 +1,12 @@
 // Checks where a LemmaScript file reads a field of a discriminated union, against an allowlist pdd-kit can trust, and
-// asks the pinned lsc's own pipeline for the Lean it emits and the clauses it parsed. Run as
-// `node union-fields.mjs <lsc entry> <its pipeline folder> <its ts-morph> <file.ts>`, the pinned package's files as
-// union-fields.ts finds them (lsc-package.ts `lscPackage`): it prints `{ "problems": [...], "lean": {...} }` or
-// `{ "problem": "..." }`. It imports only Node's own modules and typescript-library.mjs, plain JavaScript beside it, since
-// it runs as a plain Node.js script wherever pdd-kit is installed, under node_modules too. union-fields.ts says why the
-// allowlist is what it is.
+// asks the pinned lsc's own pipeline for the Lean it emits and the clauses it parsed (`unionProbe`), from the pinned
+// package's files as union-fields.ts finds them (lsc-package.ts `lscPackage`). It imports only Node's own modules and
+// typescript-library.mjs, plain JavaScript beside it, so it loads wherever pdd-kit is installed, under node_modules too,
+// and the trust gate, one file, carries it whole. union-fields.ts says why the allowlist is what it is.
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
 
 /** Each rule a read or a binding breaks, as union-fields.ts words it. */
@@ -711,16 +709,21 @@ async function pipeline(entry, dist, morphFile, file) {
   return { ts: morph.ts, program, source: program.getSourceFile(source.getFilePath()), typed, decls: [...typesFile?.decls ?? [], ...defFile.decls], lean, pure };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [entry, dist, morph, file] = process.argv.slice(2);
+/**
+ * The union reads and bindings in `file` outside the allowlist, and the Lean the pinned lsc's pipeline emits for it by
+ * file name, from the package whose `entry`, pipeline folder `dist` and ts-morph `morphFile` lsc-package.ts found; or
+ * why the pipeline couldn't be run. It runs in the caller's process, as lsc's own `gen` runs one file after another in
+ * one, so pdd-kit's resolution, its report and the trust gate, which is one file, all run it the same way.
+ */
+export async function unionProbe(entry, dist, morphFile, file) {
   try {
-    const { ts, program, source, typed, decls, lean, pure } = await pipeline(entry, dist, morph, resolve(file));
+    const { ts, program, source, typed, decls, lean, pure } = await pipeline(entry, dist, morphFile, resolve(file));
     const allowed = [];
     const functionEffects = new Map();
     const problems = [...codeProblems(ts, program, source, typed.typeDecls ?? [], allowed, { pure }, functionEffects), ...clauseProblems(typed.functions ?? [], typed.typeDecls ?? [], allowed, functionEffects)];
     problems.push(...leanProblems(decls, typed.typeDecls ?? [], allowed));
-    console.log(JSON.stringify({ problems, lean }));
+    return { problems, lean };
   } catch (error) {
-    console.log(JSON.stringify({ problem: error instanceof Error ? error.message : String(error) }));
+    return { problem: error instanceof Error ? error.message : String(error) };
   }
 }

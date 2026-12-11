@@ -68,10 +68,21 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   pdd-kit's check refuses a mention no contract names. Only when the installed `lsc` gives a call no opaque function from
   such a declaration (probe it with `lsc gen` and read the `.types.lean`) wrap that one call in a local `//@ extern`
   function, which then ships, and say so in the plan.
+  `lsc` makes every extern an opaque Lean function, which is pure: the same arguments give the same result, and a call
+  changes neither its arguments nor any other state. Never extern a function that keeps state or has an effect
+  (random numbers, the clock, a counter, I/O) or that changes what it is handed (sorts or pushes into an array it is
+  given): the proof would hold what node falsifies. The trust gate's account repeats that assumption on each extern's
+  line. An extern stands in only for a package's function: pdd-kit refuses a call through one to a function of the
+  repository whose file isn't in the unit, since it can't read what that function changes. Add the file to the unit.
 - **Why an assumption is safe** goes in a `// TRUSTED: <why>` comment directly above each `//@ extern`, one per extern,
   and above each import of a function no file the gate checks proves, one per function. Read the `.types.lean` for such
   a function: where `lsc` makes it opaque, the proof assumes it is deterministic and pure and takes its `//@` contract,
-  if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. An import is proved
+  if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. A TRUSTED comment
+  states what `lsc` assumes and never makes a false assumption true. It never covers a call into a file the gate
+  doesn't check, through an import or an `//@ extern`: pdd-kit can't read what that function changes, or whether it
+  keeps state, so the gate refuses the call and names the file to add to the files the unit and its gate check. At an
+  import, the comment covers a function of a file the gate checks that the gate still can't prove; its `MISSING` line
+  for the import says why. An import is proved
   only when its file is one the gate also checks, `lsc` reads the function there, one `tsconfig.json`, the nearest to
   both files, holds both, so `lsc` reads them in one project, and the function's `//@` contract names nothing but its
   parameters: `lsc` resolves the contract's other names, such as a helper or a constant, in the importing file's Lean.
@@ -157,14 +168,16 @@ annotations, the hand-written Lean's markers, and `NO PROOF` for each function w
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
-fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
+fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, since a unit can change after
+the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
 `//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
 runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
 constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
-gate also checks, in one project with it, which proves it there over the types the importing file's Lean gives it, under
+gate also checks (a call into a file of the repository it doesn't check is refused whatever comment or `//@ extern` it
+has), in one project with it, which proves it there over the types the importing file's Lean gives it, under
 a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
@@ -204,8 +217,8 @@ shows the gap:
   object (`out = []`), or to itself (`out = full ? [] : out`), hands nothing on, so an accumulator you empty every few
   turns may keep changing. Make each change a statement of its own,
   never a value (`const n = out.push(x)`, `if (out.push(x) > 0)`): where the Lean writes `let n := Array.push out x`,
-  the change is gone. Don't change an array while a `for … of` walks it. Return a new value instead of changing a parameter. Call only functions declared in the unit's files, the
-  names an `//@ extern` names, `Math.*`, `Array.isArray`, `String.fromCharCode`, and string, number, array, `Map` and
+  the change is gone. Don't change an array while a `for … of` walks it. Return a new value instead of changing a parameter. Call only functions declared in the unit's files, a
+  package's functions an `//@ extern` names, `Math.*`, `Array.isArray`, `String.fromCharCode`, and string, number, array, `Map` and
   `Set` methods, and hand those methods only a function written in place or declared in the unit. The backend refuses
   anything else and `report` prints it as `MUTATION`. It reads the unit with the TypeScript compiler of the `lsc` it
   runs, so on Windows, where it cannot tie `lsc` to its package, it refuses every unit.
@@ -221,8 +234,8 @@ shows the gap:
   with a union, since it cannot tie `lsc` to its package there.
 - Imports: the backend refuses a helper's contract unless the helper's file is in the unit, which proves it, since the
   `.types.lean` shows an imported function opaque, its `//@` contract an axiom. It refuses a call to a helper from a
-  file outside the unit too, since it can't read what the helper changes; add the helper's file to the unit, or give
-  the helper an `//@ extern` contract. It refuses a helper with a `//@ type` line on a parameter or its result
+  file outside the unit too, since it can't read what the helper changes; add the helper's file to the unit (an `//@ extern`
+  covers only a package's function). It refuses a helper with a `//@ type` line on a parameter or its result
   (`//@ type count nat`), even in the unit: the importing file's `.types.lean` declares the opaque helper over the
   TypeScript types, so the axiom of its contract holds for values the proof never covered (a negative `count`), and can
   prove anything. State the bound as a `//@ requires count >= 0` instead, which the axiom keeps as a hypothesis. The
@@ -265,12 +278,48 @@ and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the sa
 other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
-an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
-it makes outside verification (the database, the network, the framework) is a `//@ extern` with a contract, a trusted piece, even
-`//@ ensures true` when the proof needs nothing from it. Whether `lsc` takes a construct the entrypoint uses (`async` and
+an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller. Keep its
+I/O out of the proof as a functional core and an imperative shell: the proved function takes each result of the database, the network
+or the framework as a parameter, and a thin unproved shell, in a file outside the unit, does the I/O and calls it. List each shell in the
+plan as a trusted boundary with tests, the same way as code `lsc` refuses. Never make the I/O an `//@ extern`: `lsc` would take it as
+pure, so two reads of the same row prove equal while the database changes between them. Instead of this:
+
+```ts
+import { countFor } from "./store";
+
+// TRUSTED: countFor reads how many requests the user made today
+//@ extern countFor
+//@ ensures \result >= 0
+declare function countForContract(user: string): number;
+
+//@ ensures \result >= 0
+export function remaining(user: string, limit: number): number {
+  return limit > countFor(user) ? limit - countFor(user) : 0;
+}
+```
+
+prove the core, and let the shell do the read:
+
+```ts
+//@ ensures \result >= 0
+export function remaining(used: number, limit: number): number {
+  return limit > used ? limit - used : 0;
+}
+
+// route.ts, outside the unit: the shell, a trusted boundary with its own tests.
+import { remaining } from "./limits";
+import { countFor } from "./store";
+
+export function handle(user: string, limit: number): number {
+  return remaining(countFor(user), limit);
+}
+```
+
+Whether `lsc` takes a construct the entrypoint uses (`async` and
 `await`, a class, a non-integer number) is what its source and a probe say at the installed version (see the end of **The work**), never this
 skill or memory. When `lsc` refuses the entrypoint's body, a state machine goes to a TLA+ model as itself in
-`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proved helper behind an unproved route;
+`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proved helper behind an unproved route
+that does more than a shell's I/O;
 the plan cites the refusal.
 
 **Specify.** A contract is `//@ requires` and `//@ ensures` before the function. A SPOT pins one exact answer (see **Where things go**);
@@ -346,8 +395,43 @@ This covers every order of events: `initial` establishes the invariant, and `ste
 that has it, so by induction it holds after every sequence of clicks, replies, failures and timers, however they
 interleave. That is the safety a model checker would explore, proved on the code that ships. State the invariant over
 what the person sees and can do (at most one request in flight, "submitting" exactly while one is), and prove the
-screen's own handler or component that computes the next state and makes its calls: each request, timer and store it
-calls is a `//@ extern` with a contract, and its results come back as events. A SPOT pins a short story: from `initial()`,
+transition function that computes the next state. It makes no calls of its own: it returns each request, timer and
+store write as effect data, a thin unproved shell outside the unit runs them, and their results come back as events.
+List the shell in the plan as a trusted boundary with tests. Never make a request, a timer or a store an `//@ extern`,
+since `lsc` would take it as pure. Instead of a transition that sends the request itself:
+
+```ts
+//@ extern send
+declare function sendContract(): void;
+
+export function step(s: State, e: Event): State {
+  if (e.kind === "submit" && s.mode === "editing") {
+    send();
+    return { mode: "submitting", inFlight: 1 };
+  }
+  return s;
+}
+```
+
+return the request as data, and let the shell send it and pass the reply back as an event:
+
+```ts
+type Effect = { kind: "send" } | { kind: "none" };
+
+export function step(s: State, e: Event): { state: State; effect: Effect } {
+  if (e.kind === "submit" && s.mode === "editing") {
+    return { state: { mode: "submitting", inFlight: 1 }, effect: { kind: "send" } };
+  }
+  return { state: s, effect: { kind: "none" } };
+}
+
+// screen.ts, outside the unit: the shell runs each effect, and each reply comes back through step.
+const next = step(state, event);
+state = next.state;
+if (next.effect.kind === "send") void post().then(ok => dispatch({ kind: "reply", ok }));
+```
+
+A SPOT pins a short story: from `initial()`,
 `submit` then a failed `reply` gives `"failed"`. A transition that breaks the invariant is a bug to report, never a reason
 to weaken it.
 

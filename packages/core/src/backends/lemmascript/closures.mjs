@@ -62,7 +62,8 @@ function whyNotState(binding) {
 
 /**
  * Reads `text`, the TypeScript of `file`, with `ts`, and finds what closures.ts's rule refuses in it. `importReason` says
- * why a function may not use an import binding of the file, or nothing when it may. Returns `{ unreadable: { line,
+ * why a function may not use an import binding of the file, or nothing when it may; for a mention an `//@ extern` line
+ * names, it is given that line's member (`""` when the line names the binding itself). Returns `{ unreadable: { line,
  * reason, parse } }` when the parser reports a syntax error (`parse`) or the file holds a construct the rule doesn't
  * classify; otherwise the file's functions, bindings and problems, and what closures.ts asks of a file it imports from.
  */
@@ -171,7 +172,9 @@ export async function fileFindings(ts, file, text, importReason) {
       }
     } else if (ts.isImportEqualsDeclaration(node)) {
       const start = node.getStart(source);
-      bindings.push({ name: node.name.text, kind: "import", line: lineOf(start), start, owner: ownerOf(node), primitive: false });
+      const reference = node.moduleReference;
+      const required = ts.isExternalModuleReference(reference) && ts.isStringLiteral(reference.expression) ? reference.expression.text : undefined;
+      bindings.push({ name: node.name.text, kind: "import", line: lineOf(start), start, owner: ownerOf(node), primitive: false, ...required === undefined ? {} : { required } });
     } else if (ts.isWithStatement(node)) {
       unclassified.push({ position: node.getStart(source), what: "a `with` statement" });
     }
@@ -256,11 +259,11 @@ export async function fileFindings(ts, file, text, importReason) {
     && (binding.kind === "parameter" || binding.kind === "var"
       || (["let", "const", "function", "class", "enum"].includes(binding.kind) && binding.statement !== undefined && fn.node.body !== undefined && ts.isBlock(fn.node.body) && binding.statement.parent === fn.node.body)));
   const externs = externContracts(text);
-  /** Whether the file states a contract for this mention of an import: `//@ extern <name>`, or `<name>.<member>` for the member it names. */
-  const contracted = leaf => {
-    if (externs.has(leaf.text)) return true;
+  /** The `//@ extern` line that states a contract for this mention of an import: `""` for `//@ extern <name>`, the member for `<name>.<member>`, or undefined when none does. */
+  const externOf = leaf => {
+    if (externs.has(leaf.text)) return "";
     const member = /^\s*\.\s*([A-Za-z_$][\w$]*)/.exec(text.slice(leaf.node.end, leaf.node.end + 200))?.[1];
-    return member !== undefined && externs.has(`${leaf.text}.${member}`);
+    return member !== undefined && externs.has(`${leaf.text}.${member}`) ? member : undefined;
   };
   const reportedState = new Set();
   for (const fn of all.filter(fn => !closures.includes(fn) && !unread(fn)).sort((a, b) => a.start - b.start)) {
@@ -269,8 +272,7 @@ export async function fileFindings(ts, file, text, importReason) {
       if (inside.some(inner => within(inner.node, leaf.node) && shadows(inner, leaf.text))) continue;
       let bad;
       for (const binding of named.get(leaf.text) ?? []) {
-        if (binding.owner === undefined && binding.kind === "import" && contracted(leaf)) continue;
-        const why = binding.owner !== undefined ? undefined : binding.kind === "import" ? await importReason(binding) : whyNotState(binding);
+        const why = binding.owner !== undefined ? undefined : binding.kind === "import" ? await importReason(binding, externOf(leaf)) : whyNotState(binding);
         if (why !== undefined) {
           bad = { binding, why };
           break;
@@ -377,6 +379,8 @@ export async function fileFindings(ts, file, text, importReason) {
   const functionOf = binding => binding.kind === "function" ? binding.fn : binding.kind === "const" && binding.callable ? binding.value : undefined;
   /** The first problem in `fn` or a function inside it. */
   const problemIn = fn => problems.find(problem => within(fn.node, problem.at.node));
+  /** Every problem in `fn` or a function inside it. */
+  const problemsIn = fn => problems.filter(problem => within(fn.node, problem.at.node));
 
   // Names lsc may tie to another binding than TypeScript does: lsc releases before 0.6.15 dropped the braces of a block
   // that stands on its own, so in their Lean that block's declarations stayed in scope after it. The check doesn't rest
@@ -460,5 +464,5 @@ export async function fileFindings(ts, file, text, importReason) {
   for (const statement of source.statements) visitScopes(statement, false);
   scoped.sort((a, b) => a.line - b.line);
 
-  return { problems, scoped, exportOf, functionOf, annotated, typed, problemIn };
+  return { problems, scoped, exportOf, functionOf, annotated, typed, problemIn, problemsIn };
 }

@@ -45,7 +45,7 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
-    "count": 3,
+    "count": 4,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },
   {
@@ -73,13 +73,6 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/union-fields.ts",
     "symbol": "declaresUnion",
-    "count": 1,
-    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
-  },
-  {
-    "rule": "TR-1",
-    "file": "packages/core/src/backends/lemmascript/union-fields.ts",
-    "symbol": "unionFieldProblems",
     "count": 1,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },

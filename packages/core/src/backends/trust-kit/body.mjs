@@ -1,11 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // backends/lean-kit/audit-rules.ts
 const module_backends_lean_kit_audit_rules = (() => {
@@ -4856,15 +4857,262 @@ const leanModule = (base, part) => `«${base.name}.${part}»`;
 return { leanModuleDirective, leanBase, leanFile, leanModule };
 })();
 
-// backends/tools-home.ts
-const module_backends_tools_home = (() => {
+// readers/lsc-gen.ts
+const module_readers_lsc_gen = (() => {
 /**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
- * trust gate finds the pinned lsc there too.
+ * The reader of what `lsc gen` printed while pdd-kit captured it (lemmascript/lsc.ts, generateLean): on standard output,
+ * lsc's own `Generated: <path>` lines, and the capture's lines, each starting with the run's nonce, then JSON, either
+ * `{ "path", "bytes" }`, a file lsc wrote, its bytes in base64, or `{ "denied" }`, a change the capture refused, by the
+ * way's name; on standard error, Node.js's permission model's refusal, `ERR_ACCESS_DENIED` with the permission it names.
+ * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread, its text
+ * written through printedText.
  */
-const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
-return { toolsHome };
+const { printedText } = module_workflows_lib_printed_path;
+/** What a captured `lsc gen` printed, read whole: each record in the order printed, and each capture line not read. */
+function readLscGen(stdout, stderr, nonce) {
+    const records = [];
+    const unread = [];
+    for (const line of stdout.split(/\r?\n/)) {
+        const said = /^Generated: (.+)$/.exec(line.trim())?.[1];
+        if (said !== undefined)
+            records.push({ kind: "said", path: said });
+        if (!line.startsWith(`${nonce} `))
+            continue;
+        const text = line.slice(nonce.length + 1);
+        let told;
+        try {
+            told = JSON.parse(text);
+        }
+        catch {
+            told = undefined;
+        }
+        if (typeof told?.denied === "string")
+            records.push({ kind: "denied", way: told.denied });
+        else if (typeof told?.path === "string" && typeof told.bytes === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(told.bytes)) {
+            records.push({ kind: "wrote", path: told.path, bytes: Buffer.from(told.bytes, "base64") });
+        }
+        else
+            unread.push(`"${printedText(text.slice(0, 80))}" isn't a file lsc wrote or a change the capture refused`);
+    }
+    // Node.js prints an uncaught error's code and properties; its permission model names what it refused.
+    if (/\bERR_ACCESS_DENIED\b/.test(stderr)) {
+        records.push({ kind: "denied", way: `a call Node.js's permission model refused (${/permission: '(\w+)'/.exec(stderr)?.[1] ?? "unnamed"})` });
+    }
+    return { records, unread };
+}
+return { readLscGen };
+})();
+
+// backends/lemmascript/drift-rules.ts
+const module_backends_lemmascript_drift_rules = (() => {
+// The decisions behind reading what lsc prints and what it generates: which lines of its output are its warnings and
+// errors, the text each carries, and which generated Lean files differ from the project's copies. lsc.ts runs lsc,
+// splits its output into lines and reads the files; this file only decides, so LemmaScript proves it
+// (drift-rules.proof.lean). Its trim is String.prototype.trim's: the 25 UTF-16 code units in `isTrimmed`, every one in
+// the Basic Multilingual Plane. `trimmed` defines it by recursion, for the contracts to read; `trimText`, which the
+// readers run, finds the same text with loops, so no length of padding exhausts the stack.
+/** Whether `c` is one character that trim removes from either end: a tab, a line terminator, a space of any kind, or a byte order mark. */
+//@ pure
+function isTrimmed(c) {
+    return c.length === 1 && "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Where the text trim keeps starts, looking from `at`: the first character there or later that trim doesn't remove, or the text's length. */
+function keptFrom(text, at) {
+    //@ type at nat
+    //@ decreases text.length - at
+    return at < text.length && isTrimmed(text.slice(at, at + 1)) ? keptFrom(text, at + 1) : at;
+}
+/** Where the text trim keeps ends, looking back from `at`: just after the last character before `at` that trim doesn't remove, or 0. */
+function keptTo(text, at) {
+    //@ type at nat
+    //@ decreases at
+    return at > 0 && isTrimmed(text.slice(at - 1, at)) ? keptTo(text, at - 1) : at;
+}
+/** `text` without the characters trim removes from its start and its end: the definition the contracts read. */
+function trimmed(text) {
+    return text.slice(keptFrom(text, 0), keptTo(text, text.length));
+}
+/** `text` trimmed as `trimmed` defines it, found with two loops rather than recursion, so padding of any length is trimmed. */
+function trimText(text) {
+    //@ ensures \result === trimmed(text)
+    //@ type start nat
+    //@ type end nat
+    let start = 0;
+    let skip = start < text.length && isTrimmed(text.slice(start, start + 1));
+    while (skip) {
+        //@ invariant start <= text.length
+        //@ invariant keptFrom(text, start) === keptFrom(text, 0)
+        //@ invariant skip <==> start < text.length && isTrimmed(text.slice(start, start + 1))
+        //@ decreases text.length - start
+        start = start + 1;
+        skip = start < text.length && isTrimmed(text.slice(start, start + 1));
+    }
+    let end = text.length;
+    let drop = end > 0 && isTrimmed(text.slice(end - 1, end));
+    while (drop && end > 0) {
+        //@ invariant end <= text.length
+        //@ invariant keptTo(text, end) === keptTo(text, text.length)
+        //@ invariant drop <==> end > 0 && isTrimmed(text.slice(end - 1, end))
+        //@ decreases end
+        end = end - 1;
+        drop = end > 0 && isTrimmed(text.slice(end - 1, end));
+    }
+    return text.slice(start, end);
+}
+/** Whether `text` begins with `start`. */
+function beginsWith(text, start) {
+    return text.slice(0, start.length) === start;
+}
+/** Whether `line` of lsc's output, trimmed, begins with `marker`, such as `WARNING:`. */
+function isMarked(line, marker) {
+    return beginsWith(trimmed(line), marker);
+}
+/** What a marked line says: the text after `marker` in the trimmed line, trimmed. */
+function markedText(line, marker) {
+    return trimmed(trimmed(line).slice(marker.length));
+}
+/** What each of `lines` from the one at `from` on says, in order, one text per line `marker` marks: the list markedTexts returns. */
+function markedFrom(lines, marker, from) {
+    //@ type from nat
+    //@ decreases lines.length - from
+    return from < lines.length
+        ? (isMarked(lines[from], marker) ? [markedText(lines[from], marker)] : []).concat(markedFrom(lines, marker, from + 1))
+        : [];
+}
+/** What each of `lines` that `marker` marks says, in order. */
+function markedTexts(lines, marker) {
+    // Each line of lsc's output that begins with the marker once trimmed is reported once, in order, with the trimmed text after the marker, and no other line is
+    //@ ensures \result === markedFrom(lines, marker, 0)
+    //@ type i nat
+    const texts = [];
+    for (let i = 0; i < lines.length; i++) {
+        //@ invariant i <= lines.length
+        //@ invariant texts.concat(markedFrom(lines, marker, i)) === markedFrom(lines, marker, 0)
+        //@ decreases lines.length - i
+        const line = trimText(lines[i]);
+        if (beginsWith(line, marker))
+            texts.push(trimText(line.slice(marker.length)));
+    }
+    return texts;
+}
+/** Why a run of lsc failed: what its error lines say, joined with semicolons, or `fallback`, how the process ended, when it printed none. */
+function reasonOf(errors, fallback) {
+    // A failed run's reason is what its error lines say, joined with semicolons, or how the process ended when it printed none
+    //@ ensures errors.length === 0 ==> \result === fallback
+    //@ ensures errors.length !== 0 ==> \result === errors.join("; ")
+    return errors.length === 0 ? fallback : errors.join("; ");
+}
+/** Whether the project lacks `file` or holds it with other text. */
+function drifts(file) {
+    return !file.committed || file.committedText !== file.text;
+}
+/** The names of `files` from the one at `from` on that drift, in order, one per file: the list driftedNames returns. */
+function driftedFrom(files, from) {
+    //@ type from nat
+    //@ decreases files.length - from
+    return from < files.length ? (drifts(files[from]) ? [files[from].name] : []).concat(driftedFrom(files, from + 1)) : [];
+}
+/** The names of `files` that the project lacks or holds with other text, in order. */
+function driftedNames(files) {
+    // Drift is reported once, in order, for each generated Lean file the project lacks or holds with other text, and for no other file
+    //@ ensures \result === driftedFrom(files, 0)
+    //@ type i nat
+    const names = [];
+    for (let i = 0; i < files.length; i++) {
+        //@ invariant i <= files.length
+        //@ invariant names.concat(driftedFrom(files, i)) === driftedFrom(files, 0)
+        //@ decreases files.length - i
+        const file = files[i];
+        if (drifts(file))
+            names.push(file.name);
+    }
+    return names;
+}
+// pdd_spot: trim removes each of its 25 characters from both ends: tab, the line terminators, every space and the byte order mark.
+//@ ensures \result === "x"
+function spotTrimmedCharacters() {
+    return trimText("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+        + "x" + "\ufeff\u3000\u205f\u202f\u2029\u2028\u200a\u2009\u2008\u2007\u2006\u2005\u2004\u2003\u2002\u2001\u2000\u1680\u00a0 \r\f\v\n\t");
+}
+// pdd_spot: trim keeps the next line character, the zero width space, the word joiner and the Mongolian vowel separator.
+//@ ensures \result === 9
+function spotKeptCharacters() {
+    const kept = trimText("\u0085\u200b\u2060\u180ea\u0085\u200b\u2060\u180e");
+    return kept.length;
+}
+// pdd_spot: trim removes tabs, spaces and a carriage return from both ends and keeps the spaces inside.
+//@ ensures \result === "WARNING: x y"
+function spotTrimmedLine() {
+    return trimText("\t WARNING: x y \r");
+}
+// pdd_spot: a line of nothing but characters trim removes trims to nothing.
+//@ ensures \result === ""
+function spotTrimmedBlank() {
+    return trimText(" \t\u3000\r ");
+}
+// pdd_spot: an indented warning and one after a byte order mark are reported, in order, with the text after the marker trimmed.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "=== on objects"
+//@ ensures \result[1] === "x"
+function spotWarningsReported() {
+    return markedTexts(["note: fine", "  WARNING:   === on objects  ", "\ufeffWARNING:x"], "WARNING:");
+}
+// pdd_spot: two warnings that say the same, with another between them, are each reported, in the order they came.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a"
+//@ ensures \result[1] === "b"
+//@ ensures \result[2] === "a"
+function spotWarningsInOrder() {
+    return markedTexts(["WARNING: a", "note", "WARNING: b", "  WARNING:a "], "WARNING:");
+}
+// pdd_spot: a lower-case warning, a marker after other text, and a marker without its colon are not warnings.
+//@ ensures \result.length === 0
+function spotNotWarnings() {
+    return markedTexts(["warning: lower case", "a WARNING: later", "WARNING"], "WARNING:");
+}
+// pdd_spot: a warning with nothing after the marker is still reported, as an empty text.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === ""
+function spotEmptyWarning() {
+    return markedTexts(["WARNING:   "], "WARNING:");
+}
+// pdd_spot: a failed run's error lines are joined with semicolons.
+//@ ensures \result === "a; b"
+function spotErrorsJoined() {
+    return reasonOf(["a", "b"], "exited 1");
+}
+// pdd_spot: a failed run with one error line is explained by that line alone.
+//@ ensures \result === "a"
+function spotOneError() {
+    return reasonOf(["a"], "exited 1");
+}
+// pdd_spot: a failed run that printed no error line is explained by how it ended.
+//@ ensures \result === "exited 1"
+function spotReasonFallback() {
+    return reasonOf([], "exited 1");
+}
+// pdd_spot: files the project lacks drift though their text is what was generated, an edited file drifts, a file held as generated doesn't, and two files with one name are both reported, in order.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a.def.lean"
+//@ ensures \result[1] === "a.types.lean"
+//@ ensures \result[2] === "a.def.lean"
+function spotDrifted() {
+    return driftedNames([
+        { name: "a.def.lean", text: "x", committed: false, committedText: "x" },
+        { name: "b.def.lean", text: "x", committed: true, committedText: "x" },
+        { name: "a.types.lean", text: "x", committed: true, committedText: "x " },
+        { name: "a.def.lean", text: "", committed: false, committedText: "" },
+    ]);
+}
+// pdd_spot: generated files the project holds with the same text don't drift, even when that text is empty.
+//@ ensures \result.length === 0
+function spotNotDrifted() {
+    return driftedNames([
+        { name: "a.def.lean", text: "x", committed: true, committedText: "x" },
+        { name: "a.types.lean", text: "", committed: true, committedText: "" },
+    ]);
+}
+return { isTrimmed, keptFrom, keptTo, trimmed, trimText, beginsWith, isMarked, markedText, markedFrom, markedTexts, reasonOf, drifts, driftedFrom, driftedNames, spotTrimmedCharacters, spotKeptCharacters, spotTrimmedLine, spotTrimmedBlank, spotWarningsReported, spotWarningsInOrder, spotNotWarnings, spotEmptyWarning, spotErrorsJoined, spotOneError, spotReasonFallback, spotDrifted, spotNotDrifted };
 })();
 
 // backends/lemmascript/pins.ts
@@ -4888,6 +5136,251 @@ const lscTsMorph = "25.0.1";
  */
 const lscLock = { sha256: "433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1" };
 return { lscPin, lscTsMorph, lscLock };
+})();
+
+// backends/lemmascript/lsc-gen.ts
+const module_backends_lemmascript_lsc_gen = (() => {
+/**
+ * `lsc gen --backend=lean` run through any runner of the pinned lsc, and what it printed: what the backend's resolution,
+ * its report and the trust gate all read from it. It imports only Node's own modules and pdd-kit's plain ones, so the
+ * trust gate, one file, carries it.
+ */
+const { readLscGen } = module_readers_lsc_gen;
+const { printedTail } = module_workflows_lib_printed_path;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
+const { markedTexts, reasonOf } = module_backends_lemmascript_drift_rules;
+const { lscPin } = module_backends_lemmascript_pins;
+/** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
+function lscReason(stderr, stdout, fallback) {
+    return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:").map(printedTail), fallback);
+}
+/** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
+function lscWarnings(stderr, stdout) {
+    return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:").map(printedTail);
+}
+/**
+ * The flag for an open that follows no link at its name, where the system has one; Windows hasn't, and the identity
+ * checks hold there.
+ */
+const noFollow = constants.O_NOFOLLOW ?? 0;
+/** Opening without waiting, as opening a FIFO with no writer would, before it is known to be a file. */
+const noWait = constants.O_NONBLOCK ?? 0;
+/** Whether `error`, from an open that follows no link at its name, says something other than a file is there. */
+const notAFile = (error) => ["ELOOP", "EMLINK", "EISDIR", "ENOTDIR"].includes(error.code ?? "");
+/**
+ * Whether the file `handle` has open is a regular file, and the one `path` names now, with no link at its name: looked
+ * at after the open, so nothing can be put in its place between a look and the open.
+ */
+async function openedAt(handle, path) {
+    // As big integers: an NTFS file index has 64 bits, more than a number holds exactly.
+    const held = await handle.stat({ bigint: true });
+    const named = await lstat(path, { bigint: true }).catch(() => undefined);
+    return held.isFile() && named?.isFile() === true && sameFile(held, named);
+}
+/** Whether two looks at a file saw the same file. */
+const sameFile = (one, other) => one.dev === other.dev && one.ino === other.ino;
+/**
+ * The bytes the file at `path` holds, read through an open that follows no link at its name, or nothing when it isn't
+ * there. Anything there but a regular file, or a look that fails, throws: it is never taken for no file.
+ */
+async function readRegular(path) {
+    let handle;
+    try {
+        handle = await open(path, constants.O_RDONLY | noFollow | noWait);
+    }
+    catch (error) {
+        if (notAFile(error))
+            throw new Error("isn't a regular file");
+        if (error.code !== "ENOENT")
+            throw error;
+        // Where an open follows a link at its name (Windows), a link to nothing fails as a missing file would: only a
+        // name that holds nothing at all is no file.
+        const named = await lstat(path).catch((looked) => {
+            if (looked.code === "ENOENT")
+                return undefined;
+            throw looked;
+        });
+        if (named !== undefined)
+            throw new Error("isn't a regular file");
+        return undefined;
+    }
+    try {
+        if (!await openedAt(handle, path))
+            throw new Error("isn't a regular file");
+        return await handle.readFile();
+    }
+    finally {
+        await handle.close();
+    }
+}
+/** Why {@link readRegular} couldn't read a file: what it found there, or the system's error. */
+function unreadable(error) {
+    const { code, message } = error;
+    return code === undefined ? message : `can't be read: ${message}`;
+}
+/** What {@link generateLean} answers when it doesn't run `lsc gen`, and why. */
+const notRun = (why) => ({ refused: `${why}, so pdd-kit didn't run lsc gen`, files: new Map(), before: new Map(), warnings: [] });
+/**
+ * The names of the files `lsc gen --backend=lean` writes beside the source `source`, whose text is `text`, as lsc
+ * names them: `<base>.types.lean` and `<base>.def.lean`, `<base>` being the name the first `//@ lean-module <name>` in
+ * the text gives, or the source's name less `.ts`.
+ */
+function leanOutputs(source, text) {
+    const base = /\/\/@ lean-module ([A-Za-z0-9_.\-]+)/.exec(text)?.[1] ?? basename(source, ".ts");
+    return [`${base}.types.lean`, `${base}.def.lean`];
+}
+/**
+ * The fixed message every change the capture preload refuses throws with, which {@link generateLean} knows: a pinned lsc
+ * that changes the file system or starts a program any way but the one write it captures is refused, never let write.
+ */
+const lscGenDenied = "pdd-kit runs lsc gen without letting it change anything";
+/**
+ * The module the child Node that runs `lsc gen` loads before lsc's own (`--import`): node:fs's `writeFileSync`, the one
+ * way the pinned lsc writes its outputs (`leanGen`), captures instead, and prints each file it would write as one line
+ * that starts with the run's nonce (`PDD_KIT_LSC_GEN_NONCE`), its path and its bytes in base64. Every other way to change
+ * the file system (node:fs's sync, callback and promise forms; an open with a flag that writes; a write to any file but
+ * standard output and error), to start a program (node:child_process, a cluster fork) or a thread (node:worker_threads)
+ * prints the way's name on a line of the nonce's, then throws {@link lscGenDenied} and that name. It sets
+ * PDD_KIT_LSC_GEN_CAPTURED=1, so a stand-in for lsc in a test can tell it may write nothing. Its imports are indented, so
+ * the trust gate's bundler, which reads a line that starts with `import` as one of this file's own, reads them as text.
+ */
+const capturePreload = `
+  import fs from "node:fs";
+  import childProcess from "node:child_process";
+  import cluster from "node:cluster";
+  import workerThreads from "node:worker_threads";
+  import { syncBuiltinESMExports } from "node:module";
+  import { resolve } from "node:path";
+  import { fileURLToPath } from "node:url";
+const nonce = process.env.PDD_KIT_LSC_GEN_NONCE;
+delete process.env.PDD_KIT_LSC_GEN_NONCE;
+process.env.PDD_KIT_LSC_GEN_CAPTURED = "1";
+const denied = name => {
+  process.stdout.write(nonce + " " + JSON.stringify({ denied: name }) + "\\n");
+  throw new Error(${JSON.stringify(lscGenDenied)} + ": " + name);
+};
+const deny = (owner, name) => { if (typeof owner[name] === "function") owner[name] = () => denied(name); };
+const writing = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND;
+const writes = flags => flags === undefined || flags === null ? false : typeof flags === "number" ? (flags & writing) !== 0 : !/^(r|rs|sr)$/.test(String(flags));
+const changes = ["writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "symlink", "link", "chmod", "lchmod", "fchmod", "chown", "lchown", "fchown", "utimes", "lutimes", "futimes", "truncate", "ftruncate", "writev", "fsync", "fdatasync"];
+for (const name of changes) {
+  deny(fs, name);
+  deny(fs, name + "Sync");
+  deny(fs.promises, name);
+}
+deny(fs, "createWriteStream");
+for (const name of ["open", "openSync"]) {
+  const real = fs[name];
+  fs[name] = (path, flags, ...rest) => writes(flags) ? denied(name) : real(path, flags, ...rest);
+}
+const realPromisesOpen = fs.promises.open;
+fs.promises.open = (path, flags, ...rest) => writes(flags) ? denied("promises.open") : realPromisesOpen(path, flags, ...rest);
+for (const name of ["write", "writeSync"]) {
+  const real = fs[name];
+  fs[name] = (fd, ...rest) => fd === 1 || fd === 2 ? real(fd, ...rest) : denied(name);
+}
+fs.writeFileSync = (file, data, options) => {
+  if (typeof file === "number") denied("writeFileSync to a descriptor");
+  const path = resolve(file instanceof URL ? fileURLToPath(file) : String(file));
+  const encoding = typeof options === "string" ? options : options?.encoding ?? "utf8";
+  const bytes = typeof data === "string" ? Buffer.from(data, encoding) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  process.stdout.write(nonce + " " + JSON.stringify({ path, bytes: bytes.toString("base64") }) + "\\n");
+};
+for (const name of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) deny(childProcess, name);
+deny(cluster, "fork");
+workerThreads.Worker = class { constructor() { denied("Worker"); } };
+syncBuiltinESMExports();
+`;
+/**
+ * Runs the pinned `lsc gen --backend=lean` on the TypeScript file `file` from `cwd`, in place, where it takes its
+ * imports, tsconfig and lemmascript.json, and keeps what it generated without letting it write: a child Node runs
+ * lsc's own command with {@link capturePreload}, which captures the outputs lsc writes and refuses every other change,
+ * under Node.js's permission model, which lets it read and nothing else, and with no Node.js settings from the
+ * environment (the runner leaves them out when it is given Node.js flags, as runLsc and the trust gate's runner do). The project is never written to, and lsc's own refusals and WARNING lines are its own,
+ * byte for byte. Only the source's own `.types.lean` and `.def.lean` are taken (see leanOutputs); a captured path
+ * other than those, a change the preload or the permission model refused, or outputs lsc says it wrote and that
+ * weren't captured, is a refusal. `before` is what the
+ * project holds at those two names, each read only while it is a regular file; one that is anything else, or can't be
+ * read, stops it before lsc runs.
+ */
+async function generateLeanWith(lsc, file, cwd) {
+    // The source as lsc names it, run in `cwd`, whose path its process holds really: a relative name from there.
+    let ranIn;
+    let source;
+    try {
+        ranIn = realPathAsStored(cwd);
+        source = isAbsolute(file) ? resolve(file) : resolve(ranIn, file);
+    }
+    catch (error) {
+        return notRun(`${cwd} can't be read: ${error.message}`);
+    }
+    let outputs;
+    try {
+        outputs = leanOutputs(source, await readFile(source, "utf8")).map(name => join(dirname(source), name));
+    }
+    catch (error) {
+        return notRun(`${file} can't be read: ${error.message}`);
+    }
+    const before = new Map();
+    for (const path of outputs) {
+        try {
+            const bytes = await readRegular(path);
+            if (bytes !== undefined)
+                before.set(path, bytes.toString("utf8"));
+        }
+        catch (error) {
+            return notRun(`${path} ${unreadable(error)}`);
+        }
+    }
+    const nonce = randomBytes(16).toString("hex");
+    // Node.js's permission model holds the child to reading alone, whatever the preload's capture misses: any write, any
+    // program or thread it starts, and any native addon is refused by Node.js itself.
+    const node = ["--permission", "--allow-fs-read=*", `--import=data:text/javascript,${encodeURIComponent(capturePreload)}`];
+    const run = await lsc(["gen", "--backend=lean", file], { node, env: { PDD_KIT_LSC_GEN_NONCE: nonce, LC_ALL: "C" } });
+    const { records, unread: garbled } = readLscGen(run.stdout, run.stderr, nonce);
+    const files = new Map();
+    const others = [];
+    // Every path the preload captured, and each file lsc's own Generated: lines name, from the folder it ran in.
+    const captured = new Set();
+    const said = [];
+    // The first change the preload, or Node.js's permission model, refused.
+    let deniedBy;
+    for (const record of records) {
+        if (record.kind === "denied")
+            deniedBy ??= record.way;
+        else if (record.kind === "said")
+            said.push(resolve(ranIn, record.path));
+        else {
+            captured.add(record.path);
+            if (outputs.includes(record.path))
+                files.set(record.path, record.bytes.toString("utf8"));
+            else
+                others.push(record.path);
+        }
+    }
+    const uncaptured = deniedBy === undefined ? said.filter(path => !captured.has(path)) : [];
+    const refused = [
+        ...deniedBy !== undefined
+            ? [`the pinned lsc ${lscPin.version} tried to change the file system or start a program with ${deniedBy}, which pdd-kit never lets lsc gen do; this pdd-kit takes lsc ${lscPin.version}'s outputs only as it writes them with writeFileSync`]
+            : run.ok ? [] : [run.why],
+        ...others.length ? [`lsc gen wrote ${others.join(", ")}, which aren't the source's .types.lean or .def.lean, so pdd-kit took none of it`] : [],
+        ...uncaptured.length ? [`lsc gen said it wrote ${uncaptured.join(", ")}, which pdd-kit didn't capture, so the pinned lsc ${lscPin.version} doesn't write them as this pdd-kit takes them`] : [],
+        ...garbled.length ? [`lsc gen's run printed lines pdd-kit's capture can't read: ${garbled.join("; ")}`] : [],
+    ];
+    return { ...refused.length ? { refused: refused.join("; ") } : {}, files, before, warnings: lscWarnings(run.stderr, run.stdout) };
+}
+return { lscReason, lscWarnings, lscGenDenied, generateLeanWith };
+})();
+
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
 })();
 
 // backends/lemmascript/lsc-package.ts
@@ -5075,6 +5568,3764 @@ const lscPackageScript = lscPackageCheck(lscHomeSource);
 return { lscHome, lscLockLimit, readLockfile, lscLockReader, lscPackage, lscHomeSource, lscPackageCheck, lscPackageScript };
 })();
 
+// backends/lemmascript/typescript-library.mjs
+const module_backends_lemmascript_typescript_library_mjs = (() => {
+/**
+ * Whether a declaration is TypeScript's own library, decided by where its file is and never by what the file says about
+ * itself. Every check of lsc's TypeScript (faithful.mjs, accessors.mjs, mutations.mjs and union-fields.mjs) asks this
+ * one function, and a class guard refuses any other way of asking.
+ *
+ * The compiler's own test, `program.isSourceFileDefaultLibrary`, holds for any declaration file whose
+ * `/// <reference no-default-lib="true"/>` directive sets `hasNoDefaultLib`, so a project's own `.d.ts` can say it is
+ * the library. lsc's ts-morph serves TypeScript's library files from memory, at the folder `typescriptLibraryFolder`
+ * names (@ts-morph/common's `libFolderInMemoryPath`), and reads nothing on disk there. A file is the library only when
+ * it is one of those: a declaration file directly in that folder, which on Windows sits on the current drive.
+ *
+ * It fails closed. A compiler that loads its library from a real path has no library file here, so every check takes
+ * nothing of it for a built-in and refuses more, never less. A test pins the folder to the pinned ts-morph's own.
+ */
+
+/** The folder lsc's ts-morph serves TypeScript's library files from, as the pinned @ts-morph/common names it. */
+const typescriptLibraryFolder = "/node_modules/typescript/lib";
+
+// Every character a pattern reads as syntax is escaped, so the folder's name matches as written.
+const inLibraryFolder = new RegExp(`^(?:[A-Za-z]:)?${typescriptLibraryFolder.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}/[^/\\\\]+\\.d\\.ts$`);
+
+/** Whether `file`, a TypeScript source file, is one of TypeScript's own library files, by where it is. */
+function isTypeScriptLibrary(file) {
+  return file !== undefined && file.isDeclarationFile === true && inLibraryFolder.test(file.fileName);
+}
+
+/** Whether `declaration`, a TypeScript node, is declared in one of TypeScript's own library files. */
+function declaredInTypeScriptLibrary(declaration) {
+  return isTypeScriptLibrary(declaration.getSourceFile());
+}
+return { typescriptLibraryFolder, isTypeScriptLibrary, declaredInTypeScriptLibrary };
+})();
+
+// backends/lemmascript/accessors.mjs
+const module_backends_lemmascript_accessors_mjs = (() => {
+// Finds what in a LemmaScript file could define or redefine a property on an object, which lsc's Lean, reading every
+// object as plain data, never follows: everything is refused but the forms this file lists. Takes the TypeScript
+// compiler API lsc carries (`ts`), a source file of a program it made and that program's checker; accessors.ts runs it
+// and words each problem.
+
+const { declaredInTypeScriptLibrary, isTypeScriptLibrary } = module_backends_lemmascript_typescript_library_mjs;
+
+/** The only use of a global in `reachingGlobals` the check admits: a direct call of one of these `Object` members, which read an object and define nothing on it. */
+const pureObjectCalls = ["keys", "values", "entries", "fromEntries", "is", "hasOwn", "getOwnPropertyNames", "freeze", "isFrozen"];
+/** The globals that reach property definition, proxies or new code; any other mention of them refuses, an alias included. */
+const reachingGlobals = ["Object", "Reflect", "Proxy", "globalThis", "global", "window", "self", "eval", "Function"];
+/**
+ * The member names that define or redefine a property, its accessors or an object's prototype, or reach `Object` and
+ * `Function` from any object: refused on any receiver and in any spelling (a name, a string, a template, in brackets, in
+ * parentheses or behind a cast).
+ */
+const definingNames = ["assign", "defineProperty", "defineProperties", "setPrototypeOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__", "constructor", "prototype"];
+
+/** The members of TypeScript's own `Math` whose result is a number whatever their arguments; `toString`, `valueOf` and the rest are left out. */
+const numericMath = ["abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32", "cos", "cosh", "exp", "expm1", "floor", "fround", "hypot", "imul", "log", "log10", "log1p", "log2", "max", "min", "pow", "random", "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc"];
+
+/** Whether `node` is a parenthesis, cast or non-null assertion around another expression, which leaves its value as it is. */
+const wrapper = (ts, node) => ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || (ts.isSatisfiesExpression?.(node) ?? false);
+/** `node` with the parentheses, casts and non-null assertions around it taken off. */
+const unwrapped = (ts, node) => {
+  let at = node;
+  while (at && wrapper(ts, at)) at = at.expression;
+  return at;
+};
+/** The outermost of the parentheses, casts and non-null assertions around `node`, or `node`. */
+const wrapped = (ts, node) => {
+  let at = node;
+  while (at.parent && wrapper(ts, at.parent)) at = at.parent;
+  return at;
+};
+/** Whether `node` is written to: an assignment's target (a compound one too), `++`/`--`, `delete`, or a destructuring or for-of/for-in target at any depth. */
+const written = (ts, node) => {
+  let place = wrapped(ts, node);
+  const at = place.parent;
+  if (at && (((ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) && (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken)) || ts.isDeleteExpression(at))) return true;
+  for (let parent = place.parent; parent; place = parent, parent = parent.parent) {
+    if (ts.isBinaryExpression(parent) && parent.left === place && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return true;
+    if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return true;
+    const pattern = ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+      || ts.isShorthandPropertyAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === place) || ts.isParenthesizedExpression(parent);
+    if (!pattern) return false;
+  }
+  return false;
+};
+/** Whether `node` sits in a type, which runs nothing; a class's `extends` clause is a value. */
+const inType = (ts, node) => {
+  for (let at = node.parent; at; at = at.parent) {
+    if (ts.isExpressionWithTypeArguments(at) && at.parent && ts.isHeritageClause(at.parent) && ts.isClassLike(at.parent.parent) && at.parent.token === ts.SyntaxKind.ExtendsKeyword) return false;
+    if (ts.isTypeNode(at)) return true;
+    if (ts.isStatement(at) || ts.isSourceFile(at)) return false;
+  }
+  return false;
+};
+
+/**
+ * Which expressions of `program` are a number (or a bigint) at run time by how they are built, whatever TypeScript's
+ * types say, which casts, `any`, covariant arrays and narrowing can make lie: so the member such a key names is spelled
+ * as a number (`NaN` and `Infinity` too), which no built-in object holds as a function or an accessor. Read over the
+ * unit's files and those they import (`unitFiles`):
+ *
+ * - a number literal; `-`, `+`, `~`, `++` and `--` of anything; `-`, `*`, `/`, `%`, `**`, `&`, `|`, `^`, `<<`, `>>` and
+ *   `>>>` of anything; `a + b` of two such numbers; such a number in parentheses, behind a cast or `!`, or in both arms
+ *   of `c ? a : b`;
+ * - a direct call of a member in `numericMath` on TypeScript's own `Math`, when every mention of it in the whole program
+ *   reads one of its members and writes none, and no file of the program takes hold of the global object
+ *   (`globalHold`), so nothing can replace one;
+ * - a `let` or `const` (never `var`) whose initializer and every assignment are such numbers (`-=`, `*=` and the other
+ *   arithmetic ones always are); a for-of or for-in head, a destructuring or no initializer makes it no number;
+ * - a parameter, neither rest nor destructured and declared as a number or a bigint and nothing else, of a function
+ *   declaration or a function or arrow bound to a `const`, with no `arguments` in that function, whose default and every
+ *   argument the unit's own calls pass are such numbers. Every mention of the function must be a direct call, by any
+ *   name an import or export gives it, or as `ns.name`: any other (a value, `.call`, `new`, its module's namespace, or one
+ *   that exports or re-exports it, as a value or in `ns[…]`, a named function expression's own name for itself, a spread
+ *   before the parameter, a call that leaves it out without a default, a dynamic `import()` or `require` in those files) makes
+ *   its parameters no number. A caller outside the unit is assumed to pass the types its parameters declare.
+ *
+ * It is the greatest fixpoint: every candidate is a number until one of its bindings isn't, so a loop counter's
+ * `i = i + 1` keeps it one. `number(expression)` answers for one expression; `causes(source)` lists the calls and
+ * mentions in `source` that keep a parameter some element read is keyed by from being one, each as `{ node, kind }`;
+ * `mathLost` is the first node of the program that stops `Math`'s results counting as numbers, with why, or undefined.
+ * With `trustMath`, they count whatever the program holds: what the keys would be but for `mathLost`.
+ */
+/**
+ * The program's own files `runtimeNumbers` reads: the unit's files and every file they import, re-export or `require` by
+ * an `import x = require(…)`, however deep, as TypeScript resolves them; every own file of the program when no unit is
+ * given. lsc's program holds the whole tsconfig project, so a file that neither is in the unit nor is imported by it
+ * (another module's `import()`, a test) calls the unit's functions from outside it, and passes what their parameters
+ * declare. A dynamic `import()` or `require` call inside these files still makes every parameter no number.
+ */
+const unitFiles = (ts, program, unit) => {
+  const own = file => file !== undefined && !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file) && !isTypeScriptLibrary(file);
+  if (unit === undefined) return program.getSourceFiles().filter(own);
+  const checker = program.getTypeChecker();
+  const reached = new Set();
+  const queue = [...unit];
+  while (queue.length) {
+    const file = queue.pop();
+    if (!own(file) || reached.has(file)) continue;
+    reached.add(file);
+    for (const statement of file.statements) {
+      const specifier = ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement) ? statement.moduleSpecifier
+        : ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference) ? statement.moduleReference.expression : undefined;
+      if (specifier === undefined) continue;
+      for (const declaration of checker.getSymbolAtLocation(specifier)?.declarations ?? []) if (ts.isSourceFile(declaration)) queue.push(declaration);
+    }
+  }
+  return program.getSourceFiles().filter(file => reached.has(file));
+};
+
+const runtimeNumbers = (ts, program, unit, trustMath = false) => {
+  const checker = program.getTypeChecker();
+  const library = declaredInTypeScriptLibrary;
+  const files = unitFiles(ts, program, unit);
+  const symbolOf = node => {
+    const parent = node.parent;
+    const symbol = parent && ts.isShorthandPropertyAssignment(parent) && parent.name === node ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node);
+    return symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+  };
+  /** Each `let`, `const` and tracked parameter: the expressions it is ever bound to, and `broken` when one binding can't be read. */
+  const bindings = new Map();
+  /** Each function whose parameters `bindings` tracks: its node, its parameters by run-time position, its calls and the mentions that let it escape. */
+  const functions = new Map();
+  const track = (symbol, node) => {
+    if (symbol === undefined || functions.has(symbol)) return;
+    let usesArguments = false;
+    const look = at => {
+      if (ts.isIdentifier(at) && at.text === "arguments") usesArguments = true;
+      ts.forEachChild(at, look);
+    };
+    look(node);
+    const parameters = node.parameters.filter(parameter => !(ts.isIdentifier(parameter.name) && parameter.name.text === "this"));
+    const entry = { node, parameters: [], calls: [], escapes: [] };
+    parameters.forEach((parameter, index) => {
+      const symbol = ts.isIdentifier(parameter.name) ? symbolOf(parameter.name) : undefined;
+      if (symbol === undefined) return;
+      // A caller outside the unit passes what the parameter declares, so it must declare a number or a bigint and nothing else.
+      const declared = checker.getTypeAtLocation(parameter);
+      const numeric = (declared.isUnion() ? declared.types : [declared]).every(member => (member.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike)) !== 0);
+      const binding = { sources: parameter.initializer ? [parameter.initializer] : [], broken: Boolean(parameter.dotDotDotToken) || usesArguments || !numeric, defaulted: Boolean(parameter.initializer) };
+      bindings.set(symbol, binding);
+      entry.parameters.push({ symbol, index, binding });
+    });
+    functions.set(symbol, entry);
+  };
+  let dynamicImport = false;
+  /**
+   * The types a value of `type` may be: each arm of a union, through a type parameter's constraint and an alias, which
+   * may be a union in turn. TypeScript's own lookup on a union answers only for a member every arm has.
+   */
+  const arms = (type, seen = new Set()) => {
+    if (seen.has(type)) return [];
+    seen.add(type);
+    const apparent = checker.getApparentType(type);
+    if (apparent.isUnion()) return apparent.types.flatMap(arm => arms(arm, seen));
+    return type.isUnion() ? type.types.flatMap(arm => arms(arm, seen)) : [apparent];
+  };
+  /** Whether a value of `type` may hold a member called `name`: whether any type it may be has one. */
+  const mayHold = (type, name) => arms(type).some(arm => checker.getPropertyOfType(arm, name) !== undefined);
+  /**
+   * The member `node` reads, for a member access (`x.name`, `x["name"]`, `x[("name")]`) or a destructuring's key
+   * (`{ name: v }`, `{ ["name"]: v }`, as a binding or as an assignment's target): the key's spelling, or `null` for a key
+   * the check can't read. Undefined for any other node: an object literal that builds an object reads nothing.
+   */
+  const memberRead = node => {
+    /** A key's spelling: an identifier's, or a literal's (behind parentheses and casts); null for any other key. */
+    const keyOf = (key, identifierIsName) => {
+      const at = key && ts.isComputedPropertyName(key) ? unwrapped(ts, key.expression) : unwrapped(ts, key);
+      if (!at) return null;
+      if (ts.isStringLiteralLike(at) || ts.isNumericLiteral(at)) return at.text;
+      return identifierIsName && !ts.isComputedPropertyName(key) && ts.isIdentifier(at) ? at.text : null;
+    };
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node)) return keyOf(node.argumentExpression, false);
+    const destructured = ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
+      : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.parent && assignedTo(node.parent) ? node.name : undefined;
+    return destructured === undefined ? undefined : keyOf(destructured, true);
+  };
+  /** The key expression of an element access or of a destructuring's computed key, `node`. */
+  const keyExpression = node => {
+    const key = ts.isElementAccessExpression(node) ? node.argumentExpression : ts.isBindingElement(node) ? node.propertyName ?? node.name : node.name;
+    return key && ts.isComputedPropertyName(key) ? key.expression : key;
+  };
+  /**
+   * The names key expression `key` may hold by its type: each string or number literal the type may be, through a union,
+   * a type parameter's constraint and `keyof` (`const k = "constructor"`, `` `${"con"}structor` ``, `K extends "Math"`).
+   * Undefined when it may be any other string, a number, a symbol or anything else.
+   */
+  const keyNames = key => {
+    const names = [];
+    const visit = type => {
+      const at = (type.flags & ts.TypeFlags.Instantiable) !== 0 ? checker.getBaseConstraintOfType(type) : type;
+      if (at === undefined) return false;
+      if (at.isUnion()) return at.types.every(visit);
+      if (!at.isStringLiteral() && !at.isNumberLiteral()) return false;
+      names.push(String(at.value));
+      return true;
+    };
+    return key && visit(checker.getTypeAtLocation(key)) ? names : undefined;
+  };
+  /** Whether a value of `type` may be a function: a type with a call or construct signature, or TypeScript's own `Function`. */
+  const callable = type => arms(type).some(arm => arm.getCallSignatures().length > 0 || arm.getConstructSignatures().length > 0
+    || (["Function", "CallableFunction", "NewableFunction"].includes(String(arm.symbol?.escapedName)) && (arm.symbol.declarations ?? []).every(library)));
+  /**
+   * Whether `node` may read the member called `name` of an object: a member read (`memberRead`) by that name; one by a
+   * key whose type may be that name (`keyNames`); a member access by a key the check can't read, on an object whose type
+   * has a member of that name (the global object's type has every global); and a destructuring by such a key, which may
+   * read any member of anything. In the unit's files (`inUnit`), a key the check
+   * can't read on an object typed `any` or `unknown` may reach anything too, since nothing there says what it is. A key
+   * the check can't read on any other object, and on an untyped one outside the unit, is taken to reach no built-in:
+   * code outside the unit is taken to use what TypeScript says of its values, and lsc's own Lean takes `Math`'s members
+   * to be the built-ins, so a write through a computed key on an untyped value outside the unit is assumed not to
+   * replace a Math built-in.
+   */
+  const reaches = (node, name, inUnit) => {
+    const key = memberRead(node);
+    if (key !== null) return key === name;
+    if (keyNames(keyExpression(node))?.includes(name)) return true;
+    if (!ts.isElementAccessExpression(node)) return true;
+    const type = checker.getTypeAtLocation(node.expression);
+    return (inUnit && arms(type).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) || mayHold(type, name);
+  };
+  /**
+   * Whether `node` hands an object holding the member called `name` to a function (a call's or `new`'s argument whose
+   * type has it: `Object.assign(globalThis, …)`, `Reflect.set(globalThis, …)`, `Object.defineProperty(globalThis, …)`),
+   * or builds an object with a key spelled `name` (`{ name: … }`, `{ ["name"]: … }`), which `Object.assign` can copy on.
+   */
+  const handsOn = (node, name) => {
+    if (ts.isCallExpression(node) && reflectiveTarget(node)) return true;
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) return (node.arguments ?? []).some(argument => mayHold(checker.getTypeAtLocation(argument), name));
+    if (!(ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) return false;
+    const key = ts.isComputedPropertyName(node.name) ? unwrapped(ts, node.name.expression) : node.name;
+    return Boolean(key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name);
+  };
+  /** The globals whose members read or write any property by a key given at run time. */
+  const reflectors = ["Reflect", "Object"];
+  /** The reflective call `call` makes, as `{ owner, member, target, key }` for `Reflect.get(target, key)`; undefined for any other call. */
+  const reflectiveCall = call => {
+    const callee = unwrapped(ts, call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || !reflectors.includes(callee.expression.text)) return undefined;
+    return { owner: callee.expression.text, member: callee.name.text, target: call.arguments[0], key: call.arguments[1] };
+  };
+  /**
+   * Whether `node` mentions TypeScript's own `Reflect` or `Object` other than to call one of its members directly
+   * (`Reflect.get(…)`), the one form `reflectiveCall` reads: an alias, a destructuring, a member taken without a call or
+   * by a computed key can reach any property, `require` and `constructor` included, by a key given at run time.
+   */
+  const reflectorAlias = node => {
+    if (!ts.isIdentifier(node) || !reflectors.includes(node.text) || inType(ts, node) || (node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) return false;
+    const symbol = symbolOf(node);
+    if (symbol === undefined || (symbol.declarations ?? []).length === 0 || !symbol.declarations.every(declaration => library(declaration) || declaration.getSourceFile().isDeclarationFile)) return false;
+    const outer = wrapped(ts, node);
+    const member = outer.parent;
+    if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== outer) return true;
+    const callee = wrapped(ts, member);
+    return !(callee.parent && ts.isCallExpression(callee.parent) && callee.parent.expression === callee);
+  };
+  /**
+   * Whether `call` writes or reads a member reflectively (`Reflect.set`, `get`, `defineProperty`,
+   * `getOwnPropertyDescriptor` or `setPrototypeOf`, `Object.defineProperty`, `defineProperties`, `assign`,
+   * `setPrototypeOf`, `getOwnPropertyDescriptor` or `getOwnPropertyDescriptors`) on a target the global object may have
+   * been widened into: one typed `any`, `unknown`, `object`, `Object` or `{}` (other than an object literal it builds
+   * there, as `Object.assign({}, …)` does), one whose string-keyed members may be objects (`Record<string, any>`), or one
+   * that may hold any global.
+   */
+  const reflectiveTarget = call => {
+    const reflective = reflectiveCall(call);
+    const members = { Reflect: ["set", "get", "defineProperty", "getOwnPropertyDescriptor", "setPrototypeOf"], Object: ["defineProperty", "defineProperties", "assign", "setPrototypeOf", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors"] }[reflective?.owner];
+    if (!members?.includes(reflective.member) || reflective.target === undefined) return false;
+    const type = checker.getTypeAtLocation(reflective.target);
+    const plain = t => (t.isUnion() ? t.types.flatMap(plain) : [t]);
+    const fresh = ts.isObjectLiteralExpression(unwrapped(ts, reflective.target));
+    /** TypeScript's own `Object` interface, or `{}`: a type with no member, signature or index, which every object is. */
+    const anyObject = arm => ((arm.symbol?.escapedName === "Object" && (arm.symbol.declarations ?? []).every(library))
+      || ((arm.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(arm).length === 0 && arm.getCallSignatures().length === 0 && arm.getConstructSignatures().length === 0 && checker.getIndexInfosOfType(arm).length === 0));
+    const loose = t => plain(t).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !== 0 || (!fresh && anyObject(arm)));
+    const objects = t => plain(t).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Object | ts.TypeFlags.TypeParameter)) !== 0);
+    return loose(type) || mayHold(type, "Math") || arms(type).some(arm => checker.getIndexInfosOfType(arm).some(info => (info.keyType.flags & ts.TypeFlags.String) !== 0 && objects(info.type)));
+  };
+  /** Whether object or array literal `literal` is a destructuring assignment's target, or part of one: `({ a } = x)`, `for ({ a } of xs)`. */
+  const assignedTo = literal => {
+    let at = literal;
+    while (at.parent && (ts.isParenthesizedExpression(at.parent) || ts.isArrayLiteralExpression(at.parent) || ts.isSpreadElement(at.parent)
+      || ((ts.isPropertyAssignment(at.parent) || ts.isShorthandPropertyAssignment(at.parent)) && at.parent.parent && ts.isObjectLiteralExpression(at.parent.parent)) || ts.isObjectLiteralExpression(at.parent))) {
+      at = at.parent;
+    }
+    const parent = at.parent;
+    return Boolean(parent && ((ts.isBinaryExpression(parent) && parent.left === at && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      || ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === at)));
+  };
+  const declare = node => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && ts.isVariableDeclarationList(node.parent) && (node.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0) {
+      // A for-of or for-in head has no initializer.
+      const symbol = symbolOf(node.name);
+      if (symbol !== undefined) bindings.set(symbol, { sources: node.initializer ? [node.initializer] : [], broken: !node.initializer });
+      const value = node.initializer && unwrapped(ts, node.initializer);
+      // A named function expression calls itself by a name of its own, which no call here is counted under.
+      if ((node.parent.flags & ts.NodeFlags.Const) !== 0 && value && (ts.isArrowFunction(value) || (ts.isFunctionExpression(value) && !value.name))) track(symbol, value);
+    }
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) track(symbolOf(node.name), node);
+    // A dynamic import, or `require` in any form a value can take (called, cast, renamed, `module.require`), can load a
+    // module's namespace and call its functions by no name the check counts.
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) dynamicImport = true;
+    if ((ts.isIdentifier(node) && node.text === "require" && !inType(ts, node)) || reaches(node, "require", true) || (ts.isCallExpression(node) || ts.isNewExpression(node)) && handsOn(node, "require") || reflectorAlias(node)) dynamicImport = true;
+    ts.forEachChild(node, declare);
+  };
+  for (const file of files) declare(file);
+  const assignments = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken];
+  let mathKept = true;
+  /** The first node that stops Math's results counting as numbers, and why (a `MathLoss`). */
+  let mathLost;
+  const loseMath = (node, reason) => {
+    if (mathKept) mathLost = { node, reason };
+    mathKept = false;
+  };
+  const escapeModule = (module, reference, seen) => {
+    if (seen.has(module)) return;
+    seen.add(module);
+    for (const exported of checker.getExportsOfModule(module)) {
+      const target = (exported.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(exported) : exported;
+      functions.get(target)?.escapes.push(reference);
+      if ((target.flags & (ts.SymbolFlags.ValueModule | ts.SymbolFlags.NamespaceModule)) !== 0) escapeModule(target, reference, seen);
+    }
+  };
+  /** Whether `name`, an identifier, names its own declaration, an import or export of it, or a member, rather than mentioning a value. */
+  const declarationName = name => {
+    const parent = name.parent;
+    return Boolean(parent && ((ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) && parent.name === name
+      || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isExportSpecifier(parent) || ts.isExportAssignment(parent)
+      || (ts.isPropertyAccessExpression(parent) && parent.name === name && !functions.has(symbolOf(name)))));
+  };
+  const mention = node => {
+    if (ts.isIdentifier(node) && !declarationName(node) && !inType(ts, node)) {
+      const symbol = symbolOf(node);
+      if (node.text === "Math" && (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
+        const member = node.parent;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node) loseMath(node, "math-value");
+        else if (written(ts, member)) loseMath(member, "math-write");
+      }
+      const binding = bindings.get(symbol);
+      if (binding !== undefined) {
+        const place = wrapped(ts, node);
+        const parent = place.parent;
+        if (parent && ts.isBinaryExpression(parent) && parent.left === place && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+          // `[i = 0] = xs` writes xs[0] unless it is undefined: a default in a destructuring is a destructuring write.
+          if (written(ts, parent)) binding.broken = true;
+          else if (assignments.includes(parent.operatorToken.kind)) binding.sources.push(parent.right);
+        } else if (!(parent && (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) && (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) && written(ts, node)) binding.broken = true;
+      }
+    }
+    // A module's namespace, by its name or as `a.ns`, used other than as `ns.name` (`ns[…]` included): every function it
+    // exports can be called without a name, and so can those of each namespace it exports, re-exported ones included.
+    const own = node.parent && (ts.isImportSpecifier(node.parent) || ts.isImportClause(node.parent) || ts.isNamespaceImport(node.parent) || ts.isImportEqualsDeclaration(node.parent)
+      || ts.isExportSpecifier(node.parent) || ts.isExportAssignment(node.parent) || ts.isNamespaceExport(node.parent) || (ts.isModuleDeclaration(node.parent) && node.parent.name === node));
+    const module = ts.isIdentifier(node) && !own && !inType(ts, node) ? symbolOf(node) : undefined;
+    if (module !== undefined && (module.flags & (ts.SymbolFlags.ValueModule | ts.SymbolFlags.NamespaceModule)) !== 0) {
+      const reference = node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
+      if (!(reference.parent && ts.isPropertyAccessExpression(reference.parent) && reference.parent.expression === reference)) escapeModule(module, reference, new Set());
+    }
+    const entry = ts.isIdentifier(node) && !declarationName(node) && !inType(ts, node) ? functions.get(symbolOf(node)) : undefined;
+    if (entry !== undefined) {
+      const reference = node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
+      const callee = wrapped(ts, reference);
+      if (callee.parent && ts.isCallExpression(callee.parent) && callee.parent.expression === callee) entry.calls.push(callee.parent);
+      else entry.escapes.push(reference);
+    }
+    ts.forEachChild(node, mention);
+  };
+  for (const file of files) mention(file);
+  // Math is one object for the whole program: a file that writes one of its members, hands Math on as a value, or may
+  // reach it as a member of another object (`globalThis.Math`, `g[("Math")]`, `g[key]` on the global object or `any`),
+  // can replace what the unit calls without calling the unit at all, so Math is read over every file of the program.
+  let inUnit = false;
+  /** The global object's own names, and the globals that run a string as code, which can name it. */
+  const globalNames = ["globalThis", "global", "window", "self", "top", "parent", "frames", "eval", "Function"];
+  /** The members every object inherits from `Object.prototype`: on the global object, `valueOf()` hands it back and `__defineGetter__` redefines a global. */
+  const inheritedNames = ["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf", "__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"];
+  /** Whether module specifier `specifier` names a built-in module that runs code in the program's own realm (`node:vm`, `node:inspector`, `node:repl`). */
+  const realmModule = specifier => specifier !== undefined && ts.isStringLiteralLike(specifier) && ["vm", "inspector", "inspector/promises", "repl"].includes(specifier.text.replace(/^node:/, ""));
+  /** Whether `file`'s directive prologue, the string statements it starts with, holds `"use strict"` as written, with no escape. */
+  const strictPrologue = file => {
+    for (const statement of file.statements) {
+      if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) return false;
+      if (["\"use strict\"", "'use strict'"].includes(file.text.slice(statement.expression.getStart(file), statement.expression.end))) return true;
+    }
+    return false;
+  };
+  /** Whether `file` runs as sloppy-mode code, where a function called with no receiver gets the global object as `this`: neither an ES module nor `"use strict"` in its prologue. */
+  const sloppy = file => file.impliedNodeFormat !== ts.ModuleKind.ESNext && !strictPrologue(file) && !file.statements.some(esmStatement);
+  /**
+   * Whether `statement` is ES module syntax that survives type stripping, so the file runs as strict-mode code: an
+   * `import` or `export … from` or `export { … }` other than a whole `import type` or `export type` (type stripping
+   * keeps the clause, `import {} from "./x"` and `export {}` too), an exported `const`, `let`, `var`, function with a
+   * body or class, or `export default`. An `import type`, `export type`, an exported `interface`, `namespace` or `enum`
+   * (stripped, or not erasable), a `declare`, and CommonJS's `import x = require(…)` and `export =` aren't.
+   */
+  const esmStatement = statement => {
+    if (ts.isImportDeclaration(statement)) return !statement.importClause?.isTypeOnly;
+    if (ts.isExportDeclaration(statement)) return !statement.isTypeOnly;
+    if (ts.isExportAssignment(statement)) return !statement.isExportEquals;
+    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
+    return modifiers.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) && !modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword)
+      && (ts.isVariableStatement(statement) || (ts.isFunctionDeclaration(statement) && statement.body !== undefined) || ts.isClassDeclaration(statement));
+  };
+  let sloppyFile = false;
+  /**
+   * Whether `node` may read `constructor`, which is `Function` on every function: a member read by that name or by a key
+   * whose type may be it, or a key the check can't read on a function; a reflective read (`Reflect.get`,
+   * `getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`) by such a key or by any key the check can't read, on
+   * any target, since a function typed as some other object still has one; or a read of all of an object's members
+   * (`Object.getOwnPropertyDescriptors`), whose prototype may be `Function.prototype` whatever its type says. A member read whose value only has its `name` read (`error.constructor.name`)
+   * keeps no function, so it takes hold of nothing.
+   */
+  const readsConstructor = node => {
+    const reflective = ts.isCallExpression(node) ? reflectiveCall(node) : undefined;
+    if (reflective !== undefined) {
+      const readers = { Reflect: ["get", "getOwnPropertyDescriptor"], Object: ["getOwnPropertyDescriptor", "getOwnPropertyDescriptors"] }[reflective.owner];
+      if (!readers.includes(reflective.member) || reflective.target === undefined) return false;
+      return reflective.member === "getOwnPropertyDescriptors" || (keyNames(reflective.key)?.includes("constructor") ?? true);
+    }
+    const key = memberRead(node);
+    const names = key === null ? keyNames(keyExpression(node)) : undefined;
+    const reads = key !== null ? key === "constructor" && !inType(ts, node)
+      : names ? names.includes("constructor") : ts.isElementAccessExpression(node) && callable(checker.getTypeAtLocation(node.expression));
+    const outer = wrapped(ts, node);
+    const use = outer.parent;
+    return reads && !(use && ts.isPropertyAccessExpression(use) && use.expression === outer && use.name.text === "name");
+  };
+  /**
+   * Whether `node` takes hold of the global object, or of code that can: a name in `globalNames` other than to read or
+   * write one member of the global object by its name, one neither Math nor in `globalNames`, `reflectors` or
+   * `inheritedNames` (as `globalThis.fetch = …` does); `Reflect` or `Object` other than to call a member directly (`reflectorAlias`); a read of
+   * `constructor` (`readsConstructor`); a module that runs code in the program's realm, imported, required or loaded by
+   * `import()`; or `this` in sloppy-mode code outside a class. Every way to Math but its
+   * own name starts at one of these, a key or a module name the check can't read aside, so once none is in the program no
+   * typed alias of the global object (a widened `object`, a mapped or indexed type, a setter's argument) can hold Math.
+   */
+  const globalHold = node => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return realmModule(node.moduleSpecifier);
+    if (ts.isExternalModuleReference(node)) return realmModule(node.expression);
+    if (ts.isCallExpression(node) && realmModule(node.arguments[0])) return true;
+    if (readsConstructor(node) || reflectorAlias(node)) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return sloppyFile && !ts.findAncestor(node, ts.isClassLike);
+    if (!ts.isIdentifier(node) || !globalNames.includes(node.text) || declarationName(node) || inType(ts, node)) return false;
+    const symbol = symbolOf(node);
+    if (symbol === undefined || !(symbol.declarations ?? []).every(declaration => library(declaration) || declaration.getSourceFile().isDeclarationFile)) return false;
+    const outer = wrapped(ts, node);
+    const member = outer.parent;
+    return node.text === "eval" || node.text === "Function" || !member || !ts.isPropertyAccessExpression(member) || member.expression !== outer
+      || [...globalNames, ...reflectors, ...inheritedNames, "Math"].includes(member.name.text);
+  };
+  const mathMention = node => {
+    if (reaches(node, "Math", inUnit)) loseMath(node, "math-reach");
+    else if (handsOn(node, "Math")) loseMath(node, "math-handed");
+    else if (globalHold(node)) loseMath(node, "global-hold");
+    if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
+      const symbol = symbolOf(node);
+      if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
+        const member = node.parent;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node) loseMath(node, "math-value");
+        else if (written(ts, member)) loseMath(member, "math-write");
+      }
+    }
+    ts.forEachChild(node, mathMention);
+  };
+  for (const file of unitFiles(ts, program, undefined)) {
+    inUnit = files.includes(file);
+    sloppyFile = sloppy(file);
+    mathMention(file);
+  }
+  for (const [, entry] of functions) {
+    for (const { index, binding } of entry.parameters) {
+      if (dynamicImport || entry.escapes.length) binding.broken = true;
+      for (const call of entry.calls) {
+        const spread = call.arguments.findIndex(argument => ts.isSpreadElement(argument));
+        if (spread !== -1 && spread <= index) binding.broken = true;
+        else if (index < call.arguments.length) binding.sources.push(call.arguments[index]);
+        else if (!binding.defaulted) binding.broken = true;
+      }
+    }
+  }
+  const numbers = new Set([...bindings].filter(([, binding]) => !binding.broken).map(([symbol]) => symbol));
+  const always = [ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken, ts.SyntaxKind.AsteriskAsteriskToken, ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.BarToken, ts.SyntaxKind.CaretToken, ts.SyntaxKind.LessThanLessThanToken, ts.SyntaxKind.GreaterThanGreaterThanToken, ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken];
+  const number = expression => {
+    const at = unwrapped(ts, expression);
+    if (!at) return false;
+    if (ts.isNumericLiteral(at) || ts.isBigIntLiteral(at) || ts.isPostfixUnaryExpression(at)) return true;
+    if (ts.isPrefixUnaryExpression(at)) return [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken, ts.SyntaxKind.TildeToken, ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(at.operator);
+    if (ts.isBinaryExpression(at)) {
+      const operator = at.operatorToken.kind;
+      if (always.includes(operator)) return true;
+      if (operator === ts.SyntaxKind.PlusToken) return number(at.left) && number(at.right);
+      if (operator === ts.SyntaxKind.CommaToken) return number(at.right);
+      return false;
+    }
+    if (ts.isConditionalExpression(at)) return number(at.whenTrue) && number(at.whenFalse);
+    if (ts.isIdentifier(at)) return numbers.has(symbolOf(at));
+    if (ts.isCallExpression(at)) {
+      const callee = unwrapped(ts, at.expression);
+      if (!(mathKept || trustMath) || !callee || !ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== "Math" || !numericMath.includes(callee.name.text)) return false;
+      const declarations = symbolOf(callee.expression)?.declarations ?? [];
+      return declarations.length > 0 && declarations.every(library);
+    }
+    return false;
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const symbol of [...numbers]) {
+      if (bindings.get(symbol).sources.every(number)) continue;
+      numbers.delete(symbol);
+      changed = true;
+    }
+  }
+  // The parameters some element read is keyed by, through the bindings and `+`s that feed its key.
+  const keyed = new Set();
+  const demand = expression => {
+    const at = unwrapped(ts, expression);
+    if (!at) return;
+    if (ts.isIdentifier(at)) {
+      const symbol = symbolOf(at);
+      const binding = bindings.get(symbol);
+      if (binding === undefined || keyed.has(symbol)) return;
+      keyed.add(symbol);
+      for (const source of binding.sources) demand(source);
+    } else if (ts.isBinaryExpression(at) && (at.operatorToken.kind === ts.SyntaxKind.PlusToken || at.operatorToken.kind === ts.SyntaxKind.CommaToken)) {
+      if (at.operatorToken.kind === ts.SyntaxKind.PlusToken) demand(at.left);
+      demand(at.right);
+    } else if (ts.isConditionalExpression(at)) {
+      demand(at.whenTrue);
+      demand(at.whenFalse);
+    }
+  };
+  const reads = node => {
+    if (ts.isElementAccessExpression(node)) demand(node.argumentExpression);
+    ts.forEachChild(node, reads);
+  };
+  for (const file of files) reads(file);
+  const causes = source => {
+    const found = [];
+    for (const [, entry] of functions) {
+      const parameters = entry.parameters.filter(({ symbol }) => keyed.has(symbol));
+      if (!parameters.length) continue;
+      for (const escape of entry.escapes) if (escape.getSourceFile() === source) found.push({ node: escape, kind: "key-function" });
+      for (const call of entry.calls) {
+        if (call.getSourceFile() !== source) continue;
+        const spread = call.arguments.findIndex(argument => ts.isSpreadElement(argument));
+        const bad = parameters.some(({ index, binding }) => (spread !== -1 && spread <= index) || (index < call.arguments.length ? !number(call.arguments[index]) : !binding.defaulted));
+        if (bad) found.push({ node: call, kind: "key-argument" });
+      }
+    }
+    return found;
+  };
+  return { number, causes, mathLost: mathKept ? undefined : mathLost };
+};
+/** The text a member name or key spells, when it spells one: an identifier, a string or template with no substitution, or a number, in brackets, parentheses or behind a cast or not. */
+const spelled = (ts, name) => {
+  const at = name && ts.isComputedPropertyName(name) ? unwrapped(ts, name.expression) : unwrapped(ts, name);
+  return at && (ts.isIdentifier(at) || ts.isPrivateIdentifier?.(at) || ts.isStringLiteralLike(at) || ts.isNumericLiteral(at)) ? at.text : undefined;
+};
+/** Whether `key`, an element access's key, is a literal: a string or template with no substitution, or a number. */
+const literalKey = (ts, key) => {
+  const at = unwrapped(ts, key);
+  return Boolean(at && (ts.isStringLiteralLike(at) || ts.isNumericLiteral(at) || (ts.isPrefixUnaryExpression(at) && at.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(at.operand))));
+};
+
+/**
+ * Everything in `source`, a file of `program`, that could define or redefine a property on an object, each as `{ line, kind, text }`: the
+ * whole file, module scope, test callbacks and function bodies alike. The admitted forms are listed; every other one of
+ * these constructs refuses.
+ *
+ * - `getter`, `setter`, `auto-accessor`: a `get` or `set` accessor with a body, in an object literal or a class, and a
+ *   class field declared `accessor`. None is admitted.
+ * - `global`: a value mention of a name in `reachingGlobals`. Admitted only as `Object.<member>(…)`, a direct call of a
+ *   member in `pureObjectCalls`; `const O = Object`, `Object.keys` as a value and `globalThis.Proxy` refuse.
+ * - `module-this`: `this` outside every function and class, which is the module's own scope.
+ * - `name`: a member read, an element read, an object-literal key or a destructuring key spelled as one of
+ *   `definingNames`, on any receiver.
+ * - `computed-call`: a call, `new` or tagged template whose callee is an element read with a key that isn't a literal
+ *   (`x[key](…)`), which may call any member, `__defineGetter__` included.
+ * - `dynamic-key`: any other element access with a key that isn't a literal, admitted only as a read (never a write,
+ *   `++`, `delete` or destructuring target) when the program's checker places every member of its receiver as a string,
+ *   a tuple, or TypeScript's own `Array` or `ReadonlyArray` (declared only in its library), and every member of its key
+ *   as a number (never `any`, `unknown` or `never`), neither behind a cast, and its key is a number by how it is built
+ *   (`runtimeNumbers`), since a type can lie; and a key that isn't a literal in a destructuring, an object literal or a
+ *   class.
+ * - `key-argument`: a call in `source` that passes a parameter some element read is keyed by something that isn't a
+ *   number by how it is built, or leaves it out without a default, or spreads over it.
+ * - `key-function`: a mention in `source` of a function with such a parameter, or of its module's namespace, other than
+ *   a direct call, so its arguments can't be read.
+ *
+ * A `dynamic-key` or `key-argument` problem whose key would be a number but that something in the program stops
+ * `Math`'s results counting as numbers carries `held`: the file, line and text of the first such node, and why
+ * (`MathLoss`), since that node may sit in any file of the whole tsconfig project, a test helper's included.
+ */
+function accessorProblems(ts, program, source, unit) {
+  const checker = program.getTypeChecker();
+  const library = declaredInTypeScriptLibrary;
+  const found = [];
+  const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const text = node => node.getText(source).replace(/\s+/g, " ");
+  const report = (node, kind, shown = text(node), held = undefined) => found.push({ line: lineOf(node), kind, text: shown, ...held === undefined ? {} : { held } });
+  /** Whether identifier `node` is a member's own name (`x.name`, `{ name: … }`, a member's or an enum member's name, `{ name: local } = …`), not a value. */
+  const ownName = node => {
+    const parent = node.parent;
+    if (!parent) return false;
+    if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
+    if (ts.isQualifiedName(parent)) return parent.right === node;
+    if (ts.isBindingElement(parent)) return parent.propertyName === node;
+    return (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertySignature(parent) || ts.isMethodDeclaration(parent) || ts.isMethodSignature(parent)
+      || ts.isGetAccessorDeclaration(parent) || ts.isSetAccessorDeclaration(parent) || ts.isEnumMember(parent)) && parent.name === node;
+  };
+  /** Whether `node`, a mention of `Object`, is the receiver of a direct call of a member in `pureObjectCalls`. */
+  const pureObjectCall = node => {
+    const member = node.parent;
+    if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node || !pureObjectCalls.includes(member.name.text)) return false;
+    return Boolean(member.parent && ts.isCallExpression(member.parent) && member.parent.expression === member);
+  };
+  /** Whether `node` is outside every function and class body, at the module's own scope. */
+  const moduleScope = node => {
+    for (let at = node.parent; at; at = at.parent) if ((ts.isFunctionLike(at) && !ts.isArrowFunction(at)) || ts.isClassLike(at)) return false;
+    return true;
+  };
+  /** Whether every member of a type, undefined and null left out, passes `test`. */
+  const every = (type, test) => {
+    const members = checker.getNonNullableType(type);
+    return members.isUnion() ? members.types.every(test) : test(members);
+  };
+  /** Whether `type` is a string, a tuple, or TypeScript's own `Array` or `ReadonlyArray`, declared only in its library: no class, interface or augmentation of the unit's. */
+  const indexable = type => {
+    if ((type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isTupleType?.(type)) return true;
+    const symbol = type.getSymbol();
+    const declarations = symbol?.declarations ?? [];
+    return ["Array", "ReadonlyArray"].includes(symbol?.getName()) && declarations.length > 0 && declarations.every(library);
+  };
+  /** Whether `node` is behind an `as`, `<T>` or `satisfies` cast, which can make any value pass for another. */
+  const cast = node => {
+    for (let at = node; at && (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isTypeAssertionExpression(at) || ts.isNonNullExpression(at) || (ts.isSatisfiesExpression?.(at) ?? false)); at = at.expression) {
+      if (!ts.isParenthesizedExpression(at) && !ts.isNonNullExpression(at)) return true;
+    }
+    return false;
+  };
+  const numbers = runtimeNumbers(ts, program, unit);
+  // The same keys as they would be if Math's results counted as numbers, read only when something stops them counting.
+  const trusted = numbers.mathLost === undefined ? undefined : runtimeNumbers(ts, program, unit, true);
+  const held = (() => {
+    if (numbers.mathLost === undefined) return undefined;
+    const { node, reason } = numbers.mathLost;
+    // A name is shown with the member read or call it is the object of: `(globalThis as T)[key]`, not `globalThis`.
+    const outer = wrapped(ts, node);
+    const use = outer.parent;
+    const shown = use && (ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use) || ts.isCallExpression(use)) && use.expression === outer ? use : outer;
+    const file = shown.getSourceFile();
+    return { file: file.fileName, line: file.getLineAndCharacterOfPosition(shown.getStart(file)).line + 1, text: shown.getText(file).replace(/\s+/g, " "), reason };
+  })();
+  /** Whether `access` reads, and doesn't write, an element of a string, a tuple or TypeScript's own array by a key that is a number by how it is built, neither behind a cast, so it reads an element and no other member. */
+  const numericIndexBy = (keys, access) => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
+    && every(checker.getTypeAtLocation(access.expression), indexable)
+    && every(checker.getTypeAtLocation(access.argumentExpression), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)
+    && keys.number(access.argumentExpression);
+  const numericIndex = access => numericIndexBy(numbers, access);
+  const visit = node => {
+    if ((ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body) {
+      report(node.name ?? node, ts.isGetAccessorDeclaration(node) ? "getter" : "setter", `${ts.isGetAccessorDeclaration(node) ? "get" : "set"} ${text(node.name)}`);
+    }
+    if (ts.isPropertyDeclaration(node) && (node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.AccessorKeyword)) report(node.name, "auto-accessor", `accessor ${text(node.name)}`);
+    if (ts.isIdentifier(node) && reachingGlobals.includes(node.text) && !ownName(node) && !inType(ts, node) && !(node.text === "Object" && pureObjectCall(node))) {
+      const parent = node.parent;
+      report(node, "global", text(parent && ((ts.isPropertyAccessExpression(parent) && parent.expression === node) || (ts.isElementAccessExpression(parent) && parent.expression === node) || (ts.isNewExpression(parent) && parent.expression === node)) ? parent : node));
+    }
+    if (node.kind === ts.SyntaxKind.ThisKeyword && moduleScope(node)) report(node, "module-this");
+    if (ts.isPropertyAccessExpression(node) && definingNames.includes(node.name.text)) report(node.name, "name", text(node));
+    if (ts.isElementAccessExpression(node) && definingNames.includes(spelled(ts, node.argumentExpression))) report(node, "name", text(node));
+    if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) && definingNames.includes(spelled(ts, node.name))) report(node.name, "name", text(node.name));
+    if (ts.isBindingElement(node) && definingNames.includes(spelled(ts, node.propertyName ?? node.name))) report(node, "name", text(node));
+    if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
+      const callee = unwrapped(ts, ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
+      if (callee && ts.isElementAccessExpression(callee) && !literalKey(ts, callee.argumentExpression)) report(node, "computed-call", text(node));
+    }
+    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression) && !numericIndex(node)) report(node, "dynamic-key", text(node), trusted && numericIndexBy(trusted, node) ? held : undefined);
+    if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && !literalKey(ts, node.propertyName.expression)) report(node, "dynamic-key", text(node));
+    if (ts.isComputedPropertyName(node) && node.parent && (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) && !literalKey(ts, node.expression)) report(node, "dynamic-key", text(node));
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const stillCaused = new Set(trusted === undefined ? [] : trusted.causes(source).map(cause => cause.node));
+  const fineIfMath = new Set(trusted === undefined ? [] : numbers.causes(source).map(cause => cause.node).filter(node => !stillCaused.has(node)));
+  for (const cause of numbers.causes(source)) report(cause.node, cause.kind, text(cause.node), fineIfMath.has(cause.node) ? held : undefined);
+  const seen = new Set();
+  return found.filter(problem => {
+    const key = `${problem.line}\0${problem.kind}\0${problem.text}`;
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+return { pureObjectCalls, reachingGlobals, definingNames, numericMath, accessorProblems };
+})();
+
+// backends/lemmascript/closures.mjs
+const module_backends_lemmascript_closures_mjs = (() => {
+// Reads one TypeScript file for closures.ts with the TypeScript compiler API the pinned lsc carries (`ts`), the parser lsc
+// itself reads the file with: its functions, the names each declaration binds, and each closure that captures, or
+// function that uses, what the rule in closures.ts refuses. closures.ts loads `ts`, reads the files, follows imports and
+// words what an import is.
+
+/**
+ * The names a file states an extern contract for: each `//@ extern <name>` whose comment lines end at a function
+ * declaration, as lsc reads it (a `declare function` or a function with a body, exported or not). An `//@ extern` with
+ * no name, or one that no function declaration follows, names nothing.
+ */
+function externContracts(source) {
+  const lines = source.split("\n");
+  const names = new Set();
+  for (const [index, line] of lines.entries()) {
+    const name = /^\s*\/\/@\s*extern[ \t]+(\S+)/.exec(line)?.[1];
+    if (name === undefined) continue;
+    let next = index + 1;
+    while (next < lines.length && /^\s*(?:\/\/.*)?$/.test(lines[next])) next++;
+    if (/^\s*(?:export\s+)?(?:declare\s+)?(?:async\s+)?function\b/.test(lines[next] ?? "")) names.add(name);
+  }
+  return names;
+}
+
+/** One token that is a literal of a primitive type: a number, a bigint, `true` or `false`, a string, or a template with no `${}`. A unary minus or plus is part of the number. */
+const primitiveLiteral = [
+  /^[-+]?(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)$/,
+  /^[-+]?(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*)n$/,
+  /^(?:true|false)$/,
+  /^"(?:[^"\\\n]|\\.)*"$/,
+  /^'(?:[^'\\\n]|\\.)*'$/,
+  /^`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`$/,
+];
+const isLiteral = text => primitiveLiteral.some(literal => literal.test(text));
+const identifierOnly = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
+/** The text of a string literal with no escape, or nothing. */
+const unquoted = text => /^(["'])([^"'\\\n]*)\1$/.exec(text)?.[2];
+/** Whitespace and comments, from where it starts. */
+const trivia = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/y;
+
+/** A SPOT file, `<name>.test.ts` beside the code, as the trust gate names one. */
+const isSpotFile = file => /\.test\.[cm]?[jt]sx?$/.test(file);
+const runnerNames = new Set(["test", "it", "describe", "suite"]);
+const runnerModifiers = new Set(["skip", "only", "todo"]);
+
+/** Why a binding may not be captured, or nothing when it may: a primitive `const` literal or a primitive parameter of an enclosing function. */
+function whyNot(binding) {
+  if (!binding.owner) return `a binding of the module's own scope, declared on line ${binding.line}`;
+  if (binding.kind === "let" || binding.kind === "var") return `a \`${binding.kind}\` variable declared on line ${binding.line}`;
+  if (binding.kind === "const") return binding.primitive ? undefined : `a \`const\` on line ${binding.line} whose value isn't a literal of a primitive type`;
+  if (binding.kind === "parameter") return binding.primitive ? undefined : `a parameter, on line ${binding.line}, not annotated number, string, boolean or bigint`;
+  return `a ${binding.kind} declared on line ${binding.line}`;
+}
+
+/** Why a function may not mention a module-scope binding that isn't an import, or nothing when it may: a function, or a `const` bound to a primitive literal or to a function. */
+function whyNotState(binding) {
+  if (binding.kind === "function" || (binding.kind === "const" && (binding.primitive || binding.callable))) return undefined;
+  if (binding.kind === "let" || binding.kind === "var" || binding.kind === "const") {
+    return `a module-scope \`${binding.kind}\` declared on line ${binding.line}${binding.kind === "const" ? " whose value isn't a primitive literal or a function" : ""}`;
+  }
+  return `a module-scope ${binding.kind} declared on line ${binding.line}, used as a value`;
+}
+
+/**
+ * Reads `text`, the TypeScript of `file`, with `ts`, and finds what closures.ts's rule refuses in it. `importReason` says
+ * why a function may not use an import binding of the file, or nothing when it may; for a mention an `//@ extern` line
+ * names, it is given that line's member (`""` when the line names the binding itself). Returns `{ unreadable: { line,
+ * reason, parse } }` when the parser reports a syntax error (`parse`) or the file holds a construct the rule doesn't
+ * classify; otherwise the file's functions, bindings and problems, and what closures.ts asks of a file it imports from.
+ */
+async function fileFindings(ts, file, text, importReason) {
+  const scriptKind = /\.tsx$/i.test(file) ? ts.ScriptKind.TSX : /\.jsx$/i.test(file) ? ts.ScriptKind.JSX : /\.[cm]?js$/i.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true, scriptKind);
+  const lineOf = position => source.getLineAndCharacterOfPosition(position).line + 1;
+  const parseErrors = source.parseDiagnostics;
+  if (!Array.isArray(parseErrors)) return { unreadable: { line: 1, reason: "the TypeScript compiler doesn't list what it couldn't read", parse: true } };
+  if (parseErrors.length) {
+    const first = [...parseErrors].sort((a, b) => (a.start ?? 0) - (b.start ?? 0))[0];
+    return { unreadable: { line: lineOf(first.start ?? 0), reason: ts.flattenDiagnosticMessageText(first.messageText, " ").replace(/\.$/, ""), parse: true } };
+  }
+
+  /** Where a declaration's own words start: past `export`, `default` and `declare`, at `async`, `abstract`, `const` or its keyword. */
+  const headStart = node => {
+    const modifiers = node.modifiers ?? [];
+    const kept = modifiers.find(modifier => ![ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.DefaultKeyword, ts.SyntaxKind.DeclareKeyword].includes(modifier.kind));
+    if (kept !== undefined) return kept.getStart(source);
+    if (!modifiers.length) return node.getStart(source);
+    trivia.lastIndex = modifiers[modifiers.length - 1].end;
+    trivia.exec(text);
+    return trivia.lastIndex;
+  };
+
+  // Every function with a body: an arrow, a `function` expression or declaration, async or a generator. A method, an
+  // accessor or a constructor isn't one: lsc 0.6.6 never generates Lean for one.
+  const all = [];
+  const functionAt = new Map();
+  const findFunctions = node => {
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && node.body !== undefined) {
+      const start = headStart(node);
+      const fn = { node, start, line: lineOf(start), arrow: ts.isArrowFunction(node), ...node.name !== undefined && ts.isIdentifier(node.name) ? { name: node.name.text } : {} };
+      all.push(fn);
+      functionAt.set(node, fn);
+    }
+    ts.forEachChild(node, findFunctions);
+  };
+  findFunctions(source);
+  /** The innermost function `node` is inside, not counting itself. */
+  const ownerOf = node => {
+    for (let at = node.parent; at !== undefined; at = at.parent) if (functionAt.has(at)) return functionAt.get(at);
+    return undefined;
+  };
+  /** Whether `inner` is `outer` or inside it. */
+  const within = (outer, inner) => {
+    for (let at = inner; at !== undefined; at = at.parent) if (at === outer) return true;
+    return false;
+  };
+  const closures = all.filter(fn => fn.arrow || ownerOf(fn.node) !== undefined);
+
+  // The names each declaration binds. A destructuring pattern binds its names, not its keys or defaults.
+  const namesOf = name => ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(element => ts.isOmittedExpression(element) ? [] : namesOf(element.name));
+  const bindings = [];
+  const unclassified = [];
+  const findBindings = node => {
+    if (ts.isVariableDeclarationList(node)) {
+      const scoped = node.flags & ts.NodeFlags.BlockScoped;
+      const kind = scoped === ts.NodeFlags.Let ? "let" : scoped === ts.NodeFlags.Const ? "const" : scoped === 0 ? "var" : undefined;
+      if (kind === undefined) unclassified.push({ position: node.getStart(source), what: "a `using` declaration" });
+      else if ((ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent)) && node.parent.initializer === node) {
+        const start = node.parent.getStart(source);
+        for (const declaration of node.declarations) for (const name of namesOf(declaration.name)) bindings.push({ name, kind, line: lineOf(start), start, owner: ownerOf(node.parent), primitive: false });
+      } else {
+        const start = node.getStart(source);
+        for (const declaration of node.declarations) {
+          const simple = ts.isIdentifier(declaration.name);
+          const initializer = declaration.initializer;
+          const primitive = kind === "const" && simple && initializer !== undefined && isLiteral(initializer.getText(source));
+          const value = kind === "const" && simple && initializer !== undefined ? functionAt.get(initializer) : undefined;
+          for (const name of namesOf(declaration.name)) {
+            bindings.push({ name, kind, line: lineOf(start), start, owner: ownerOf(node), primitive, callable: value !== undefined, ...value !== undefined ? { value } : {}, ...ts.isVariableStatement(node.parent) ? { statement: node.parent } : {} });
+          }
+        }
+      }
+    } else if (ts.isCatchClause(node) && node.variableDeclaration !== undefined) {
+      const start = node.parent.getStart(source);
+      for (const name of namesOf(node.variableDeclaration.name)) bindings.push({ name, kind: "catch variable", line: lineOf(start), start, owner: ownerOf(node.parent), primitive: false });
+    } else if (ts.isClassDeclaration(node) && node.name !== undefined) {
+      const start = headStart(node);
+      bindings.push({ name: node.name.text, kind: "class", line: lineOf(start), start, owner: ownerOf(node), primitive: false, statement: node });
+    } else if (ts.isEnumDeclaration(node)) {
+      const start = headStart(node);
+      bindings.push({ name: node.name.text, kind: "enum", line: lineOf(start), start, owner: ownerOf(node), primitive: false, statement: node });
+    } else if (ts.isModuleDeclaration(node) && ts.isIdentifier(node.name) && !ts.isModuleDeclaration(node.parent) && !(node.flags & ts.NodeFlags.GlobalAugmentation)) {
+      const start = headStart(node);
+      bindings.push({ name: node.name.text, kind: "namespace", line: lineOf(start), start, owner: ownerOf(node), primitive: false, statement: node });
+    } else if (ts.isImportDeclaration(node)) {
+      const start = node.getStart(source);
+      const base = { kind: "import", line: lineOf(start), start, owner: ownerOf(node), primitive: false };
+      const specifier = unquoted(node.moduleSpecifier.getText(source));
+      const clause = node.importClause;
+      const readable = specifier !== undefined && node.attributes === undefined && node.assertClause === undefined;
+      if (clause !== undefined) {
+        const names = [];
+        if (clause.name !== undefined) names.push({ local: clause.name.text, name: "default", typeOnly: clause.isTypeOnly });
+        const named = clause.namedBindings;
+        if (named !== undefined && ts.isNamespaceImport(named)) names.push({ local: named.name.text, name: "*", typeOnly: clause.isTypeOnly });
+        if (named !== undefined && ts.isNamedImports(named)) {
+          for (const element of named.elements) {
+            const imported = element.propertyName ?? element.name;
+            names.push({ local: element.name.text, name: ts.isIdentifier(imported) ? imported.text : undefined, typeOnly: clause.isTypeOnly || element.isTypeOnly });
+          }
+        }
+        for (const { local, name, typeOnly } of names) bindings.push({ ...base, name: local, ...readable && name !== undefined ? { from: { specifier, name, typeOnly } } : {} });
+      }
+    } else if (ts.isImportEqualsDeclaration(node)) {
+      const start = node.getStart(source);
+      const reference = node.moduleReference;
+      const required = ts.isExternalModuleReference(reference) && ts.isStringLiteral(reference.expression) ? reference.expression.text : undefined;
+      bindings.push({ name: node.name.text, kind: "import", line: lineOf(start), start, owner: ownerOf(node), primitive: false, ...required === undefined ? {} : { required } });
+    } else if (ts.isWithStatement(node)) {
+      unclassified.push({ position: node.getStart(source), what: "a `with` statement" });
+    }
+    ts.forEachChild(node, findBindings);
+  };
+  findBindings(source);
+  const primitiveTypes = [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword, ts.SyntaxKind.BigIntKeyword];
+  for (const fn of all) {
+    for (const parameter of fn.node.parameters) {
+      const start = parameter.getStart(source);
+      const primitive = ts.isIdentifier(parameter.name) && parameter.questionToken === undefined && parameter.dotDotDotToken === undefined && parameter.type !== undefined && primitiveTypes.includes(parameter.type.kind);
+      for (const name of namesOf(parameter.name)) bindings.push({ name, kind: "parameter", line: lineOf(start), start, owner: fn, primitive });
+    }
+    // A function declaration's name is its enclosing function's, or the module's; a function expression's only its own.
+    if (fn.name !== undefined) bindings.push({ name: fn.name, kind: "function", line: fn.line, start: fn.start, owner: ts.isFunctionDeclaration(fn.node) ? ownerOf(fn.node) : fn, primitive: false, fn, ...ts.isFunctionDeclaration(fn.node) ? { statement: fn.node } : {} });
+  }
+  if (unclassified.length) {
+    const first = unclassified.sort((a, b) => a.position - b.position)[0];
+    return { unreadable: { line: lineOf(first.position), reason: `${first.what}, which the check doesn't classify`, parse: false } };
+  }
+  const named = new Map();
+  for (const binding of bindings.sort((a, b) => a.start - b.start)) named.set(binding.name, [...named.get(binding.name) ?? [], binding]);
+
+  // The functions a SPOT file hands to node:test's `test`, `it`, `describe` or `suite` (or their `skip`, `only` and
+  // `todo`) in a module-scope statement that is that call alone, with no `//@` in it: lsc 0.6.6 reads none of them.
+  const callbacks = [];
+  if (isSpotFile(file)) {
+    const runners = bindings.filter(binding => binding.owner === undefined && binding.kind === "import" && binding.from?.specifier === "node:test" && !binding.from.typeOnly && identifierOnly.test(binding.name));
+    const isName = (node, name) => ts.isIdentifier(node) && node.text === name;
+    const isRunner = callee => runners.some(({ name: local, from: { name } }) => {
+      if (name === "*") {
+        return ts.isPropertyAccessExpression(callee) && callee.questionDotToken === undefined && (
+          (isName(callee.expression, local) && runnerNames.has(callee.name.text))
+          || (ts.isPropertyAccessExpression(callee.expression) && callee.expression.questionDotToken === undefined && isName(callee.expression.expression, local) && runnerNames.has(callee.expression.name.text) && runnerModifiers.has(callee.name.text)));
+      }
+      if (name !== "default" && !runnerNames.has(name)) return false;
+      return isName(callee, local) || (ts.isPropertyAccessExpression(callee) && callee.questionDotToken === undefined && isName(callee.expression, local) && runnerModifiers.has(callee.name.text));
+    });
+    for (const statement of source.statements) {
+      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+      const call = statement.expression;
+      if (call.typeArguments !== undefined || call.questionDotToken !== undefined || !isRunner(call.expression)) continue;
+      const whole = statement.getText(source);
+      const callText = call.getText(source);
+      if (!whole.startsWith(callText) || !/^\s*;?$/.test(whole.slice(callText.length)) || /\/\/@/.test(whole)) continue;
+      for (const argument of call.arguments) if (functionAt.has(argument)) callbacks.push(functionAt.get(argument));
+    }
+  }
+  /** Whether lsc never reads `fn`: a function a test file hands to node:test, or one inside it. */
+  const unread = fn => callbacks.some(callback => within(callback.node, fn.node));
+  /** The names `node` mentions in a value, in order: each identifier outside a type, which TypeScript erases, and each `this`, which names a `this` parameter. A property's name counts. */
+  const inert = node => (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) || ts.isTypeParameterDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node);
+  const mentions = node => {
+    const found = [];
+    const walk = at => {
+      if (inert(at)) return;
+      if (ts.isIdentifier(at)) found.push({ node: at, text: at.text });
+      else if (at.kind === ts.SyntaxKind.ThisKeyword) found.push({ node: at, text: "this" });
+      ts.forEachChild(at, walk);
+    };
+    walk(node);
+    return found;
+  };
+  const declares = (fn, name) => named.get(name)?.some(binding => binding.owner === fn) ?? false;
+
+  const problems = [];
+  const reported = new Set();
+  for (const closure of closures.filter(closure => !unread(closure)).sort((a, b) => a.start - b.start)) {
+    const inside = all.filter(fn => within(closure.node, fn.node));
+    for (const leaf of mentions(closure.node)) {
+      if (inside.some(fn => within(fn.node, leaf.node) && declares(fn, leaf.text))) continue;
+      const visible = (named.get(leaf.text) ?? []).filter(binding => binding.owner === undefined || (binding.owner !== closure && within(binding.owner.node, closure.node)));
+      const bad = visible.find(binding => whyNot(binding) !== undefined);
+      if (bad === undefined || reported.has(bad)) continue;
+      reported.add(bad);
+      problems.push({ kind: "closure", line: closure.line, at: closure, detail: `a closure captures \`${bad.name}\`, ${whyNot(bad)}. LemmaScript's Lean translation copies a captured value when it makes the closure, so a closure is only faithful when it captures nothing but primitive \`const\` literals and parameters annotated number, string, boolean or bigint` });
+    }
+  }
+
+  /** Whether `fn` declares `name` for the whole of its body: as a parameter, a `var`, or a statement of the body itself, never a loop's or a catch's variable or one in a block inside it. */
+  const shadows = (fn, name) => (named.get(name) ?? []).some(binding => binding.owner === fn
+    && (binding.kind === "parameter" || binding.kind === "var"
+      || (["let", "const", "function", "class", "enum"].includes(binding.kind) && binding.statement !== undefined && fn.node.body !== undefined && ts.isBlock(fn.node.body) && binding.statement.parent === fn.node.body)));
+  const externs = externContracts(text);
+  /** The `//@ extern` line that states a contract for this mention of an import: `""` for `//@ extern <name>`, the member for `<name>.<member>`, or undefined when none does. */
+  const externOf = leaf => {
+    if (externs.has(leaf.text)) return "";
+    const member = /^\s*\.\s*([A-Za-z_$][\w$]*)/.exec(text.slice(leaf.node.end, leaf.node.end + 200))?.[1];
+    return member !== undefined && externs.has(`${leaf.text}.${member}`) ? member : undefined;
+  };
+  const reportedState = new Set();
+  for (const fn of all.filter(fn => !closures.includes(fn) && !unread(fn)).sort((a, b) => a.start - b.start)) {
+    const inside = all.filter(inner => within(fn.node, inner.node));
+    for (const leaf of mentions(fn.node)) {
+      if (inside.some(inner => within(inner.node, leaf.node) && shadows(inner, leaf.text))) continue;
+      let bad;
+      for (const binding of named.get(leaf.text) ?? []) {
+        const why = binding.owner !== undefined ? undefined : binding.kind === "import" ? await importReason(binding, externOf(leaf)) : whyNotState(binding);
+        if (why !== undefined) {
+          bad = { binding, why };
+          break;
+        }
+      }
+      if (bad === undefined || reportedState.has(`${fn.start}:${bad.binding.start}:${bad.binding.name}`)) continue;
+      reportedState.add(`${fn.start}:${bad.binding.start}:${bad.binding.name}`);
+      const who = fn.name === undefined ? `the function on line ${fn.line}` : `\`${fn.name}\``;
+      problems.push({ kind: "module-state", line: fn.line, at: fn, detail: `${who} mentions \`${bad.binding.name}\`, ${bad.why}. lsc models module-scope state as fixed: it translates a module-scope binding as a Lean \`def\` that never changes, or leaves it out, and an imported function as an opaque one whose \`//@\` contract is an axiom, so a proof can say what node falsifies once anything changes it: this function, a call, another function or another module. A function may use only the module's functions, its types, its \`const\`s bound to primitive literals, and such functions and constants imported from the repository: pass any other state in and return the new state instead` });
+    }
+  }
+
+  /** Every comment of the file, by where it starts: each token's leading comments, and those after it on its line. */
+  const comments = new Map();
+  const collect = node => {
+    const children = node.getChildren(source);
+    if (!children.length) {
+      for (const range of [...ts.getLeadingCommentRanges(text, node.pos) ?? [], ...ts.getTrailingCommentRanges(text, node.end) ?? []]) comments.set(range.pos, { pos: range.pos, end: range.end, text: text.slice(range.pos, range.end) });
+    }
+    for (const child of children) collect(child);
+  };
+  let collected = false;
+  /** The `//@` comments in `fn`, or in the comments right before the module statement that holds it, where lsc reads a function's contract. */
+  const annotations = fn => {
+    if (!collected) {
+      collect(source);
+      collected = true;
+    }
+    const statement = source.statements.find(statement => within(statement, fn.node));
+    const before = statement === undefined ? 0 : statement.pos;
+    const after = statement === undefined ? 0 : statement.getStart(source);
+    return [...comments.values()].filter(comment => /^\/\/@/.test(comment.text) && ((comment.pos >= fn.start && comment.end <= fn.node.end) || (comment.pos >= before && comment.end <= after)));
+  };
+  /** Whether a `//@` annotation sits in `fn`, or in the comments right before the module statement that holds it. */
+  const annotated = fn => annotations(fn).length > 0;
+  /**
+   * The `//@ type <name> <type>` lines among `fn`'s annotations that name one of its parameters or its result
+   * (`\\result`), which give that binder another type than TypeScript declares, as lsc reads them.
+   */
+  const typed = fn => {
+    const names = new Set(["\\result", ...fn.node.parameters.flatMap(parameter => namesOf(parameter.name))]);
+    const seen = new Set();
+    return annotations(fn).sort((a, b) => a.pos - b.pos).flatMap(comment => {
+      const found = /^\/\/@\s*type\s+(\S+)\s+(\S+)\s*$/.exec(comment.text.trim());
+      if (!found || !names.has(found[1]) || seen.has(found[1])) return [];
+      seen.add(found[1]);
+      return [{ name: found[1], type: found[2], line: source.getLineAndCharacterOfPosition(comment.pos).line + 1 }];
+    });
+  };
+
+  /** How the module exports `name`, read from its export statements, and the modules its `export *` statements hand on, which may export it when none of its own does. */
+  const exportOf = name => {
+    const stars = [];
+    const local = declared => {
+      const candidates = bindings.filter(binding => binding.owner === undefined && binding.name === declared);
+      return candidates.length === 1 ? { binding: candidates[0] } : { why: `as \`${declared}\`, which it doesn't declare once at module scope` };
+    };
+    const has = (node, kind) => (node.modifiers ?? []).some(modifier => modifier.kind === kind);
+    for (const statement of source.statements) {
+      if (ts.isExportAssignment(statement)) {
+        if (statement.isExportEquals || name !== "default") continue;
+        const value = statement.expression;
+        if (functionAt.has(value)) return { found: { fn: functionAt.get(value) }, stars };
+        return { found: ts.isIdentifier(value) ? local(value.text) : { why: "as a default that is neither a function nor a name" }, stars };
+      }
+      if (ts.isExportDeclaration(statement)) {
+        if (statement.isTypeOnly) continue;
+        const specifier = statement.moduleSpecifier === undefined ? undefined : unquoted(statement.moduleSpecifier.getText(source));
+        const clause = statement.exportClause;
+        if (clause !== undefined && ts.isNamedExports(clause)) {
+          for (const element of clause.elements) {
+            if (element.isTypeOnly) continue;
+            const ids = [element.propertyName, element.name].filter(id => id !== undefined);
+            if (!ids.every(id => ts.isIdentifier(id))) return { found: { why: "in an export list it can't read" }, stars };
+            if (element.name.text !== name) continue;
+            if (statement.moduleSpecifier === undefined) return { found: local(ids[0].text), stars };
+            return { found: specifier === undefined ? { why: "from a module it names in a way it can't read" } : { reexport: { specifier, name: ids[0].text } }, stars };
+          }
+          continue;
+        }
+        if (statement.moduleSpecifier !== undefined) {
+          if (clause !== undefined) {
+            if (clause.name.text === name) return { found: { why: "as a whole module, whose members the check doesn't follow" }, stars };
+            continue;
+          }
+          if (specifier === undefined) return { found: { why: "perhaps through an `export *` from a module it names in a way it can't read" }, stars };
+          stars.push(specifier);
+        }
+        continue;
+      }
+      if (!has(statement, ts.SyntaxKind.ExportKeyword) || has(statement, ts.SyntaxKind.DeclareKeyword) || ts.isImportEqualsDeclaration(statement)) continue;
+      if (has(statement, ts.SyntaxKind.DefaultKeyword)) {
+        if (name !== "default") continue;
+        if (functionAt.has(statement)) return { found: { fn: functionAt.get(statement) }, stars };
+        return { found: { why: "as a default that is neither a function nor a name" }, stars };
+      }
+      const binding = bindings.find(candidate => candidate.owner === undefined && candidate.name === name && (candidate.statement === statement || candidate.fn?.node === statement));
+      if (binding !== undefined) return { found: { binding }, stars };
+    }
+    return { stars };
+  };
+
+  /** The function a module-scope binding names: its `function` declaration, or the arrow or `function` expression its `const` is bound to. */
+  const functionOf = binding => binding.kind === "function" ? binding.fn : binding.kind === "const" && binding.callable ? binding.value : undefined;
+  /** The first problem in `fn` or a function inside it. */
+  const problemIn = fn => problems.find(problem => within(fn.node, problem.at.node));
+  /** Every problem in `fn` or a function inside it. */
+  const problemsIn = fn => problems.filter(problem => within(fn.node, problem.at.node));
+
+  // Names lsc may tie to another binding than TypeScript does: lsc releases before 0.6.15 dropped the braces of a block
+  // that stands on its own, so in their Lean that block's declarations stayed in scope after it. The check doesn't rest
+  // on lsc's renaming them since: a bare block that declares a name is refused, and so is any declaration that hides a
+  // name of a scope around it, short of the module's.
+  const scoped = [];
+  const declaredBy = statement => {
+    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(declaration => namesOf(declaration.name).map(name => ({ name, node: declaration })));
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) && statement.name !== undefined) return [{ name: statement.name.text, node: statement }];
+    return [];
+  };
+  const standsAlone = block => ts.isBlock(block.parent) || ts.isSourceFile(block.parent) || ts.isCaseClause(block.parent) || ts.isDefaultClause(block.parent) || ts.isLabeledStatement(block.parent) || ts.isModuleBlock(block.parent);
+  /** The `var`s of a function, which belong to its whole body, outside the functions inside it. */
+  const varsOf = body => {
+    const found = [];
+    const walk = node => {
+      if (node !== body && (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))) return;
+      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.BlockScoped) === 0) for (const declaration of node.declarations) for (const name of namesOf(declaration.name)) found.push({ name, node: declaration });
+      ts.forEachChild(node, walk);
+    };
+    walk(body);
+    return found;
+  };
+  const scopes = [];
+  const moduleNames = new Map(bindings.filter(binding => binding.owner === undefined).map(binding => [binding.name, binding.line]));
+  /**
+   * Opens a scope with `names`, each refused when a scope around it inside a function declares it too. A `for` loop's
+   * counter is refused when any scope around it, the module's included, declares its name: an earlier lsc declared the
+   * counter in the scope around the loop, so after the loop its Lean read the counter where TypeScript reads the other.
+   */
+  const open = (names, inFunction, counter = false) => {
+    for (const { name, node } of names) {
+      const line = lineOf(node.getStart(source));
+      const outer = scopes.findLast(scope => (counter || scope.inFunction) && scope.names.has(name));
+      const outerLine = outer?.names.get(name) ?? (counter ? moduleNames.get(name) : undefined);
+      if (counter && outerLine !== undefined) {
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, the counter of the \`for\` on line ${line}, has the name of the \`${name}\` declared on line ${outerLine}. An earlier lsc declared a \`for\` loop's counter in the scope around the loop, so after the loop its Lean read the counter where TypeScript reads the other \`${name}\`, and the check doesn't rest on lsc's renaming it since: rename the counter` });
+      } else if (inFunction && outer !== undefined) {
+        scoped.push({ kind: "scope", line, detail: `\`${name}\`, declared on line ${line}, hides the \`${name}\` declared on line ${outerLine}. lsc's Lean has tied a reused name to another binding than TypeScript does, for a block on its own, so a name in scope may not be declared again: rename it` });
+      }
+    }
+    scopes.push({ inFunction, names: new Map(names.map(({ name, node }) => [name, lineOf(node.getStart(source))])) });
+  };
+  const visitScopes = (node, inFunction) => {
+    if (ts.isFunctionLike(node) && node.body !== undefined) {
+      const names = node.parameters.flatMap(parameter => namesOf(parameter.name).map(name => ({ name, node: parameter })));
+      if (ts.isBlock(node.body)) names.push(...node.body.statements.flatMap(declaredBy).filter(declared => !ts.isVariableDeclaration(declared.node) || (declared.node.parent.flags & ts.NodeFlags.BlockScoped) !== 0), ...varsOf(node.body));
+      for (const child of [...node.modifiers ?? [], ...node.parameters]) visitScopes(child, inFunction);
+      open(names, true);
+      if (ts.isBlock(node.body)) for (const statement of node.body.statements) visitScopes(statement, true);
+      else visitScopes(node.body, true);
+      scopes.pop();
+      return;
+    }
+    if (ts.isBlock(node) || ts.isCaseBlock(node)) {
+      const statements = ts.isBlock(node) ? node.statements : node.clauses.flatMap(clause => clause.statements);
+      const names = statements.flatMap(declaredBy).filter(declared => !ts.isVariableDeclaration(declared.node) || (declared.node.parent.flags & ts.NodeFlags.BlockScoped) !== 0);
+      if (ts.isBlock(node) && standsAlone(node) && statements.flatMap(declaredBy).length) {
+        const line = lineOf(node.getStart(source));
+        scoped.push({ kind: "scope", line, detail: `a block on its own, \`{ }\`, declares \`${[...new Set(statements.flatMap(declaredBy).map(declared => declared.name))].join("`, `")}\`. lsc releases before 0.6.15 dropped the braces of such a block, so in their Lean what the block declared stayed in scope after it: \`const v = 1; { const v = 2; } return v;\` proved \`\\result === 2\` while node returns 1. The check doesn't rest on lsc's renaming it since: declare the names outside the block, or move the block into a function of its own` });
+      }
+      open(names, inFunction);
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    if ((ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) && node.initializer !== undefined && ts.isVariableDeclarationList(node.initializer) && (node.initializer.flags & ts.NodeFlags.BlockScoped) !== 0) {
+      open(node.initializer.declarations.flatMap(declaration => namesOf(declaration.name).map(name => ({ name, node: declaration }))), inFunction, ts.isForStatement(node));
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    if (ts.isCatchClause(node) && node.variableDeclaration !== undefined) {
+      open(namesOf(node.variableDeclaration.name).map(name => ({ name, node: node.variableDeclaration })), inFunction);
+      ts.forEachChild(node, child => visitScopes(child, inFunction));
+      scopes.pop();
+      return;
+    }
+    ts.forEachChild(node, child => visitScopes(child, inFunction));
+  };
+  for (const statement of source.statements) visitScopes(statement, false);
+  scoped.sort((a, b) => a.line - b.line);
+
+  return { problems, scoped, exportOf, functionOf, annotated, typed, problemIn, problemsIn };
+}
+return { externContracts, fileFindings };
+})();
+
+// backends/lemmascript/mutations.mjs
+const module_backends_lemmascript_mutations_mjs = (() => {
+// Finds where a LemmaScript file changes an array or object that lsc's Lean doesn't follow the change to, and where it
+// calls a function the check can't read. Takes the TypeScript compiler API lsc carries (`ts`), a program and one of its
+// source files; mutations.ts runs it and words each problem.
+
+const { declaredInTypeScriptLibrary } = module_backends_lemmascript_typescript_library_mjs;
+
+/** The methods that change their receiver: Array's, Map's and Set's mutators, whatever the receiver's type says. */
+const mutators = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
+/** The methods that read their receiver and return nothing that holds it: a fresh name stays unshared through them. */
+const nonAliasing = ["includes", "indexOf", "lastIndexOf", "join", "at", "slice", "concat", "flat", "with", "toSorted", "toReversed", "get", "has"];
+/** The array, map and set methods that hand their receiver to a callback or return a live view of it: admitted as calls, they share a fresh name. */
+const sharing = ["map", "filter", "forEach", "reduce", "reduceRight", "every", "some", "find", "findIndex", "findLast", "findLastIndex", "flatMap", "keys", "values", "entries"];
+/** The constructors a `new` may call: the standard library's collections and errors, which change nothing that exists. */
+const constructors = ["Map", "Set", "Array", "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError"];
+/** The standard library's collection types, by the name of their declaration. */
+const collections = ["Array", "ReadonlyArray", "Map", "ReadonlyMap", "Set", "ReadonlySet"];
+
+const wrapper = (ts, node) => ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || (ts.isSatisfiesExpression?.(node) ?? false);
+const skipWrappers = (ts, node) => {
+  let at = node;
+  while (wrapper(ts, at)) at = at.expression;
+  return at;
+};
+const outerWrapper = (ts, node) => {
+  let at = node;
+  while (at.parent && wrapper(ts, at.parent)) at = at.parent;
+  return at;
+};
+const functionOf = (ts, node) => {
+  for (let at = node.parent; at; at = at.parent) if (ts.isFunctionLike(at) && at.body) return at;
+  return undefined;
+};
+const within = (inner, outer) => {
+  for (let at = inner; at; at = at.parent) if (at === outer) return true;
+  return false;
+};
+const nameOf = (ts, fn) => {
+  if (fn.name && ts.isIdentifier(fn.name)) return fn.name.text;
+  if (fn.parent && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) return fn.parent.name.text;
+  return "a function";
+};
+const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);
+
+/**
+ * The problems in `source`, a file of `program`, read with `ts`: each change to an array or object lsc's Lean doesn't
+ * follow, and each call to a function the check can't read, as `{ line, function, rule, name?, kind?, detail, by? }`.
+ * `files` holds the unit's files by the program's names for them; `extracted`, for each, the functions lsc extracts from
+ * it by the name and line `lsc extract` reports (every outermost function when it has none), the ones the check reads,
+ * which leaves out a function lsc doesn't translate, such as a node:test callback in a SPOT file, even one on the line of
+ * a function lsc extracts, or a function in a namespace; `externs`, the names this file's `//@ extern` lines name.
+ *
+ * - A change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or for-in/of
+ *   target, each target on its own, a call of a method in `mutators`) is admitted only straight into a fresh name: one
+ *   bound by `const` or `let` in its function's body, not a loop's own binding, to an object or array literal or the
+ *   standard library's `new Map`/`Set`/`Array`. The change must be a statement of its own, since lsc's Lean carries a
+ *   change only through one (`const n = out.push(1)` becomes `let n := Array.push out 1`, and `out` stays), the change
+ *   mustn't sit in a for-of or for-in over that name, and no use that shares the name can run before it: one that ends
+ *   first, sits inside it, shares a loop with it whose body the name's binding is outside, or sits in a nested function.
+ *   A use shares the name unless it reads a property or element, is a change admitted here, calls a method in
+ *   `nonAliasing`, is a for-of's iterable, a spread, a bare `return name;`, or binds the name again to a new object or
+ *   array or to itself (`out = []`, `out = full ? [] : out`).
+ * - A call (a tagged template too) is admitted only to a function lsc translates in a file of the unit, or one inside
+ *   it, whose body the check reads; a name or dotted name in `externs`, which are trusted when the function they call
+ *   is a package's (declared in a declaration file or under node_modules), never one of a file of the program's own
+ *   outside the unit's, whose body the check doesn't read; `Math.*`, `Array.isArray`,
+ *   `String.fromCharCode`; a method of a string, number, boolean or bigint; or a method in `mutators`, `nonAliasing` or
+ *   `sharing` of a standard-library array, map or set. A `new` only of a standard-library collection or error. A
+ *   standard-library call is handed only values no one can call, arrow or function expressions written in place, and
+ *   the names of functions admitted above. Anything else is refused.
+ */
+function mutationProblems(ts, program, source, files, extracted = new Map(), externs = new Set()) {
+  const checker = program.getTypeChecker();
+  const found = [];
+  const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const fromLibrary = symbol => (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(declaredInTypeScriptLibrary);
+  const resolved = symbol => symbol && (symbol.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(symbol) : symbol;
+  /**
+   * The file a call's callee is declared in, when it is a function of a TypeScript file of the program's own (not a
+   * declaration file, nor a package's under node_modules) outside the unit's files: the file to add to the unit.
+   */
+  const outsideOf = call => {
+    if (!ts.isCallExpression(call)) return undefined;
+    const callee = skipWrappers(ts, call.expression);
+    const at = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    const declaration = (resolved(checker.getSymbolAtLocation(at))?.declarations ?? []).find(candidate => ts.isFunctionDeclaration(candidate) || ts.isVariableDeclaration(candidate));
+    const file = declaration?.getSourceFile().fileName;
+    return file !== undefined && !/\.d\.[cm]?ts$/.test(file) && !/(?:^|[\\/])node_modules[\\/]/.test(file) && !files.has(file) ? file : undefined;
+  };
+  const outsideFile = call => {
+    const file = outsideOf(call);
+    return file === undefined ? {} : { from: file };
+  };
+  const report = (node, fn, rule, fields) => found.push({ line: lineOf(node), function: nameOf(ts, fn), rule, ...fields });
+  const text = node => node.getText(source).replace(/\s+/g, " ");
+
+  // The functions lsc translates in a file of the unit, which the check reads there (every outermost function when
+  // `extracted` has nothing for it). `lsc extract` reports each by its name and the line it starts on. It names a function
+  // declaration at the file's top by its name (`<anonymous>` when it has none) and an arrow a variable statement there
+  // binds by its variable's, as ts-morph spells them; such a function is read when lsc reports its name at its line.
+  // lsc makes up the name of an arrow with a `//@ verify` line that a call at the top hands on, unlike any of theirs: a
+  // reported function none of them has the name and line of is one of these, and every outermost function on its line,
+  // or whose statement starts there, is read.
+  const translated = new Map();
+  const outermostOf = file => {
+    if (translated.has(file)) return translated.get(file);
+    const reported = extracted.get(file.fileName);
+    const lineIn = node => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+    const named = new Map();
+    for (const statement of file.statements) {
+      if (ts.isFunctionDeclaration(statement)) named.set(statement, statement.name?.getText(file) ?? "<anonymous>");
+      if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) if (declaration.initializer && ts.isArrowFunction(declaration.initializer)) named.set(declaration.initializer, declaration.name.getText(file));
+      }
+    }
+    const key = (name, line) => `${line} ${name}`;
+    const claimed = new Set([...named].map(([fn, name]) => key(name, lineIn(fn))));
+    const byName = new Set((reported ?? []).map(entry => key(entry.name, entry.line)));
+    const madeUp = new Set((reported ?? []).filter(entry => !claimed.has(key(entry.name, entry.line))).map(entry => entry.line));
+    const found = [];
+    const visitTop = node => {
+      if (ts.isFunctionLike(node) && node.body && !functionOf(ts, node)) {
+        const statement = node.parent && ts.isVariableDeclaration(node.parent) ? node.parent.parent?.parent : undefined;
+        if (reported === undefined || (named.has(node) && byName.has(key(named.get(node), lineIn(node)))) || madeUp.has(lineIn(node)) || (statement && madeUp.has(lineIn(statement)))) found.push(node);
+        return;
+      }
+      ts.forEachChild(node, visitTop);
+    };
+    visitTop(file);
+    translated.set(file, found);
+    return found;
+  };
+  const outermost = outermostOf(source);
+  /**
+   * Whether `fn`, a function with a body, is one the check reads: in a file of the unit, one of the functions lsc
+   * translates there or inside one, whose body the check of that file reads. A function lsc leaves out (in a namespace,
+   * say, or a file outside the unit) is one whose contract lsc takes as an axiom, and isn't read.
+   */
+  const read = fn => {
+    if (!files.has(fn.getSourceFile().fileName)) return false;
+    const checked = new Set(outermostOf(fn.getSourceFile()));
+    for (let at = fn; at; at = at.parent) if (checked.has(at)) return true;
+    return false;
+  };
+  /** Whether every declaration of `symbol` is a function this check reads; an overload's signature counts for nothing. */
+  const readable = symbol => {
+    const verdicts = (resolved(symbol)?.declarations ?? []).map(declaration => {
+      if (ts.isFunctionDeclaration(declaration)) {
+        if (declaration.body) return read(declaration);
+        const ambient = (declaration.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword);
+        return ambient ? false : undefined;
+      }
+      if (ts.isVariableDeclaration(declaration) && declaration.initializer && ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const)) {
+        const value = skipWrappers(ts, declaration.initializer);
+        return (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) && read(value);
+      }
+      return false;
+    }).filter(verdict => verdict !== undefined);
+    return verdicts.length > 0 && verdicts.every(Boolean);
+  };
+
+  /** The assignment, update, delete or loop that writes the field `access` names, at any depth of destructuring; else undefined. */
+  const writes = access => {
+    const assignment = node => ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+    let place = outerWrapper(ts, access);
+    const at = place.parent;
+    if (at && (((ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) && (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken)) || ts.isDeleteExpression(at))) return at;
+    for (let parent = place.parent; parent; place = parent, parent = parent.parent) {
+      if (assignment(parent) && parent.left === place) return parent;
+      if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return parent;
+      const pattern = ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+        || ts.isShorthandPropertyAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === place) || ts.isParenthesizedExpression(parent);
+      if (!pattern) return undefined;
+    }
+    return undefined;
+  };
+  /** Whether a loop of `fn` holds both `a` and `b`, and `binding` outside its body, so its back edge runs one before the other on the same object. */
+  const sharedLoop = (a, b, fn, binding) => {
+    for (let at = a.parent; at && at !== fn; at = at.parent) if (isLoop(ts, at) && within(b, at) && !within(binding, at.statement)) return true;
+    return false;
+  };
+  const methodName = callee => ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
+
+  /** Whether `node` makes an object or array no name holds yet: a literal, or the standard library's new Map, Set or Array. */
+  const madeFresh = node => {
+    const value = skipWrappers(ts, node);
+    return ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)
+      || (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && ["Map", "Set", "Array"].includes(value.expression.text) && fromLibrary(checker.getSymbolAtLocation(value.expression)));
+  };
+  /** Whether each value `node` may take is one `madeFresh` makes or the name `symbol` itself: `[]`, or `full ? [] : out`. */
+  const renews = (node, symbol) => {
+    const value = skipWrappers(ts, node);
+    if (ts.isConditionalExpression(value)) return renews(value.whenTrue, symbol) && renews(value.whenFalse, symbol);
+    if (ts.isIdentifier(value)) return checker.getSymbolAtLocation(value) === symbol;
+    return madeFresh(value);
+  };
+  /**
+   * Whether `use`, a use of the fresh name `symbol`, is the target of an assignment `name = value`, or a branch of its
+   * value, where each value it may take is a new object or array or the name itself, and the assignment is a statement of
+   * its own. Such an assignment binds the name to what nothing else reaches, or leaves it as it was, so it shares nothing:
+   * lsc's Lean binds the name to the same value. Used as a value (`const alias = (out = [])`), it hands the array on.
+   */
+  const renewal = (use, symbol) => {
+    let at = use;
+    while (at.parent && (wrapper(ts, at.parent) || (ts.isConditionalExpression(at.parent) && at.parent.condition !== at))) at = at.parent;
+    const assignment = at.parent;
+    if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    if (at !== assignment.left && at !== assignment.right) return false;
+    if (!statement(assignment)) return false;
+    const target = skipWrappers(ts, assignment.left);
+    return ts.isIdentifier(target) && checker.getSymbolAtLocation(target) === symbol && renews(assignment.right, symbol);
+  };
+
+  // Fresh names: a const or let bound to an object or array literal, or to the standard library's new Map, Set or Array.
+  const fresh = new Map();
+  for (const top of outermost) {
+    const visit = node => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isVariableDeclarationList(node.parent) && (node.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
+        const made = madeFresh(node.initializer);
+        // A loop's own binding is made once for the whole loop (a for's initializer) or bound to what it walks, never fresh.
+        const loop = node.parent.parent && (ts.isForOfStatement(node.parent.parent) || ts.isForInStatement(node.parent.parent) || ts.isForStatement(node.parent.parent));
+        if (made && !loop) fresh.set(checker.getSymbolAtLocation(node.name), { declaration: node, fn: functionOf(ts, node), shares: [], changes: [], walks: [] });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(top);
+  }
+
+  /** Whether `change`, an expression, is a statement of its own, the only form lsc's Lean carries a change through. */
+  const statement = change => {
+    const outer = outerWrapper(ts, change);
+    return Boolean(outer.parent && ts.isExpressionStatement(outer.parent));
+  };
+  // Every use of each fresh name, sorted into the changes it takes, the uses that share it and the loops that walk it.
+  const changeOf = use => {
+    const outer = outerWrapper(ts, use);
+    const parent = outer.parent;
+    if (!parent || !(ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) || parent.expression !== outer) return undefined;
+    const written = writes(parent);
+    // A for-of or for-in target is a change made on every turn of the loop, never a statement of its own: no fresh name's.
+    if (written && (ts.isForOfStatement(written) || ts.isForInStatement(written))) return undefined;
+    if (written) return { node: written, target: parent, resultUsed: !statement(written) };
+    const place = outerWrapper(ts, parent);
+    if (place.parent && ts.isCallExpression(place.parent) && place.parent.expression === place && mutators.includes(methodName(parent))) {
+      const call = place.parent;
+      return { node: call, target: call, resultUsed: !statement(call) };
+    }
+    return undefined;
+  };
+  for (const top of outermost) {
+    const visit = node => {
+      if (ts.isIdentifier(node)) {
+        const symbol = node.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+        const name = symbol && fresh.get(symbol);
+        if (name && node !== name.declaration.name) {
+          const outer = outerWrapper(ts, node);
+          const parent = outer.parent;
+          const change = changeOf(node);
+          if (functionOf(ts, node) !== name.fn) name.shares.push({ node: outer, anywhere: true });
+          else if (change) name.changes.push(change);
+          else if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer) {
+            const place = outerWrapper(ts, parent);
+            const call = place.parent && ts.isCallExpression(place.parent) && place.parent.expression === place ? place.parent : undefined;
+            if (call && !nonAliasing.includes(methodName(parent))) name.shares.push({ node: call });
+          } else if (parent && (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.expression === outer) name.walks.push(parent);
+          else if (parent && (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent))) {
+            // A spread copies the elements; the name itself stays unshared.
+          } else if (parent && ts.isReturnStatement(parent)) {
+            // A bare return ends the function.
+          } else if (renewal(node, symbol)) {
+            // Bound again to a new object or array, or kept as it is: `out = []`, `out = full ? [] : out`.
+          } else name.shares.push({ node: outer });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(top);
+  }
+
+  const admitted = new Set();
+  for (const [, name] of fresh) {
+    for (const change of name.changes) {
+      const fn = name.fn ?? source;
+      const where = functionOf(ts, change.node) ?? fn;
+      // A share runs before the change when it ends first, sits inside the change (`out.push(out)`, `out[0] = out`), holds
+      // it, shares a loop with it that the binding is outside, or sits in a nested function, which may run at any time.
+      const before = name.shares.find(share => share.anywhere || share.node.getEnd() <= change.node.getStart(source) || within(share.node, change.node) || within(change.node, share.node) || sharedLoop(share.node, change.node, fn, name.declaration));
+      // A change in the loop's head, its target say, counts too: it runs on every turn.
+      const walk = name.walks.find(loop => within(change.node, loop));
+      if (change.resultUsed) report(change.node, where, "result-used", { name: name.declaration.name.text, detail: text(change.node) });
+      else if (walk) report(change.node, where, "while-walked", { name: name.declaration.name.text, detail: text(change.node), by: { text: text(walk.expression), line: lineOf(walk) } });
+      else if (before) report(change.node, where, "after-share", { name: name.declaration.name.text, detail: text(change.node), by: { text: text(before.node), line: lineOf(before.node) } });
+      // Each target is admitted alone: one assignment can write a fresh name and a parameter (`[out[0], input[0]] = …`).
+      admitted.add(change.target);
+    }
+  }
+
+  // Every change not admitted through a fresh name, and every call the check can't read.
+  const kindOf = target => {
+    const at = skipWrappers(ts, target);
+    if (at.kind === ts.SyntaxKind.ThisKeyword) return { kind: "this", name: "this" };
+    if (!ts.isIdentifier(at)) return { kind: "held", name: text(at) };
+    const declaration = checker.getSymbolAtLocation(at)?.valueDeclaration;
+    return { kind: declaration && ts.isParameter(declaration) ? "parameter" : "other", name: at.text };
+  };
+  /** Whether every member of `type`, undefined and null left out, passes `test`. */
+  const every = (type, test) => {
+    const members = checker.getNonNullableType(type);
+    return members.isUnion() ? members.types.every(test) : test(members);
+  };
+  const primitive = type => (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike)) !== 0;
+  const collection = type => Boolean(checker.isArrayType?.(type) || checker.isTupleType?.(type) || collections.includes(type.getSymbol()?.getName()));
+  /** Whether the standard library's own `callee`, a property access, is a function or method on the lists; "pure" for one of lsc's pure calls. */
+  const libraryCall = callee => {
+    const object = skipWrappers(ts, callee.expression);
+    const member = callee.name.text;
+    // lsc's own pure calls (its classifyCall), which call nothing they're handed.
+    if (ts.isIdentifier(object) && fromLibrary(checker.getSymbolAtLocation(object))) {
+      if (object.text === "Math") return "pure";
+      if ((object.text === "Array" && member === "isArray") || (object.text === "String" && member === "fromCharCode")) return "pure";
+    }
+    if (!fromLibrary(resolved(checker.getSymbolAtLocation(callee.name)))) return false;
+    const type = checker.getTypeAtLocation(object);
+    if (every(type, primitive)) return true;
+    return every(type, collection) && (mutators.includes(member) || nonAliasing.includes(member) || sharing.includes(member));
+  };
+  /** `node` as a name or dotted name (`fs.readFileSync`), or undefined when it is anything else. */
+  const dotted = node => {
+    const at = skipWrappers(ts, node);
+    if (ts.isIdentifier(at)) return at.text;
+    if (!ts.isPropertyAccessExpression(at)) return undefined;
+    const object = dotted(at.expression);
+    return object === undefined ? undefined : `${object}.${at.name.text}`;
+  };
+  /** Whether the call or `new` `call` (or the tagged template) is one this check admits; "library" when the standard library's. */
+  const knownCall = call => {
+    const callee = skipWrappers(ts, ts.isTaggedTemplateExpression(call) ? call.tag : call.expression);
+    if (!ts.isNewExpression(call) && externs.has(dotted(callee))) return outsideOf(call) === undefined ? "extern" : false;
+    if (ts.isNewExpression(call)) return ts.isIdentifier(callee) && constructors.includes(callee.text) && fromLibrary(checker.getSymbolAtLocation(callee)) ? "library" : false;
+    if (ts.isIdentifier(callee)) return readable(checker.getSymbolAtLocation(callee));
+    if (!ts.isPropertyAccessExpression(callee)) return false;
+    const symbol = resolved(checker.getSymbolAtLocation(callee.name));
+    if ((symbol?.declarations ?? []).some(declaration => ts.isFunctionDeclaration(declaration) || ts.isVariableDeclaration(declaration))) return readable(symbol);
+    const library = libraryCall(callee);
+    return library === "pure" ? "pure" : library ? "library" : false;
+  };
+  /** Whether `type` is one whose base types, as an interface or class declares them, are all such that `test` holds. */
+  const bases = (type, test) => {
+    const declared = type.target ?? type;
+    return (declared.objectFlags & ts.ObjectFlags.ClassOrInterface) === 0 || (checker.getBaseTypes(declared) ?? []).every(test);
+  };
+  /**
+   * Whether no value of `type` can be called: each member is undefined, null, void or a primitive, or an object type
+   * with properties and no call or construct signature that isn't `Function` or `Object` and extends neither. `any`,
+   * `unknown`, a type parameter, `object`, `{}`, `never` and any type the check can't place may hold a function, so they
+   * can be called; `seen` holds the types on the way here, so a type that leads back to itself can be called too.
+   */
+  const plainData = (type, seen = new Set()) => {
+    if (seen.has(type) || (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return false;
+    // Read before nullability is stripped, which leaves `never` of `undefined`, `null` or a union of them.
+    if ((type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !== 0) return true;
+    const inner = new Set([...seen, type]);
+    if (type.isUnion()) return type.types.every(member => plainData(member, inner));
+    const members = checker.getNonNullableType(type);
+    if (members !== type && inner.has(members)) return false;
+    if (members.isUnion() || members.isIntersection()) return members.types.every(member => plainData(member, inner));
+    if (primitive(members) || (members.flags & (ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike)) !== 0) return true;
+    if ((members.flags & ts.TypeFlags.Object) === 0) return false;
+    if (members.getCallSignatures().length > 0 || members.getConstructSignatures().length > 0) return false;
+    if (["Function", "CallableFunction", "NewableFunction", "Object"].includes(members.getSymbol()?.getName())) return false;
+    if (!bases(members, base => plainData(base, inner))) return false;
+    return checker.getPropertiesOfType(members).length > 0;
+  };
+  /** Whether a value of `type`, a parameter's, may be called: any member has a call signature, or is `Function`, a type parameter, `any` or `unknown`. */
+  const callable = (type, seen = new Set()) => {
+    if (seen.has(type) || (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return true;
+    const inner = new Set([...seen, type]);
+    const members = checker.getNonNullableType(type);
+    if (members.isUnion() || members.isIntersection()) return members.types.some(member => callable(member, inner));
+    if (members.getCallSignatures().length > 0 || ["Function", "CallableFunction", "NewableFunction"].includes(members.getSymbol()?.getName())) return true;
+    return !bases(members, base => !callable(base, inner));
+  };
+  /**
+   * The first argument of `call`, a standard library's, that it may call and the check can't read. An argument is read
+   * when it is an arrow or function expression written in place, or the name of a function the check reads; otherwise
+   * it must be a value no one can call, at a parameter of the call's signature no one would call, with no `as` or
+   * `<T>` cast, which can make any value pass for another. A spread passes its elements, which must be such values.
+   */
+  const unreadCallback = call => {
+    const signature = checker.getResolvedSignature(call);
+    const parameters = signature?.getParameters() ?? [];
+    return (call.arguments ?? []).find((argument, index) => {
+      if (ts.isSpreadElement(argument)) {
+        const element = checker.getIndexInfoOfType?.(checker.getNonNullableType(checker.getTypeAtLocation(argument.expression)), ts.IndexKind.Number)?.type;
+        return element === undefined || !plainData(element);
+      }
+      let value = argument;
+      while (ts.isParenthesizedExpression(value) || ts.isNonNullExpression(value)) value = value.expression;
+      if (ts.isAsExpression(value) || ts.isTypeAssertionExpression(value) || (ts.isSatisfiesExpression?.(value) ?? false)) return true;
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
+      if (ts.isIdentifier(value) && readable(checker.getSymbolAtLocation(value))) return false;
+      const parameter = parameters[Math.min(index, parameters.length - 1)];
+      if (parameter === undefined || callable(checker.getTypeOfSymbolAtLocation(parameter, call))) return true;
+      return !plainData(checker.getTypeAtLocation(value));
+    });
+  };
+  for (const top of outermost) {
+    const visit = node => {
+      const fn = functionOf(ts, node) ?? top;
+      if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) {
+        const written = writes(node);
+        if (written && !admitted.has(node)) {
+          const loop = ts.isForOfStatement(written) || ts.isForInStatement(written);
+          report(loop ? node : written, fn, "changes", { ...kindOf(node.expression), detail: text(loop ? node : written) });
+        }
+      }
+      if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
+        const known = knownCall(node);
+        const callee = ts.isCallExpression(node) ? skipWrappers(ts, node.expression) : undefined;
+        if (!known) report(node, fn, "unread-callee", { detail: text(node), ...outsideFile(node), ...callee !== undefined && externs.has(dotted(callee)) ? { extern: true } : {} });
+        else if (callee && ts.isPropertyAccessExpression(callee) && mutators.includes(callee.name.text) && !admitted.has(node)) report(node, fn, "changes", { ...kindOf(callee.expression), detail: text(node) });
+        if (known === "library") {
+          const callback = unreadCallback(node);
+          if (callback) report(node, fn, "unread-callback", { detail: text(node), by: { text: text(callback), line: lineOf(callback) } });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(top);
+  }
+  const seen = new Set();
+  return found.filter(problem => {
+    const key = JSON.stringify(problem);
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+return { mutators, nonAliasing, sharing, mutationProblems };
+})();
+
+// backends/lemmascript/mutations.ts
+const module_backends_lemmascript_mutations = (() => {
+/**
+ * Changes to an array or object that `lsc` 0.6.6's Lean doesn't follow, and the rule pdd-kit keeps changes to instead.
+ *
+ * lsc gives every array and object value semantics: a binding copies (`let mut b : Array Int := b`), a callee changes
+ * its own copy of what it's handed, and no two names share an object. TypeScript shares objects by reference. So a
+ * change made through one name is invisible, in the Lean, to every other name for the same object: a second parameter
+ * the caller passed the same array as, a local alias, the caller after the call. Each of these builds a proof of a
+ * postcondition node falsifies:
+ *
+ * - `b.push(1)` with `a` and `b` the same array, then `a.length` read: proves the length unchanged;
+ * - `b[0] = v` through another name, then `a[0]` read; `other.set(k, v)` with `m` the same map, then `m.has(k)` read;
+ * - a callee pushing to its parameter (`add(xs)`), then the caller reading `xs.length`;
+ * - a push through a second parameter, then a union bound from the first array's last element.
+ *
+ * (A record field write, `p.x = …`, fails at `lake build` in 0.6.6, which claims nothing, but the rule refuses it too.)
+ *
+ * So a function may change only an array or object it makes itself, and only while no other name can reach it.
+ * mutations.mjs reads the TypeScript with the compiler lsc carries and refuses:
+ *
+ * - a change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or `for…of`
+ *   target, a mutating method such as `push`, `set` or `sort`) to anything but a fresh name: a `const` or `let` bound in
+ *   its function to an object or array literal, or the standard library's `new Map`/`Set`/`Array`, changed straight
+ *   through that name, never through something it holds;
+ * - a change to a fresh name after a use that shares it can run (handed to a call, stored, bound to another name, a
+ *   callback-taking or view-returning method), or while a `for…of` walks it, or through `set`, `add`, `sort`,
+ *   `reverse`, `fill` or `copyWithin` with the result used, since they return the object itself;
+ * - a call to anything but a function declared in the unit's files, an `//@ extern`, `Math.*`, `Array.isArray`,
+ *   `String.fromCharCode`, or a standard-library string, number, array, map or set method: a function value, an
+ *   interface's method, a function from another file, `Object.assign`, `Reflect.set` or `.call` may change any object
+ *   it reaches; and a standard-library method handed a function that isn't written in place or declared in the unit.
+ *
+ * It runs wherever the soundness checks beside it run (soundness.ts): the backend's resolution (`supports()`), `pdd-kit
+ * tool lemmascript report`, and the trust gate, which fails a unit it refuses.
+ */
+const { externContracts } = module_backends_lemmascript_closures_mjs;
+const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
+const { mutationProblems } = module_backends_lemmascript_mutations_mjs;
+const { lscPin } = module_backends_lemmascript_pins;
+const { shownPath } = module_workflows_lib_repository_paths;
+/**
+ * The ts-morph of the pinned lemmascript package pdd-kit installed in `folder`, the package `runLsc` runs, read by
+ * lsc-package.ts's `lscPackage`; or why there is none.
+ */
+function lscMorph(folder) {
+    const why = (error) => error instanceof Error ? error.message : String(error);
+    let found;
+    try {
+        found = lscPackage(lscPin.version, folder);
+    }
+    catch (error) {
+        return why(error);
+    }
+    try {
+        return createRequire(found.entry)(found.morph);
+    }
+    catch (error) {
+        return `the ts-morph of the pinned lsc, ${found.morph}, doesn't load: ${why(error)}`;
+    }
+}
+/** Why one problem is refused, beginning with its function. */
+function detail(problem, root) {
+    const where = `\`${problem.function}\``;
+    const besideOf = (other) => shownPath(root, other);
+    const copy = "lsc's Lean changes a copy, so every other name for the same array or object (the caller's, another parameter, an alias) keeps the old value there, and a proof can hold what the TypeScript falsifies";
+    const fix = "Change only an array or object the function makes itself (`const out: number[] = []`), straight through its name, before anything else can reach it";
+    switch (problem.rule) {
+        case "changes": {
+            const what = problem.kind === "parameter" ? `${problem.name}, a parameter` : problem.kind === "this" ? "this" : problem.kind === "held" ? `what ${problem.name} holds` : `${problem.name}, which another name may also hold`;
+            return `${where} changes ${what}, with \`${problem.detail}\`. ${copy}. ${fix}`;
+        }
+        case "after-share":
+            return `${where} changes ${problem.name} with \`${problem.detail}\` after \`${problem.by?.text}\` on line ${problem.by?.line} lets another name reach it, which can run first. ${copy}. Make every change before ${problem.name} is handed on`;
+        case "result-used":
+            return `${where} uses \`${problem.detail}\` as a value, and lsc's Lean carries a change to ${problem.name} only through a statement of its own: here it drops it (\`const n = out.push(1)\` leaves \`out\` as it was), and \`set\`, \`add\` and \`sort\` return ${problem.name} itself besides. Make the change a statement of its own`;
+        case "while-walked":
+            return `${where} changes ${problem.name} with \`${problem.detail}\` while \`for (… of ${problem.by?.text})\` on line ${problem.by?.line} walks it: the loop sees the change in TypeScript and walks a copy in lsc's Lean. Collect the changes in a new array and apply them after the loop`;
+        case "unread-callee":
+            return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function lsc doesn't translate in the unit's files (one imported from outside them, or in a namespace), or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods${problem.from === undefined ? "" : `. \`${problem.detail}\` calls a function of ${besideOf(problem.from)}, a file outside the unit's${problem.extern ? ", which its `//@ extern` line doesn't vouch for: an extern covers only a package's function, whose code pdd-kit can't read" : ""}: add ${besideOf(problem.from)} to the files the unit and its trust gate check, so pdd-kit reads its body`}`;
+        case "unread-callback":
+            return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, a value that may be a function pdd-kit can't read (a function value, \`any\`, a generic, or a cast, which can make any value pass for another): the call may run it, and lsc's Lean treats the call as changing nothing. Write the function in place, name one declared in the unit's files, or hand it plain data with no cast`;
+    }
+}
+/**
+ * The changes lsc's Lean doesn't follow, and the calls pdd-kit can't read, in `file`, with each line and the reason; one
+ * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
+ * can't be read). `unit` holds the unit's files, `file` among them, each with the functions lsc extracts from it, by
+ * the name and line `lsc extract` reports; a file with none given counts every function at its top. A function lsc
+ * doesn't extract, in `file` or another of the unit's files, isn't read, even on the line of one it does, and a call to
+ * it is refused. `externs` are the names `lsc extract` reports as `file`'s externs; a call to one is taken on trust only
+ * when an `//@ extern` line of `file` names it too, since lsc reports an imported function it makes opaque the same
+ * way. The program is the one lsc reads `file` in. A file the reasons name is shown from `root`, the repository's top.
+ */
+function changeProblems(file, unit, externs, folder = lscHome(), root = dirname(resolve(file))) {
+    const morph = lscMorph(folder);
+    if (typeof morph === "string")
+        return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
+    const path = resolve(file);
+    const files = new Map([...unit].map(([other, lines]) => [resolve(other), lines]).filter(([other]) => existsSync(other)));
+    if (!existsSync(path))
+        return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+    if (!files.has(path))
+        files.set(path, undefined);
+    try {
+        return problemsIn(morph, path, files, externs, root);
+    }
+    catch (error) {
+        return [{ detail: `can't be read for changes lsc's Lean doesn't follow: ${error instanceof Error ? error.message : String(error)}` }];
+    }
+}
+/**
+ * The projects of `withSharedLscPrograms`'s work: for each lsc installation's ts-morph, one per tsconfig.json, so two
+ * installations' checks never share a program their compilers didn't make.
+ */
+const sharedProjects = new AsyncLocalStorage();
+/**
+ * Runs `work` with one lsc program per tsconfig.json for every check inside it, where each check would otherwise load
+ * its own: for a caller that checks many units of a tree that doesn't change while it runs, such as CI's check of every
+ * committed unit. A check of a file its tsconfig.json's project leaves out still loads a program of its own.
+ */
+function withSharedLscPrograms(work) {
+    return sharedProjects.run(new WeakMap(), work);
+}
+/**
+ * lsc's own program for `path`, as its runFile loads it (tools/src/source-projects.ts): the nearest tsconfig.json with
+ * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
+ * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
+ * the unit's other files beside it. `options` are compiler options set over the project's own. Inside
+ * `withSharedLscPrograms`, a tsconfig.json's project that holds them all is loaded once, when no options are set.
+ */
+function lscProgram(morph, path, also = [], options = {}) {
+    const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
+    const scope = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
+    if (scope !== undefined && tsConfigFilePath !== undefined && Object.keys(options).length === 0) {
+        const shared = scope.get(morph) ?? new Map();
+        scope.set(morph, shared);
+        const loaded = shared.get(tsConfigFilePath) ?? new morph.Project({ tsConfigFilePath });
+        shared.set(tsConfigFilePath, loaded);
+        if ([path, ...also].every(file => loaded.getSourceFile(file) !== undefined))
+            return loaded.getProgram().compilerObject;
+    }
+    const project = tsConfigFilePath === undefined
+        ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], ...options } })
+        : new morph.Project({ tsConfigFilePath, compilerOptions: options });
+    // A file the configured project leaves out comes in with what it imports, as SourceProjects adds it.
+    const left = [path, ...also].filter(file => tsConfigFilePath === undefined || project.getSourceFile(file) === undefined);
+    for (const file of left)
+        project.addSourceFileAtPath(file);
+    if (left.length)
+        project.resolveSourceFileDependencies();
+    return project.getProgram().compilerObject;
+}
+function problemsIn(morph, path, unit, externs, root) {
+    const program = lscProgram(morph, path);
+    const source = program.getSourceFile(path);
+    if (source === undefined)
+        return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+    const names = new Set();
+    const extracted = new Map();
+    for (const [other, functions] of unit) {
+        const name = program.getSourceFile(other)?.fileName;
+        if (name === undefined)
+            continue;
+        names.add(name);
+        if (functions !== undefined)
+            extracted.set(name, functions);
+    }
+    const declared = externContracts(readFileSync(path, "utf8"));
+    return mutationProblems(morph.ts, program, source, names, extracted, new Set([...externs].filter(name => declared.has(name))))
+        .sort((a, b) => a.line - b.line)
+        .map(problem => ({ line: problem.line, detail: detail(problem, root) }));
+}
+return { lscMorph, changeProblems, withSharedLscPrograms, lscProgram };
+})();
+
+// backends/lemmascript/accessors.ts
+const module_backends_lemmascript_accessors = (() => {
+/**
+ * Accessors, proxies and property definitions, which `lsc` 0.6.6's Lean doesn't model, and the check that keeps them
+ * out of a unit.
+ *
+ * lsc models every object as plain data: a property read is a field read, the same value every time, and a write is a
+ * field update. A getter or setter runs code on each read or write, a `Proxy` traps them all, and
+ * `Object.defineProperty`, `Reflect` and `__defineGetter__` install either on any object. lsc accepts an object literal
+ * or a class that defines a getter or setter without a word and drops it (`{ get n() { … } }` becomes `{ }`), so a
+ * proof about reading the property holds while the TypeScript the unit runs reads something else. It refuses the
+ * property-definition calls only where it translates them, not at module scope, in a test callback or behind another
+ * name or a key computed at run time. So accessors.mjs doesn't list the ways to define a property: it refuses, anywhere
+ * in the unit's files, every construct that could define or redefine one but a short list of forms it admits.
+ *
+ * A getter or proxy a caller outside the unit hands in is out of reach: LemmaScript proofs assume the values a unit
+ * reads from its callers are plain data, and `report` says so.
+ */
+const { shownPath } = module_workflows_lib_repository_paths;
+const { accessorProblems } = module_backends_lemmascript_accessors_mjs;
+const { lscHome } = module_backends_lemmascript_lsc_package;
+const { lscMorph, lscProgram } = module_backends_lemmascript_mutations;
+/** The plain-data assumption, as `report` prints it. */
+const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit, and of the rest of the program it refuses only a write that names Math and a hold on the global object, so outside the unit a key that may be any string, on an untyped value or a record, is assumed not to reach a built-in such as a Math member or constructor, and a module loaded by a computed name is assumed not to replace one";
+/** How a unit keys an element read so the check admits it. */
+const numberKey = "Index an array or a string only with a number built from number literals, arithmetic and `Math` calls, or a `let`, `const` or parameter that only ever holds one";
+/** What a node that stops `Math`'s results counting as numbers does, and how to write it so the check can read it. */
+const losses = {
+    "global-hold": {
+        does: "takes hold of the global object, from where code could replace a `Math` member",
+        fix: "Read a global by its own name, as `(globalThis as { name?: T }).name`, call `Reflect` and `Object` members directly with keys the check can read, and delegate an object's members by name rather than through a `Proxy` and `Reflect.get`",
+    },
+    "math-write": { does: "writes a member of `Math`", fix: "Leave `Math` as it is, and call a function of your own instead" },
+    "math-value": { does: "uses `Math` other than to read a member by its name, so code it is handed to could change it", fix: "Read `Math`'s members by their names, as `Math.floor(x)`" },
+    "math-reach": { does: "may reach `Math` as a member of another object", fix: "Name `Math` itself, and read other globals by their own names" },
+    "math-handed": {
+        does: "hands an object that may hold `Math`, the global object included, to a call that can read or change any of its members",
+        fix: "Delegate an object's members by name rather than through a `Proxy` and `Reflect.get`, and hand `Reflect` and `Object` only objects whose type can't hold `Math`",
+    },
+};
+/** Where the node `held` names is, from `base`, the folder of the unit's tsconfig.json, as a trust account shows a path. */
+const heldAt = (held, base) => `${shownPath(base, held.file)}:${held.line}`;
+/** Why a key that would be a number isn't one: the node that stops Math's results counting, where it is, and how to write it instead. */
+const heldBy = (held, base) => `counts as a number only while nothing in the program can replace a \`Math\` member, and \`${heldAt(held, base)}\` (\`${held.text}\`) ${losses[held.reason].does}: the check reads every file of the tsconfig project, tests and helpers too. ${losses[held.reason].fix}`;
+/** Why one problem is refused; `base` is the folder a node elsewhere in the program is named from. */
+function detail(problem, base) {
+    const plain = "lsc's Lean reads every object as plain data, a field the same on each read, so a proof can hold what the TypeScript falsifies";
+    switch (problem.kind) {
+        case "getter":
+        case "setter":
+        case "auto-accessor":
+            return `defines the accessor \`${problem.text}\`, which runs code on each ${problem.kind === "setter" ? "write" : "read"}: lsc drops it (\`{ get n() { … } }\` becomes \`{ }\`), and ${plain}. Keep the value in a plain field, and compute it in a function`;
+        case "global":
+            return `uses \`${problem.text}\`, which can define or redefine a property, make a proxy or run new code: only \`Object.keys\`, \`values\`, \`entries\`, \`fromEntries\`, \`is\`, \`hasOwn\`, \`getOwnPropertyNames\`, \`freeze\` and \`isFrozen\`, called directly, are admitted, and ${plain}`;
+        case "module-this":
+            return `uses \`this\` at module scope, the module's own object, and ${plain}`;
+        case "name":
+            return `names \`${problem.text}\`, which defines or redefines a property, its accessors or an object's prototype, or reaches \`Object\` and \`Function\` from any object, and ${plain}`;
+        case "computed-call":
+            return `calls \`${problem.text}\`, a member named at run time, which can be \`__defineGetter__\` or another that defines a property, and ${plain}. Call members by their names`;
+        case "dynamic-key":
+            if (problem.held)
+                return `reads \`${problem.text}\` with a key that ${heldBy(problem.held, base)}`;
+            return `reads \`${problem.text}\` with a key computed at run time, which can name \`__defineGetter__\`, \`constructor\` or \`__proto__\` on any object, and ${plain}. ${numberKey}, read a field by its name, or use a \`Map\``;
+        case "key-argument":
+            if (problem.held)
+                return `calls \`${problem.text}\`, giving a parameter the function reads an element with a value that ${heldBy(problem.held, base)}`;
+            return `calls \`${problem.text}\`, giving a parameter the function reads an element with a value that isn't a number by how it is built, so it can name \`__defineGetter__\`, \`constructor\` or \`__proto__\`, and ${plain}. ${numberKey}`;
+        case "key-function":
+            return `uses \`${problem.text}\` other than by calling it directly, so the values its callers give a parameter it reads an element with can't be checked, and ${plain}. Call the function by its name`;
+    }
+}
+/**
+ * Everything in `file` that could define or redefine a property on an object, each with its line and the reason; one
+ * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
+ * can't be read). `unit` is the unit's files, read beside it so the calls each makes count.
+ */
+function accessorProblemsIn(file, unit = [file], folder = lscHome()) {
+    const morph = lscMorph(folder);
+    if (typeof morph === "string")
+        return [{ detail: `can't be read for accessors and proxies, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
+    const path = resolve(file);
+    if (!existsSync(path))
+        return [{ detail: "can't be read for accessors and proxies" }];
+    try {
+        const others = unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other));
+        const program = lscProgram(morph, path, others);
+        const source = program.getSourceFile(path);
+        if (source === undefined)
+            return [{ detail: "can't be read for accessors and proxies" }];
+        // The unit's own files, with what they import: lsc's program holds the whole tsconfig project besides.
+        const files = [source, ...others.map(other => program.getSourceFile(other))].filter(file => file !== undefined);
+        // A node elsewhere in the program is named from the folder of the tsconfig.json lsc reads the project by.
+        const config = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
+        const base = config === undefined ? dirname(path) : dirname(resolve(config));
+        return accessorProblems(morph.ts, program, source, files).map(problem => ({ line: problem.line, detail: detail(problem, base) }));
+    }
+    catch (error) {
+        return [{ detail: `can't be read for accessors and proxies: ${error instanceof Error ? error.message : String(error)}` }];
+    }
+}
+return { plainDataAssumption, accessorProblemsIn };
+})();
+
+// backends/lemmascript/import-rules.ts
+const module_backends_lemmascript_import_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** `text` split around its one `*`, the text itself when it has none, or marked as having two or more, which TypeScript rejects. */
+function splitAtStar(text) {
+    // The star rule splits a tsconfig paths key or target around its one star, keeps one without a star as written, and marks one with two or more stars
+    //@ ensures \result.stars === 0 || \result.stars === 1 || \result.stars === 2
+    //@ ensures \result.stars === 0 <==> text.indexOf("*") < 0
+    //@ ensures \result.stars === 0 ==> \result.head === text
+    //@ ensures \result.stars === 1 ==> (text === \result.head + "*" + \result.tail && \result.head.indexOf("*") < 0 && \result.tail.indexOf("*") < 0)
+    //@ ensures forall(h: string, forall(t: string, text === h + "*" + t && h.indexOf("*") < 0 && t.indexOf("*") < 0 ==> \result.stars === 1))
+    const star = text.indexOf("*");
+    if (star < 0)
+        return { stars: 0, head: text, tail: "" };
+    const tail = text.slice(star + 1, text.length);
+    if (tail.indexOf("*") >= 0)
+        return { stars: 2, head: "", tail: "" };
+    return { stars: 1, head: text.slice(0, star), tail };
+}
+/** Whether `specifier` starts with `head` and ends with `tail`, with the two not overlapping. */
+function encloses(specifier, head, tail) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given key.
+    //@ ensures \result <==> (specifier.length >= head.length + tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail)
+    return specifier.length >= head.length + tail.length && specifier.length >= tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail;
+}
+/**
+ * The `paths` key `specifier` matches, as TypeScript matches them: a key with no `*` that is the specifier itself wins;
+ * otherwise, of the keys with one `*` whose prefix and suffix around it enclose the specifier, the first one with the
+ * longest prefix, with the text its `*` stands for. Keys with two or more `*`s never match.
+ */
+function chooseAlias(keys, specifier) {
+    //@ type i nat
+    // The alias rule picks the paths key that is the specifier itself, or else the first of the one-star keys around the specifier with the longest prefix, and captures what its star stands for
+    //@ ensures \result.index >= 0 - 1 && \result.index < keys.length
+    //@ ensures \result.index >= 0 ==> ((splitAtStar(keys[\result.index]).stars === 0 && keys[\result.index] === specifier && \result.captured === "") || (splitAtStar(keys[\result.index]).stars === 1 && encloses(specifier, splitAtStar(keys[\result.index]).head, splitAtStar(keys[\result.index]).tail) && \result.captured === specifier.slice(splitAtStar(keys[\result.index]).head.length, specifier.length - splitAtStar(keys[\result.index]).tail.length)))
+    //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 0 && keys[j] === specifier ==> (\result.index >= 0 && keys[\result.index] === specifier && splitAtStar(keys[\result.index]).stars === 0))
+    //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> \result.index >= 0)
+    //@ ensures \result.index >= 0 && splitAtStar(keys[\result.index]).stars === 1 ==> forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> (splitAtStar(keys[j]).head.length <= splitAtStar(keys[\result.index]).head.length && (j < \result.index ==> splitAtStar(keys[j]).head.length < splitAtStar(keys[\result.index]).head.length)))
+    let index = -1;
+    let exact = false;
+    let longest = 0;
+    let captured = "";
+    let i = 0;
+    while (i < keys.length) {
+        //@ invariant i <= keys.length
+        //@ invariant index >= 0 - 1 && index < i
+        //@ invariant exact <==> exists(j: nat, j < i && splitAtStar(keys[j]).stars === 0 && keys[j] === specifier)
+        //@ invariant exact ==> (index >= 0 && splitAtStar(keys[index]).stars === 0 && keys[index] === specifier && captured === "")
+        //@ invariant !exact && index >= 0 ==> (splitAtStar(keys[index]).stars === 1 && encloses(specifier, splitAtStar(keys[index]).head, splitAtStar(keys[index]).tail) && captured === specifier.slice(splitAtStar(keys[index]).head.length, specifier.length - splitAtStar(keys[index]).tail.length) && longest === splitAtStar(keys[index]).head.length)
+        //@ invariant index < 0 ==> forall(j: nat, j < i ==> !(splitAtStar(keys[j]).stars === 0 && keys[j] === specifier) && !(splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail)))
+        //@ invariant !exact && index >= 0 ==> forall(j: nat, j < i && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> (splitAtStar(keys[j]).head.length <= longest && (j < index ==> splitAtStar(keys[j]).head.length < longest)))
+        //@ decreases keys.length - i
+        const key = splitAtStar(keys[i]);
+        if (key.stars === 0) {
+            if (key.head === specifier) {
+                index = i;
+                exact = true;
+                longest = 0;
+                captured = "";
+            }
+        }
+        else if (key.stars === 1 && !exact && encloses(specifier, key.head, key.tail) && specifier.length >= key.tail.length && (index < 0 || key.head.length > longest)) {
+            index = i;
+            longest = key.head.length;
+            captured = specifier.slice(key.head.length, specifier.length - key.tail.length);
+        }
+        i = i + 1;
+    }
+    return { index, captured };
+}
+/** `target` with its one `*` replaced by `captured`, the target as written when it has none, or unusable when it has more. */
+function fillTarget(target, captured) {
+    // A paths target with one star names the captured text in its place, one without a star names itself, and one with two or more stars names nothing
+    //@ ensures \result.usable <==> splitAtStar(target).stars !== 2
+    //@ ensures splitAtStar(target).stars === 0 ==> \result.path === target
+    //@ ensures splitAtStar(target).stars === 1 ==> \result.path === splitAtStar(target).head + captured + splitAtStar(target).tail
+    const split = splitAtStar(target);
+    if (split.stars === 2)
+        return { usable: false, path: "" };
+    if (split.stars === 0)
+        return { usable: true, path: target };
+    return { usable: true, path: split.head + captured + split.tail };
+}
+/** Whether `specifier` is a relative one, `./…` or `../…`, resolved from the importing file's folder rather than through the aliases. */
+function isRelativeSpecifier(specifier) {
+    // An import resolves from the importing file's folder exactly when its specifier starts with ./ or ../, and through the tsconfig aliases otherwise
+    //@ ensures \result <==> (specifier.slice(0, 2) === "./" || specifier.slice(0, 3) === "../")
+    return specifier.slice(0, 2) === "./" || specifier.slice(0, 3) === "../";
+}
+/** Whether `text` ends with `suffix`. */
+function hasSuffix(text, suffix) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given path.
+    //@ ensures \result <==> (text.length >= suffix.length && text.slice(text.length - suffix.length, text.length) === suffix)
+    return text.length >= suffix.length && text.slice(text.length - suffix.length, text.length) === suffix;
+}
+/** Whether a module path names a TypeScript file as written: it ends in `.ts`, `.mts` or `.cts`. */
+function isTypeScriptPath(path) {
+    // A module path names a TypeScript file as written exactly when it ends in .ts, .mts or .cts
+    //@ ensures \result <==> (hasSuffix(path, ".ts") || hasSuffix(path, ".mts") || hasSuffix(path, ".cts"))
+    return hasSuffix(path, ".ts") || hasSuffix(path, ".mts") || hasSuffix(path, ".cts");
+}
+/** The TypeScript source of a `.js`, `.mjs` or `.cjs` module path. */
+function compiledSource(path) {
+    // A module path ending in .js, .mjs or .cjs names the TypeScript file it is compiled from, the same path with its final js written as ts
+    //@ ensures \result.found <==> (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs"))
+    //@ ensures \result.found ==> \result.source === path.slice(0, path.length - 2) + "ts"
+    if (path.length >= 2 && (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs")))
+        return { found: true, source: path.slice(0, path.length - 2) + "ts" };
+    return { found: false, source: "" };
+}
+/** Whether `path`, split at `separator`, has a segment named `node_modules`. */
+function hasNodeModulesSegment(path, separator) {
+    //@ requires separator === "/" || separator === "\\"
+    // Note: the rule itself, so a proof that imports this file can apply it to a given path.
+    //@ ensures \result <==> exists(before: string, exists(after: string, separator + path + separator === before + separator + "node_modules" + separator + after))
+    return (separator + path + separator).indexOf(separator + "node_modules" + separator) >= 0;
+}
+/**
+ * Whether a file found from the project root counts as inside it, read from `within`, its path relative to the root
+ * (what `path.relative(root, file)` gives), whether that is absolute, and the system's separator: not the root itself,
+ * inside by the folder rule (relative, with no first segment of `..`), and in no `node_modules` folder.
+ */
+function staysInRoot(within, isAbsolute, separator) {
+    //@ requires separator === "/" || separator === "\\"
+    // An import counts only a file whose path from the project root is not empty, is relative, has no first segment of .., and passes through no node_modules folder
+    //@ ensures \result <==> (within !== "" && !isAbsolute && within !== ".." && within.indexOf("../") !== 0 && within.indexOf("..\\") !== 0 && !hasNodeModulesSegment(within, separator))
+    return within !== "" && insideFolder(within, isAbsolute) && !hasNodeModulesSegment(within, separator);
+}
+return { splitAtStar, encloses, chooseAlias, fillTarget, isRelativeSpecifier, hasSuffix, isTypeScriptPath, compiledSource, hasNodeModulesSegment, staysInRoot };
+})();
+
+// backends/lemmascript/jsonc-rules.ts
+const module_backends_lemmascript_jsonc_rules = (() => {
+/**
+ * The rules tsconfig.json is read by, as functions of plain strings: the text with its comments dropped, as JSON with
+ * comments allows, and then with its trailing commas dropped. Both read strings as JSON writes them, so nothing inside
+ * a string is ever dropped. The caller reads the file and parses the result as JSON.
+ *
+ * The functions marked "a rule" state a loop as a recursive definition, one character at a time. The contracts use
+ * them; the caller never calls them.
+ */
+/** A rule: the text from `at` on, read in `mode` (0 in code, 1 in a string, 2 just after a backslash in one, 3 in a line comment, 4 in a block comment), with each comment outside a string dropped and a line comment's newline kept. */
+function commentRule(text, at, mode) {
+    //@ type at nat
+    //@ type mode nat
+    //@ decreases text.length - at
+    if (at >= text.length) {
+        if (mode === 3)
+            return { ok: true, text: "\n" };
+        return { ok: mode !== 4, text: "" };
+    }
+    const c = text.slice(at, at + 1);
+    if (mode === 1 || mode === 2) {
+        const after = mode === 2 ? 1 : c === "\"" ? 0 : c === "\\" ? 2 : 1;
+        const inString = commentRule(text, at + 1, after);
+        return { ok: inString.ok, text: c + inString.text };
+    }
+    if (mode === 3) {
+        if (c === "\n") {
+            const afterLine = commentRule(text, at + 1, 0);
+            return { ok: afterLine.ok, text: "\n" + afterLine.text };
+        }
+        return commentRule(text, at + 1, 3);
+    }
+    if (mode === 4) {
+        if (text.slice(at, at + 2) === "*/")
+            return commentRule(text, at + 2, 0);
+        return commentRule(text, at + 1, 4);
+    }
+    if (text.slice(at, at + 2) === "//")
+        return commentRule(text, at + 2, 3);
+    if (text.slice(at, at + 2) === "/*")
+        return commentRule(text, at + 2, 4);
+    const next = c === "\"" ? 1 : 0;
+    const rest = commentRule(text, at + 1, next);
+    return { ok: rest.ok, text: c + rest.text };
+}
+/** `text` with each comment outside a string dropped, a line comment through its newline written as one newline, or not readable when a block comment never closes. */
+function withoutComments(text) {
+    //@ type at nat
+    //@ type mode nat
+    // The tsconfig reader drops each comment outside a string, writes a line comment and its newline as one newline, keeps every string as written, and refuses a block comment that never closes
+    //@ ensures \result.ok === commentRule(text, 0, 0).ok
+    //@ ensures \result.text === commentRule(text, 0, 0).text
+    let out = "";
+    let mode = 0;
+    let at = 0;
+    while (at < text.length) {
+        //@ invariant at <= text.length
+        //@ invariant mode <= 4
+        //@ invariant commentRule(text, at, mode).ok === commentRule(text, 0, 0).ok
+        //@ invariant out + commentRule(text, at, mode).text === commentRule(text, 0, 0).text
+        //@ decreases text.length - at
+        const c = text.slice(at, at + 1);
+        if (mode === 1 || mode === 2) {
+            out = out + c;
+            if (mode === 2)
+                mode = 1;
+            else if (c === "\"")
+                mode = 0;
+            else if (c === "\\")
+                mode = 2;
+            at = at + 1;
+        }
+        else if (mode === 3) {
+            if (c === "\n") {
+                out = out + "\n";
+                mode = 0;
+            }
+            at = at + 1;
+        }
+        else if (mode === 4) {
+            if (text.slice(at, at + 2) === "*/") {
+                mode = 0;
+                at = at + 2;
+            }
+            else {
+                at = at + 1;
+            }
+        }
+        else if (text.slice(at, at + 2) === "//") {
+            mode = 3;
+            at = at + 2;
+        }
+        else if (text.slice(at, at + 2) === "/*") {
+            mode = 4;
+            at = at + 2;
+        }
+        else {
+            out = out + c;
+            if (c === "\"")
+                mode = 1;
+            at = at + 1;
+        }
+    }
+    if (mode === 3)
+        out = out + "\n";
+    return { ok: mode !== 4, text: out };
+}
+/** A rule: whether only JSON whitespace, spaces, tabs, newlines and carriage returns, lies from `at` to a closing brace or bracket. */
+function closesAfterSpace(text, at) {
+    //@ type at nat
+    //@ decreases text.length - at
+    if (at >= text.length)
+        return false;
+    const c = text.slice(at, at + 1);
+    if (c === "}" || c === "]")
+        return true;
+    if (c === " " || c === "\t" || c === "\n" || c === "\r")
+        return closesAfterSpace(text, at + 1);
+    return false;
+}
+/** A rule: the text from `at` on, read in `mode` (0 in code, 1 in a string, 2 after a backslash in one), with each comma outside a string that only JSON whitespace separates from a closing brace or bracket dropped. */
+function commaRule(text, at, mode) {
+    //@ type at nat
+    //@ type mode nat
+    //@ decreases text.length - at
+    if (at >= text.length)
+        return "";
+    const c = text.slice(at, at + 1);
+    if (mode === 1 || mode === 2) {
+        const after = mode === 2 ? 1 : c === "\"" ? 0 : c === "\\" ? 2 : 1;
+        return c + commaRule(text, at + 1, after);
+    }
+    if (c === "," && closesAfterSpace(text, at + 1))
+        return commaRule(text, at + 1, 0);
+    const next = c === "\"" ? 1 : 0;
+    return c + commaRule(text, at + 1, next);
+}
+/** Whether only JSON whitespace lies from `at` to a closing brace or bracket. */
+function closesAfter(text, at) {
+    //@ type at nat
+    //@ type end nat
+    // Note: the rule's loop, so the comma rule can ask it at each comma.
+    //@ ensures \result === closesAfterSpace(text, at)
+    let end = at;
+    while (end < text.length && (text.slice(end, end + 1) === " " || text.slice(end, end + 1) === "\t" || text.slice(end, end + 1) === "\n" || text.slice(end, end + 1) === "\r")) {
+        //@ invariant at <= end
+        //@ invariant closesAfterSpace(text, end) === closesAfterSpace(text, at)
+        //@ decreases text.length - end
+        end = end + 1;
+    }
+    if (end >= text.length)
+        return false;
+    const c = text.slice(end, end + 1);
+    return c === "}" || c === "]";
+}
+/** `text` with each comma outside a string that only JSON whitespace separates from a closing brace or bracket dropped. */
+function withoutTrailingCommas(text) {
+    //@ type at nat
+    //@ type mode nat
+    // The tsconfig reader drops a comma outside a string that only JSON whitespace separates from a closing brace or bracket, and keeps every other character as written
+    //@ ensures \result === commaRule(text, 0, 0)
+    let out = "";
+    let mode = 0;
+    let at = 0;
+    while (at < text.length) {
+        //@ invariant at <= text.length
+        //@ invariant mode <= 2
+        //@ invariant out + commaRule(text, at, mode) === commaRule(text, 0, 0)
+        //@ decreases text.length - at
+        const c = text.slice(at, at + 1);
+        if (mode === 1 || mode === 2) {
+            out = out + c;
+            if (mode === 2)
+                mode = 1;
+            else if (c === "\"")
+                mode = 0;
+            else if (c === "\\")
+                mode = 2;
+        }
+        else {
+            const dropped = c === "," && closesAfter(text, at + 1);
+            if (!dropped) {
+                out = out + c;
+                if (c === "\"")
+                    mode = 1;
+            }
+        }
+        at = at + 1;
+    }
+    return out;
+}
+// The examples the rules are proved on. They sit beside the rules because their contracts name the rules, which a
+// separate tests module can't read; the tests file runs them and holds the refuted ones.
+// pdd_spot: a line comment and its newline become one newline.
+//@ ensures \result === true
+function spotLineComment() {
+    const stripped = withoutComments("{// c\n\"a\": 1}");
+    return stripped.ok && stripped.text === "{\n\"a\": 1}";
+}
+// pdd_spot: a line comment that ends the text still becomes a newline.
+//@ ensures \result === true
+function spotLineCommentAtEnd() {
+    const stripped = withoutComments("1 // c");
+    return stripped.ok && stripped.text === "1 \n";
+}
+// pdd_spot: a block comment is dropped whole.
+//@ ensures \result === true
+function spotBlockComment() {
+    const stripped = withoutComments("a/* c */b");
+    return stripped.ok && stripped.text === "ab";
+}
+// pdd_spot: a block comment and then a line comment are both dropped.
+//@ ensures \result === true
+function spotBlockThenLine() {
+    const stripped = withoutComments("/**/1// x");
+    return stripped.ok && stripped.text === "1\n";
+}
+// pdd_spot: a block comment that never closes makes the text unreadable.
+//@ ensures \result === false
+function spotUnclosedBlock() {
+    const stripped = withoutComments("a/* c");
+    return stripped.ok;
+}
+// pdd_spot: the star that opens a block comment doesn't also close it.
+//@ ensures \result === false
+function spotBlockNotClosedByItsOwnStar() {
+    const stripped = withoutComments("/*/");
+    return stripped.ok;
+}
+// pdd_spot: comment openers inside a string are kept.
+//@ ensures \result === true
+function spotOpenersInString() {
+    const stripped = withoutComments("\"// x /* y\"");
+    return stripped.ok && stripped.text === "\"// x /* y\"";
+}
+// pdd_spot: an escaped quote doesn't close a string.
+//@ ensures \result === true
+function spotEscapedQuote() {
+    const stripped = withoutComments("\"a\\\"//b\"");
+    return stripped.ok && stripped.text === "\"a\\\"//b\"";
+}
+// pdd_spot: an escaped backslash leaves the next quote closing the string.
+//@ ensures \result === true
+function spotEscapedBackslash() {
+    const stripped = withoutComments("\"a\\\\\"//b");
+    return stripped.ok && stripped.text === "\"a\\\\\"\n";
+}
+// pdd_spot: a string that never closes runs to the end of the text.
+//@ ensures \result === true
+function spotUnclosedString() {
+    const stripped = withoutComments("\"a // b");
+    return stripped.ok && stripped.text === "\"a // b";
+}
+// pdd_spot: spaces, tabs, carriage returns and newlines before a closing brace close it.
+//@ ensures \result === true
+function spotClosesAfterSpaces() {
+    return closesAfter(" \t\r\n}", 0);
+}
+// pdd_spot: any other character before a closing bracket doesn't.
+//@ ensures \result === false
+function spotNotClosedByOther() {
+    return closesAfter(" x]", 0);
+}
+// pdd_spot: whitespace up to the end of the text closes nothing.
+//@ ensures \result === false
+function spotNotClosedAtEnd() {
+    return closesAfter("  ", 0);
+}
+// pdd_spot: a trailing comma in an array is dropped.
+//@ ensures \result === true
+function spotTrailingCommaArray() {
+    return withoutTrailingCommas("[1,]") === "[1]";
+}
+// pdd_spot: a trailing comma before whitespace and a closing brace is dropped.
+//@ ensures \result === true
+function spotTrailingCommaObject() {
+    return withoutTrailingCommas("{\"a\": 1,\n}") === "{\"a\": 1\n}";
+}
+// pdd_spot: a comma and a closing bracket inside a string are kept.
+//@ ensures \result === true
+function spotCommaInString() {
+    return withoutTrailingCommas("[\"a,]\"]") === "[\"a,]\"]";
+}
+// pdd_spot: a comma before another value is kept.
+//@ ensures \result === true
+function spotCommaBeforeValue() {
+    return withoutTrailingCommas("[1, 2]") === "[1, 2]";
+}
+// pdd_spot: of two commas before a closing bracket only the last is dropped.
+//@ ensures \result === true
+function spotDoubleComma() {
+    return withoutTrailingCommas("[1,,]") === "[1,]";
+}
+// pdd_spot: a comma after an escaped quote is still inside the string.
+//@ ensures \result === true
+function spotCommaAfterEscapedQuote() {
+    return withoutTrailingCommas("[\"a\\\",]\"]") === "[\"a\\\",]\"]";
+}
+return { commentRule, withoutComments, closesAfterSpace, commaRule, closesAfter, withoutTrailingCommas, spotLineComment, spotLineCommentAtEnd, spotBlockComment, spotBlockThenLine, spotUnclosedBlock, spotBlockNotClosedByItsOwnStar, spotOpenersInString, spotEscapedQuote, spotEscapedBackslash, spotUnclosedString, spotClosesAfterSpaces, spotNotClosedByOther, spotNotClosedAtEnd, spotTrailingCommaArray, spotTrailingCommaObject, spotCommaInString, spotCommaBeforeValue, spotDoubleComma, spotCommaAfterEscapedQuote };
+})();
+
+// backends/lemmascript/imports.ts
+const module_backends_lemmascript_imports = (() => {
+/**
+ * Where a TypeScript import points inside the repository, found the way the TypeScript compiler finds it: a relative
+ * specifier from the importing file's folder, or one of the `paths` aliases in the repository's tsconfig.json, from its
+ * `baseUrl` (the tsconfig's folder when it names none). A package import, a path that leaves the repository or enters
+ * `node_modules`, a file a link in the repository leads out of it to, a tsconfig.json that can't be parsed, and an alias
+ * it only inherits through `extends` resolve to nothing, and the caller refuses what it can't read.
+ */
+const { realPathWithin } = module_leaves_folder;
+const { chooseAlias, compiledSource, fillTarget, isRelativeSpecifier, isTypeScriptPath, staysInRoot } = module_backends_lemmascript_import_rules;
+const { withoutComments, withoutTrailingCommas } = module_backends_lemmascript_jsonc_rules;
+const typeScript = [".ts", ".mts", ".cts"];
+/** tsconfig.json as it is written, JSON with comments and trailing commas outside its strings, parsed, or nothing when it isn't that. */
+function parseJsonc(text) {
+    const stripped = withoutComments(text);
+    if (!stripped.ok)
+        return undefined;
+    try {
+        return JSON.parse(withoutTrailingCommas(stripped.text));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** The `paths` aliases of `root`'s tsconfig.json and the folder they resolve from, or none when it has none or can't be read. */
+async function tsconfigAliases(root) {
+    const text = await readFile(join(root, "tsconfig.json"), "utf8").catch(() => undefined);
+    const config = text === undefined ? undefined : parseJsonc(text);
+    const options = config?.compilerOptions;
+    if (typeof options?.paths !== "object" || options.paths === null)
+        return undefined;
+    const paths = Object.entries(options.paths).filter((entry) => Array.isArray(entry[1]) && entry[1].every(target => typeof target === "string"));
+    return { base: resolve(root, typeof options.baseUrl === "string" ? options.baseUrl : "."), paths };
+}
+/**
+ * The paths an alias maps `specifier` to, as TypeScript matches `paths`: the key the alias rule picks, and only its
+ * targets, in order, each with the text the key's `*` captured in place of its own one `*`, as written when it has none,
+ * and skipped when it has more.
+ */
+function aliasTargets(aliases, specifier) {
+    if (aliases === undefined)
+        return [];
+    const choice = chooseAlias(aliases.paths.map(([pattern]) => pattern), specifier);
+    if (choice.index < 0)
+        return [];
+    return aliases.paths[choice.index][1].flatMap(target => {
+        const filled = fillTarget(target, choice.captured);
+        return filled.usable ? [resolve(aliases.base, filled.path)] : [];
+    });
+}
+const isFile = (path) => stat(path).then(found => found.isFile(), () => false);
+/** The TypeScript file a module path names: itself when it ends in `.ts`, `.mts` or `.cts`, the TypeScript a `.js`, `.mjs` or `.cjs` is compiled from, or the path with one of those added, or its `index.ts`. */
+async function typeScriptFile(path) {
+    const compiled = compiledSource(path);
+    const candidates = isTypeScriptPath(path) ? [path]
+        : compiled.found ? [compiled.source]
+            : [...typeScript.map(extension => `${path}${extension}`), join(path, "index.ts")];
+    for (const candidate of candidates)
+        if (await isFile(candidate))
+            return candidate;
+    return undefined;
+}
+/** Whether `path` is in `root` and not in `node_modules`, both as written and with every link followed. */
+const inside = async (root, path) => {
+    for (const within of [relative(root, path), await realPathWithin(root, path)]) {
+        if (within === undefined || !staysInRoot(within, isAbsolute(within), sep))
+            return false;
+    }
+    return true;
+};
+/** The TypeScript file in `root` that `specifier`, imported by `from`, names, or nothing when no relative path or tsconfig alias leads to one. */
+async function resolveImport(specifier, from, root, aliases) {
+    const paths = isRelativeSpecifier(specifier) ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
+    for (const path of paths) {
+        const file = await typeScriptFile(path);
+        if (file !== undefined && await inside(root, file))
+            return file;
+    }
+    return undefined;
+}
+return { tsconfigAliases, resolveImport };
+})();
+
+// backends/lemmascript/closures.ts
+const module_backends_lemmascript_closures = (() => {
+/**
+ * What a closure may capture and still be translated to Lean as TypeScript means it. `lsc` 0.6.6 doesn't refuse a
+ * closure over anything: in LemmaScript, tools/src/extract.ts lowers an arrow function with no look
+ * at what it captures (tools/src has no capture analysis), and tools/src/lean-emit.ts emits it as a Lean
+ * `fun`, which copies each captured value when the closure is made (`let f := fun x => x + n`). So for `let n = 1; const f = (x) => x + n; n = 5; return f(1);`
+ * JavaScript returns 6 and Lean's `f 1` is 2, the Lean builds, and `//@ ensures \result === 2` proves. An array
+ * pushed to after a closure reads its length does the same, and so does one pushed to through a call
+ * (`const arr: number[] = []; const f = (k) => arr.length + k; push1(arr); return f(0);`: node returns 1, the Lean
+ * builds and proves `\result === 0`), or through an alias, since Lean's `push1 arr` and `b.push(1)` change a copy.
+ * Deciding which captured values change is undecidable from the syntax: a call, an alias or a module-level binding
+ * hides the change. So the rule is structural and fails closed: a closure may capture only what can't change.
+ *
+ * A closure is an arrow function, or a `function` expression or declaration inside another function. In a SPOT file
+ * (`<name>.test.ts`), a function handed to node:test's `test`, `it`, `describe` or `suite` by a module-scope statement
+ * that is that call alone, and every function inside it, is no closure and no function here, unless the statement has
+ * a `//@` annotation: lsc reads such a statement's arrow only when it carries `//@ verify`. The unit is refused when a closure
+ * captures (and so mentions, and doesn't declare itself)
+ *
+ * - (a) a `let` or `var` binding, or a `for` loop variable declared with one,
+ * - (b) a `const` binding whose initializer isn't a literal of a primitive type (a number, a string, `true` or
+ *   `false`, a bigint, or a template with no `${}`) or that has none, as a `for ... of` variable and a destructured
+ *   name don't,
+ * - (c) any binding of module scope: a `const`, a function, a class, an import, whatever is declared outside every
+ *   function, or
+ * - (d) a parameter of an enclosing function that isn't annotated `number`, `string`, `boolean` or `bigint`: an
+ *   array, an object, a union, an optional or rest parameter, a destructured one, or one with no annotation.
+ *
+ * Anything else a closure captures (a nested function, a class, a catch variable) is refused too. A closure that
+ * captures only primitive `const` literals and its own parameters is the one that stays on LemmaScript: its Lean
+ * meaning is its TypeScript meaning, as `lsc` 0.6.6 builds it.
+ *
+ * The rule reads the TypeScript with the compiler the pinned lsc carries (its ts-morph's `ts`), which parses the file as
+ * lsc itself does, never the text (closures.mjs): the functions, declarations, loops, catch clauses, imports and
+ * parameters give the bindings, and each identifier outside a type is a mention. It works by name, so it refuses more
+ * than it must and never less: a closure captures a name when it mentions it and neither it nor a closure inside it
+ * declares it, a property of the same name counts as a mention, and a name is bad when any binding of that name in an
+ * enclosing function or at module scope is. A file the compiler can't read whole is refused too, and so is one that
+ * holds what the rule doesn't classify (a `using` declaration, a `with` statement), and every file when the compiler
+ * of the pinned lsc can't be loaded. A method of a class or an object literal isn't a function here, since
+ * `lsc` 0.6.6 never generates Lean for one: tools/src/extract.ts lowers only spread, shorthand and `key: value`
+ * properties of an object literal and drops a method; tools/src/extract.ts keeps a class only for its
+ * `//@ verify` methods, and tools/src/lean-emit.ts refuses such a class ("Lean class support not yet
+ * implemented"), which `lsc gen` reports and the unit falls back on.
+ *
+ * What the rule doesn't try is to read the value a binding holds.
+ *
+ * A name can also mean another binding in lsc's Lean than in TypeScript, and has. lsc releases before 0.6.15 dropped the
+ * braces of a block that stands on its own, so its declarations stayed in scope after it: `const v = 1; { const v = 2; }
+ * return v;` mirrored as `let v := 1; let v := 2; v`, and `//@ ensures \result === 2` proved while node returns 1. An
+ * earlier lsc also declared a `for (let i …)` loop's counter in the scope around the loop, so after the loop the Lean's
+ * `i` was the counter where TypeScript's is an outer `i`, the module's included. The pinned lsc renames the inner binding
+ * in both (`v_2`, `i_2`). The check still refuses (`scope`) a block on its own that declares a name, a `for` counter
+ * named like any binding around it, and any declaration that reuses a name of a scope around it inside a function, which
+ * is stricter than what was shown wrong: a rule that no name in scope is declared again doesn't rest on lsc's renaming,
+ * nor on its keeping `if`, `while`, `for…of` and closure bodies apart.
+ *
+ * Module-scope state is the same mistake one level up. `lsc` 0.6.6 translates a module-scope binding it can read as a
+ * Lean `def` that never changes (an array, a `Map`, a `Set`, a function held in a `let`) and leaves the rest out (a
+ * number held in a `let` or `var`, an object, an imported value, whose Lean then doesn't build), and `lsc gen` accepts
+ * each with no warning. So `const log: number[] = []` with `record(n)` doing `push1(log, n); return
+ * log.length;` proves `\result === 0` while node returns 1, a `Map` set through a call proves it never holds the key,
+ * and `let pick = (x) => x; pick = (x) => x + 1;` proves `choose(x) === x` while node returns `x + 1`. A function
+ * that isn't a closure (a `function` declaration or expression outside every function) may therefore mention, in a
+ * value, only the module's functions (a `function` declaration, or a `const` bound to an arrow or a `function`
+ * expression), its `const`s bound to a primitive literal, and imports of either from the repository that
+ * `functionVerdict` and `importVerdict` vouch for: `lsc` 0.6.6 translates the module's own as the `def`s they are
+ * (`const LIMIT = 10` becomes `def LIMIT : Int := 10`, and a proof of `\result <= 10` for a clamp to it goes through
+ * while one of `\result <= 9` fails; where lsc mirrors the function as a pure `def` ahead of the constant, the Lean
+ * doesn't build, which claims nothing, and so does an imported constant, which lsc leaves out). A mention of any
+ * other module-scope binding (a `let` or `var`, any other `const`, an import the check can't vouch for, or a class,
+ * enum or namespace used as a value) refuses the unit. A mention in a type (a `: T` annotation, a `<T>` list, the
+ * type after `as` or `satisfies`) or in a string's text is no mention, for closures too, since TypeScript erases a
+ * type, so a type-only import is never refused. A
+ * name the function declares itself shadows the module's for its whole body only when it is a parameter, a `var`, or
+ * a declaration that is a statement of the body itself; one declared in a block inside it doesn't hide the module's
+ * binding beside that block, so the rule refuses the mention.
+ *
+ * An import the file states a contract for is the one import the check takes without its own contract: a
+ * `//@ extern <name>` (or `//@ extern <name>.<member>`) on a function declaration of the same file, which lsc turns
+ * into an opaque function whose contract is an axiom and to which it sends the call by that name
+ * (tools/src/extract.ts, `externName`). The declaration is best a type-only `declare function`, which TypeScript
+ * erases, so nothing ships for it. The contract is then a trusted piece the plan states, as an `external_body` is in
+ * Verus; a mention of the import that no such contract names (another member of a namespace import, say) is still
+ * refused. The opaque function is pure, as every one lsc writes, so an extern still states that the function keeps no
+ * state of its own: a package's, whose code the check can't read, is taken on trust (the trust gate's account says
+ * so), while one that leads to a TypeScript file of the repository is read there, and refused unless its function
+ * uses no state of its own (`externVerdict`).
+ */
+const { externContracts, fileFindings } = module_backends_lemmascript_closures_mjs;
+const { resolveImport, tsconfigAliases } = module_backends_lemmascript_imports;
+const { lscHome } = module_backends_lemmascript_lsc_package;
+const { lscMorph } = module_backends_lemmascript_mutations;
+const { printedPath } = module_workflows_lib_printed_path;
+/** A file the check can't read whole: the TypeScript compiler reports a syntax error (`parse`), or the file holds what the rule doesn't classify. */
+class Unreadable {
+    line;
+    reason;
+    parse;
+    constructor(line, reason, parse) {
+        this.line = line;
+        this.reason = reason;
+        this.parse = parse;
+    }
+}
+/** Whether a finding's reason is one only an imported function's unproved contract gives (`ClosureProblem.contract`). */
+const contractOnly = (scope, detail) => [...scope.contracts].some(why => detail.includes(why));
+/**
+ * Why the TypeScript in `file` has a closure that captures what it may not, or a function that uses module-scope
+ * state, one plain sentence for each closure or function and name, or nothing when it has none. Its imports are read
+ * inside `root` (the file's folder when none is given), and `unit` names the files the unit itself verifies. The
+ * TypeScript is read with the compiler of the pinned lsc pdd-kit installed (`lscMorph`), which parses it as lsc does. When that
+ * compiler can't be loaded, or fails on a file, the file is refused as unreadable.
+ */
+async function closureProblems(file, signal, where = {}) {
+    const morph = lscMorph(lscHome());
+    if (typeof morph === "string")
+        return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
+    let analysis;
+    let scope;
+    try {
+        const root = resolve(where.root ?? dirname(file));
+        scope = { ts: morph.ts, root, aliases: await tsconfigAliases(root), unit: new Set((where.unit ?? []).map(path => resolve(root, path))), signal, read: new Map(), reading: new Set(), contracts: new Set() };
+        analysis = await analyze(resolve(file), scope);
+    }
+    catch (error) {
+        if (signal.aborted)
+            throw error;
+        return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc failed on it: ${error instanceof Error ? error.message : String(error)}` }];
+    }
+    if (analysis instanceof Unreadable) {
+        const what = analysis.parse ? `can't be read whole by the TypeScript grammar (${analysis.reason}, from line ${analysis.line})` : `holds ${analysis.reason}, on line ${analysis.line}`;
+        return [{ kind: "unreadable", line: analysis.line, detail: `${what}, so what its closures capture and its functions use can't be checked` }];
+    }
+    return [...analysis.problems, ...analysis.scoped].map(({ kind, line, detail }) => ({ kind, line, detail, ...kind === "module-state" && contractOnly(scope, detail) ? { contract: true } : {} }));
+}
+/** `file` read once per check, or why it can't be read whole. */
+async function analyze(file, scope) {
+    const known = scope.read.get(file);
+    if (known !== undefined)
+        return known;
+    scope.signal.throwIfAborted();
+    scope.reading.add(file);
+    let analysis;
+    try {
+        const text = await readFile(file, "utf8").catch((error) => new Unreadable(1, `it can't be read: ${error instanceof Error ? error.message : String(error)}`, true));
+        if (text instanceof Unreadable)
+            analysis = text;
+        else {
+            const reasons = new Map();
+            const once = (binding, key, reason) => {
+                const known = reasons.get(binding) ?? new Map();
+                reasons.set(binding, known);
+                if (!known.has(key))
+                    known.set(key, reason());
+                return known.get(key);
+            };
+            const importReason = (binding, extern) => extern === undefined
+                ? once(binding, "import", () => importVerdict(binding, file, scope))
+                : once(binding, `extern ${extern}`, () => externVerdict(binding, file, scope, extern));
+            const purityReason = (binding) => once(binding, "purity", () => importVerdict(binding, file, scope, true));
+            const found = await fileFindings(scope.ts, file, text, importReason);
+            analysis = "unreadable" in found ? new Unreadable(found.unreadable.line, found.unreadable.reason, found.unreadable.parse) : { ...found, importReason, purityReason };
+        }
+    }
+    finally {
+        scope.reading.delete(file);
+    }
+    scope.read.set(file, analysis);
+    return analysis;
+}
+const shown = (scope, file) => relative(scope.root, file).split(sep).join("/");
+/**
+ * Whether `fn`, imported from `file`, is what lsc's translation of an import says. `lsc` 0.6.6 translates an imported
+ * function as an `opaque` Lean function of its arguments and its `//@` contract as an `axiom` (`import { next } from
+ * "./helpers"` becomes `opaque next : Int`, and `//@ ensures \result >= 0` on an imported `clampCount` becomes `axiom
+ * clampCount_spec (n : Int) : (clampCount n ≥ 0)`). So `next` that counts calls proves `next() - next() === 0` while
+ * node returns -1, and a false contract proves whatever the importer claims from it. An imported function is
+ * therefore faithful only when it uses no state of its own (the same check as the unit's own functions, in its file)
+ * and carries no contract the unit doesn't prove (none, or one in a file of the unit). With `purity`, for an extern,
+ * whose own `//@` contract and types stand in for the function's, only the first matters.
+ */
+function functionVerdict(analysis, fn, file, scope, label, purity = false) {
+    const path = shown(scope, file);
+    const owns = analysis.problemsIn(fn);
+    // Its own findings make it impure unless each is only an import's unproved contract, which leaves it pure.
+    const own = purity ? owns.find(problem => !contractOnly(scope, problem.detail)) : owns[0];
+    if (purity && own === undefined)
+        return {};
+    if (own !== undefined)
+        return { ...owns.every(problem => contractOnly(scope, problem.detail)) ? { contract: true } : {}, why: `whose \`${label}\` in ${printedPath(path)} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
+    const typed = analysis.typed(fn);
+    if (typed.length) {
+        const given = typed.map(entry => `${entry.name === "\\result" ? "its result" : `its parameter \`${entry.name}\``} the type \`${entry.type}\` (line ${entry.line})`).join(" and ");
+        return { why: `whose \`${label}\` in ${printedPath(path)} gives ${given} with a \`//@ type\` line, which the importing file's Lean drops: lsc writes an opaque \`${label}\` over the types TypeScript declares, and its \`//@\` contract as an axiom over every value of them, values the proof never covered, which can prove anything (upstream LemmaScript#469). Drop the \`//@ type\` line and state the bound as a \`//@ requires\`, or don't import the function` };
+    }
+    if (analysis.annotated(fn) && !scope.unit.has(file))
+        return { contract: true, why: `whose \`${label}\` in ${printedPath(path)} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${printedPath(path)} to the unit` };
+    return {};
+}
+/** Whether `file` exports `name` as something another module may use: nothing when it doesn't export it, `{}` when it may, and why not otherwise; with `purity`, as `functionVerdict` reads it for an extern. */
+async function exportVerdict(file, name, scope, purity = false) {
+    const path = shown(scope, file);
+    if (scope.reading.has(file))
+        return { why: `which leads back to ${printedPath(path)} through an import cycle the check doesn't follow` };
+    const analysis = await analyze(file, scope);
+    if (analysis instanceof Unreadable)
+        return { why: analysis.parse ? `whose ${printedPath(path)} the TypeScript grammar can't read whole` : `whose ${printedPath(path)} holds ${analysis.reason}` };
+    const { found, stars } = analysis.exportOf(name);
+    if (found === undefined) {
+        for (const star of stars) {
+            const target = await resolveImport(star, file, scope.root, scope.aliases);
+            if (target === undefined)
+                return { why: `which ${printedPath(path)} may re-export from \`${star}\`, which doesn't lead to a TypeScript file of the repository` };
+            const verdict = await exportVerdict(target, name, scope, purity);
+            if (verdict !== undefined)
+                return verdict;
+        }
+        return undefined;
+    }
+    if ("why" in found)
+        return { why: `which ${printedPath(path)} exports ${found.why}` };
+    if ("reexport" in found) {
+        const target = await resolveImport(found.reexport.specifier, file, scope.root, scope.aliases);
+        if (target === undefined)
+            return { why: `which ${printedPath(path)} re-exports from \`${found.reexport.specifier}\`, which doesn't lead to a TypeScript file of the repository` };
+        return await exportVerdict(target, found.reexport.name, scope, purity) ?? { why: `which ${printedPath(path)} re-exports from ${printedPath(shown(scope, target))}, which doesn't export it in a form the check can follow` };
+    }
+    if ("fn" in found)
+        return functionVerdict(analysis, found.fn, file, scope, name, purity);
+    const binding = found.binding;
+    const fn = analysis.functionOf(binding);
+    if (fn !== undefined)
+        return functionVerdict(analysis, fn, file, scope, binding.name, purity);
+    if (binding.kind === "const" && binding.primitive)
+        return {};
+    if (binding.kind === "import") {
+        const why = purity ? await analysis.purityReason(binding) : await analysis.importReason(binding);
+        return why === undefined ? {} : { ...scope.contracts.has(why) ? { contract: true } : {}, why: `which ${printedPath(path)} imports in turn, ${why}` };
+    }
+    if (binding.kind === "let" || binding.kind === "var")
+        return { why: `which ${printedPath(path)} declares as a \`${binding.kind}\` on line ${binding.line}, so that module may reassign it` };
+    if (binding.kind === "const")
+        return { why: `which ${printedPath(path)} declares on line ${binding.line} as a \`const\` whose value isn't a primitive literal or a function` };
+    return { why: `which ${printedPath(path)} declares as a ${binding.kind} on line ${binding.line}, used here as a value` };
+}
+/**
+ * Why a function may not use the import `binding` of `file` in a value, or nothing when it may: a type-only import, or
+ * a function or a primitive `const` literal that a TypeScript file of the repository exports as one, found through a
+ * relative path or a tsconfig `paths` alias and through any re-exports, whose function passes `functionVerdict`. A
+ * package, a namespace import, an `export let` or `var`, and an export the check can't follow are refused. With
+ * `purity`, for an extern that leads through `file`, the function need only be pure (`functionVerdict`).
+ */
+async function importVerdict(binding, file, scope, purity = false) {
+    const from = binding.from;
+    if (from === undefined)
+        return `an import on line ${binding.line} in a form the check can't read`;
+    if (from.typeOnly)
+        return undefined;
+    const where = `imported on line ${binding.line} from \`${from.specifier}\``;
+    if (from.name === "*")
+        return `${where} as a whole module, whose members the check doesn't follow`;
+    const target = await resolveImport(from.specifier, file, scope.root, scope.aliases);
+    if (target === undefined)
+        return `${where}, which no relative path or tsconfig \`paths\` alias leads to a TypeScript file of the repository, so its code can't be read`;
+    const verdict = await exportVerdict(target, from.name, scope, purity);
+    if (verdict === undefined)
+        return `${where}, which ${shown(scope, target)} doesn't export in a form the check can follow`;
+    if (verdict.why === undefined)
+        return undefined;
+    const why = `${where}, ${verdict.why}`;
+    if (verdict.contract)
+        scope.contracts.add(why);
+    return why;
+}
+/**
+ * Why a function may not use the import `binding` of `file` where an `//@ extern` line names it (`member` when the line
+ * names `<binding>.<member>`, else `""`), or nothing when it may. lsc takes the extern's contract as an axiom, which the
+ * TRUSTED comment above it states, and the function as an opaque Lean function of its arguments: pure, changing neither
+ * its arguments nor any other state. For a package, whose code the check can't read, the trust gate's account says so
+ * and the extern is taken on trust. An import that leads to a TypeScript file of the repository is read there instead,
+ * and refused unless the function it leads to uses no state of its own (whether it changes its arguments is the change
+ * check's, mutations.ts), as is one whose module or member can't be told.
+ */
+async function externVerdict(binding, file, scope, member) {
+    const specifier = binding.from?.specifier ?? binding.required;
+    const where = `imported on line ${binding.line}${specifier === undefined ? "" : ` from \`${specifier}\``}, which an \`//@ extern\` line names`;
+    if (specifier === undefined)
+        return `${where}, in a form the check can't read, so it can't tell a package's function from one of the repository that keeps state`;
+    if (binding.from?.typeOnly)
+        return undefined;
+    const target = await resolveImport(specifier, file, scope.root, scope.aliases);
+    if (target === undefined)
+        return undefined;
+    const name = binding.from === undefined || binding.from.name === "*" ? member : binding.from.name;
+    if (name === "")
+        return `${where} as a whole module of the repository, whose members the check doesn't follow`;
+    const verdict = await exportVerdict(target, name, scope, true);
+    if (verdict === undefined)
+        return `${where}, which ${shown(scope, target)} doesn't export in a form the check can follow`;
+    return verdict.why === undefined ? undefined : `${where}, ${verdict.why}`;
+}
+return { externContracts, closureProblems };
+})();
+
+// backends/lemmascript/defaults.ts
+const module_backends_lemmascript_defaults = (() => {
+/** The default values that are one token: a number, a bigint, a string with no `${}`, `true`, `false`, `null` and `undefined`. */
+const literalDefault = [
+    /^[-+]?(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?$/,
+    /^(?:true|false|null|undefined)$/,
+    /^"(?:[^"\\\n]|\\.)*"$/,
+    /^'(?:[^'\\\n]|\\.)*'$/,
+    /^`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`$/,
+];
+/** One line for each parameter, of each function `lsc` reports, whose default isn't a primitive literal. */
+function defaultProblems(report) {
+    return report.functions.flatMap(entry => (entry.tsParams ?? []).flatMap(param => Object.entries(param.defaults ?? {})
+        .filter(([, text]) => !literalDefault.some(literal => literal.test(text.trim())))
+        .map(([name, text]) => ({
+        line: entry.line,
+        detail: `${entry.name}'s parameter ${name} defaults to \`${text}\`. TypeScript evaluates that whenever the caller leaves ${name} out, with whatever it does to the arguments and the state around it, and lsc drops it: the generated method takes ${name} as an ordinary parameter, so a proof says nothing about the default. Compute the value in the body.`,
+    }))));
+}
+return { defaultProblems };
+})();
+
+// backends/lemmascript/union-fields.mjs
+const module_backends_lemmascript_union_fields_mjs = (() => {
+// Checks where a LemmaScript file reads a field of a discriminated union, against an allowlist pdd-kit can trust, and
+// asks the pinned lsc's own pipeline for the Lean it emits and the clauses it parsed (`unionProbe`), from the pinned
+// package's files as union-fields.ts finds them (lsc-package.ts `lscPackage`). It imports only Node's own modules and
+// typescript-library.mjs, plain JavaScript beside it, so it loads wherever pdd-kit is installed, under node_modules too,
+// and the trust gate, one file, carries it whole. union-fields.ts says why the allowlist is what it is.
+const { declaredInTypeScriptLibrary } = module_backends_lemmascript_typescript_library_mjs;
+
+/** Each rule a read or a binding breaks, as union-fields.ts words it. */
+const rules = ["after-call", "clause-after-call", "lean-unpinned", "lean-types-differ", "lean-undeclared", "lean-unmatched", "lean-ambiguous", "unnarrowed", "through-expression", "computed", "shadowed", "reassigned", "mutated", "not-const", "loop-variable", "aliased", "destructured-parameter", "destructured", "quantifier-over-union", "quantifier-shadows", "clause-unnarrowed", "clause-through-expression"];
+
+/* ---------- Code: the TypeScript itself, read with the TypeScript compiler lsc carries ---------- */
+
+/** The function a node is in: the nearest enclosing function-like with a body, or undefined at module scope. */
+function functionOf(ts, node) {
+  for (let at = node.parent; at; at = at.parent) if (ts.isFunctionLike(at) && at.body) return at;
+  return undefined;
+}
+
+/** A name for a function, as a person finds it in the file. */
+function nameOf(ts, fn) {
+  if (fn.name && ts.isIdentifier(fn.name)) return fn.name.text;
+  if (ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) return fn.parent.name.text;
+  if (ts.isPropertyAssignment(fn.parent) && ts.isIdentifier(fn.parent.name)) return fn.parent.name.text;
+  return "a function";
+}
+
+const skipWrappers = (ts, node) => {
+  let at = node;
+  while (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at) || ts.isAsExpression(at) || ts.isTypeAssertionExpression(at) || (ts.isSatisfiesExpression?.(at) ?? false)) at = at.expression;
+  return at;
+};
+
+/** The node a wrapped expression stands for, from the wrapped one up: `(s)!` as `s` reads `s`. */
+const outerWrapper = (ts, node) => {
+  let at = node;
+  while (at.parent && (ts.isParenthesizedExpression(at.parent) || ts.isNonNullExpression(at.parent) || ts.isAsExpression(at.parent) || ts.isTypeAssertionExpression(at.parent) || (ts.isSatisfiesExpression?.(at.parent) ?? false))) at = at.parent;
+  return at;
+};
+
+/**
+ * The code problems in `source`, a TypeScript source file of `program`, read with `ts`, the compiler API that lsc's
+ * ts-morph carries: each union field read or union binding outside the allowlist, as `{ line, function, rule, name,
+ * field, union, detail? }`. A union here is a union with two or more object types, as lsc's discriminated unions are,
+ * and its tag is the discriminant of the one declaration in `typeDecls`, its Typed IR's, that lsc made for it: named as
+ * the union's type alias, with the members' string literals for that discriminant as its variants' tags. A union with
+ * no such declaration, or more than one, has no tag to narrow on. Each read it allows is pushed onto `allowed` as
+ * `{ function, receiver, union, field, variant }`: its outermost function, the name it reads through, the union's
+ * declaration, and the variant its test picks.
+ *
+ * A union read, its tag included, through a name or a member path, is admitted only when every node that can run in
+ * execution order between the entry of the function the union is bound in and the read is on a short allow-list of forms that can't write
+ * (`allowedNode`): any other form, an assignment, a destructuring, a call lsc doesn't lower to a pure expression, `new`,
+ * `let` or one pdd-kit doesn't recognise, can change the union at runtime through any name for its object, while lsc's
+ * Lean keeps it as it was. The refusal (`after-call`) names the node. A loop that holds the read counts whole, its
+ * `init`, condition, update and back edge included. `lsc.pure` holds the ids (`array.includes`, ...) of lsc's builtins it
+ * lowers to a pure expression whose result can't hold the value; `Math.*`, `Array.isArray` and `String.fromCharCode` are
+ * pure as lsc's resolve has them. Each outermost function's first node outside the allow-list, or null, is set in
+ * `functionEffects` by its name, for the clauses that hold after the body has run.
+ */
+function codeProblems(ts, program, source, typeDecls = [], allowed = [], lsc = { pure: [] }, functionEffects = new Map()) {
+  const pureIds = new Set(lsc.pure);
+  const checker = program.getTypeChecker();
+  const found = [];
+  const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const objects = type => (type.flags & ts.TypeFlags.Union) ? type.types.filter(member => member.flags & ts.TypeFlags.Object) : [];
+  const isUnion = type => objects(type).length >= 2;
+  const unionName = type => checker.typeToString(type);
+  /** The string literal a member's property holds, as a key a literal in the source compares with; undefined unless it is one string literal, the only tag lsc narrows on. */
+  const literalKey = type => (type.flags & ts.TypeFlags.StringLiteral) ? JSON.stringify(type.value) : undefined;
+  /** The literal key of the tag `member` carries as its property `discriminant`, or undefined. */
+  const tagOf = (member, discriminant) => {
+    const own = member.getProperty(discriminant);
+    const declaration = own?.valueDeclaration ?? own?.declarations?.[0];
+    return own && declaration ? literalKey(checker.getTypeOfSymbolAtLocation(own, declaration)) : undefined;
+  };
+  /**
+   * The declaration lsc made for a union, as `{ name, discriminant, keys }`, `keys` the literal key of each member's
+   * tag: the one declaration in `typeDecls` named as the union's type alias is, whose discriminant every object member
+   * carries as one string literal, a different one each, with exactly its variants' tags. Undefined for a union with no
+   * alias, or when no declaration matches or more than one does.
+   */
+  const declCache = new Map();
+  const unionDecl = type => {
+    if (declCache.has(type)) return declCache.get(type);
+    const members = objects(type);
+    const name = type.aliasSymbol?.name;
+    const matches = name === undefined ? [] : typeDecls.filter(decl => {
+      if (decl?.kind !== "discriminated-union" || decl.name !== name || typeof decl.discriminant !== "string" || !Array.isArray(decl.variants)) return false;
+      const keys = members.map(member => tagOf(member, decl.discriminant));
+      const tagsOfDecl = decl.variants.map(variant => JSON.stringify(variant.name)).sort();
+      return keys.every(key => key !== undefined) && new Set(keys).size === keys.length && JSON.stringify([...keys].sort()) === JSON.stringify(tagsOfDecl);
+    });
+    const found = matches.length === 1 ? { name, discriminant: matches[0].discriminant, keys: new Set(members.map(member => tagOf(member, matches[0].discriminant))) } : undefined;
+    declCache.set(type, found);
+    return found;
+  };
+  /** The discriminant lsc chose for a union and its members' tags, as a map holding that one property; empty when {@link unionDecl} finds none. */
+  const tagKeys = type => {
+    const decl = unionDecl(type);
+    return decl === undefined ? new Map() : new Map([[decl.discriminant, decl.keys]]);
+  };
+  /** The member of `union` whose tag is the literal `key`, or undefined. */
+  const memberTagged = (union, key) => {
+    const decl = unionDecl(union);
+    return decl === undefined ? undefined : objects(union).find(member => tagOf(member, decl.discriminant) === key);
+  };
+  const tags = type => new Set(tagKeys(type).keys());
+  /** The type a name or property was declared with, not what TypeScript narrowed it to at `node`. */
+  const declaredType = node => {
+    const inner = skipWrappers(ts, node);
+    const symbol = ts.isIdentifier(inner) || ts.isPropertyAccessExpression(inner) ? checker.getSymbolAtLocation(ts.isPropertyAccessExpression(inner) ? inner.name : inner) : undefined;
+    const declaration = symbol?.valueDeclaration;
+    return symbol && declaration ? checker.getTypeOfSymbolAtLocation(symbol, declaration) : checker.getTypeAtLocation(inner);
+  };
+  let top;
+  /** The function a problem is reported in: the nearest named one, up to the outermost. */
+  const named = fn => {
+    for (let at = fn; at; at = functionOf(ts, at)) if (nameOf(ts, at) !== "a function") return nameOf(ts, at);
+    return top ? nameOf(ts, top) : "the module";
+  };
+  const report = (node, fn, rule, fields) => found.push({ line: lineOf(node), function: named(fn), rule, ...fields });
+
+  /** Every name a binding pattern or name binds. */
+  const boundNames = name => ts.isIdentifier(name) ? [name] : name.elements.flatMap(element => ts.isOmittedExpression(element) ? [] : boundNames(element.name));
+
+  /** The outermost functions: one scope each for the rules on names, nested functions included. */
+  const outermost = [];
+  const visitTop = node => {
+    if (ts.isFunctionLike(node) && node.body && !functionOf(ts, node)) {
+      outermost.push(node);
+      return;
+    }
+    ts.forEachChild(node, visitTop);
+  };
+  visitTop(source);
+
+  for (top of outermost) {
+    const counts = new Map();
+    const unions = new Map();
+    const count = identifier => counts.set(identifier.text, (counts.get(identifier.text) ?? 0) + 1);
+    const walk = node => {
+      if (ts.isParameter(node)) {
+        const type = checker.getTypeAtLocation(node);
+        for (const identifier of boundNames(node.name)) count(identifier);
+        if (!ts.isIdentifier(node.name) && isUnion(type)) report(node, functionOf(ts, node.name) ?? top, "destructured-parameter", { union: unionName(type) });
+        else if (ts.isIdentifier(node.name) && isUnion(type)) unions.set(checker.getSymbolAtLocation(node.name), { name: node.name, type, fn: functionOf(ts, node.name) ?? top });
+      } else if (ts.isVariableDeclaration(node)) {
+        for (const identifier of boundNames(node.name)) count(identifier);
+        const list = node.parent;
+        const loop = list && ts.isVariableDeclarationList(list) && list.parent && (ts.isForOfStatement(list.parent) || ts.isForInStatement(list.parent));
+        const fn = functionOf(ts, node) ?? top;
+        if (ts.isIdentifier(node.name)) {
+          const type = checker.getTypeAtLocation(node.name);
+          if (isUnion(type)) {
+            if (loop) report(node, fn, "loop-variable", { name: node.name.text, union: unionName(type) });
+            else if (!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const)) report(node, fn, "not-const", { name: node.name.text, union: unionName(type) });
+            unions.set(checker.getSymbolAtLocation(node.name), { name: node.name, type, fn });
+          }
+        } else {
+          const type = node.initializer ? declaredType(node.initializer) : checker.getTypeAtLocation(node.name);
+          if (isUnion(type) || (loop && isUnion(checker.getTypeAtLocation(node.name)))) report(node, fn, "destructured", { union: unionName(type) });
+        }
+      } else if (ts.isCatchClause(node) && node.variableDeclaration) {
+        for (const identifier of boundNames(node.variableDeclaration.name)) count(identifier);
+        ts.forEachChild(node.block, walk);
+        return;
+      } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name && node !== top) {
+        count(node.name);
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(top);
+
+    for (const binding of unions.values()) {
+      if ((counts.get(binding.name.text) ?? 0) > 1) report(binding.name, binding.fn, "shadowed", { name: binding.name.text, union: unionName(binding.type) });
+    }
+
+    /**
+     * The assignment, update or delete that writes the field `access` names, as a destructuring target at any depth too,
+     * or the target of the for-in or for-of loop that writes it each turn, which the loop holds with its body; else
+     * undefined.
+     */
+    const writes = access => {
+      const assignment = node => ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+      let place = outerWrapper(ts, access);
+      const at = place.parent;
+      if (at && (((ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) && (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken)) || ts.isDeleteExpression(at))) return at;
+      // A destructuring target, at any depth: climb through the array and object patterns, their spreads and their
+      // default values, to the assignment or loop they are the target of.
+      for (let parent = place.parent; parent; place = parent, parent = parent.parent) {
+        if (assignment(parent) && parent.left === place) return parent;
+        if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return place;
+        const pattern = ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+          || ts.isShorthandPropertyAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === place) || ts.isParenthesizedExpression(parent);
+        if (!pattern) return undefined;
+      }
+      return undefined;
+    };
+
+    /** The receiver kind lsc's builtins table keys a method on: array, string, map or set. */
+    const receiverKind = type => {
+      if (checker.isArrayType?.(type) || checker.isTupleType?.(type)) return "array";
+      if (type.flags & ts.TypeFlags.StringLike) return "string";
+      const name = type.getSymbol?.()?.getName?.();
+      return name === "Map" || name === "ReadonlyMap" ? "map" : name === "Set" || name === "ReadonlySet" ? "set" : undefined;
+    };
+    /** The id in lsc's builtins table (`array.push`, ...) a method call has by its receiver's kind, or undefined. */
+    const builtinId = call => {
+      const callee = skipWrappers(ts, call.expression);
+      if (!ts.isPropertyAccessExpression(callee)) return undefined;
+      const kind = receiverKind(checker.getTypeAtLocation(callee.expression));
+      return kind === undefined ? undefined : `${kind}.${callee.name.text}`;
+    };
+    /**
+     * Whether `call` is one lsc lowers to a pure expression: `Math.*`, `Array.isArray` and `String.fromCharCode` of the
+     * standard library (tools/src/resolve.ts, classifyCall), or a builtin method in `pure`.
+     */
+    const isPure = call => {
+      const callee = skipWrappers(ts, call.expression);
+      if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+        const space = callee.expression.text, member = callee.name.text;
+        const library = (checker.getSymbolAtLocation(callee.expression)?.declarations ?? []).some(declaredInTypeScriptLibrary);
+        if (library && (space === "Math" || (space === "Array" && member === "isArray") || (space === "String" && member === "fromCharCode"))) return true;
+      }
+      return pureIds.has(builtinId(call));
+    };
+    /** Whether `node` is a loop statement. */
+    const isLoop = node => ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);
+    /** Whether `inner` is `outer` or inside it. */
+    const within = (inner, outer) => {
+      for (let at = inner; at; at = at.parent) if (at === outer) return true;
+      return false;
+    };
+    /**
+     * Whether `node` is on the allow-list of forms that can't write, the only ones a union read may follow: an
+     * identifier, a literal, a property read, a unary operator but ++ and --, a binary or logical operator but an
+     * assignment, a conditional, a type wrapper, a call lsc lowers to a pure expression, a `const` of a name with an
+     * initializer, a function made but not run, and the statements that only hold others: a block, `if`, `switch` and its
+     * cases, `return`, an expression, `break`, `continue`, `throw`, `while`, `do` and `for`, whose parts are checked
+     * themselves. Anything else is refused: an assignment or update, a destructuring, any other call, `new`, `delete`,
+     * `await`, `yield`, a spread, a `let` or `var`, a `for...of` or `for...in`, an object, array or template literal, `try`,
+     * a label, and every form not named here.
+     */
+    const allowedNode = node => {
+      const kind = ts.SyntaxKind;
+      switch (node.kind) {
+        case kind.Identifier: case kind.PrivateIdentifier: case kind.ThisKeyword:
+        case kind.StringLiteral: case kind.NumericLiteral: case kind.BigIntLiteral: case kind.NoSubstitutionTemplateLiteral: case kind.RegularExpressionLiteral:
+        case kind.TrueKeyword: case kind.FalseKeyword: case kind.NullKeyword:
+        case kind.PropertyAccessExpression: case kind.ElementAccessExpression:
+        case kind.ParenthesizedExpression: case kind.AsExpression: case kind.NonNullExpression: case kind.TypeAssertionExpression: case kind.SatisfiesExpression:
+        case kind.ConditionalExpression: case kind.TypeOfExpression:
+        case kind.Block: case kind.IfStatement: case kind.ReturnStatement: case kind.ExpressionStatement: case kind.EmptyStatement:
+        case kind.SwitchStatement: case kind.CaseBlock: case kind.CaseClause: case kind.DefaultClause: case kind.BreakStatement: case kind.ContinueStatement:
+        case kind.ThrowStatement: case kind.WhileStatement: case kind.DoStatement: case kind.ForStatement:
+        case kind.ArrowFunction: case kind.FunctionExpression: case kind.FunctionDeclaration:
+        case kind.VariableStatement:
+          return true;
+        case kind.Parameter: return ts.isIdentifier(node.name) && node.dotDotDotToken === undefined;
+        case kind.PrefixUnaryExpression: return node.operator !== kind.PlusPlusToken && node.operator !== kind.MinusMinusToken;
+        case kind.BinaryExpression: return !(node.operatorToken.kind >= kind.FirstAssignment && node.operatorToken.kind <= kind.LastAssignment);
+        case kind.CallExpression: return isPure(node);
+        case kind.VariableDeclarationList: return (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | (ts.NodeFlags.Using ?? 0))) === ts.NodeFlags.Const;
+        case kind.VariableDeclaration: return ts.isIdentifier(node.name) && node.initializer !== undefined;
+      }
+      return ts.isTypeNode(node) || ts.isToken(node);
+    };
+    /** Whether `statement` holds a `break`, `continue` or label, which may carry control out of it short of its end. */
+    const mayLeave = statement => {
+      let found = false;
+      const look = node => {
+        if (found || (ts.isFunctionLike(node) && node.body)) return;
+        if (ts.isBreakStatement(node) || ts.isContinueStatement(node) || ts.isLabeledStatement(node)) found = true;
+        else ts.forEachChild(node, look);
+      };
+      look(statement);
+      return found;
+    };
+    /** Whether `statement` always ends in a `return` or `throw`. */
+    const endsAbruptly = statement => ts.isReturnStatement(statement) || ts.isThrowStatement(statement)
+      || ((ts.isBlock(statement) || ts.isCaseClause(statement) || ts.isDefaultClause(statement)) && statement.statements.length > 0 && endsAbruptly(statement.statements[statement.statements.length - 1]))
+      || (ts.isIfStatement(statement) && statement.elseStatement !== undefined && endsAbruptly(statement.thenStatement) && endsAbruptly(statement.elseStatement));
+    /**
+     * Whether `node` sits in a branch (an `if`'s then or else, a `switch` case) that doesn't hold `read` and always leaves
+     * the function by `return` or `throw`, with no `break` or `continue` out of it: when it runs, the read doesn't.
+     */
+    const inLeavingBranch = (node, read) => {
+      for (let at = node; at && !within(read, at); at = at.parent) {
+        // A case's own expression runs as the switch matches, whether or not its statements do.
+        if (at.parent && (ts.isCaseClause(at.parent)) && at.parent.expression === at) return false;
+        const parent = at.parent;
+        const branch = (parent && ts.isIfStatement(parent) && (parent.thenStatement === at || parent.elseStatement === at)) || ts.isCaseClause(at) || ts.isDefaultClause(at);
+        if (branch && !mayLeave(at) && endsAbruptly(at)) return true;
+      }
+      return false;
+    };
+    /** A node as `` `text` on line N ``. */
+    const describe = node => {
+      const text = node.getText(source).replace(/\s+/g, " ");
+      return `\`${text.length > 60 ? `${text.slice(0, 57)}...` : text}\` on line ${lineOf(node)}`;
+    };
+    /**
+     * The first node outside the allow-list that can run, in execution order, between the entry of `home`, the function
+     * the union `read` reads is bound in, and the read, as `` `text` on line N ``; else undefined. It starts at the entry,
+     * not at the binding: a `const` reads its value from objects a write before it may have changed through another name,
+     * and a parameter's object may be one an earlier parameter's default changed. A node runs between when it ends before
+     * the read (the parameters' defaults and destructuring included), outside a branch that always returns or throws
+     * first; when a loop that holds the read holds it too, wherever the union is bound, since the loop's back edge runs it
+     * again before the read, its own `init`, condition and update included; and, when the read sits in a function nested
+     * in `home`, which may run at any time after it is made, anywhere in `home` or around that function. A function made
+     * but not run is not looked into: its body runs only when a call, itself refused, runs it.
+     */
+    const blockerBefore = (read, home) => {
+      const readFn = functionOf(ts, read) ?? top;
+      // A loop that holds the read is one region, wherever the union is bound in it: its back edge runs every node of it,
+      // init, condition, update and body, before the read comes round again.
+      const loopAround = node => {
+        for (let at = node.parent; at && at !== home; at = at.parent) if (isLoop(at) && within(read, at)) return true;
+        return false;
+      };
+      const runsBetween = node => {
+        if (within(read, node)) {
+          // Around the read: a loop runs again before it; so does anything around it inside such a loop, which runs
+          // after the read on one turn and before it on the next; and a `try` may resume past a throw in it.
+          if (isLoop(node) || loopAround(node) || ts.isTryStatement(node)) return true;
+          // Around the function the read is in, below `home`: it runs before that function does.
+          return readFn !== home && node !== readFn && within(readFn, node);
+        }
+        if (inLeavingBranch(node, read)) return false;
+        if (readFn !== home) return true;
+        return node.getEnd() <= read.getStart(source) || loopAround(node);
+      };
+      let found;
+      const visit = node => {
+        if (found || ts.isTypeNode(node)) return;
+        if (node !== home && ts.isFunctionLike(node) && node.body && !within(read, node)) return;
+        if (runsBetween(node) && !allowedNode(node)) {
+          found = node;
+          return;
+        }
+        ts.forEachChild(node, visit);
+      };
+      // Each parameter runs its default and destructuring at entry, before the body.
+      for (const parameter of home.parameters ?? []) visit(parameter);
+      visit(home.body ?? home);
+      return found === undefined ? undefined : describe(found);
+    };
+    {
+      // For the clauses that hold after the body has run: the function's first node outside the allow-list, if any.
+      let first;
+      const visit = node => {
+        if (first || ts.isTypeNode(node)) return;
+        if (node !== top && ts.isFunctionLike(node) && node.body) return;
+        if (!allowedNode(node)) {
+          first = node;
+          return;
+        }
+        ts.forEachChild(node, visit);
+      };
+      for (const parameter of top.parameters ?? []) visit(parameter);
+      visit(top.body ?? top);
+      const name = nameOf(ts, top);
+      functionEffects.set(name, functionEffects.get(name) ?? (first === undefined ? null : describe(first)));
+    }
+
+    /**
+     * `{ kind, key }`, kind "eq" or "ne", when `node` is `name.tag === "literal"` or `name.tag !== "literal"`, the only forms lsc 0.6.6 narrows
+     * (tools/src/condition-facts.ts:352-389): strict, the discriminant read on the left of the name bound to `symbol`, a
+     * string literal of exactly one member on the right; `key` is that literal. Else undefined.
+     */
+    const tagTest = (node, symbol, union) => {
+      const test = skipWrappers(ts, node);
+      if (!ts.isBinaryExpression(test)) return undefined;
+      const op = test.operatorToken.kind;
+      const kind = op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "eq" : op === ts.SyntaxKind.ExclamationEqualsEqualsToken ? "ne" : undefined;
+      if (!kind) return undefined;
+      const key = side => {
+        const at = skipWrappers(ts, side);
+        return ts.isStringLiteral(at) || ts.isNoSubstitutionTemplateLiteral(at) ? JSON.stringify(at.text) : undefined;
+      };
+      const tag = side => {
+        const at = skipWrappers(ts, side);
+        return ts.isPropertyAccessExpression(at) && ts.isIdentifier(skipWrappers(ts, at.expression)) && checker.getSymbolAtLocation(skipWrappers(ts, at.expression)) === symbol ? tagKeys(union).get(at.name.text) : undefined;
+      };
+      const keys = tag(test.left);
+      const value = key(test.right);
+      return keys !== undefined && value !== undefined && keys.has(value) ? { kind, key: value } : undefined;
+    };
+    /** Whether a statement always leaves the block: a return or throw, or a block that ends in one. */
+    const exits = statement => ts.isReturnStatement(statement) || ts.isThrowStatement(statement) || (ts.isBlock(statement) && statement.statements.length > 0 && exits(statement.statements[statement.statements.length - 1]));
+    /**
+     * The variant (its tag) a test lsc narrows on picks for `read`, a read of `field` from the union bound to `symbol`,
+     * when the read sits where that test holds for that name, within its own function, and the member it picks carries
+     * `field`; else undefined.
+     */
+    const narrowed = (read, symbol, union, field) => {
+      const own = functionOf(ts, read);
+      const carries = key => memberTagged(union, key)?.getProperty(field) !== undefined ? JSON.parse(key) : undefined;
+      for (let child = read, parent = read.parent; parent && parent !== own; child = parent, parent = parent.parent) {
+        if (ts.isIfStatement(parent)) {
+          const test = tagTest(parent.expression, symbol, union);
+          if (child === parent.thenStatement && test?.kind === "eq") return carries(test.key);
+        } else if (ts.isConditionalExpression(parent)) {
+          const test = tagTest(parent.condition, symbol, union);
+          if (child === parent.whenTrue && test?.kind === "eq") return carries(test.key);
+        } else if (ts.isBinaryExpression(parent) && child === parent.right) {
+          const test = tagTest(parent.left, symbol, union);
+          if (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && test?.kind === "eq") return carries(test.key);
+        } else if (ts.isCaseClause(parent) && parent.parent && ts.isCaseBlock(parent.parent)) {
+          const switched = skipWrappers(ts, parent.parent.parent.expression);
+          const clauses = parent.parent.clauses;
+          const index = clauses.indexOf(parent);
+          const previous = clauses[index - 1];
+          const fallsIn = previous !== undefined && (previous.statements.length === 0 || !(exits(previous.statements[previous.statements.length - 1]) || ts.isBreakStatement(previous.statements[previous.statements.length - 1]) || ts.isContinueStatement(previous.statements[previous.statements.length - 1])));
+          const literal = skipWrappers(ts, parent.expression);
+          const value = ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) ? JSON.stringify(literal.text) : undefined;
+          if (!fallsIn && value !== undefined && ts.isPropertyAccessExpression(switched) && ts.isIdentifier(skipWrappers(ts, switched.expression)) && checker.getSymbolAtLocation(skipWrappers(ts, switched.expression)) === symbol && tagKeys(union).get(switched.name.text)?.has(value)) return carries(value);
+        } else if ((ts.isBlock(parent) || ts.isSourceFile(parent)) && parent.statements) {
+          const index = parent.statements.indexOf(child);
+          for (let earlier = 0; earlier < index; earlier++) {
+            const statement = parent.statements[earlier];
+            const test = ts.isIfStatement(statement) && !statement.elseStatement && exits(statement.thenStatement) ? tagTest(statement.expression, symbol, union) : undefined;
+            if (test?.kind === "ne") {
+              const others = [...(tagKeys(union).values().next().value ?? [])].filter(key => key !== test.key);
+              return others.length === 1 ? carries(others[0]) : undefined;
+            }
+          }
+        }
+      }
+      return undefined;
+    };
+
+
+    const visit = node => {
+      if (ts.isIdentifier(node)) {
+        const symbol = node.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+        const binding = symbol && unions.get(symbol);
+        if (binding && node !== binding.name) {
+          const fn = functionOf(ts, node) ?? top;
+          const outer = outerWrapper(ts, node);
+          const parent = outer.parent;
+          const union = binding.type;
+          const before = parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && !writes(parent)
+            ? blockerBefore(parent, binding.fn) : undefined;
+          if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && writes(parent)) {
+            report(parent, fn, "mutated", { name: node.text, union: unionName(union) });
+          } else if (before !== undefined) {
+            const field = ts.isPropertyAccessExpression(parent) ? parent.name.text : ts.isStringLiteral(skipWrappers(ts, parent.argumentExpression)) ? skipWrappers(ts, parent.argumentExpression).text : undefined;
+            report(parent, fn, "after-call", { name: node.text, ...field === undefined ? {} : { field }, union: unionName(union), detail: before });
+          } else if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer) {
+            const key = ts.isElementAccessExpression(parent) ? skipWrappers(ts, parent.argumentExpression) : undefined;
+            const field = ts.isPropertyAccessExpression(parent) ? parent.name.text : key && (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) ? key.text : undefined;
+            if (field === undefined) report(parent, fn, "computed", { name: node.text, union: unionName(union) });
+            else if (!tags(union).has(field)) {
+              const variant = narrowed(parent, symbol, union, field);
+              if (variant === undefined) report(parent, fn, "unnarrowed", { name: node.text, field, union: unionName(union), ...unionDecl(union) ? { tag: unionDecl(union).discriminant } : {} });
+              else allowed.push({ function: nameOf(ts, top), receiver: node.text, union: unionDecl(union).name, field, variant });
+            }
+          } else if (parent && ts.isBinaryExpression(parent) && parent.left === outer && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+            report(parent, fn, "reassigned", { name: node.text, union: unionName(union) });
+          } else if (parent && (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))) {
+            report(parent, fn, "reassigned", { name: node.text, union: unionName(union) });
+          } else if (parent && (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.arguments?.includes(outer)) {
+            // Passed to a function, which reads it under its own rules.
+          } else if (parent && ts.isReturnStatement(parent)) {
+            // Returned whole.
+          } else if (parent && ts.isShorthandPropertyAssignment(parent)) {
+            report(parent, fn, "aliased", { name: node.text, union: unionName(union), detail: "an object literal" });
+          } else {
+            report(outer, fn, "aliased", { name: node.text, union: unionName(union), detail: parent ? ts.SyntaxKind[parent.kind] : "?" });
+          }
+        }
+      } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !ts.isIdentifier(skipWrappers(ts, node.expression)) || ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && ts.isIdentifier(skipWrappers(ts, node.expression)) && !unions.has(checker.getSymbolAtLocation(skipWrappers(ts, node.expression))))) {
+        const object = skipWrappers(ts, node.expression);
+        const type = declaredType(object);
+        if (isUnion(type)) {
+          const field = ts.isPropertyAccessExpression(node) ? node.name.text : (ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined);
+          const before = writes(node) ? undefined : blockerBefore(node, top);
+          if (writes(node)) report(node, functionOf(ts, node) ?? top, "mutated", { name: object.getText(source), union: unionName(type) });
+          else if (before !== undefined) report(node, functionOf(ts, node) ?? top, "after-call", { name: object.getText(source), ...field === undefined ? {} : { field }, union: unionName(type), detail: before });
+          else if (field === undefined || !tags(type).has(field)) report(node, functionOf(ts, node) ?? top, "through-expression", { field: field ?? "a computed key", union: unionName(type), detail: object.getText(source) });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(top.body);
+    for (const parameter of top.parameters) visit(parameter);
+  }
+  return found;
+}
+
+/* ---------- Clauses: the //@ lines, as lsc parsed them into its Typed IR ---------- */
+
+/** The keys under which lsc's Typed IR keeps a clause. */
+const clauseKeys = new Set(["requires", "ensures", "invariants", "decreases", "decreasing"]);
+/** The statements that exist only for the proof. */
+const ghostStatements = new Set(["assert", "ghostLet", "ghostAssign"]);
+
+/**
+ * The clause problems in lsc's Typed IR `functions`, given the module's `typeDecls`: a `forall` or `exists` over a
+ * union or rebinding a union's name, and a union field read with no `name.tag === "variant"` (the discriminant on the
+ * left, one variant's tag on the right) before it in the clause, through `==>`, `&&` or the true branch of `?:`. Each is
+ * `{ function, rule, name, field?, union }`. Each read it allows is pushed onto `allowed` as `{ function, receiver,
+ * union, field, variant }`, the variant its guard picks. A union whose name more than one declaration has is one lsc's
+ * declarations don't settle: no guard narrows it.
+ *
+ * With `functionEffects`, what codeProblems found for each function, a union read, its tag included, in a clause that
+ * holds after the body has run some of it (an `ensures`, a loop's invariant or `decreases`, an `assert` or other ghost
+ * statement) is refused when the function has an effect, a call that can change the union at runtime while lsc's Lean
+ * keeps it (`clause-after-call`). A `requires` and the function's own `decreases` hold at entry, before any call. A
+ * function codeProblems didn't see counts as having one.
+ */
+function clauseProblems(functions, typeDecls, allowed = [], functionEffects = undefined) {
+  const declared = typeDecls.filter(decl => decl?.kind === "discriminated-union");
+  const unions = new Set(declared.map(decl => decl.name));
+  const once = declared.filter(decl => declared.filter(other => other.name === decl.name).length === 1);
+  const tagsOf = new Map(once.map(decl => [decl.name, new Set([decl.discriminant].filter(Boolean))]));
+  const declOf = new Map(once.map(decl => [decl.name, decl]));
+  const base = name => String(name).replace(/<.*$/, "");
+  const unionOf = ty => ty?.kind === "user" && unions.has(base(ty.name)) ? base(ty.name) : ty?.kind === "optional" ? unionOf(ty.inner) : undefined;
+  const found = [];
+  for (const fn of functions) {
+    const unionParams = new Set((fn.params ?? []).filter(param => unionOf(param.ty)).map(param => param.name));
+    /** "eq" or "ne" when `expr` tests the tag of the union variable `name` against a literal. */
+    const tagTest = expr => {
+      if (expr?.kind !== "binop" || expr.op !== "===") return undefined;
+      const read = expr.left, other = expr.right;
+      const union = read?.kind === "field" && read.obj?.kind === "var" ? unionOf(read.obj.ty) : undefined;
+      const decl = union && declOf.get(union);
+      return decl && decl.discriminant === read.field && other?.kind === "str" && (decl.variants ?? []).filter(variant => variant.name === other.value).length === 1 ? { name: read.obj.name, variant: other.value } : undefined;
+    };
+    const effect = functionEffects === undefined ? null : functionEffects.has(fn.name) ? functionEffects.get(fn.name) : "a call pdd-kit couldn't find in the function's TypeScript";
+    const visit = (node, clause, guards, post = false) => {
+      if (Array.isArray(node)) {
+        for (const child of node) visit(child, clause, guards, post);
+        return;
+      }
+      if (!node || typeof node !== "object") return;
+      const inClause = clause || ghostStatements.has(node.kind);
+      const afterEntry = post || ghostStatements.has(node.kind);
+      if (inClause && afterEntry && effect !== null && node.kind === "field" && node.obj && unionOf(node.obj.ty)) {
+        found.push({ function: fn.name, rule: "clause-after-call", ...node.obj.kind === "var" ? { name: node.obj.name } : {}, field: node.field, union: unionOf(node.obj.ty), detail: effect });
+        return;
+      }
+      if (inClause && (node.kind === "forall" || node.kind === "exists")) {
+        const union = unionOf(node.varTy);
+        if (union) found.push({ function: fn.name, rule: "quantifier-over-union", name: node.var, union });
+        if (unionParams.has(node.var)) found.push({ function: fn.name, rule: "quantifier-shadows", name: node.var, union: unionOf((fn.params ?? []).find(param => param.name === node.var)?.ty) });
+        visit(node.body, inClause, guards.filter(guard => guard.name !== node.var), afterEntry);
+        return;
+      }
+      if (inClause && node.kind === "field" && node.obj && !node.isDiscriminant) {
+        const union = unionOf(node.obj.ty);
+        if (union && node.obj.kind === "var") {
+          const carried = guard => guard.name === node.obj.name && (declOf.get(union)?.variants ?? []).find(variant => variant.name === guard.variant)?.fields?.some(field => field.name === node.field);
+          const guard = [...guards].reverse().find(carried);
+          if (tagsOf.get(union)?.has(node.field)) {
+            // A discriminant read.
+          } else if (guard === undefined) found.push({ function: fn.name, rule: "clause-unnarrowed", name: node.obj.name, field: node.field, union, ...declOf.get(union)?.discriminant ? { tag: declOf.get(union).discriminant } : {} });
+          else allowed.push({ function: fn.name, receiver: node.obj.name, union, field: node.field, variant: guard.variant });
+        } else if (union) found.push({ function: fn.name, rule: "clause-through-expression", field: node.field, union });
+      }
+      if (inClause && node.kind === "binop" && ["==>", "&&"].includes(node.op)) {
+        const test = tagTest(node.left);
+        visit(node.left, inClause, guards, afterEntry);
+        visit(node.right, inClause, test ? [...guards, test] : guards, afterEntry);
+        return;
+      }
+      if (inClause && node.kind === "conditional") {
+        const test = tagTest(node.cond);
+        visit(node.cond, inClause, guards, afterEntry);
+        visit(node.then, inClause, test ? [...guards, test] : guards, afterEntry);
+        visit(node.else, inClause, guards, afterEntry);
+        return;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "ty" || key === "varTy" || key === "binderTy" || key === "nameTypes") continue;
+        const atEntry = node === fn && (key === "requires" || key === "decreases");
+        visit(value, inClause || clauseKeys.has(key), guards, afterEntry || (clauseKeys.has(key) && !atEntry));
+      }
+    };
+    visit(fn, false, []);
+  }
+  const seen = new Set();
+  return found.filter(problem => {
+    const key = JSON.stringify(problem);
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+
+/* ---------- The Lean lsc generated: the reads its own IR leaves unpinned ---------- */
+
+/** The declarations whose `name` is a function of the module, as lsc's Lean transform names them. */
+const functionKinds = new Set(["def", "method", "def-by-method"]);
+
+/**
+ * The union field reads in lsc's Lean IR (`decls`, what `transformModuleLean` returns for both files, after the peephole
+ * pass) that its Lean reads through a fallback for some variant, whatever the TypeScript tests: a read of a field two or
+ * more variants carry that no narrowing pinned to one variant (`lean-unpinned`), a pinned read of such a field whose
+ * type differs by variant, which lsc may pin by the read's type alone (`lean-types-differ`), and a read through a union
+ * lsc reported no declaration for, or more than one (`lean-undeclared`). With `allowed`, the reads the TypeScript and
+ * clause allowlists took and the variant each one's test picks, each pinned read is tied to the allowed reads of the
+ * same function, receiver, union and field. A read lsc left unpinned of a field one variant alone carries is pinned to
+ * that variant all the same: its Lean matches on it and gives the others the default, so it is tied the same way. The Lean IR keeps no source position, so it can't be tied to one of them:
+ * it must read through a plain name, and those reads must all pick one variant, the one lsc pinned. Then whichever of
+ * them it came from, its test picks that variant. A pinned read that has no such reads, reads through anything but a
+ * name, or is pinned to another variant is named (`lean-unmatched`); one whose reads pick different variants is named
+ * too (`lean-ambiguous`), since nothing ties it to the right one. Each is `{ function, rule, name, field, union,
+ * variants, reads, detail? }`. This is the second layer: it catches a test the allowlists take but lsc doesn't narrow,
+ * or narrows to another variant.
+ */
+function leanProblems(decls, typeDecls, allowed) {
+  const declared = typeDecls.filter(decl => decl?.kind === "discriminated-union" && Array.isArray(decl.variants));
+  const once = declared.filter(decl => declared.filter(other => other.name === decl.name).length === 1);
+  const unions = new Map(once.map(decl => [decl.name, decl.variants]));
+  const tagOf = new Map(once.map(decl => [decl.name, decl.discriminant]));
+  const readKey = read => JSON.stringify([read.function, read.receiver, read.union, read.field]);
+  const picks = new Map();
+  for (const read of allowed ?? []) picks.set(readKey(read), new Set([...picks.get(readKey(read)) ?? [], read.variant]));
+  const found = new Map();
+  const visit = (node, owner) => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child, owner);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const here = functionKinds.has(node.kind) && typeof node.name === "string" ? node.name : owner;
+    if (node.kind === "field" && typeof node.fromUnion === "string") {
+      const variants = unions.get(node.fromUnion) ?? [];
+      const carriers = variants.filter(variant => variant.fields.some(field => field.name === node.field));
+      const types = new Set(carriers.map(variant => JSON.stringify(variant.fields.find(field => field.name === node.field)?.type)));
+      const receiver = node.obj?.kind === "var" && typeof node.obj.name === "string" ? node.obj.name : undefined;
+      const picked = receiver === undefined ? undefined : picks.get(readKey({ function: here, receiver, union: node.fromUnion, field: node.field }));
+      const ctor = node.ctor ?? (carriers.length === 1 ? carriers[0].name : undefined);
+      const rule = carriers.length === 0 ? "lean-undeclared"
+        : carriers.length > 1 && node.ctor === undefined ? "lean-unpinned"
+        : carriers.length > 1 && types.size > 1 ? "lean-types-differ"
+        : allowed === undefined ? undefined
+        : picked !== undefined && picked.size > 1 ? "lean-ambiguous"
+        : picked?.has(ctor) ? undefined
+        : "lean-unmatched";
+      if (rule !== undefined) {
+        const problem = { function: here ?? "the module", rule, ...receiver === undefined ? {} : { name: receiver }, field: node.field, union: node.fromUnion, variants: carriers.map(variant => variant.name), reads: ctor ?? carriers[0]?.name ?? "", ...typeof tagOf.get(node.fromUnion) === "string" ? { tag: tagOf.get(node.fromUnion) } : {}, ...rule === "lean-ambiguous" ? { detail: [...picked].sort().join(" and ") } : {} };
+        found.set(JSON.stringify([problem.function, problem.rule, problem.name, problem.field, problem.union]), problem);
+      }
+    }
+    for (const value of Object.values(node)) visit(value, here);
+  };
+  visit(decls, undefined);
+  return [...found.values()];
+}
+
+/**
+ * The ids of the builtins in lsc's table (`BUILTINS`, tools/src/builtins.ts) that it lowers to a pure expression whose
+ * result can't hold an argument: a bool, an int, or a lookup by key. Handing a union to one of them can't change it or
+ * let it out, so codeProblems leaves those calls out.
+ */
+function pureBuiltins(builtins) {
+  return Object.entries(builtins).filter(([, spec]) => spec.pure && (spec.argIsKey || ["bool", "int"].includes(spec.ret({ kind: "array", elem: { kind: "unknown" } }, [], { inSpec: false })?.kind))).map(([id]) => id);
+}
+
+/* ---------- The pinned lsc's pipeline ---------- */
+
+/**
+ * lsc's own pipeline for `file`, as `lsc gen --backend=lean` runs it (tools/src/lsc.ts, `runFile`), from the pinned
+ * package whose `entry`, pipeline folder `dist` and ts-morph `morphFile` union-fields.ts found, the one `gen` ran: the
+ * TypeScript program it reads, its Typed IR (functions and type declarations) and the Lean it emits, by the file names `gen`
+ * writes. The caller compares that Lean with what `gen` wrote, so the clauses checked are the ones in that Lean.
+ */
+async function pipeline(entry, dist, morphFile, file) {
+  const load = name => import(pathToFileURL(join(dist, name)).href);
+  const morph = createRequire(entry)(morphFile);
+  const { loadConfigOptions, parseFileOptions, resolveOptions } = await load("config.js");
+  const { SourceProjects } = await load("source-projects.js");
+  const { extractModule } = await load("extract.js");
+  const { resolveModule } = await load("resolve.js");
+  const { assertNoLiveAliasMutations } = await load("alias-check-pass.js");
+  const { narrowModule } = await load("narrow.js");
+  const { autoHavocModule } = await load("autohavoc.js");
+  const { transformModuleLean } = await load("transform.js");
+  const { peepholeModule } = await load("peephole.js");
+  const { emitLeanFile, resetLeanModule } = await load("lean-emit.js");
+  const { BUILTINS } = await load("builtins.js");
+  const source = new SourceProjects().load(file);
+  const project = source.getProject();
+  const text = source.getFullText();
+  const loaded = loadConfigOptions(file, undefined);
+  const options = resolveOptions({ ...loaded.explicit, ...parseFileOptions(text, file) }, file);
+  // gen has already checked that the file's dependencies share its string model, which is all the validator lsc
+  // passes extractModule does.
+  const typed = autoHavocModule(narrowModule(assertNoLiveAliasMutations(resolveModule(extractModule(source, options)))));
+  const override = text.match(/\/\/@ lean-module ([A-Za-z0-9_.\-]+)/)?.[1];
+  const leanBase = override ?? basename(file, extname(file));
+  const specImport = existsSync(join(dirname(file), `${leanBase}.spec.lean`)) ? `«${leanBase}.spec»` : undefined;
+  let { typesFile, defFile } = transformModuleLean(typed, specImport, override);
+  if (typesFile) typesFile = peepholeModule(typesFile, "lean");
+  defFile = peepholeModule(defFile, "lean");
+  resetLeanModule();
+  const lean = {};
+  const typesText = typesFile ? emitLeanFile(typesFile) : null;
+  if (typesText) lean[`${leanBase}.types.lean`] = typesText;
+  lean[`${leanBase}.def.lean`] = emitLeanFile(defFile);
+  const program = project.getProgram().compilerObject;
+  const pure = pureBuiltins(BUILTINS);
+  return { ts: morph.ts, program, source: program.getSourceFile(source.getFilePath()), typed, decls: [...typesFile?.decls ?? [], ...defFile.decls], lean, pure };
+}
+
+/**
+ * The union reads and bindings in `file` outside the allowlist, and the Lean the pinned lsc's pipeline emits for it by
+ * file name, from the package whose `entry`, pipeline folder `dist` and ts-morph `morphFile` lsc-package.ts found; or
+ * why the pipeline couldn't be run. It runs in the caller's process, as lsc's own `gen` runs one file after another in
+ * one, so pdd-kit's resolution, its report and the trust gate, which is one file, all run it the same way.
+ */
+async function unionProbe(entry, dist, morphFile, file) {
+  try {
+    const { ts, program, source, typed, decls, lean, pure } = await pipeline(entry, dist, morphFile, resolve(file));
+    const allowed = [];
+    const functionEffects = new Map();
+    const problems = [...codeProblems(ts, program, source, typed.typeDecls ?? [], allowed, { pure }, functionEffects), ...clauseProblems(typed.functions ?? [], typed.typeDecls ?? [], allowed, functionEffects)];
+    problems.push(...leanProblems(decls, typed.typeDecls ?? [], allowed));
+    return { problems, lean };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+}
+return { rules, codeProblems, clauseProblems, leanProblems, pureBuiltins, unionProbe };
+})();
+
+// backends/lemmascript/union-fields.ts
+const module_backends_lemmascript_union_fields = (() => {
+/**
+ * Reads of a discriminated union's fields that `lsc` 0.6.6 translates wrong, so a proof holds that the TypeScript
+ * falsifies, and the allowlist pdd-kit keeps them to instead.
+ *
+ * lsc's Lean reads a union field through a `match` on one variant, and gives every other variant the field type's
+ * default (tools/src/lean-emit.ts:471-487), on the assumption that "the source guards every such access with a
+ * discriminator test". It picks that variant from its own narrowing (tools/src/resolve.ts:994-1005,
+ * tools/src/transform.ts:761-783), which has holes. Each of these builds and proves a postcondition node falsifies:
+ *
+ * - a field every variant carries, read with no test of the tag: `return s.name` proves `\result === ""` for a square;
+ * - a narrowed name shadowed later (`const s = other`, a lambda's `s =>`, `for (const s of xs)`): lsc keeps the outer
+ *   narrowing and reads the new value from the wrong variant;
+ * - a narrowed name reassigned (`s = other`): lsc hoists the field read above the assignment and keeps the old value;
+ * - a `forall` or `exists` in a clause that rebinds the name: lsc substitutes the outer field into the quantifier;
+ * - a union parameter destructured in the signature (`({ name }: Shape)`): lsc drops which variant it was;
+ * - a clause read of a field only some variants carry, with no guard: TypeScript never checks a `//@` line.
+ *
+ * So pdd-kit doesn't trust lsc's narrowing. union-fields.mjs reads the TypeScript with the compiler lsc carries and
+ * allows a union field read only where all of this holds:
+ *
+ * - the union is bound once in its outermost function, as a parameter or a `const`: never reassigned, never shadowed
+ *   (a nested declaration, a lambda or loop variable, a catch variable), never copied anywhere but into a call, and no
+ *   field of it is ever written;
+ * - the read is `name.field` (or `name["field"]`) on that name, within the read's own function, where lsc 0.6.6 itself
+ *   narrows (tools/src/condition-facts.ts:352-389): in the true branch of an `if`, `?:` or `&&` on
+ *   `name.tag === "literal"`, in a `switch (name.tag)` case nothing falls into, or after an early return or throw on
+ *   `name.tag !== "literal"` with no `else`. The test is strict, its discriminant (a property whose string literal
+ *   differs in every member) is on the left, and its literal is exactly one member's, on the right;
+ * - a discriminant read (`s.kind`) is always allowed;
+ * - every node that can run, in execution order, from the entry of the function the union is bound in to the read (its
+ *   parameters' defaults and a `const`'s initializer included) is on a short allow-list of
+ *   forms that can't write: an identifier, a literal, a property read, a unary, binary, logical or conditional operator
+ *   (no assignment, `++` or `--`), a call lsc lowers to a pure expression (`Math.*`, `xs.includes(s)`, ...), a `const`
+ *   of a name, and the statements that only hold others (`if`, `switch`, `return`, a block, `while`, `for`). Anything
+ *   else, from an assignment, a destructuring, a call or `new` to a `let` or a form pdd-kit doesn't recognise, can
+ *   change the union at runtime through any name for its object while lsc's Lean keeps it as it was. A loop that holds
+ *   the read counts whole, and a branch that always returns or throws first doesn't count.
+ *
+ * It always refuses a union parameter destructured in its signature, any destructuring of a union, a union as a loop
+ * variable, a `forall` or `exists` over a union, a quantifier that rebinds a union's name, and a clause read of a
+ * union field with no `name.tag === "literal"` before it in the clause (`==>`, `&&` or the true branch of `?:`); clauses
+ * come from lsc's own Typed IR, the parse it proves. It refuses a union read in a clause that holds after the body has
+ * run (an `ensures`, a loop invariant, an `assert`) when the body has any node outside the allow-list, and a write to a
+ * field of a union through any expression, its tag included. The allow-list covers a union read through a member path
+ * (`o.u.kind`) too; a field read through one is refused anyway.
+ *
+ * A union's discriminant is the one lsc's own declaration of it names: the declaration named as the union's type alias,
+ * whose variants' tags are the members' literals. A union with no such declaration, or more than one, has no tag.
+ *
+ * A second layer reads the Lean IR lsc generated itself: any read of a field several variants carry that lsc didn't pin to
+ * one variant, or whose type differs by variant, is refused too. A pinned read is tied to the allowed reads of its own
+ * function, name, union and field, and so is an unpinned read of a field one variant alone carries, which lsc's Lean
+ * reads from that variant. Its IR keeps no source position, so those reads must all pick one variant, the one
+ * lsc pinned; otherwise it is refused. So a test the allowlist takes but lsc doesn't narrow, or narrows to another
+ * variant, still can't pass.
+ *
+ * The lsc whose TypeScript compiler and pipeline are asked is the one `lsc gen` runs: the pinned lemmascript package
+ * pdd-kit installed in its tools folder (lsc-package.ts `lscPackage`), never an `lsc` on PATH. And the Lean that
+ * pipeline emits must be the Lean `gen` wrote, byte for byte, so the clauses checked are the ones that Lean proves. The
+ * check runs only for a file whose types, as `lsc info --typed` reports them, include a discriminated union or an alias.
+ *
+ * It runs wherever the checks beside it run (soundness.ts): the backend's resolution (`supports()`), `pdd-kit tool
+ * lemmascript report`, and the trust gate (`lemmascriptTrust`, and so the CI gate), which fails a unit it refuses.
+ */
+const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
+const { lscPin } = module_backends_lemmascript_pins;
+const { unionProbe } = module_backends_lemmascript_union_fields_mjs;
+/** Whether lsc's own types for `file`, as `lsc` (the pinned lsc, run where `file` is a path from) reads them, include a discriminated union or an alias, which may be one; an `lsc info` that fails counts as yes. */
+async function declaresUnion(lsc, file) {
+    const run = await lsc(["info", "--typed", file]);
+    if (!run.ok)
+        return true;
+    try {
+        const decls = JSON.parse(run.stdout).typeDecls;
+        return !Array.isArray(decls) || decls.some(decl => decl?.kind === "discriminated-union" || decl?.kind === "alias");
+    }
+    catch {
+        return true;
+    }
+}
+/** Why one problem is refused, beginning with its function. */
+function detail(problem) {
+    const where = problem.function === "the module" ? "the module" : `\`${problem.function}\``;
+    const union = problem.union ?? "a union";
+    const name = problem.name ?? "the value";
+    const proof = "so a proof can hold that the TypeScript falsifies";
+    const tag = problem.tag ?? "<tag>";
+    switch (problem.rule) {
+        case "lean-unpinned":
+            return `${where}'s Lean, as lsc generated it, reads ${problem.field}, which ${problem.variants?.join(" and ") ?? "several variants"} carry, from ${problem.reads} and gives the other variants the default: lsc didn't narrow this read to one variant, whatever the TypeScript tests, ${proof}. Test the tag where lsc narrows: \`x.${tag} === "..."\` in an if, ?: or &&, a switch on the tag, or an early return after \`x.${tag} !== "..."\``;
+        case "lean-types-differ":
+            return `${where}'s Lean reads ${problem.field}, which ${problem.variants?.join(" and ") ?? "several variants"} carry with different types, from ${problem.reads}. lsc pins such a read by its type when no test pins it, and its Lean doesn't tell that apart, so pdd-kit can't tell the Lean reads the right variant. Give ${problem.field} the same type in every variant, a name of its own in each, or keep it outside the union`;
+        case "lean-unmatched":
+            return `${where}'s Lean, as lsc generated it, reads ${problem.field} from ${problem.reads}${problem.name === undefined ? " through an expression lsc made" : ` through ${problem.name}`}, and no test pdd-kit checked on ${problem.name ?? "a name"} picks ${problem.reads} for that read, so pdd-kit can't tell the Lean follows the TypeScript. Read ${problem.field} from a parameter or const where \`x.${tag} === "${problem.reads}"\` holds, in an if, ?: or &&, a switch case, or after an early return`;
+        case "lean-ambiguous":
+            return `${where}'s Lean, as lsc generated it, reads ${problem.field} from ${problem.reads} through ${name}, but ${where} reads ${problem.field} from ${name} under tests that pick ${problem.detail ?? "different variants"}, and lsc's Lean doesn't say which read is which, so pdd-kit can't tie this one to its test. Read ${problem.field} from ${name} under one variant in each function: move the reads for the other variants into a function of their own`;
+        case "lean-undeclared":
+            return `${where}'s Lean reads ${problem.field} through a ${union} whose declaration lsc didn't report, and gives some variant the default for it. Narrow the union to one variant before the read`;
+        case "unnarrowed":
+            return `${where} reads ${problem.field} from ${name}, a ${union}, outside a test of its tag lsc narrows on. lsc's Lean reads a field from one variant and gives the others its default unless the read sits where \`${name}.${tag} === "..."\` holds, ${proof}. Read it in the true branch of an if, ?: or && on that test, in a switch case on the tag, or after an early return on \`${name}.${tag} !== "..."\``;
+        case "through-expression":
+            return `${where} reads ${problem.field} through ${problem.detail ?? "an expression"}, a ${union}, not through a name narrowed by a test of its tag, ${proof}. Bind the value to a const, test its tag, then read the field`;
+        case "computed":
+            return `${where} reads a field of ${name}, a ${union}, by a computed key, which no test of the tag narrows. Read it by its name`;
+        case "shadowed":
+            return `${where} binds ${name} more than once, and one of them is a ${union}: a nested declaration, a lambda, loop or catch variable reuses the name. lsc keeps a narrowing of one ${name} for the other, ${proof}. Rename one`;
+        case "reassigned":
+            return `${where} assigns to ${name}, a ${union}. lsc keeps the fields it read from the old value, ${proof}. Bind the new value to a const of its own`;
+        case "after-call":
+            return `${where} reads ${problem.field ?? "a field"} from ${name}, a ${union}, after ${problem.detail ?? "a statement"}, which can run first and isn't a simple read, a pure call or a const of one. It can change ${name} at runtime, through ${name} or another name for the same object, while lsc's Lean keeps ${name} as it was, ${proof}. Read the union's fields before any such statement`;
+        case "clause-after-call":
+            return `${where}'s clause reads ${problem.field ?? "a field"} from ${name}, a ${union}, after the body has run ${problem.detail ?? "a statement"}, which isn't a simple read, a pure call or a const of one. It can change ${name} at runtime, through ${name} or another name for the same object, while lsc's Lean keeps ${name} as it was, so the clause can hold in Lean while the TypeScript breaks it. Read the union only in a requires, or keep the body to such reads`;
+        case "mutated":
+            return `${where} writes to a field of ${name}, a ${union}. A test of the tag holds only while the value doesn't change, and lsc's Lean doesn't follow the write, ${proof}. Build a new value and bind it to a const of its own`;
+        case "not-const":
+            return `${where} binds ${name}, a ${union}, with let or var. Only a parameter or a const may hold a union whose fields are read: bind it with const`;
+        case "loop-variable":
+            return `${where} iterates over ${union} values as ${name}. lsc may read a narrowed outer value in the loop, ${proof}. Pass each value to a function that takes it as a parameter`;
+        case "aliased":
+            return `${where} copies ${name}, a ${union}, into ${problem.detail === "an object literal" ? "an object literal" : "another binding or value"}. A test of the tag on one name doesn't narrow the copy in lsc's Lean. Read the fields from ${name} itself`;
+        case "destructured-parameter":
+            return `${where} destructures a ${union} parameter in its signature. lsc flattens it to the fields and drops which variant it was, ${proof}. Take the union as a named parameter and read its fields after a test of its tag`;
+        case "destructured":
+            return `${where} destructures a ${union}. lsc reads each field from one variant, ${proof}. Read the fields from a named const after a test of its tag`;
+        case "quantifier-over-union":
+            return `${where}'s //@ clause quantifies over ${union} with forall or exists, as ${name}. lsc's Lean reads the bound value's fields from one variant, ${proof}. Quantify over an index or another type`;
+        case "quantifier-shadows":
+            return `${where}'s //@ clause binds ${name} in a forall or exists, the name of a ${union} parameter. lsc substitutes the parameter's narrowed fields into the quantifier, ${proof}. Rename the bound variable`;
+        case "clause-unnarrowed":
+            return `${where}'s //@ clause reads ${problem.field} from ${name}, a ${union}, with no test of its tag before it. TypeScript doesn't check a //@ line, and lsc's Lean gives the other variants the default, ${proof}. Guard the read, as in \`${name}.${tag} === "..." ==> ...\``;
+        case "clause-through-expression":
+            return `${where}'s //@ clause reads ${problem.field} through an expression whose type is ${union}, not a name a test of the tag narrows, ${proof}. Read it from a parameter after a test of its tag`;
+    }
+}
+/** Why the Lean `lsc gen` wrote, `generated` by path, isn't what the pipeline emitted, `emitted` by file name; undefined when they are the same files, byte for byte. */
+function unlike(generated, emitted) {
+    const written = new Map([...generated].map(([path, text]) => [basename(path), text]));
+    const names = [...new Set([...written.keys(), ...Object.keys(emitted)])].sort();
+    const differ = names.filter(name => written.get(name) !== emitted[name]);
+    return differ.length ? `the Lean lsc gen wrote isn't what that pipeline emits (${differ.join(", ")}), so the lsc gen ran isn't the one asked` : undefined;
+}
+/**
+ * The union reads and bindings in `file`, a path from `root`, outside the allowlist, each with its line (a clause's is
+ * its function's, from `report`); or, when the pinned lsc can't be asked or its Lean isn't `generated`, the Lean `lsc
+ * gen` wrote for `file` by path, one problem saying why.
+ */
+async function unionFieldProblems(file, root, report, generated) {
+    const asked = (why) => [{ detail: `it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: ${why}` }];
+    // The pinned package's files, found where pdd-kit's own modules load, whose pipeline the probe runs in this process.
+    let lsc;
+    try {
+        lsc = lscPackage(lscPin.version, lscHome());
+    }
+    catch (error) {
+        return asked(error instanceof Error ? error.message : String(error));
+    }
+    const answer = await unionProbe(lsc.entry, lsc.dist, lsc.morph, resolve(root, file));
+    if ("problem" in answer)
+        return asked(answer.problem);
+    const why = unlike(generated, answer.lean);
+    if (why !== undefined)
+        return asked(why);
+    const lines = new Map(report.functions.map(entry => [entry.name, entry.line]));
+    return answer.problems
+        .map(problem => ({ line: problem.line ?? lines.get(problem.function), detail: detail(problem) }))
+        .sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+}
+return { declaresUnion, unionFieldProblems };
+})();
+
+// backends/lemmascript/soundness.ts
+const module_backends_lemmascript_soundness = (() => {
+/**
+ * Every LemmaScript soundness check, in one place: what `lsc` accepts and then translates to Lean that proves what the
+ * TypeScript falsifies. The backend's resolution (`supports()`) and the trust gate (`lemmascriptTrust`, prove's last
+ * step and the CI gate) both run `soundnessProblems`, so a unit routed to LemmaScript before a check existed, or edited
+ * after it was routed, meets every check again before its proof counts. It imports only Node's own modules and
+ * pdd-kit's plain ones, so the trust gate, one file, carries it.
+ */
+const { printedPath } = module_workflows_lib_printed_path;
+const { accessorProblemsIn } = module_backends_lemmascript_accessors;
+const { closureProblems } = module_backends_lemmascript_closures;
+const { defaultProblems } = module_backends_lemmascript_defaults;
+const { generateLeanWith } = module_backends_lemmascript_lsc_gen;
+const { changeProblems } = module_backends_lemmascript_mutations;
+const { declaresUnion, unionFieldProblems } = module_backends_lemmascript_union_fields;
+/**
+ * What the soundness checks refuse in `files`, paths from `root` or absolute, one unit's files read together, in the
+ * order resolution has always met them, stopping at the first stage that refuses something:
+ * - an accessor, a proxy or a property definition (accessors.ts), and a closure over what can change, module-scope
+ *   state or a name lsc may tie to another binding (closures.ts), in every file;
+ * - lsc's extract failing, or a default that isn't a literal (defaults.ts), file by file;
+ * - `lsc gen --backend=lean` refusing a file or warning about it, then a change to an array or object lsc's Lean
+ *   doesn't follow (mutations.ts) and a union read outside the allowlist (union-fields.ts), file by file.
+ * `gen` runs in place, and pdd-kit keeps what it would write without letting it write (lsc-gen.ts, `generateLeanWith`). With `importsAccounted`, the caller
+ * (the trust gate) carries an imported function's unproved `//@` contract itself, proved by a file it checks or by a
+ * TRUSTED comment at the import, so a finding about an import only for that contract is left to it
+ * (`ClosureProblem.contract`); a finding about an impure import stays, whatever comment the import has.
+ */
+async function soundnessProblems(files, root, lsc, signal, options = {}) {
+    const unit = files.map(file => relative(root, resolve(root, file)));
+    const problems = [];
+    const at = (file, line) => `${printedPath(file)}${line === undefined ? "" : ` line ${line}`}`;
+    for (const file of files) {
+        const path = resolve(root, file);
+        for (const problem of accessorProblemsIn(path, unit.map(other => resolve(root, other)))) {
+            problems.push({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "accessor", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
+        }
+        for (const problem of await closureProblems(path, signal, { root, unit })) {
+            if (problem.contract && options.importsAccounted)
+                continue;
+            if (problem.kind === "unreadable")
+                problems.push({ file, check: "closure", detail: problem.detail, reason: `${printedPath(file)} ${problem.detail}` });
+            else
+                problems.push({ file, line: problem.line, check: problem.kind === "closure" ? "closure" : problem.kind === "scope" ? "scope" : "module state", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
+        }
+    }
+    if (problems.length)
+        return problems;
+    const reports = new Map();
+    for (const file of files) {
+        const extracted = await lsc.extract(file);
+        if ("problem" in extracted)
+            return [{ file, check: "lsc extract", detail: extracted.problem, reason: `${printedPath(file)}: ${extracted.problem}` }];
+        const defaults = defaultProblems(extracted.report);
+        if (defaults.length)
+            return defaults.map(problem => ({ file, line: problem.line, check: "default", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` }));
+        reports.set(file, extracted.report);
+    }
+    for (const file of files) {
+        const path = resolve(root, file);
+        const generated = await generateLeanWith(lsc.run, path, root);
+        if (generated.refused !== undefined)
+            return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${printedPath(file)}: ${generated.refused}` }];
+        if (generated.warnings.length)
+            return [...new Set(generated.warnings)].map(warning => ({ file, check: "lsc gen", detail: `lsc gen --backend=lean warns: ${warning}`, reason: `lsc gen --backend=lean warns about ${printedPath(file)}: ${warning}` }));
+        // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
+        const found = changeProblems(path, new Map(files.map(other => [resolve(root, other), reports.get(other).functions])), new Set(reports.get(file).externs.map(entry => entry.qualified)), undefined, root)
+            .map(problem => ({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "change", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` }));
+        if (await declaresUnion(lsc.run, file)) {
+            for (const problem of await unionFieldProblems(file, root, reports.get(file), generated.files))
+                found.push({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "union", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
+        }
+        if (found.length)
+            return found;
+    }
+    return [];
+}
+return { soundnessProblems };
+})();
+
 // backends/lemmascript/trust.ts
 const module_backends_lemmascript_trust = (() => {
 /**
@@ -5121,8 +9372,10 @@ const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { linkBelow } = module_backends_link_walk;
 const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
+const { lscReason } = module_backends_lemmascript_lsc_gen;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
+const { soundnessProblems } = module_backends_lemmascript_soundness;
 const { printedTail } = module_workflows_lib_printed_path;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
@@ -5137,6 +9390,11 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on("close", code => done({ code, stdout, stderr }));
 });
+/**
+ * What lsc assumes of every extern beside its contract: it writes the extern as an opaque Lean function of its
+ * arguments, which gives the same result for the same arguments and leaves them, and any other state, as they were.
+ */
+const assumesPure = "lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state";
 /** The signature of a function or an extern in lsc's report. */
 function signatureOf(entry) {
     const params = Array.isArray(entry.params) ? entry.params.map((param, index) => ({ name: typeof param?.name === "string" ? param.name : `#${index + 1}`, ...param?.type === undefined ? {} : { type: param.type } })) : undefined;
@@ -5908,6 +10166,8 @@ async function lemmascriptTrust(options) {
         fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
+    /** lsc extract's report of each file, as the soundness checks read it. */
+    const reports = new Map();
     const sources = new Map();
     const sites = [];
     /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
@@ -6112,6 +10372,67 @@ async function lemmascriptTrust(options) {
             continue;
         }
         extracted.set(file, report);
+        reports.set(file, JSON.parse(result.stdout));
+    }
+    // Every soundness check resolution runs (soundness.ts), on the files this gate credits, as one unit: a unit routed to
+    // LemmaScript before a check existed, or changed since, meets each check again here, and its proof doesn't count while
+    // one refuses it. A check that can't run refuses, as it does in resolution.
+    if (lsc !== undefined && files.every(file => extracted.has(file))) {
+        const entry = lsc;
+        const asked = {
+            extract: async (file) => ({ report: reports.get(resolve(root, file)) }),
+            // With Node.js flags, as generateLeanWith gives them, the run takes none of Node.js's settings from the environment.
+            run: async (args, given = {}) => {
+                const base = given.node === undefined ? env : Object.fromEntries(Object.entries(env).filter(([name]) => !/^NODE_/i.test(name)));
+                const ran = await run([process.execPath, ...given.node ?? [], entry, ...args], root, { ...base, ...given.env });
+                return { ok: ran.code === 0, stdout: ran.stdout, stderr: ran.stderr, why: ran.code === 0 ? "" : lscReason(ran.stderr, ran.stdout, `it exited ${ran.code ?? "without starting"}`) };
+            },
+        };
+        // The checks read a unit's files together, as resolution does, and only them: one unit's code, such as a dynamic
+        // import in another unit's test, never counts in another's checks. A unit here is a file that isn't a test, the test
+        // beside it, and each file this gate checks that those import, however deep, as TypeScript resolves the imports; a
+        // test whose code this gate doesn't check is a unit of its own.
+        const ts = needTypeScript("which files each unit's soundness checks read");
+        const importsOf = new Map();
+        const imported = (file) => {
+            let found = importsOf.get(file);
+            if (found === undefined) {
+                const text = sources.get(file)?.lines.join("\n") ?? "";
+                found = ts === undefined ? [] : [...new Set(moduleSpecifiers(ts, file, text).map(specifier => resolveWith(ts, resolutions, specifier, file)).map(target => target === undefined ? undefined : checked(target)).filter((target) => target !== undefined && target !== file))];
+                importsOf.set(file, found);
+            }
+            return found;
+        };
+        const testOf = (file) => checked(file.replace(/(\.[cm]?ts)$/, ".test$1"));
+        const units = files.filter(file => !isTestFile(file) || !files.includes(checked(file.replace(/\.test(\.[cm]?ts)$/, "$1")) ?? "")).map(file => {
+            const own = isTestFile(file) ? [file] : [file, ...[testOf(file)].filter((test) => test !== undefined && test !== file)];
+            const unit = new Set(own);
+            const queue = [...own];
+            while (queue.length)
+                for (const next of imported(queue.pop()))
+                    if (!isTestFile(next) && !unit.has(next)) {
+                        unit.add(next);
+                        queue.push(next);
+                    }
+            return [...unit];
+        });
+        const seen = new Set();
+        for (const unit of ts === undefined ? [] : units) {
+            let found;
+            try {
+                found = await (options.soundness ?? ((checked, at, how) => soundnessProblems(checked, at, how, new AbortController().signal, { importsAccounted: true })))(unit, root, asked);
+            }
+            catch (error) {
+                found = [{ file: unit[0], check: "soundness", detail: `the checks couldn't run: ${error instanceof Error ? error.message : String(error)}`, reason: "" }];
+            }
+            for (const problem of found) {
+                const line = `UNSOUND    ${show(resolve(root, problem.file))}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.check}: ${problem.detail}`;
+                if (!seen.has(line)) {
+                    seen.add(line);
+                    fail(line);
+                }
+            }
+        }
     }
     /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */
     const refutes = new Map();
@@ -6150,13 +10471,14 @@ async function lemmascriptTrust(options) {
                     await rm(copy, { force: true });
                 }
         }
-        // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
+        // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves. lsc's
+        // opaque for it is a Lean function of its arguments, so the account says what that assumes beside the contract.
         const placed = externSites(source);
         for (const extern of report.externs) {
             const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
             const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
             if (at.length) {
-                sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract})`, source, anchors: at });
+                sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, source, anchors: at });
                 continue;
             }
             // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
@@ -6255,7 +10577,7 @@ async function lemmascriptTrust(options) {
                     continue;
                 if (carriedAt !== undefined)
                     carried.add(carriedAt);
-                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
             }
         }
     }
