@@ -15,6 +15,7 @@ import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
 import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
+import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder, isPortableName } from "./install-rules.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -138,9 +139,7 @@ const defaultInstallTimeoutMs = 60 * 60_000;
  * pin: a unit that needs such a tool is checked on Linux.
  */
 export function installRemedy(tool: Pick<PinnedTool, "tool" | "version" | "hosts" | "remedy">, platform: NodeJS.Platform): string {
-  const network = `Its install downloads from ${tool.hosts.join(", ")}: when a network or sandbox blocks them, allow them; otherwise ${tool.remedy ?? "check the network, or install it with pdd-setup"}. Then run this again.`;
-  if (platform !== "win32") return network;
-  return `This is Windows, and its install ran here as it is: when what it said is ${tool.tool} ${tool.version} itself not installing on Windows, check this unit on Linux, such as in WSL. ${network}`;
+  return remedyText(tool.tool, tool.version, [...tool.hosts], tool.remedy !== undefined, tool.remedy ?? "", platform === "win32");
 }
 
 /** Whether the agent session runs offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing. */
@@ -164,16 +163,6 @@ function hostGlibc(): string | undefined {
   return /GLIBC|GNU libc/.test(first) ? /(\d+\.\d+)\s*$/.exec(first)?.[1] : undefined;
 }
 
-/** Whether glibc `version` is at least `floor`, each compared a number at a time. */
-function glibcAtLeast(version: string, floor: string): boolean {
-  const [have, need] = [version, floor].map(text => text.split(".").map(Number));
-  for (let index = 0; index < Math.max(have!.length, need!.length); index++) {
-    const [a, b] = [have![index] ?? 0, need![index] ?? 0];
-    if (a !== b) return a > b;
-  }
-  return true;
-}
-
 /**
  * The archives of `tool` for this platform, from its table, and the commands that download each, check its SHA-256 and
  * unpack it into the folder the command runs in. A platform the table has no archive for, and a Linux older than the
@@ -191,9 +180,10 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
   const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);
   if (process.platform === "linux" && floors.length > 0) {
-    const floor = floors.reduce((a, b) => glibcAtLeast(a, b) ? a : b);
     const host = hostGlibc();
-    if (host === undefined || !glibcAtLeast(host, floor)) {
+    if (!glibcAllows(host !== undefined, host ?? "", floors)) {
+      // The floor the stop names: the highest of the parts', which the machine's glibc would have to reach.
+      const floor = floors.reduce((a, b) => glibcAtLeast(a, b) ? a : b);
       throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
     }
   }
@@ -202,7 +192,8 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
- * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), a platform the tool has no
+ * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), isn't one path component
+ * (see isOneFolder) or isn't of the portable-name syntax (see isPortableName), a platform the tool has no
  * archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set) install nothing. An install that fails, or
  * that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which would hide a
  * copy installed later. Installs of one tool at one version take turns, by the lock `takeInstallLock` takes: one that
@@ -212,6 +203,12 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
   if (!plainTool(tool)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed.`);
+  }
+  if (!isOneFolder(tool.tool) || !isOneFolder(tool.version)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only into <tools home>/<tool>/<version>, so its name and version must each name one folder: not empty, . or .., and without / or \\: nothing was installed.`);
+  }
+  if (!isPortableName(tool.tool) || !isPortableName(tool.version)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only under a name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension: nothing was installed.`);
   }
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await usable(tool, dir, signal)) return dir;

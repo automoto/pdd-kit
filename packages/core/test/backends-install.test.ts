@@ -957,6 +957,34 @@ test("a tool that builds in place starts in an empty folder, as a git clone into
     assert.equal(await pinnedToolHome(cloned, signal()), dir, "and is used once it finished");
 });
 
+test("a tool whose name or version doesn't name one folder stops before any install step, and makes no folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    for (const [name, version] of [["widget", ""], ["widget", "."], ["widget", ".."], ["widget", "1/2"], ["", "1.2.3"], ["..", "1.2.3"], ["a/b", "1.2.3"]] as const) {
+        await assert.rejects(pinnedToolHome({ ...tool(counter), tool: name, version }, signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `${JSON.stringify(name)} ${JSON.stringify(version)}: PDD Kit installs a tool only into <tools home>/<tool>/<version>, so its name and version must each name one folder: not empty, . or .., and without / or \\: nothing was installed.`);
+            return true;
+        }, JSON.stringify([name, version]));
+    }
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran");
+    assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
+});
+
+test("a tool whose name or version isn't of the portable-name syntax stops before any install step, and makes no folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    for (const [name, version] of [["widget", "CON"], ["widget", "nul.txt"], ["widget", "1.2."], ["widget", "1.2 3"], ["widget", "1:2"], ["Com1", "1.2.3"], ["wid*get", "1.2.3"], ["Widget", "1.2.3"], ["widget", "1.2.3 "], ["widget", "NUL"]] as const) {
+        await assert.rejects(pinnedToolHome({ ...tool(counter), tool: name, version }, signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `${JSON.stringify(name)} ${JSON.stringify(version)}: PDD Kit installs a tool only under a name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension: nothing was installed.`);
+            return true;
+        }, JSON.stringify([name, version]));
+    }
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran");
+    assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
+});
+
 test("an offline session installs nothing and says what is missing", async t => {
     await online(t);
     process.env.ATOMIC_OFFLINE = "1";

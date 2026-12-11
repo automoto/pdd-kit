@@ -20,6 +20,7 @@ import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { tlaSources } from "../src/backends/tla/sources.ts";
 import { isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine } from "../src/backends/tool-mark.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
+import { isOneFolder, isPortableName } from "../src/backends/install-rules.ts";
 import { verusToolSource } from "../src/backends/verus/sources.ts";
 
 /** Every tool pdd-kit installs and marks: the pinned tools and the source checkouts of each backend's sources. */
@@ -40,6 +41,16 @@ test("every tool pdd-kit marks has a name and version of printable ASCII without
   for (const { tool, version } of tools) {
     assert.equal(isPlainName(tool), true, tool);
     assert.equal(isPlainName(version), true, `${tool} ${version}`);
+  }
+});
+
+test("every tool pdd-kit installs has a name and version the install's folder and portable-name rules take, so no pin's install stops on its own name", async () => {
+  const tools = await markedTools();
+  for (const { tool, version } of tools) {
+    for (const name of [tool, version]) {
+      assert.equal(isOneFolder(name), true, `${tool} ${version}: ${JSON.stringify(name)} is one path component`);
+      assert.equal(isPortableName(name), true, `${tool} ${version}: ${JSON.stringify(name)} is of the portable-name syntax`);
+    }
   }
 });
 
