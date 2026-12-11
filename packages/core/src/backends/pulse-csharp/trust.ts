@@ -32,9 +32,8 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
@@ -178,7 +177,8 @@ bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
         value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
     if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
     if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
-    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+    // The framework's own Array.Empty<T>(), as the compiler knows it: corlib's System.Array, never a type that only shares its name.
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", IsStatic: true, Arity: 1, Parameters.Length: 0, ContainingType.SpecialType: SpecialType.System_Array };
 }
 // Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
 // [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
@@ -531,14 +531,13 @@ export async function releaseBuild(files: readonly string[], root: string, proje
 
 /**
  * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
- * member drifts from what that build compiles, by the program built once per pal-csharp checkout and program into that
- * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
- * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
- * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
- * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
- * configuration still applies, though the program has no package to restore. The folder is named by everything the
- * build is made from, so a program built otherwise is never run.
+ * member drifts from what that build compiles, by a program built against the pal-csharp checkout's compiler; or why
+ * they can't be read. The program is built for each read in a folder of the read's own, which mkdtemp makes for this
+ * user alone, and removed after, so no program a checkout, a repository or an earlier run left is ever run: what it
+ * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
+ * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
+ * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
   const bin = palcsBin(home);
@@ -562,27 +561,28 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   const globalJson = sdkGlobalJson;
   const options = ["-c", "Release", "-nologo", "-noAutoResponse",
     ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
-  const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
-  const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
-  const program = join(project, "bin", "TrustMarkers.dll");
   let dotnet: string;
   try {
     dotnet = await dotnetSdk();
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  if (!existsSync(program)) {
-    await mkdir(project, { recursive: true });
+  const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
+  const program = join(project, "bin", "TrustMarkers.dll");
+  let read: Ran;
+  try {
     await writeFile(join(project, "TrustMarkers.csproj"), csproj);
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
     const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
     if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+    read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+      ...dotnetEnv(dotnet),
+      PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
+    });
+  } finally {
+    await rm(project, { recursive: true, force: true });
   }
-  const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
-    ...dotnetEnv(dotnet),
-    PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
-  });
   if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
   const markers: Marker[] = [];
   for (const line of read.stdout.split("\n").filter(Boolean)) {
