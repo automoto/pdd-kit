@@ -201,12 +201,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [],
     },
     "property": {
-        admits: [lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}")],
+        admits: [
+            lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}"),
+            // pop as a statement of its own, on a const array the function makes, empty or not.
+            lines("export function f(): number {", "  const xs: number[] = [];", "  xs.pop();", "  xs.push(1);", "  xs.push(2);", "  xs.pop();", "  return xs.length;", "}"),
+        ],
         refuses: [
             [lines("export function f(s: string): number {", "  return s.slice(-1).length;", "}"), "property"],
             [lines("export function f(s: string, k: number): string {", "  return s.slice(k);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
             [lines("export function f(xs: number[]): number {", "  xs.push(1);", "  return xs.length;", "}"), "property"],
+            // pop's value used, pop on a parameter, on a field, and on a let another array was bound to.
+            [lines("export function f(): number {", "  const xs: number[] = [1];", "  const v = xs.pop();", "  return xs.length + (v === undefined ? 0 : v);", "}"), "property"],
+            [lines("export function f(xs: number[]): number {", "  xs.pop();", "  return xs.length;", "}"), "property"],
+            [lines("export function f(r: { xs: number[] }): number {", "  r.xs.pop();", "  return r.xs.length;", "}"), "property"],
+            [lines("export function f(ys: number[]): number {", "  let xs: number[] = [];", "  xs = ys;", "  xs.pop();", "  return ys.length;", "}"), "property"],
             [lines("export function f(s: string): string {", "  return s.toUpperCase();", "}"), "property"],
             [lines("class Box { get n(): number { return 1; } }", "export function f(b: Box): number {", "  return b.n;", "}"), "ClassDeclaration"],
             [lines("export function f(x: { readonly n: number }): number {", "  return x?.n;", "}"), "property"],
@@ -572,8 +581,15 @@ export const families: Record<string, Family> = {
             "export function anyEmpty(xs: string[]): boolean {", "  return xs.some(x => x === \"\");", "}",
             "export function allShort(xs: string[]): boolean {", "  return xs.every(x => x.length < 3);", "}",
             "export function upTo(n: number): number[] {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i * i);", "    i = i + 1;", "  }", "  return out;", "}",
+            // pop as a statement: on an empty array, past every element pushed, and between pushes and length reads.
+            "export function popEmpty(): number {", "  const out: number[] = [];", "  out.pop();", "  out.pop();", "  out.push(7);", "  return out.length;", "}",
+            "export function lastAfter(xs: number[], k: number): number {", "  //@ type k nat", "  //@ type i nat", "  //@ type j nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    out.push(xs[i]!);", "    i = i + 1;", "  }", "  let j = 0;", "  while (j < k) {", "    //@ invariant j <= k", "    //@ decreases k - j", "    out.pop();", "    j = j + 1;", "  }", "  if (out.length > 0) return out[out.length - 1]!;", "  return -1 - out.length;", "}",
+            "export function seesaw(n: number): string {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let seen = \"\";", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i);", "    out.push(i + 1);", "    out.pop();", "    seen = seen + out.length + \",\";", "    out.pop();", "    out.pop();", "    seen = seen + out.length + \";\";", "    out.push(i);", "    i = i + 1;", "  }", "  return seen;", "}",
         ),
-        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]]] as Call[]),
+        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [
+            ["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]],
+            ["popEmpty", []], ["lastAfter", [xs.map((_, k) => k * 3 - i), i]], ["lastAfter", [xs.map((_, k) => k - 2), 0]], ["lastAfter", [xs.map((_, k) => k + i), xs.length + 1]], ["seesaw", [i * 2]],
+        ] as Call[]),
     },
     "elements": {
         source: lines(

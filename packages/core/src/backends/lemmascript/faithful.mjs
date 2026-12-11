@@ -580,11 +580,11 @@ const plainType = (context, node) => ["number", "string", "boolean"].includes(co
 const isLeanDefault = (ts, literal) => (ts.isNumericLiteral(literal) && Number(literal.text) === 0) || ((ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && literal.text === "") || literal.kind === ts.SyntaxKind.FalseKeyword;
 
 const stringMethods = { slice: [1, 2], indexOf: [1, 1] };
-const arrayMethods = { includes: [1, 1], join: [1, 1], concat: [1, 1], slice: [1, 2], some: [1, 1], every: [1, 1], push: [1, 1] };
+const arrayMethods = { includes: [1, 1], join: [1, 1], concat: [1, 1], slice: [1, 2], some: [1, 1], every: [1, 1], push: [1, 1], pop: [0, 0] };
 const mapMethods = { get: [1, 1], has: [1, 1], set: [2, 2] };
 const setMethods = { has: [1, 1], add: [1, 1] };
 /** Methods that change what they're called on: a statement of their own only, since lsc drops a change used as a value. */
-const statementOnly = new Set(["push", "set", "add"]);
+const statementOnly = new Set(["push", "pop", "set", "add"]);
 
 const rules = {
   // Module scope.
@@ -1096,6 +1096,9 @@ function methodCall(context, call) {
     const declaration = ts.isIdentifier(target) ? context.declarationOf(target) : undefined;
     const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && unwrap(ts, declaration.initializer);
     const fresh = value && (ts.isArrayLiteralExpression(value) || ts.isNewExpression(value)) && context.outermostFunction(declaration) === context.outermostFunction(call);
+    // lsc writes pop as `if xs.size > 0 then xs.extract 0 (xs.size - 1) else xs`, JavaScript's pop on an array no other
+    // name reaches: a const, which nothing binds to another array after it is made.
+    if (fresh && name === "pop" && !(declaration.parent.flags & ts.NodeFlags.Const)) return `pops \`${receiver.getText(context.source)}\`, a let, which may hold another array by then: pop only a \`const\` the function binds to \`[]\``;
     if (!fresh) return `changes \`${receiver.getText(context.source)}\` with \`${name}\`, which isn't an array, Map or Set the function makes itself: lsc's Lean changes a copy, so every other name for it keeps the old value. Change only a \`const\` or \`let\` the function binds to \`[]\`, \`new Map()\` or \`new Set()\``;
   }
   if (name === "slice") for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;

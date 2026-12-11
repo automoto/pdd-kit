@@ -122,7 +122,7 @@ const pending: Record<string, number> = {
     "packages/core/src/backends/verus/ascii-rules.ts": 19,
     "packages/core/src/backends/verus/attribute-rules.ts": 16,
     "packages/core/src/backends/verus/derive-rules.ts": 19,
-    "packages/core/src/backends/verus/expand-rules.ts": 31,
+    "packages/core/src/backends/verus/expand-rules.ts": 30,
     "packages/core/src/backends/verus/rust-text-rules.test.ts": 3,
     "packages/core/src/backends/verus/rust-text-rules.ts": 19,
     "packages/core/src/backends/verus/scaffold-rules.ts": 24,
