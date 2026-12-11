@@ -344,6 +344,11 @@ lean_lib PromiseRules where
   roots := #[`«promise-rules.types», `«promise-rules.def», `«promise-rules.spec», `«promise-rules.proof», `«promise-rules.test.types»,
     `«promise-rules.test.def», `«promise-rules.test.proof»]
 
+-- src/backends/lemmascript/prove-correct-rules.ts and its tests
+lean_lib ProveCorrectRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«prove-correct-rules.types», `«prove-correct-rules.def», `«prove-correct-rules.proof», `«prove-correct-rules.test.def»]
+
 -- src/backends/registry-check-rules.ts and its tests
 lean_lib RegistryCheckRules where
   srcDir := "src/backends"

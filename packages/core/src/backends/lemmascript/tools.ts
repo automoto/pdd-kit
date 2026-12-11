@@ -19,6 +19,7 @@ import { changeProblems } from "./mutations.ts";
 import type { ExtractedFunction } from "./mutations.mjs";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
+import { hasProveCorrect } from "./prove-correct-rules.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
@@ -195,10 +196,7 @@ const trust = trustTool("lemmascript", trustHelp);
 
 /** Optional commands for the LemmaScript backend: each prints what it finds, never a verdict, except trust and trust-gate, the prove command's gate and the writer of CI's. */
 
-/** Every character a regular expression gives a meaning to, escaped, so `name` matches only itself. */
-const literal = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Whether `proof` holds a `prove_correct` of exactly the function `name`, not of one whose name merely matches it as a pattern or starts with it. */
-export const hasProveCorrect = (proof: string, name: string) => new RegExp(`prove_correct\\s+${literal(name)}(?![\\w$])`).test(proof);
+/** Whether `proof` holds a `prove_correct` of exactly the function `name`, not of one whose name merely matches it as a pattern or starts with it: prove-correct-rules.ts's proved rule. */
+export { hasProveCorrect };
 
 export const lemmascriptTools = { report, trust, "trust-gate": trustGateTool("lemmascript") } satisfies Record<string, BackendTool | BackendGate>;
