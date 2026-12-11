@@ -232,6 +232,8 @@ const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
   // Verus: each library and binary target the account runs Verus on, which must be verified.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
+  // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "spotObligations" },
   // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];

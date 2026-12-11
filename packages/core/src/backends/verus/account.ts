@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 
 import { shQuote } from "../../shell-words.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
@@ -102,7 +103,12 @@ export async function cargoPackages(crate: string, run: RunCommand, graph: boole
  * runner cut it short, and the target it is of, `<package> <flags>`.
  */
 type UnsettledAccount = Omit<TargetAccount, "documents" | "errors"> & { stdout: string; truncated: boolean; subject: string; printerStops: string[] };
-type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
+/**
+ * A function whose body Verus checked (see targetAccount): its file as Verus names it, the line and column (in
+ * characters, from 1) its declaration starts at, and its name.
+ */
+type CheckedFunction = { file: string; line: number; column: number; name: RustName };
+type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; checked?: CheckedFunction[]; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
 
 /**
  * What Verus's log says of a crate's trait impls, to be matched with the impls the build compiles: the last segment of
@@ -284,7 +290,12 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
       const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
       lines.push(...resolutions.lines);
-      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, vir: virFacts(log, crateName), problems: resolutions.problems };
+      // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
+      // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+      // column can't be told from another on its line, so it is none.
+      const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
+        .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
+      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
     } catch (error) {
       const why = error instanceof VirLogError ? error.message : String(error);
       return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, lastChars(result.stderr, 600)], unreadable: why };
@@ -699,6 +710,7 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
       ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
       ...account.ghostTraits === undefined ? {} : { ghostTraits: new Set([...account.ghostTraits].map(back)) },
       ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
+      ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
       ...account.vir === undefined ? {} : { vir: { traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
       ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
       ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
@@ -1963,13 +1975,13 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
+async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean; verified: CheckedFunction[] }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
   const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
   const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
   const refutes = [...new Set(gated.map(item => item.name))].sort();
-  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true };
+  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true, verified: [] };
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
   const testTargets = [...entry.targets ?? []]
     .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -1980,6 +1992,8 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
   const lines: string[] = [];
   const problems: string[] = [...unsupported];
   const items: TrustItem[] = [];
+  /** Each function whose body a test target's run checked, with no error and its log read: its file, read from the crate, where it starts, and its name. */
+  const verified: CheckedFunction[] = [];
   let complete = true;
   for (const { name, flags } of testTargets) {
     const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
@@ -1987,6 +2001,14 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
     problems.push(...account.problems ?? []);
     if (account.items === undefined) complete = false;
     else items.push(...account.items);
+    // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
+    // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+    if (verifiedWhole(account, flags, entry)) {
+      for (const fn of account.checked ?? []) {
+        const file = resolveFile(fn.file, crate, projectRootOf(crate));
+        if (file !== undefined) verified.push({ ...fn, file });
+      }
+    }
     if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
   }
   if (gated.length) {
@@ -1994,7 +2016,69 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
     lines.push(...refuted.lines);
     problems.push(...refuted.problems);
   }
-  return { lines, problems, items, complete };
+  return { lines, problems, items, complete, verified };
+}
+
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
+ */
+export function spotsIn(source: Source): ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] {
+  const spots: ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] = [];
+  // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
+  // qualifiers stand between the mark and its function.
+  // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+  const blank = source.code.split("");
+  for (const attribute of attributes(source.code)) blank.fill(" ", attribute.start, attribute.end);
+  const code = blank.join("");
+  for (const comment of source.comments) {
+    if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim())) continue;
+    // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+    const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
+    if (fn === null) spots.push({ refused: comment.line });
+    else {
+      // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+      // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+      // spec, open or closed. Its line, and its column in characters from 1.
+      const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]!);
+      const start = comment.end + fn[1]!.length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3]!.length);
+      const before = source.text.slice(0, start).split("\n");
+      spots.push({ file: source.path, name: fn[4]!.normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)!].length + 1 } });
+    }
+  }
+  return spots;
+}
+
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file: string, line: number, column: number, name: string) => `${file}:${line}:${column}::${name}`;
+
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger: TrustLedger, sources: readonly Source[], show: (path: string) => string): { lines: string[]; keys: Set<string> } {
+  const lines: string[] = [];
+  const keys = new Set<string>();
+  for (const source of sources) {
+    const spots = spotsIn(source);
+    // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+    const from = show(source.path);
+    if (spots.length) ledger.source(from);
+    for (const spot of spots) {
+      if ("refused" in spot) {
+        lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+        continue;
+      }
+      const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
+      keys.add(key);
+      const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
+      if (unknown !== undefined) lines.push(unknown);
+    }
+  }
+  return { lines, keys };
 }
 
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
@@ -2962,6 +3046,17 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     }
     const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
     lines.push(...tests.lines);
+    // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+    // holds it its evidence.
+    if (expectFile === undefined) {
+      const show = (path: string) => pathFrom(crate, path);
+      const spots = spotObligations(ledger, packageSources, show);
+      lines.push(...spots.lines);
+      for (const fn of tests.verified) {
+        const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+        if (spots.keys.has(key)) ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+      }
+    }
     problems.push(...tests.problems);
     if (!tests.complete) complete = false;
     // What the tests' logs add: the items of test code, and of anything else only test builds compile.

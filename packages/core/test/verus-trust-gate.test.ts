@@ -724,6 +724,79 @@ test("the gate's runner stops reading a command's output soon after the command 
     assert.deepEqual(seen(await spawnCommand(["sh", "-c", "echo out"], { cwd: process.cwd() })), { exit: 0, out: "out\n", stdout: undefined, stderr: undefined, timedOut: false });
 });
 
+test("in place: each proof-oriented test, a function marked /// pdd_spot, needs a test target's verified run that checked its body, by where it starts and its name whatever disambiguator Verus's path adds, so a spec function or another function of its name is no evidence, and one no test target compiles is unproved where the account was justified, and a mark on no function is refused", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    // The log's SPOT, increment::increment_spots::spot_increment_three, at spots/increment.rs:6.
+    await mkdir(join(crate, "spots"));
+    await writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", "/// pdd_spot: three goes to four.", "fn spot_increment_three() {}", "", "} // verus!", ""].join("\n"));
+    const proved = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(proved.out), "trust account: justified", proved.out);
+    // Verus's path may add a disambiguator to the test's name (vdis%1%spot_…), as it does in a test target: the SPOT is
+    // still the function it names.
+    const disambiguated = join(crate, "..", "..", "disambiguated.vir");
+    await writeFile(disambiguated, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replace("::spot_increment_three", "::vdis%1%spot_increment_three"));
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: disambiguated }] }]));
+    const named = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(named.out), "trust account: justified", named.out);
+    // A spec function of the SPOT's place and name is no checked body: the SPOT stays unproved.
+    const spec = await readFile(vir("lemmas-and-io.vir"), "utf8");
+    const at = spec.indexOf("::spot_increment_three");
+    await writeFile(disambiguated, spec.slice(0, at) + spec.slice(at).replace(":mode Exec", ":mode Spec"));
+    const specOnly = await tool(env, "trust", ["--crate", crate]);
+    assert.match(specOnly.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:1::spot_increment_three: /m, specOnly.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
+    // Attributes between the mark and its function, brackets nested in them, leave the function the mark's. The log
+    // places the function where its declaration starts, past them: line 7, column 1.
+    const spotFile = (lines: string[]) => writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", ...lines, "", "} // verus!", ""].join("\n"));
+    const placed = (line: number, column: number) => writeFile(disambiguated, spec.replace("spots/increment.rs:6:1: 6:30", `spots/increment.rs:${line}:${column}: ${line}:${column + 29}`));
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: disambiguated }] }]));
+    await placed(7, 1);
+    await spotFile(["/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
+    const attributed = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(attributed.out), "trust account: justified", attributed.out);
+    // A character outside the Basic Multilingual Plane before the mark, two UTF-16 units and one character, moves neither
+    // the attributes it blanks nor the column it reads.
+    await placed(8, 1);
+    await spotFile(["const \u{1d538}\u{1d538}: u8 = 0;", "/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
+    const astral = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(astral.out), "trust account: justified", astral.out);
+    // Verus's log starts a function at its visibility, else at its first Rust qualifier or `fn`, never at its own exec or
+    // proof: `exec fn` at a line's start begins at column 6. A raw name (`r#…`) is the name without its prefix.
+    await placed(6, 6);
+    await spotFile(["/// pdd_spot: three goes to four.", "exec fn r#spot_increment_three() {}"]);
+    const moded = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(moded.out), "trust account: justified", moded.out);
+    await placed(6, 1);
+    await spotFile(["/// pdd_spot: three goes to four.", "pub proof fn spot_increment_three() {}"]);
+    const visible = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(visible.out), "trust account: justified", visible.out);
+    // A checked function of the SPOT's name on the SPOT's own line, in another module, is no evidence for it either.
+    const sameLine = "#[cfg(never)] fn spot_increment_three() { assert(false); } } mod a { fn spot_increment_three() {} }";
+    await placed(6, sameLine.lastIndexOf("fn ") + 1);
+    await spotFile(["mod b { /// pdd_spot: a SPOT no build compiles, beside a checked function of its name.", sameLine]);
+    const sharedLine = await tool(env, "trust", ["--crate", crate]);
+    assert.match(sharedLine.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:15::spot_increment_three: /m, sharedLine.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
+    // A checked function of the SPOT's name elsewhere in its file is no evidence for it: a SPOT is its own declaration.
+    await spotFile(["", "fn spot_increment_three() {}", "", "mod later {", "    /// pdd_spot: of the checked function's name, in a build none compiles.", "    #[cfg(never)]", "    fn spot_increment_three() { assert(false); }", "}"]);
+    const elsewhere = await tool(env, "trust", ["--crate", crate]);
+    assert.match(elsewhere.out, /^UNPROVED {3}spots\/increment\.rs:9 {2}spot spots\/increment\.rs:11:5::spot_increment_three: /m, elsewhere.out);
+    await spotFile(["/// pdd_spot: three goes to four.", "fn spot_increment_three() {}"]);
+    await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a module no file declares, so no test target compiles it.", "#[test]", "fn spot_orphan() {}", ""].join("\n"));
+    const orphan = await tool(env, "trust", ["--crate", crate]);
+    assert.match(orphan.out, /^UNPROVED {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs:3:1::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
+    assert.doesNotMatch(orphan.out, /^UNPROVED .*spot_increment_three/m, orphan.out);
+    assert.match(verdict(orphan.out) ?? "", notJustified, orphan.out);
+    await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a mark on a constant, which no test is.", "const ORPHAN: u8 = 1;", ""].join("\n"));
+    const misplaced = await tool(env, "trust", ["--crate", crate]);
+    assert.match(misplaced.out, /^SPOT FORM {2}.*src\/orphan\.rs:1 {2}a \/\/\/ pdd_spot doc line that no function follows/m, misplaced.out);
+    assert.match(verdict(misplaced.out) ?? "", notJustified, misplaced.out);
+});
+
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
 // such a mutant unviable, and CI's step fails on either.
 test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read (the tool 125 when cargo refused the crate), and 2 when --crate isn't a folder", async t => {
