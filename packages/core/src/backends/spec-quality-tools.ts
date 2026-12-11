@@ -181,22 +181,26 @@ async function keptFolder(folder: string): Promise<string> {
 }
 
 /**
- * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
- * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
- * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
- * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ * Runs `remove`, the removal of a folder a check just used, until it succeeds. On Windows a folder can't go while a
+ * handle on it is open, as one a check just ended may hold for a moment more: the whole removal is tried again up to 6
+ * times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before mutate stops. Node's own
+ * retries are per entry, and a parent's restart them under it, so they aren't used.
  */
-async function freshTree(snapshot: string, tree: string): Promise<void> {
+async function retryRemoval(remove: () => Promise<void>): Promise<void> {
     for (let attempt = 1; ; attempt++) {
         try {
-            await rm(tree, { recursive: true, force: true });
-            break;
+            return await remove();
         } catch (error) {
             const code = (error as NodeJS.ErrnoException).code;
             if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
             await new Promise(resolve => setTimeout(resolve, attempt * 100));
         }
     }
+}
+
+/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+async function freshTree(snapshot: string, tree: string): Promise<void> {
+    await retryRemoval(() => rm(tree, { recursive: true, force: true }));
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -763,7 +767,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             }
             if (projectRepository !== undefined) {
                 const folder = folderOf("git", worker);
-                await rm(folder, { recursive: true, force: true });
+                await retryRemoval(() => rm(folder, { recursive: true, force: true }));
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
             }
@@ -858,7 +862,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
             const temporary = folderOf("tmp", worker);
-            await rm(temporary, { recursive: true, force: true });
+            await retryRemoval(() => rm(temporary, { recursive: true, force: true }));
             await mkdir(temporary, { recursive: true });
             const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };

@@ -220,6 +220,37 @@ test("a run cancelled as mutate turns to a mutant writes no mutant into its tree
     }
 });
 
+// On Windows a folder can't go while a handle a check just let go of stays open for a moment: mutate removes a worker's
+// temporary folder and tree again until they go, so a folder still busy as the next check starts never stops the run.
+// Here every first try at removing one fails as Windows' does.
+test("a worker's temporary folder or tree still busy as the next check starts goes on a later try, and the run goes on", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const real = { rm: files.rm };
+    const tries = new Map<string, number>();
+    const busy = new Set<string>();
+    files.rm = async (path, options) => {
+        const kind = /^(tmp|tree)-\d+$/.exec(basename(String(path)))?.[1];
+        const tried = (tries.get(String(path)) ?? 0) + 1;
+        tries.set(String(path), tried);
+        if (kind !== undefined && tried % 2 === 1) {
+            busy.add(kind);
+            throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${String(path)}'`), { code: "EBUSY" });
+        }
+        return real.rm(path, options);
+    };
+    syncBuiltinESMExports();
+    let ran: Awaited<ReturnType<typeof run>>;
+    try {
+        ran = await run(root, scratch, "busy", ["--jobs", "1"]);
+    } finally {
+        Object.assign(files, real);
+        syncBuiltinESMExports();
+    }
+    assert.deepEqual([...busy].sort(), ["tmp", "tree"], "both folders were busy at first");
+    assert.ok(ran.outcomes.length > 0, ran.printed);
+    assert.deepEqual(ran.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], ran.printed);
+});
+
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
     const { root, scratch } = await project(strongCheck);
     const sampled = async (name: string, seed: string, size: string) => (await run(root, scratch, name, ["--seed", seed, "--sample", size])).outcomes;
