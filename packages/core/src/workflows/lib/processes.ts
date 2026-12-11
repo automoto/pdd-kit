@@ -25,8 +25,8 @@ export type ProcessResult = {
   stderr_truncated?: true;
   error?: string;
   /**
-   * Set when the command was stopped but what its job held may still run: on Windows, why its job didn't end them. A
-   * process the command started before its job held it is never counted here ({@link runProcess}).
+   * Set when the command was stopped but what its job held may still run: on Windows, why its job didn't end them, what
+   * the command started before its job held it among them ({@link runProcess}).
    */
   left_running?: string;
 };
@@ -89,8 +89,9 @@ const loadJobs = () => jobsLoaded ??= loadNativeBinding().then(binding => bindin
  * as {@link killProcessTree} ends it: what its processes started in process groups of their own too.
  * Windows has no process group: there the command is put in a job object of its own just after it starts, while Node
  * still holds its process, unless its `gate` puts it in its owner's job. The job holds what the command starts from then
- * on. Node can't start a process suspended, so a process the command starts in the moment before, and one its job lets
- * go of, isn't held: a timeout or abort doesn't end it, and `left_running` doesn't count it.
+ * on, and what it started in the moment before: Node runs the command first in a job of Node's own, which lets go of
+ * what the command starts, so the native module finds those by their parent links and puts them in the command's job
+ * too, and a timeout or abort ends them with it.
  * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
  * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
  * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the

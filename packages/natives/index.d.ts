@@ -265,8 +265,9 @@ export declare function processJobEnd(id: number): void
 
 /**
  * Puts process `pid`, a command pdd-kit started a moment ago, in a job object of its own, on Windows: its id. The job
- * takes every process the command starts after, and ends what it holds once its last handle closes, as when pdd-kit's
- * own process ends. Throws when Windows won't put the process in a job, as when a job it is in forbids it. Elsewhere 0.
+ * takes every process the command starts after, and those it started before, found by their parent links, and ends
+ * what it holds once its last handle closes, as when pdd-kit's own process ends. Throws when Windows won't put the
+ * process in a job, as when a job it is in forbids it. Elsewhere 0.
  */
 export declare function processJobStart(pid: number): number
 

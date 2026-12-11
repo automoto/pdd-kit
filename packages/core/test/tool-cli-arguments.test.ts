@@ -18,9 +18,11 @@ import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
 
+// On Windows a folder can't go while a handle on it is open, and one a check that just ended held, or a scanner opened,
+// can outlast it by a moment, as mutate's own removal of a tree allows for: the removal is tried again for a while.
 async function folder(t: TestContext): Promise<string> {
   const path = temporary("pdd-kit-tool-args-");
-  t.after(() => rm(path, { recursive: true, force: true }));
+  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return path;
 }
 
