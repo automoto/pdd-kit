@@ -386,16 +386,22 @@ function conditionFacts(ts, condition, truth) {
  * statement of its body. A comment anywhere else, or text in a string or a template, is none of the function's.
  */
 function annotationLines(ts, fn, source, keyword) {
-  const found = [];
-  // As extract.ts's parseAnnotation reads one: `//@ `, then the keyword up to the first space, then the rest, trimmed.
-  const pattern = new RegExp(`^\\/\\/@ ${keyword} (.*)$`);
   const first = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0] : undefined;
-  for (const node of first ? [fn, first] : [fn]) {
-    for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
-      if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
-      const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
-      if (match) found.push(match[1].trim());
-    }
+  return (first ? [fn, first] : [fn]).flatMap(node => annotationsOn(ts, source, node, keyword));
+}
+
+/**
+ * The `//@ <keyword>` lines leading `node`, as extract.ts's parseAnnotation reads one: the trimmed comment starts with
+ * `//@ `, the keyword runs to the first space after it, and the rest, trimmed, is the line. So `//@invariant`,
+ * `//@  invariant` and a tab after the keyword are no annotation to lsc, and none to the check.
+ */
+function annotationsOn(ts, source, node, keyword) {
+  const found = [];
+  const pattern = new RegExp(`^\\/\\/@ ${keyword} (.*)$`);
+  for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
+    if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+    const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
+    if (match) found.push(match[1].trim());
   }
   return found;
 }
@@ -407,18 +413,28 @@ function pureMarked(ts, fn, source) {
     .some(range => range.kind === ts.SyntaxKind.SingleLineCommentTrivia && /^\/\/@\s*pure\s*$/.test(source.text.slice(range.pos, range.end).trim())));
 }
 
+/**
+ * Whether `loop` can be left other than by its condition turning false: by a `break` that leaves it, or by a labeled
+ * `break` or `continue`, which may name a loop around it. A `return` or `throw` leaves the function, so nothing after the
+ * loop runs then; a `break` of a loop or switch inside it leaves only that.
+ */
+function leavesEarly(ts, loop) {
+  let found = false;
+  const walk = (at, nested) => {
+    if (found || ts.isFunctionLike(at)) return;
+    if ((ts.isBreakStatement(at) && (at.label !== undefined || !nested)) || (ts.isContinueStatement(at) && at.label !== undefined)) found = true;
+    const inner = nested || ts.isIterationStatement(at, false) || ts.isSwitchStatement(at);
+    ts.forEachChild(at, child => walk(child, inner));
+  };
+  walk(loop.statement, false);
+  return found;
+}
+
 /** The `//@ invariant` lines of `loop`, as lsc reads them: the line comments leading the first statement of its body. */
 function loopInvariants(ts, loop, source) {
   const body = loop.statement;
   const first = ts.isBlock(body) ? body.statements[0] : body;
-  if (!first) return [];
-  const found = [];
-  for (const range of ts.getLeadingCommentRanges(source.text, first.getFullStart()) ?? []) {
-    if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
-    const match = /^\/\/@\s*invariant\s+(.*?)\s*$/.exec(source.text.slice(range.pos, range.end).trim());
-    if (match) found.push(match[1]);
-  }
-  return found;
+  return first ? annotationsOn(ts, source, first, "invariant") : [];
 }
 
 /**
@@ -647,6 +663,13 @@ function factsAt(context, fn, node, query) {
       for (const statement of parent.statements) {
         if (statement === child) break;
         if (ts.isIfStatement(statement) && exits(ts, statement.thenStatement) && statement.elseStatement === undefined) guarded(conditionFacts(ts, statement.expression, false), statement);
+        // A loop left only by its condition: right after it the condition is false and its `//@ invariant` lines hold,
+        // each until something it names is written.
+        else if ((ts.isWhileStatement(statement) || ts.isForStatement(statement)) && !leavesEarly(ts, statement)) {
+          const condition = statement.expression ?? statement.condition;
+          if (condition !== undefined) guarded(conditionFacts(ts, condition, false), statement);
+          for (const text of loopInvariants(ts, statement, source)) guarded(annotationFacts(ts, text).map(fact => ({ ...fact, from: { kind: "invariant", text } })), statement);
+        }
       }
     }
   }
