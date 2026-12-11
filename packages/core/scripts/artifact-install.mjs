@@ -8,6 +8,23 @@ import { pipeline } from "node:stream/promises";
 
 import { unzip } from "./image-unpack.mjs";
 
+// The rules are TypeScript, which Node won't load from under node_modules, where pdd-kit's installers run this. Node's
+// warning that stripping types is experimental is held back while they load, as image-unpack.mjs holds it back.
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+	const text = typeof warning === "string" ? warning : warning?.message ?? "";
+	if (text.includes("stripTypeScriptTypes")) return;
+	return emitWarning.call(process, warning, ...rest);
+};
+let rules;
+try {
+	await import("../register-typescript.mjs");
+	rules = await import("../src/backends/artifact-rules.ts");
+} finally {
+	process.emitWarning = emitWarning;
+}
+const { moveStep, takesArguments, unpacks, wayStep } = rules;
+
 /**
  * Installs one archive of a tool the way pdd-kit installs its tools (src/backends/install.ts), with only Node and curl.
  * Nothing of the archive lands where a program runs from before it is checked: the zip is downloaded into a folder of
@@ -31,9 +48,8 @@ const [url, sha256, into, folder, signIn] = process.argv.slice(2);
  * name, a tag and a tool set's file name can be, so none reads as an option, a pattern, a path or another host.
  */
 const release = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_][A-Za-z0-9._-]{0,99})\/releases\/download\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})$/.exec(url ?? "");
-// `into` is a folder inside `<folder>`: relative, with no `..` part.
-const inside = (path) => !/^[\\/]|^[A-Za-z]:|\\/.test(path) && path.split("/").every(part => part !== "" && part !== "..");
-if (!/^(?:https|file):\/\//.test(url ?? "") || !/^[0-9a-f]{64}$/.test(sha256 ?? "") || !inside(into ?? "") || !folder || (signIn !== undefined && (signIn !== "github" || release === null))) {
+// `into` is a folder inside `<folder>`: relative, with no `..` part (src/backends/artifact-rules.ts decides).
+if (!takesArguments(url ?? "", sha256 ?? "", into ?? "", folder ?? "") || (signIn !== undefined && (signIn !== "github" || release === null))) {
 	process.stderr.write("usage: node artifact-install.mjs <https: or file: url> <sha256> <into, a folder inside folder> <folder> [github, for a GitHub release's file]\n");
 	process.exit(2);
 }
@@ -48,10 +64,9 @@ function destinationOf(make) {
 	for (const part of ["", ...into.split("/").filter(part => part !== ".")]) {
 		path = join(path, part);
 		const found = lstatSync(path, { throwIfNoEntry: false });
-		if (found === undefined && make) mkdirSync(path);
-		else if (found !== undefined && (found.isSymbolicLink() || !found.isDirectory())) {
-			return { problem: `${path} is ${found.isSymbolicLink() ? "a link" : "not a folder"}, so nothing was unpacked through it and nothing was installed` };
-		}
+		const step = wayStep(found !== undefined, found?.isSymbolicLink() ?? false, found?.isDirectory() ?? false, make);
+		if (step === "make") mkdirSync(path);
+		else if (step !== "") return { problem: `${path} is ${step}, so nothing was unpacked through it and nothing was installed` };
 	}
 	return { path };
 }
@@ -127,8 +142,10 @@ function downloadSignedIn(zip) {
 function moveInto(from, to) {
 	for (const entry of readdirSync(from)) {
 		const there = lstatSync(join(to, entry), { throwIfNoEntry: false });
-		if (there !== undefined) {
-			if (!there.isDirectory() || !lstatSync(join(from, entry)).isDirectory()) return join(to, entry);
+		// The archive's own entry is looked at only when a folder is there already.
+		const step = moveStep(there !== undefined, there?.isDirectory() ?? false, there?.isDirectory() === true && lstatSync(join(from, entry)).isDirectory());
+		if (step === "clash") return join(to, entry);
+		if (step === "merge") {
 			const clash = moveInto(join(from, entry), join(to, entry));
 			if (clash !== undefined) return clash;
 			continue;
@@ -154,7 +171,7 @@ try {
 		const hash = createHash("sha256");
 		await pipeline(createReadStream(zip), hash);
 		const found = hash.digest("hex");
-		if (found !== sha256) {
+		if (!unpacks(found, sha256)) {
 			process.stderr.write(`${name} has SHA-256 ${found}, not the ${sha256} pdd-kit pins, so nothing was installed\n`);
 			process.exitCode = 1;
 		} else {
