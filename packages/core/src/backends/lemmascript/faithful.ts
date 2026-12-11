@@ -38,10 +38,17 @@ import { fileURLToPath } from "node:url";
 import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulAssumption, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
 import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
-import { lscMorph, lscProgram } from "./mutations.ts";
+import { lscMorph, lscProgram, type Morph } from "./mutations.ts";
 
 /** faithful-subset.json, read once. */
 export const faithfulSubset: FaithfulSubset = JSON.parse(readFileSync(fileURLToPath(new URL("faithful-subset.json", import.meta.url)), "utf8")) as FaithfulSubset;
+
+/**
+ * lsc's program for `path` (`lscProgram`) as the faithful subset reads its types: with strictNullChecks on, whatever the
+ * project's tsconfig says. lsc writes a value as an Option by how it is declared, a `?`, a `| undefined` type or a Map's
+ * get, and without strictNullChecks the type checker reads each of those as a plain number, string or boolean.
+ */
+export const faithfulProgram = (morph: Morph, path: string) => lscProgram(morph, path, [], { strictNullChecks: true });
 
 /**
  * The nodes of `file` outside the faithful subset, each with its line and why; one problem with no line when the check
@@ -54,7 +61,7 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
   const path = resolve(file);
   if (!existsSync(path)) return [{ detail: "can't be checked against the faithful subset" }];
   try {
-    const program = lscProgram(morph, path);
+    const program = faithfulProgram(morph, path);
     const source = program.getSourceFile(path);
     if (source === undefined) return [{ detail: "can't be checked against the faithful subset" }];
     return faithfulProblems(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => ({ ...problem.line === undefined ? {} : { line: problem.line }, detail: `${problem.detail} (faithful subset: ${problem.construct})` }));

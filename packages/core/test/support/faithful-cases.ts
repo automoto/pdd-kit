@@ -364,10 +364,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}"),
             // pop as a statement of its own, on a const array the function makes, empty or not.
             lines("export function f(): number {", "  const xs: number[] = [];", "  xs.pop();", "  xs.push(1);", "  xs.push(2);", "  xs.pop();", "  return xs.length;", "}"),
+            // A string's slice at any bound, computed as an integer: JSString.slice counts a negative one back from the end.
+            lines("export function f(s: string, k: number): string {", "  return s.slice(k) + s.slice(s.length - 3, s.indexOf(\"a\"));", "}"),
+            lines("export function f(s: string): string {", "  //@ type i nat", "  let out = \"\";", "  for (let i = 0; i < s.length; i++) {", "    //@ decreases s.length - i", "    out = out + s.slice(i - 2, i);", "  }", "  return out;", "}"),
         ],
         refuses: [
-            [lines("export function f(s: string): number {", "  return s.slice(-1).length;", "}"), "property"],
-            [lines("export function f(s: string, k: number): string {", "  return s.slice(k);", "}"), "property"],
+            // A string's slice at undefined or an optional number: lsc writes `none` or an Option where JSString.slice takes
+            // an integer, and its Lean doesn't build.
+            [lines("export function f(s: string): string {", "  return s.slice(undefined, 2) + s.slice(1, undefined);", "}"), "property"],
+            [lines("export function f(s: string, a: number | undefined): string {", "  return s.slice(a, 2);", "}"), "property"],
+            [lines("export function f(s: string, m: Map<string, number>): string {", "  return s.slice(m.get(\"k\"));", "}"), "property"],
+            // An element of an array of optional numbers, in range or after `!`: lsc writes it as an Option all the same.
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(xs[0]);", "}"), "property"],
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(1, xs[0]! + 1);", "}"), "property"],
+            [lines("export function f(xs: number[], k: number): number[] {", "  return xs.slice(k);", "}"), "property"],
+            [lines("export function f(xs: number[]): number[] {", "  return xs.slice(0, xs.length - 3);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
             [lines("export function f(xs: number[]): number {", "  xs.push(1);", "  return xs.length;", "}"), "property"],
             // pop's value used, pop on a parameter, on a field, and on a let another array was bound to.
@@ -702,9 +713,9 @@ export const regressionRows: Record<string, Row> = {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),
         call: ["f", [[]]], atPin: "diverges", refusedBy: "element-read", upstream: "midspiral/LemmaScript#463",
     },
-    "a slice at a negative bound": {
-        source: lines("export function f(text: string): string {", "  return text.slice(text.length - 3, text.length);", "}"),
-        call: ["f", ["ab"]], atPin: "agrees", refusedBy: "property", upstream: "midspiral/LemmaScript#432",
+    "an array slice at a negative bound": {
+        source: lines("export function f(xs: number[]): number[] {", "  return xs.slice(xs.length - 3);", "}"),
+        call: ["f", [[1, 2]]], atPin: "diverges", refusedBy: "property",
     },
     "a length minus a number, compared": {
         source: lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"),
@@ -1157,6 +1168,31 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.map(s => ["spotLen", [s]] as Call).concat([["spotLen", ["abcdef"]], ["spotLen", ["é☃"]], ["spotLen", ["    "]], ["spotLen", ["x"]], ["spotLen", ["--x--"]], ["spotLen", ["\\"]], ["spotLen", ["\""]]]),
     },
+    // A string's slice at negative, reversed and past-the-end bounds, and at bounds computed from a length, an indexOf
+    // (-1 when it finds nothing) or a //@ type nat counter: lsc writes JSString.slice, whose bounds Lean computes as
+    // integers.
+    "slices": {
+        source: lines(
+            "export function cut(s: string, a: number, b: number): string {", "  return s.slice(a, b);", "}",
+            "export function rest(s: string, a: number): string {", "  return s.slice(a);", "}",
+            "export function last(s: string, k: number): string {", "  return s.slice(s.length - k);", "}",
+            "export function drop(s: string, k: number): string {", "  return s.slice(0, s.length - k);", "}",
+            "export function after(s: string, c: string): string {", "  return s.slice(s.indexOf(c) + 1);", "}",
+            "export function before(s: string, c: string): string {", "  return s.slice(0, s.indexOf(c));", "}",
+            "export function back(s: string): string {", "  return s.slice(0 - 2, 0 - 1) + \"|\" + s.slice(s.length - 1 - 3);", "}",
+            "export function around(s: string, c: string): string {", "  const p = s.indexOf(c);", "  return s.slice(p - 1, p + 2);", "}",
+            "export function steps(s: string): string {", "  //@ type i nat", "  let out = \"\";", "  for (let i = 0; i < s.length; i++) {", "    //@ decreases s.length - i", "    out = out + s.slice(i - 2, i + 1) + \"|\";", "  }", "  return out;", "}",
+        ),
+        calls: texts.flatMap((s, i) => {
+            const ints = [-7, -3, -2, -1, 0, 1, 2, 3, 5, 12];
+            return [
+                ["cut", [s, ints[i % 10]!, ints[(i * 3 + 1) % 10]!]], ["cut", [s, ints[(i + 5) % 10]!, ints[(i * 7 + 2) % 10]!]], ["rest", [s, ints[(i * 2) % 10]!]],
+                ["last", [s, [0, 1, 2, 5, 9][i % 5]!]], ["drop", [s, [0, 1, 2, 5, 9][(i + 2) % 5]!]],
+                ["after", [s, ["a", "b", "-", "z", ""][i % 5]!]], ["before", [s, ["a", "-", "z", "b", ""][i % 5]!]],
+                ["back", [s]], ["around", [s, ["a", "b", "-", "z"][i % 4]!]], ["steps", [s]],
+            ] as Call[];
+        }),
+    },
     // `e - 0` on a //@ type nat name, on an integer, negative ones among them, and on the elements of an array a call
     // returns, integers and natural numbers: e itself, in Lean as in Node.
     "zero-subtractions": {
@@ -1179,7 +1215,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions", "astral-ranges", "naturals"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

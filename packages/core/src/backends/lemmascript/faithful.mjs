@@ -1616,9 +1616,11 @@ function computedAsInt(context, node) {
   }
   const nat = natNames(context, node);
   if (hasIntLeaf(context, root, nat, 0)) return true;
-  // Lean elaborates the arithmetic at the integer it is expected to give: a number function's return, or an argument
-  // for a number parameter of a function of the file that no `//@ type … nat` line types.
+  // Lean elaborates the arithmetic at the integer it is expected to give: a number function's return, a bound of a
+  // string's slice (JSString.slice takes integers), or an argument for a number parameter of a function of the file
+  // that no `//@ type … nat` line types.
   const parent = root.parent;
+  if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "slice" && context.is.string(parent.expression.expression)) return true;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
     return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && leanType(context, fn, "\\result", fn.type) === "int";
@@ -1728,6 +1730,25 @@ function fromParameter(context, node) {
   return !!declaration && ts.isParameter(declaration) && ts.isFunctionDeclaration(declaration.parent);
 }
 
+/**
+ * Whether `node` reads, anywhere in it, an element of an array whose elements may be undefined or null. lsc writes such
+ * an element as an Option by the array's declared element type, which neither a range check nor `!` changes, though
+ * the element read's own type, as `typeOf` gives it, has undefined taken out.
+ */
+function optionalElement(context, node) {
+  const { ts, checker } = context;
+  const visit = at => {
+    if (ts.isElementAccessExpression(at)) {
+      const array = checker.getTypeAtLocation(at.expression);
+      const element = checker.isArrayType(array) ? checker.getTypeArguments(array)[0] : checker.getTypeAtLocation(at);
+      const members = element && element.flags & ts.TypeFlags.Union ? element.types : [element];
+      if (members.some(member => member && member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null))) return true;
+    }
+    return ts.forEachChild(at, visit);
+  };
+  return visit(node) === true;
+}
+
 /** Whether a method call is one the subset admits, by what it is called on. */
 function methodCall(context, call) {
   const { ts, is } = context;
@@ -1750,7 +1771,10 @@ function methodCall(context, call) {
     if (fresh && name === "pop" && !(declaration.parent.flags & ts.NodeFlags.Const)) return `pops \`${receiver.getText(context.source)}\`, a let, which may hold another array by then: pop only a \`const\` the function binds to \`[]\``;
     if (!fresh) return `changes \`${receiver.getText(context.source)}\` with \`${name}\`, which isn't an array, Map or Set the function makes itself: lsc's Lean changes a copy, so every other name for it keeps the old value. Change only a \`const\` or \`let\` the function binds to \`[]\`, \`new Map()\` or \`new Set()\``;
   }
-  if (name === "slice") for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
+  // A string's slice is JSString.slice, which counts a negative bound back from the end and keeps every bound inside
+  // the string, as JavaScript does; an array's is Array.extract, whose bounds are natural numbers.
+  if (name === "slice" && table === stringMethods) for (const bound of call.arguments) if (!is.number(bound) || optionalElement(context, bound)) return `slices a string at \`${bound.getText(context.source)}\`, which isn't a number or reads an element of an array of optional numbers: JSString.slice takes an integer there, and lsc's Lean for undefined, an optional number or such an element doesn't build`;
+  if (name === "slice" && table === arrayMethods) for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices an array at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
   if (name === "includes" || name === "indexOf") for (const argument of call.arguments) if (!is.primitive(argument)) return `looks for \`${argument.getText(context.source)}\`, which isn't a number, string or boolean`;
   // lsc's Lean compares a Map's keys and a Set's elements by value, and JavaScript by reference past the primitives.
   if (table === mapMethods || table === setMethods) if (call.arguments[0] && !is.primitive(call.arguments[0])) return `keys a Map or Set by \`${call.arguments[0].getText(context.source)}\`, which isn't a number, string or boolean: lsc's Lean compares it by value, and JavaScript by reference`;
