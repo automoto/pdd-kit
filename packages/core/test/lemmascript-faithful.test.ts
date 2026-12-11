@@ -237,8 +237,8 @@ test("lsc's typed IR splits a clause into the conjuncts of its && chain, through
 
 test("every clause lsc extract reads is in lsc's typed IR: a function, its requires and ensures, each loop's invariants and the asserts", () => {
     const extracted = [{ name: "f", requires: ["0 <= i && i < xs.length"], ensures: ["\\result >= 0"], body: [{ kind: "while", invariants: ["s <= 3 && s >= 0"], body: [{ kind: "assert", expr: "s === 3" }] }] }];
-    const clause = { kind: "bool", value: true };
-    const typed = (change: Record<string, unknown> = {}, loop: Record<string, unknown> = {}) => ({ functions: [{ name: "f", requires: [clause, clause], ensures: [clause], body: [{ kind: "while", invariants: [clause, clause], body: [{ kind: "assert", expr: clause }], ...loop }], ...change }] });
+    const clause = { kind: "bool", value: true, ty: { kind: "bool" } };
+    const typed = (change: Record<string, unknown> = {}, loop: Record<string, unknown> = {}) => ({ functions: [{ name: "f", requires: [clause, clause], ensures: [clause], body: [{ kind: "while", cond: clause, invariants: [clause, clause], decreases: null, doneWith: null, body: [{ kind: "assert", expr: clause }], ...loop }], ...change }] });
     assert.deepEqual(clauseEvidenceProblems(typed(), extracted), []);
     for (const info of [typed({ ensures: [] }), typed({ requires: [clause] }), typed({}, { invariants: [clause] }), typed({}, { body: [] }), typed({ name: "g" })]) {
         const found = clauseEvidenceProblems(info, extracted);
@@ -247,12 +247,37 @@ test("every clause lsc extract reads is in lsc's typed IR: a function, its requi
     }
 });
 
-test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, is refused, not read as no clauses", () => {
+test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {
     const loop = (stmt: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [stmt] }] });
-    for (const info of [{}, { functions: "none" }, { functions: [{ name: "f" }] }, { functions: [{ name: "f", requires: [], ensures: [] }] }, null, loop({ kind: "while", body: [] }), loop({ kind: "assert" })]) {
+    const clauses = (lists: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [], ...lists }] });
+    const extracted = [{ name: "f", requires: [], ensures: [], body: [] }];
+    const bool = { kind: "bool" };
+    const int = { kind: "int" };
+    const truth = { kind: "bool", value: true, ty: bool };
+    const name = (named: string) => ({ kind: "var", name: named, ty: int });
+    const forall = (body: object) => ({ kind: "forall", var: "k", varTy: { kind: "nat" }, body, ty: bool });
+    for (const info of [{}, { functions: "none" }, { functions: [{ name: "f" }] }, { functions: [{ name: "f", requires: [], ensures: [] }] }, null, loop({ kind: "while", body: [] }), loop({ kind: "assert" }),
+        clauses({ requires: [null] }), clauses({ ensures: [{ value: true }] }), loop({ kind: "while", invariants: [3], body: [] }), loop({ kind: "assert", expr: {} }),
+        // A kind that isn't one of the pinned lsc's expressions, even a type's or a statement's, is no clause it reads.
+        clauses({ requires: [{ kind: "bogus" }] }), clauses({ ensures: [{ kind: "nat" }] }), loop({ kind: "while", invariants: [{ kind: "let" }], body: [] }), loop({ kind: "assert", expr: { kind: "result" } }),
+        // A node of a kind lsc's typed IR defines but without the fields that kind has, at a clause's top or anywhere inside one.
+        clauses({ requires: [{ kind: "bool", ty: bool }] }), clauses({ requires: [{ kind: "binop", op: "&&", left: truth, ty: bool }] }),
+        clauses({ ensures: [{ kind: "call", fn: name("g"), args: "x", ty: bool, callKind: "pure" }] }),
+        clauses({ requires: [forall({ kind: "binop", op: "<", left: name("k"), right: { kind: "num", ty: int }, ty: bool })] }),
+        clauses({ requires: [forall({ kind: "binop", op: "<", left: { kind: "var", name: "k", ty: { kind: "bogus" } }, right: name("n"), ty: bool })] }),
+        loop({ kind: "if", cond: truth, then: [{ kind: "assert", expr: truth }], else: "none" }),
+        // Nor with a field its kind doesn't have, which a check that reads that field of any node would read unchecked.
+        loop({ kind: "while", cond: truth, invariants: [], decreases: null, doneWith: null, body: [], cases: "none" }), clauses({ requires: [{ ...truth, body: truth }] }),
+        // A field named as the shape spells an optional one, with its `?`, is no field of the node either.
+        clauses({ requires: [{ kind: "var", name: "x", ty: int, "freshClone?": { kind: "binop", op: "&&" } }] })]) {
         const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
         assert.equal(found.length, 1, JSON.stringify(info));
         assert.equal(found[0]!.construct, "lsc info");
+        // The check that lsc's typed IR holds every clause lsc extract reads runs first, and refuses it alike.
+        assert.deepEqual(clauseEvidenceProblems(info, extracted), found, JSON.stringify(info));
     }
     assert.deepEqual(clauseProblems({ functions: [{ name: "f", requires: [], ensures: [], body: [] }] }, faithfulSubset, faithfulSubset.lsc), []);
+    // Whole, the same clause is read.
+    const whole = clauses({ requires: [forall({ kind: "binop", op: "<", left: name("k"), right: { kind: "num", value: 0, ty: int }, ty: bool })] });
+    assert.deepEqual(clauseEvidenceProblems(whole, [{ name: "f", requires: ["forall(k: nat, k < 0)"], ensures: [], body: [] }]), []);
 });

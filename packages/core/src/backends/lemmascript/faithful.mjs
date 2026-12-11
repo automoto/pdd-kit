@@ -1313,6 +1313,124 @@ const clauseRules = {
 const loopKinds = new Set(["while", "forof"]);
 
 /**
+ * lsc's typed IR as the lsc the subset is checked at defines it (tools/src/typedir.ts), as `lsc info --typed --bodies`
+ * prints it in JSON. Each of `kinded`'s unions (Ty, TExpr, TChainStep and TStmt) maps each of its kinds to its fields,
+ * and each of `records` is an object of fields with no kind. A field is what one of `leaves` takes, a union or a record,
+ * a list of one (`[]`), or one of two (`a|b`); a field whose name ends in `?` may be left out, as JSON leaves out
+ * `undefined`, which in a list it prints as null. A node has no other field, so the checks that read a field of any
+ * statement or expression, such as a statement's `cases`, read only one the shape has checked; but a function, which
+ * `lsc info` prints with more fields than TFunction's, may have others, which no check reads.
+ */
+const leaves = {
+  string: value => typeof value === "string",
+  number: value => typeof value === "number",
+  boolean: value => typeof value === "boolean",
+  true: value => value === true,
+  null: value => value === null,
+  callKind: value => value === "pure" || value === "method" || value === "spec-pure" || value === "unknown",
+  absent: value => value === "undefined" || value === "null",
+};
+const kinded = {
+  ty: {
+    bool: {}, nat: { "big?": "boolean" }, int: { "big?": "boolean" }, real: {}, string: { "values?": "string[]" }, void: {}, null: {},
+    array: { elem: "ty" }, tuple: { elems: "ty[]" }, map: { key: "ty", value: "ty" }, set: { elem: "ty" },
+    optional: { inner: "ty", "absent?": "absent", "fromNullish?": "true" }, nullish: { inner: "ty" }, user: { name: "string" },
+    fn: { params: "ty[]", result: "ty" }, unknown: {},
+  },
+  expr: {
+    var: { name: "string", ty: "ty", "freshClone?": "true" },
+    num: { value: "number", ty: "ty" },
+    bigint: { value: "string", ty: "ty" },
+    str: { value: "string", ty: "ty" },
+    bool: { value: "boolean", ty: "ty" },
+    binop: { op: "string", left: "expr", right: "expr", ty: "ty" },
+    unop: { op: "string", expr: "expr", ty: "ty" },
+    call: { fn: "expr", args: "expr[]", ty: "ty", callKind: "callKind", "builtinId?": "string", "paramTys?": "ty[]", "freshClone?": "true" },
+    index: { obj: "expr", idx: "expr", ty: "ty", "freshClone?": "true", "narrowedMapKey?": "true" },
+    field: { obj: "expr", field: "string", ty: "ty", "isDiscriminant?": "boolean", "ofVariant?": "string", "freshClone?": "true" },
+    record: { spread: "expr|null", fields: "recordField[]", ty: "ty", "ofVariant?": "string", "spreadOfVariant?": "string" },
+    arrayLiteral: { elems: "expr[]", ty: "ty" },
+    seqDistinct: { expr: "expr", ty: "ty", "freshClone?": "true" },
+    lambda: { params: "lambdaParam[]", body: "stmt[]", ty: "ty" },
+    conditional: { cond: "expr", then: "expr", else: "expr", ty: "ty" },
+    optChain: { obj: "expr", chain: "step[]", ty: "ty" },
+    nullish: { left: "expr", right: "expr", ty: "ty" },
+    someMatch: { scrutinee: "expr", binder: "string", binderTy: "ty", someBody: "expr", noneBody: "expr", ty: "ty" },
+    tagMatch: { scrutinee: "expr", typeName: "string", cases: "exprCase[]", fallthrough: "expr|null", ty: "ty" },
+    checkedUnwrap: { expr: "expr", ty: "ty" },
+    forall: { var: "string", varTy: "ty", body: "expr", ty: "ty" },
+    exists: { var: "string", varTy: "ty", body: "expr", ty: "ty" },
+    havoc: { ty: "ty" },
+  },
+  step: {
+    field: { name: "string", ty: "ty" },
+    call: { args: "expr[]", ty: "ty", callKind: "callKind", "builtinId?": "string" },
+    index: { idx: "expr", ty: "ty" },
+  },
+  stmt: {
+    let: { name: "string", ty: "ty", mutable: "boolean", init: "expr" },
+    assign: { target: "string", value: "expr", "ownerVariants?": "string|null[]" },
+    return: { value: "expr" },
+    break: {},
+    continue: {},
+    expr: { expr: "expr" },
+    if: { cond: "expr", then: "stmt[]", else: "stmt[]" },
+    while: { cond: "expr", invariants: "expr[]", decreases: "expr|null", doneWith: "expr|null", body: "stmt[]" },
+    switch: { expr: "expr", discriminant: "string", cases: "switchCase[]", defaultBody: "stmt[]" },
+    forof: { names: "string[]", nameTypes: "ty[]", iterable: "expr", idx: "string", invariants: "expr[]", doneWith: "expr|null", body: "stmt[]" },
+    throw: {},
+    ghostLet: { name: "string", ty: "ty", init: "expr" },
+    ghostAssign: { target: "string", value: "expr" },
+    assert: { expr: "expr", "assumed?": "boolean" },
+    someMatch: { scrutinee: "expr", binder: "string", binderTy: "ty", someBody: "stmt[]", noneBody: "stmt[]" },
+    tagMatch: { scrutinee: "expr", typeName: "string", cases: "stmtCase[]", fallthrough: "stmt[]" },
+  },
+};
+const records = {
+  recordField: { name: "string", value: "expr" },
+  lambdaParam: { name: "string", ty: "ty", "rest?": "true", "defaultValue?": "expr" },
+  exprCase: { variant: "string", body: "expr" },
+  stmtCase: { variant: "string", body: "stmt[]" },
+  switchCase: { label: "string", body: "stmt[]" },
+  param: { name: "string", ty: "ty", "tsType?": "string" },
+  // A function as the clause check reads it: its parameters and return type, which give facts, may be left out.
+  function: { name: "string", "params?": "param[]", "returnTy?": "ty", requires: "expr[]", ensures: "expr[]", body: "stmt[]" },
+};
+
+/** Where `value`, at `path`, isn't what `type` is in lsc's typed IR, if anywhere: the first such place, depth first. */
+function irShapeProblem(value, type, path) {
+  if (type.endsWith("[]")) {
+    if (!Array.isArray(value)) return `${path} isn't a list`;
+    for (let at = 0; at < value.length; at++) {
+      const problem = irShapeProblem(value[at], type.slice(0, -2), `${path}[${at}]`);
+      if (problem) return problem;
+    }
+    return undefined;
+  }
+  if (type.includes("|")) {
+    const [one, other] = type.split("|");
+    return irShapeProblem(value, one, path) === undefined ? undefined : irShapeProblem(value, other, path);
+  }
+  if (Object.hasOwn(leaves, type)) return leaves[type](value) ? undefined : `${path} isn't a ${type}`;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return `${path} isn't an object`;
+  const union = Object.hasOwn(kinded, type) ? kinded[type] : undefined;
+  if (union && !(typeof value.kind === "string" && Object.hasOwn(union, value.kind))) return `${path} has a kind no ${type} of lsc's typed IR has`;
+  // Each field by its name, the `?` that marks an optional one taken off: a key spelled with it is no field's.
+  const fields = new Map(Object.entries(union ? union[value.kind] : records[type]).map(([key, field]) => key.endsWith("?") ? [key.slice(0, -1), { field, optional: true }] : [key, { field, optional: false }]));
+  for (const [name, { field, optional }] of fields) {
+    if (!Object.hasOwn(value, name)) {
+      if (optional) continue;
+      return `${path}${union ? ` (${value.kind})` : ""} has no ${name}`;
+    }
+    const problem = irShapeProblem(value[name], field, `${path}.${name}`);
+    if (problem) return problem;
+  }
+  if (type === "function") return undefined;
+  const other = Object.keys(value).find(key => !(union !== undefined && key === "kind") && !fields.has(key));
+  return other === undefined ? undefined : `${path}${union ? ` (${value.kind})` : ""} has ${other}, which lsc's typed IR doesn't give it`;
+}
+
+/**
  * Every statement of an IR body, nested ones included, in order: a loop's body, an if's branches, a switch's cases and
  * default, and the arms of a match lsc makes when it narrows an optional (someBody, noneBody) or a union (its cases and
  * fallthrough).
@@ -1376,12 +1494,30 @@ export function conjunctCount(text) {
 }
 
 /**
+ * Why `info` isn't lsc's typed IR as pdd-kit reads it, which it refuses rather than read as no clauses: no function
+ * list, or a function, or any type, expression or statement in it, of a kind lsc's typed IR doesn't have or without the
+ * fields of its kind, which would stand in for a clause lsc extract reads and yet be checked as nothing, or break the
+ * check. Undefined when it reads.
+ */
+function unreadableIr(info) {
+  if (!info || typeof info !== "object" || !Array.isArray(info.functions)) return { construct: "lsc info", detail: "can't have its //@ clauses checked: lsc's typed IR lists no functions" };
+  for (const [at, fn] of info.functions.entries()) {
+    const problem = irShapeProblem(fn, "function", typeof fn?.name === "string" ? `\`${fn.name}\`` : `function ${at + 1}`);
+    if (problem) return { construct: "lsc info", detail: `can't have its //@ clauses checked: in lsc's typed IR, ${problem}` };
+  }
+  return undefined;
+}
+
+/**
  * Why lsc's typed IR doesn't hold every clause `extracted` (lsc extract's functions, its own account of what it read)
  * says each function has, so that a clause it leaves out would go unchecked: a function missing, or a different number
- * of requires, ensures, invariants of each loop, or asserts. Nothing when they agree.
+ * of requires, ensures, invariants of each loop, or asserts. Nothing when they agree. An IR pdd-kit can't read is
+ * refused first, as clauseProblems refuses it.
  */
 export function clauseEvidenceProblems(info, extracted) {
-  const typed = new Map((Array.isArray(info?.functions) ? info.functions : []).map(fn => [fn?.name, fn]));
+  const unreadable = unreadableIr(info);
+  if (unreadable) return [unreadable];
+  const typed = new Map(info.functions.map(fn => [fn.name, fn]));
   const problems = [];
   const differ = (fn, what, read, has) => problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc extract reads ${read} ${what} in \`${fn}\`, and lsc's typed IR holds ${has}` });
   const count = texts => (Array.isArray(texts) ? texts : []).reduce((sum, text) => sum + (typeof text === "string" ? conjunctCount(text) : 1), 0);
@@ -1390,13 +1526,13 @@ export function clauseEvidenceProblems(info, extracted) {
     if (!ir) { problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR leaves out \`${fn?.name}\`, which lsc extract reads` }); continue; }
     for (const kind of ["requires", "ensures"]) {
       const read = count(fn[kind]);
-      const has = Array.isArray(ir[kind]) ? ir[kind].length : 0;
+      const has = ir[kind].length;
       if (read !== has) differ(fn.name, `${kind} clause(s)`, read, has);
     }
     const loops = statements => statementsOf(statements).filter(stmt => loopKinds.has(stmt.kind));
     const [readLoops, typedLoops] = [loops(fn.body), loops(ir.body)];
     const read = readLoops.map(loop => count(loop.invariants));
-    const has = typedLoops.map(loop => Array.isArray(loop.invariants) ? loop.invariants.length : 0);
+    const has = typedLoops.map(loop => loop.invariants.length);
     if (read.join(",") !== has.join(",")) differ(fn.name, "invariant(s), loop by loop", `[${read.join(", ")}]`, `[${has.join(", ")}]`);
     const asserts = statements => statementsOf(statements).filter(stmt => stmt.kind === "assert").length;
     if (asserts(fn.body) !== asserts(ir.body)) differ(fn.name, "assert(s)", asserts(fn.body), asserts(ir.body));
@@ -1414,15 +1550,8 @@ export function clauseProblems(info, subset, pin) {
   if (pinned) return [pinned];
   const entries = subset.entries.filter(entry => entry.clause);
   for (const entry of entries) if (!(entry.id in clauseRules)) throw new Error(`faithful-subset.json names ${entry.id}, which faithful.mjs has no clause rule for`);
-  // An IR with no function list, or a function with no clause lists or body, is one pdd-kit can't read: it refuses it.
-  if (!info || typeof info !== "object" || !Array.isArray(info.functions)) return [{ construct: "lsc info", detail: "can't have its //@ clauses checked: lsc's typed IR lists no functions" }];
-  for (const fn of info.functions) {
-    if (!fn || !Array.isArray(fn.requires) || !Array.isArray(fn.ensures) || !Array.isArray(fn.body)) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives ${typeof fn?.name === "string" ? `\`${fn.name}\`` : "a function"} no requires, ensures or body list` }];
-    for (const stmt of statementsOf(fn.body)) {
-      if (loopKinds.has(stmt.kind) && !Array.isArray(stmt.invariants)) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives a loop of \`${fn.name}\` no invariant list` }];
-      if (stmt.kind === "assert" && (!stmt.expr || typeof stmt.expr !== "object")) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives an assert of \`${fn.name}\` no clause` }];
-    }
-  }
+  const unreadable = unreadableIr(info);
+  if (unreadable) return [unreadable];
   const problems = [];
   /** The problems in one clause, given the facts that hold around it. */
   let intTrees = new WeakMap();

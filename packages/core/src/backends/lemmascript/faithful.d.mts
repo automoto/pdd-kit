@@ -55,5 +55,5 @@ export function clauseProblems(info: unknown, subset: FaithfulSubset, pin: LscRe
 /** How many clauses lsc's typed IR makes of a `//@` clause's text: one per part of a `&&` chain at its top. */
 export function conjunctCount(text: string): number;
 
-/** Why lsc's typed IR (`info`) doesn't hold every clause lsc extract's functions (`extracted`) read; nothing when they agree. */
+/** Why lsc's typed IR (`info`) can't be read, or doesn't hold every clause lsc extract's functions (`extracted`) read; nothing when they agree. */
 export function clauseEvidenceProblems(info: unknown, extracted: unknown): ClauseProblem[];
