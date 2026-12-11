@@ -456,6 +456,10 @@ test("Node's reading and Lean's of every clause the subset admits agree on each 
         await writeFile(join(root, "case.ts"), clauseFamily.source);
         const generation = lsc(["gen", "--backend=lean", "case.ts"], root);
         assert.equal(generation.status, 0, `lsc gen failed on the clause family: ${generation.stderr}`);
+        // The family is evidence for the subset only where the subset admits it: every clause but the last function's.
+        const full = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8"));
+        const refused = clauseProblems(await typedIr(clauseFamily.source), full, full.lsc);
+        assert.deepEqual([...new Set(refused.map(problem => problem.function))], [clauseFamily.divergent.fn], JSON.stringify(refused));
         const generated = `${await readFile(join(root, "case.types.lean"), "utf8")}\n${await readFile(join(root, "case.def.lean"), "utf8")}`;
         // Each method's parameters and its result, and each ensures clause's Prop, as lsc wrote them.
         const methods = new Map<string, { params: string; result: string; ensures: string[] }>();

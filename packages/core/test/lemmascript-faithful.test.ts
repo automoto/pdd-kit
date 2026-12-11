@@ -192,23 +192,11 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 /** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
 const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
-    "packages/core/src/backends/lemmascript/import-rules.ts": 16,
-    "packages/core/src/backends/registry-check-rules.ts": 43,
-    "packages/core/src/backends/tla/tla-backend-rules.ts": 3,
-    "packages/core/src/backends/tla/tlc-config-rules.ts": 4,
-    "packages/core/src/backends/trust-kit/gate-file-rules.ts": 3,
+    "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
     "packages/core/src/backends/trust-kit/site-rules.ts": 2,
-    "packages/core/src/backends/verus/ascii-rules.ts": 1,
-    "packages/core/src/backends/verus/derive-rules.ts": 15,
+    "packages/core/src/backends/verus/derive-rules.ts": 2,
     "packages/core/src/backends/verus/verus-result-rules.ts": 1,
-    "packages/core/src/backends/verus/vir-rules.ts": 1,
-    "packages/core/src/plans/commit-link-rules.ts": 2,
-    "packages/core/src/plans/contract-name-rules.ts": 1,
-    "packages/core/src/plans/promise-rules.ts": 3,
-    "packages/core/src/unpack-rules.ts": 1,
-    "packages/core/src/workflows/lib/mask-rules.ts": 21,
-    "packages/core/src/workflows/lib/mutant-rules.ts": 47,
-    "packages/setup/src/marketplace-rules.ts": 2,
 };
 
 test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
