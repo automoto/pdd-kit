@@ -420,10 +420,48 @@ function factsAt(context, fn, node, query) {
       }
     }
   }
-  // A length is never negative.
-  for (const term of new Set([...facts.flatMap(fact => [fact.a, fact.b]), ...query])) if (term.startsWith("len:")) facts.push({ a: "0", b: term, c: 0 });
-  return close(facts, query);
+  // `len:p` is a length only where p is a string or an array: a field of a record named `length` is a number like any
+  // other, which may be negative. A fact about one that isn't is dropped, and a length is never negative.
+  const isLength = term => !term.startsWith("len:") || sequencePath(context, fn, term.slice(4));
+  const kept = facts.filter(fact => isLength(fact.a) && isLength(fact.b));
+  for (const term of new Set([...kept.flatMap(fact => [fact.a, fact.b]), ...query])) if (term.startsWith("len:") && isLength(term)) kept.push({ a: "0", b: term, c: 0 });
+  return close(kept, query);
 }
+
+/**
+ * Whether `path` (`xs`, `p.items`) names a string or an array in `fn`: its first name is one of `fn`'s own parameters
+ * or bindings (names are unique in a function) or a binding at the top of the file, and each field after it is read
+ * through the checker's types.
+ */
+function sequencePath(context, fn, path) {
+  const { ts, checker } = context;
+  const [root, ...fields] = path.split(".");
+  let declaration;
+  const named = at => (ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && at.name.text === root;
+  const walk = at => {
+    // A type's parameter names (`(input: number) => number`) bind nothing at run time, as declaredNames reads them.
+    if (declaration || ts.isTypeNode(at)) return;
+    if (named(at)) declaration = at;
+    else ts.forEachChild(at, walk);
+  };
+  walk(fn);
+  for (const statement of declaration ? [] : context.source.statements) {
+    if (ts.isVariableStatement(statement)) declaration ??= statement.declarationList.declarations.find(named);
+  }
+  if (!declaration) return false;
+  let type = checker.getTypeAtLocation(declaration.name);
+  for (const field of fields) {
+    const property = type.getProperty(field);
+    if (!property) return false;
+    type = checker.getTypeOfSymbolAtLocation(property, declaration);
+  }
+  return sequenceType(context, type);
+}
+
+/** Whether `type` is a string or an array (a tuple, or a union of them, included). */
+const sequenceType = (context, type) => type.isUnion()
+  ? type.types.every(member => sequenceType(context, member))
+  : (type.flags & context.ts.TypeFlags.StringLike) !== 0 || context.checker.isArrayType(type) || context.checker.isTupleType(type);
 
 /**
  * What a call to a function of the file promises about its result, bound to `result`: each `//@ ensures` line of the

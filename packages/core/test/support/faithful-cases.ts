@@ -223,6 +223,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
     },
     "element-read": {
         admits: [
+            // A function type's parameter named like a value binding binds nothing: input is the number[] parameter.
+            lines("export function f(unused: (input: number) => number, input: number[], i: number): number {", "  //@ requires 0 <= i && i < input.length", "  return input[i]!;", "}"),
             lines("export function f(xs: number[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  return xs[i]!;", "}"),
             lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"tool\";", "}"),
             lines("export function f(ok: boolean[]): boolean {", "  return !ok[3];", "}"),
@@ -231,6 +233,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
                 "export function f(n: number): number {", "  const xs = [1, 2, 3];", "  const k = within(n);", "  return xs[k]!;", "}"),
         ],
         refuses: [
+            // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
+            [lines("export interface R {", "  length: number;", "}", "export function f(unused: (r: number[]) => number, xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
             [lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"\";", "}"), "element-read"],
             [lines("export function f(s: string): string {", "  return s[0]!;", "}"), "element-read"],
@@ -248,6 +252,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  const k = i;", "  //@ requires 0 <= k && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             // A requires written inside a template is text, not a clause.
             [lines("export function f(xs: number[], i: number): number {", "  const note = `", "//@ requires 0 <= i && i < xs.length", "`;", "  return note.length + xs[i]!;", "}"), "element-read"],
+            // A record's field named length is a number like any other: it may be negative, so it bounds no index.
+            [lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
         ],
