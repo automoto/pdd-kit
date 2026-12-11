@@ -15564,10 +15564,10 @@ function stringStop(text, at, escaped) {
 }
 /** The scan of the string whose quote is at `open`. */
 function scanVirString(text, open) {
-    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
     //@ type open nat
     //@ type at nat
     //@ requires open < text.length && text.slice(open, open + 1) === "\""
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
     //@ ensures \result.close === stringStop(text, open + 1, false)
     //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
     //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
@@ -15664,9 +15664,9 @@ function escapesFrom(raw, at, current, texts, codes) {
 }
 /** The escapes of `raw` read, as `VirEscapes` says. */
 function readVirEscapes(raw) {
-    // A string with no backslash reads back as exactly its text.
     //@ type at nat
     //@ type close nat
+    // A string with no backslash reads back as exactly its text.
     //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
     //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
     //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
