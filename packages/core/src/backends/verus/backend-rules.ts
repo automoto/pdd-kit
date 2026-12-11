@@ -72,8 +72,8 @@ export function channelOf(toolchain: string): string {
  */
 export function rustFiles(files: string[]): string[] {
   // The unit rule selects each of the unit's files that ends in .rs, in the unit's order with its repeats, and no other
-  //@ type k nat
   //@ ensures \result === rustFrom(files, 0)
+  //@ type k nat
   const found: string[] = [];
   let k = 0;
   while (k < files.length) {
