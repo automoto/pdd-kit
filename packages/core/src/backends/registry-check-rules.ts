@@ -79,7 +79,7 @@ export function misplaced(id: string, places: string[], start: string, shown: st
  * and every place, its spec's included, starts with that folder and a slash.
  */
 export function placeProblems(backend: BackendFacts, unitSource: string): string[] {
-  // The registry check passes a layout only when, in place, its spec is the unit's source and its places start with its root, and as a model, its root is models/<id> and its places start with models/<id>/
+  // The registry check passes a layout only when, in place, its spec is the unit's source and its places start with its root, and as a model, its root is models/ then its id, and its places start with it
   //@ ensures backend.inPlace ==> (\result.length === 0 <==> backend.spec === unitSource && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.root)))
   //@ ensures !backend.inPlace ==> (\result.length === 0 <==> backend.root === backend.modelRoot && beginsWith(backend.spec, backend.modelRoot + "/") && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.modelRoot + "/")))
   //@ ensures backend.inPlace ==> forall(i: nat, i < backend.places.length && !beginsWith(backend.places[i], backend.root) ==> exists(k: nat, k < \result.length && \result[k] === backend.id + " puts " + backend.places[i] + " outside the unit's own " + backend.root))
@@ -199,9 +199,9 @@ export function backendProblems(backends: BackendFacts[], at: number, unitSource
  * key or that a backend before it claims.
  */
 export function registryFaults(backends: BackendFacts[], unitSource: string): string[] {
-  // The registry check passes only when ids are unique, each place a layout names starts with its root (models/<id>/ for a model backend), and each claimed language is a key no other backend claims
+  // The registry check passes only when ids are unique, each place a layout names starts with its root (models/ then its id for a model), and each claimed language is a key no other backend claims
   //@ ensures \result.length === 0 <==> forall(i: nat, i < backends.length ==> forall(j: nat, j < i ==> backends[j].id !== backends[i].id) && (backends[i].inPlace ==> backends[i].spec === unitSource && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].root))) && (!backends[i].inPlace ==> backends[i].root === backends[i].modelRoot && beginsWith(backends[i].spec, backends[i].modelRoot + "/") && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].modelRoot + "/"))) && forall(c: nat, c < backends[i].claims.length ==> backends[i].claims[c].normalizes && backends[i].claims[c].key === backends[i].claims[c].name && forall(j: nat, j < i ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d].name !== backends[i].claims[c].name))))
-  // The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's places list that doesn't start with models/<id>/
+  // The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's that doesn't start with models/ then its id
   //@ ensures forall(i: nat, i < backends.length && backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].root) ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside the unit's own " + backends[i].root)))
   //@ ensures forall(i: nat, i < backends.length && !backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].modelRoot + "/") ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside " + backends[i].modelRoot)))
   //@ type i nat
