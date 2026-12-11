@@ -972,7 +972,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const results = new Map<number, Result>();
         let next = 0;
-        let stopAt = Number.POSITIVE_INFINITY;
+        // An iteration run's first survivor's position; tried.length, past every mutant, while none has survived.
+        let stopAt = tried.length;
         const timeUp = new AbortController();
         const running = new Map<number, AbortController>();
         const record = async (position: number, result: Result) => {
@@ -986,7 +987,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
             // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
-            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
+            for (;;) {
+                const position = next;
+                next++;
+                if (!takesNext(position, tried.length, stopAt < tried.length, stopAt, timeUp.signal.aborted, signal.aborted)) break;
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -1002,11 +1006,11 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 }
             }
         };
-        /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
-        const reportedPositions = () => {
+        /** How many the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
+        const reportedCount = () => {
             const has = tried.map((_, position) => results.has(position));
             const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
-            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
+            return reportedLength(outcomes, has, iterating);
         };
         let rerun = 0;
         try {
@@ -1014,7 +1018,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             // Beside other checks a mutant can time out, or end abnormally for want of memory, where alone it wouldn't: each that
             // did runs again alone, within the budget; one the budget leaves no time for has no outcome, so the run is partial.
             if (workers > 1) {
-                for (const position of reportedPositions()) {
+                for (let position = 0, count = reportedCount(); position < count; position++) {
                     if (position > stopAt) break;
                     if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
                     // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
@@ -1034,7 +1038,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         } finally {
             clearTimeout(timer);
         }
-        const positions = reportedPositions().sort((left, right) => tried[left]! - tried[right]!);
+        const positions = Array.from({ length: reportedCount() }, (_, position) => position).sort((left, right) => tried[left]! - tried[right]!);
         const reported: ReportedMutant[] = positions.map(position => {
             const mutant = all[tried[position]!]!;
             return { id: `${mutant.file}:${mutant.id}`, file: mutant.file, operator: mutant.operator, line: mutant.line, before: mutant.before, after: mutant.after, outcome: results.get(position)!.outcome };
