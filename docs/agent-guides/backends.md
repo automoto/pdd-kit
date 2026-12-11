@@ -166,6 +166,10 @@ A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layou
 
 The account does not trust committed repository files or the caller's environment. It trusts programs installed under system folders and Rust toolchain folders. A host where an attacker can change installed system programs is out of scope.
 
+**Threat model.** The account defends against other local users and against what the checkout holds. It still trusts two settings of the caller's environment: `PATH`, from which it keeps only trusted folders, and on Windows `SystemRoot`, through which it finds Windows' own folder. Whoever can set them already runs programs as the caller. `SystemRoot` counts only as an absolute drive-letter path (`X:\…`), never a UNC, device, relative or `..` path, and never one inside the checkout or the account's build folders.
+
+**Build folder.** The account builds in `~/.pdd-kit/verus/targets/<SHA-256 of the checkout's real path>`, or in `pdd-kit-account` inside `CARGO_TARGET_DIR` outside the checkout. It refuses the folder unless it and every folder above it are safe from other users. On POSIX, its own folders must be yours with mode `700`, and each folder above must be yours or root's and writable by no one else unless sticky. On Windows, its own folders must have an access list that grants you alone access, which the account sets with `icacls` when it makes them. Each folder above must be owned by you or by Windows and must not let another account delete, rename or replace what it holds.
+
 **Environment.** Every account command runs through `accountRunner`, with only the variables in `passedVariables`: `HOME` and the user's folders, the locale and temporary folders, the proxy and certificate settings, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, and Cargo's registry tokens and network settings. It adds a `PATH` of trusted folders, and `VERUS_Z3_PATH`, which points to the Z3 beside the real `verus`.
 
 **Trusted folders,** after the account follows symlinks to the real toolchain:

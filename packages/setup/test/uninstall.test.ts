@@ -96,6 +96,33 @@ test("--purge removes setup's record and the toolchains PDD Kit installed only a
   assert.ok(!existsSync(join(scripted.home, ".pdd-kit")));
 });
 
+test("--purge lists and removes the Verus account's build folders in ~/.pdd-kit/verus/targets, and plain uninstall says it keeps them", { skip }, async () => {
+  const w = await installed();
+  const targets = join(w.home, ".pdd-kit", "verus", "targets");
+  mkdirSync(join(targets, "0123abcd", "debug"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(targets, "0123abcd", "debug", "built"), "");
+  writeFileSync(join(targets, ".pdd-kit-verus-targets"), "PDD Kit's Verus trust account builds here.\n");
+  const kept = await w.uninstall(["--dry-run"]);
+  assert.equal(kept.status, 0, kept.out);
+  assert.match(kept.out, new RegExp(`It keeps the Verus account's build folders in ${targets.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}; pass --purge to remove them`));
+  const { status, out } = await w.uninstall(["--purge", "--yes"]);
+  assert.equal(status, 0, out);
+  assert.match(out, new RegExp(`^  ${targets.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(`, "m"));
+  assert.ok(!existsSync(targets));
+  assert.ok(!existsSync(join(w.home, ".pdd-kit")), "nothing of PDD Kit's is left in its data folder");
+});
+
+test("--purge keeps a verus/targets folder PDD Kit didn't mark as its own, whatever is in it", { skip }, async () => {
+  const w = await installed();
+  const targets = join(w.home, ".pdd-kit", "verus", "targets");
+  mkdirSync(join(targets, "someone's"), { recursive: true });
+  writeFileSync(join(targets, "someone's", "work"), "");
+  const { status, out } = await w.uninstall(["--purge", "--yes"]);
+  assert.equal(status, 0, out);
+  assert.ok(existsSync(join(targets, "someone's", "work")), "an unmarked folder stays");
+  assert.match(out, /^Kept /m);
+});
+
 test("writes no setup record when there was none, so --purge leaves none", { skip }, async () => {
   for (const args of [["--yes"], ["--purge", "--yes"]]) {
     const w = world(["kiro-cli", "amp"]);

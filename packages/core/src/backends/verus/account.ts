@@ -20,14 +20,19 @@
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
-import { spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 
 import { shQuote } from "../../shell-words.ts";
+import { linkBelow } from "../link-walk.ts";
+import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
+import { toolsHome } from "../tools-home.ts";
+import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
@@ -41,6 +46,7 @@ import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
+import { insideFolder } from "../../mcp/protocol-rules.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
@@ -173,80 +179,380 @@ function lineIndex(text: string) {
 
 /**
  * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
- * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
- * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
- * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
- * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
- * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
- * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
- * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
- * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
- * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
- * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
- * the checkout; trustAccount says why first (see accountTargetProblem).
+ * `CARGO_TARGET_DIR`, which the operator sets, or else in pdd-kit's own per-user state, beside the tools home:
+ * `~/.pdd-kit/verus/targets/<the SHA-256 of the checkout's real path>` (see accountTargetsHome). It is never under a name
+ * the checkout controls, so removing a fingerprint there (see forgetBinary) removes only pdd-kit's own build output. A
+ * `build.target-dir` the checkout configures is not used: the checkout chose it. Cargo knows a path package by its
+ * place in its workspace, not by its folder, so two checkouts of one project that share a target directory, as a
+ * shared build cache is, share the crate's build: a build of one checkout leaves the other's crate fresh, even between
+ * its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one checkout share it, so the
+ * first run there builds vstd once. It throws when that folder can't be used; trustAccount says why first (see
+ * accountTargetProblem).
  */
 export const accountTarget = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   if ("problem" in placed) throw new Error(placed.problem);
   return placed.target;
 };
 
 /** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
 export const accountTargetProblem = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   return "problem" in placed ? placed.problem : undefined;
 };
 
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
 export const accountFolders = (checkout: string) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
 
-function accountTargetPlace(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
-  const project = projectRootOf(crate);
-  const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
-  // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
-  // crate and of its copies, which run in other folders, share one folder.
-  if (process.env.CARGO_TARGET_DIR) return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-  const root = realPath(project);
-  const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
-  // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
-  // `target`, which the source scans, the build copies and resolveFile read as build output.
-  const usable = (folder: string) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
-  const inside = candidates.find(usable);
-  if (inside !== undefined) return { target: join(inside, "pdd-kit-account", checkout) };
-  const first = join(candidates[0]!, "pdd-kit-account");
-  return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${printedPath(physicalPath(join(first, checkout)) ?? "a link there leads nowhere")}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
-}
+/**
+ * The folder of the account's private targets, in pdd-kit's own per-user state beside the tools home:
+ * `~/.pdd-kit/verus/targets`, or `<PDD_KIT_TOOLS_HOME>/../verus/targets`.
+ */
+export const accountTargetsHome = (env: NodeJS.ProcessEnv = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
 
 /**
- * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
- * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
+ * The file pdd-kit writes in the folder of the account's targets it made, and its text, so `pdd-kit uninstall --purge`
+ * removes that folder only when pdd-kit made it (setup's uninstall.ts reads the same mark).
  */
-function buildOutputOf(path: string, root: string): boolean {
-  const physical = physicalPath(path);
-  return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
-}
+export const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
 
 /**
- * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
- * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
- * followed.
+ * Why the folder `folder`, which `found` describes, can't be on the way to the account's builds, or nothing when it
+ * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
+ * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
+ * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
+ * another's folder.
  */
-function physicalPath(path: string): string | undefined {
-  const rest: string[] = [];
-  let at = resolve(path);
-  for (; dirname(at) !== at; at = dirname(at)) {
-    try {
-      lstatSync(at);
-      break;
-    } catch {
-      rest.unshift(basename(at));
-    }
-  }
-  try {
-    return join(realPathAsStored(at), ...rest);
-  } catch {
+function folderProblem(folder: string, found: Stats | undefined, own: boolean): string | undefined {
+  const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
+  if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
+  const uid = process.getuid?.();
+  if (uid === undefined) return undefined;
+  const mode = found.mode & 0o7777;
+  if (own) {
+    if (found.uid !== uid) return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
+    if ((mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
     return undefined;
   }
+  if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
+  // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+  if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
+  return undefined;
+}
+
+/** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
+const insideOnWindows = (path: string, folder: string) => {
+  const rest = win32.relative(folder, path);
+  return insideFolder(rest, win32.isAbsolute(rest));
+};
+
+/**
+ * The folder Windows loaded this process's ntdll.dll from, which is its own System32, as Node.js's report lists the
+ * process's loaded libraries: the system's own answer, which no environment variable sets. Undefined where the report
+ * names no ntdll.dll.
+ */
+let systemLoaded: string | undefined | null = null;
+function loadedSystemFolder(): string | undefined {
+  if (systemLoaded !== null) return systemLoaded;
+  const report = process.report?.getReport() as { sharedObjects?: unknown } | undefined;
+  const libraries = Array.isArray(report?.sharedObjects) ? report.sharedObjects.filter((entry): entry is string => typeof entry === "string") : [];
+  const ntdll = libraries.find(path => win32.basename(path).toLowerCase() === "ntdll.dll" && win32.isAbsolute(path));
+  systemLoaded = ntdll === undefined ? undefined : win32.dirname(ntdll);
+  return systemLoaded;
+}
+
+/** Whether two Windows paths name one folder, by Windows' own comparison of paths, without case. */
+const sameOnWindows = (one: string, other: string) => win32.normalize(one).toLowerCase() === win32.normalize(other).toLowerCase();
+
+/**
+ * Windows' own program `name`, in `System32` as `windowsFolder` finds it in `env`, or why it isn't run: SystemRoot isn't
+ * an absolute folder on a drive; that folder, or where it really is (`real`), isn't the one Windows loaded this
+ * process's own libraries from (`loaded`, see loadedSystemFolder), so a SystemRoot naming another folder, or a link on
+ * its way, never picks the program; or the folder or the program is inside one of `outside`, the checkout and the
+ * account's own folders, whose contents the checkout or the account's builds choose.
+ */
+export function windowsToolPath(name: string, env: NodeJS.ProcessEnv, outside: readonly string[], real: (path: string) => string, loaded: string | undefined): { program: string } | { problem: string } {
+  const folder = windowsFolder(env);
+  if (folder === undefined) return { problem: `SystemRoot isn't an absolute folder on a drive (X:\\…), so Windows' own ${name} wasn't run` };
+  if (loaded === undefined) return { problem: `Node.js's report names no ntdll.dll Windows loaded, so pdd-kit can't tell that ${printedPath(folder)} is Windows' own folder, and Windows' own ${name} wasn't run` };
+  for (const path of [folder, real(folder)]) {
+    if (!sameOnWindows(path, loaded)) return { problem: `SystemRoot's System32 is ${printedPath(path)}, but Windows loaded its own libraries from ${printedPath(loaded)}, so Windows' own ${name} wasn't run` };
+  }
+  const program = win32.join(folder, name);
+  for (const path of [folder, real(folder), program, real(program)]) {
+    const within = outside.find(place => insideOnWindows(path, place));
+    if (within !== undefined) return { problem: `Windows' own ${name} would be ${printedPath(path)}, inside ${printedPath(within)}, which the checkout or the account's builds fill, so it wasn't run` };
+  }
+  return { program };
+}
+
+/**
+ * Runs Windows' own program `name` (see windowsToolPath) with `args`. Its environment holds Windows' own folders and
+ * `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is found or
+ * loaded.
+ */
+function windowsTool(name: string, args: readonly string[], outside: readonly string[], env: Readonly<Record<string, string>> = {}): { status: number | null; stdout: string; stderr: string } {
+  const found = windowsToolPath(name, process.env, outside, realPath, loadedSystemFolder());
+  if ("problem" in found) return { status: null, stdout: "", stderr: found.problem };
+  const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+  const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return spawnSync(found.program, [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+}
+
+/** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
+let userSid: string | null = null;
+function currentSid(outside: readonly string[]): string | { problem: string } {
+  if (userSid !== null) return userSid;
+  const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
+  if (ran.status !== 0) return { problem: ran.stderr.trim().slice(0, 300) || `whoami exited ${ran.status}` };
+  const read = readWhoamiUser(ran.stdout);
+  if (read.unread.length !== 0 || read.records.length !== 1) return { problem: read.unread.join("; ") || "it printed no SID" };
+  userSid = read.records[0]!;
+  return userSid;
+}
+
+/**
+ * On Windows, why the account can't build below the folders `folders`, or nothing when it can: each folder's owner and
+ * access list, read afresh through .NET in PowerShell (folderAclScript), one PowerShell for them all, must pass
+ * ownerOnlyProblem for the account's own (`own`) and ancestorProblem for each on the way to them, so no other user can
+ * move, remove or replace a folder on the way; and each of `parents`, a folder the account is to make one in, must pass
+ * inheritanceProblem, so the folder made there is safe from the moment it is made. Each of the account's own folders this run made (`made`) is given an
+ * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
+ * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
+ */
+function windowsAclProblem(folders: readonly string[], own: (folder: string) => boolean, made: ReadonlySet<string>, outside: readonly string[], parents: ReadonlySet<string> = new Set()): string | undefined {
+  if (folders.length === 0) return undefined;
+  const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
+  const sid = currentSid(outside);
+  if (typeof sid !== "string") return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami (${sid.problem}), so it can't tell that ${printedPath(folders.at(-1)!)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+  for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
+    const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
+    if (set.status !== 0) return `ACCOUNT TARGET: ${printedPath(folder)} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+  }
+  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
+  const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
+  if (read.status !== 0 || unread.length) {
+    return `ACCOUNT TARGET: the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
+  }
+  for (const [index, folder] of folders.entries()) {
+    const mine = own(folder);
+    const problem = mine ? ownerOnlyProblem(records[index]!, sid) : ancestorProblem(records[index]!, sid) ?? (parents.has(folder) ? inheritanceProblem(records[index]!, sid) : undefined);
+    if (problem !== undefined) return `ACCOUNT TARGET: ${printedPath(folder)} ${mine ? "isn't yours alone" : "is on the way to the account's builds, and other users can change it"}: ${problem}; ${fix}`;
+  }
+  return undefined;
+}
+
+/**
+ * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
+ * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
+ * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
+ * already there is looked at, its access list included, before anything is made, and one the account is to make a
+ * folder in must give a folder made there nothing another user could replace it with; each folder that wasn't there,
+ * made by this run or by another since, is made private when it is one of the account's own and read before anything
+ * is made in it; and then every folder on the way is read again, at once (see windowsAclProblem).
+ */
+function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
+  const chain: string[] = [];
+  for (const leaf of leaves) {
+    const path: string[] = [];
+    for (let at = resolve(leaf); ; at = dirname(at)) {
+      path.unshift(at);
+      if (dirname(at) === at) break;
+    }
+    for (const folder of path) if (!chain.includes(folder)) chain.push(folder);
+  }
+  const mine = (folder: string) => folder === own || folder.startsWith(`${own}${sep}`);
+  const windows = process.platform === "win32";
+  // Where Windows' own tools may never be: the checkout and the account's own folders.
+  const outside = [...new Set([checkout, realPath(checkout), own])];
+  // On Windows, every folder already there is looked at, its access list included, before anything is made.
+  const there = new Set<string>();
+  if (windows) {
+    for (const folder of chain) {
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (found === undefined) continue;
+      const problem = folderProblem(folder, found, mine(folder));
+      if (problem !== undefined) return { problem };
+      there.add(folder);
+    }
+    // A folder the account is to make one in passes only when what a folder made there inherits is safe.
+    const parents = new Set(chain.filter(folder => !there.has(folder)).map(folder => dirname(folder)));
+    const problem = windowsAclProblem([...there], mine, new Set(), outside, parents);
+    if (problem !== undefined) return { problem };
+  }
+  const made = new Set<string>();
+  for (const folder of chain) {
+    let found = lstatSync(folder, { throwIfNoEntry: false });
+    if (found === undefined) {
+      try {
+        mkdirSync(folder, { mode: 0o700 });
+        made.add(folder);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { problem: `ACCOUNT TARGET: ${printedPath(folder)} can't be made: ${(error as Error).message}` };
+      }
+      found = lstatSync(folder, { throwIfNoEntry: false });
+    }
+    // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
+    // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
+    // or changed through it.
+    const problem = folderProblem(folder, found, mine(folder)) ?? (windows && !there.has(folder) ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
+    if (problem !== undefined) return { problem };
+  }
+  // Then, when a folder wasn't there at the first look, the whole chain is read again, so a folder that appeared since,
+  // made by this run or not, is read too, and the account goes on only with every folder on the way read at once.
+  if (windows && chain.some(folder => !there.has(folder))) {
+    const problem = windowsAclProblem(chain, mine, new Set(), outside);
+    if (problem !== undefined) return { problem };
+  }
+  return { made };
+}
+
+/**
+ * Where `path` really is: its nearest folder that exists, where it really is (see realPath), and the rest of `path` as
+ * written below it, so the folders the account looks at and makes are the real ones, and a link the person has on the way
+ * to their home, as macOS's /var is, isn't taken for one put there.
+ */
+function physical(path: string): string {
+  const rest: string[] = [];
+  let at = resolve(path);
+  while (lstatSync(at, { throwIfNoEntry: false }) === undefined && dirname(at) !== at) {
+    rest.unshift(basename(at));
+    at = dirname(at);
+  }
+  return join(realPath(at), ...rest);
+}
+
+/**
+ * The tag Cargo writes in a target folder it makes, which `cargo clean` requires before it removes anything there
+ * (https://bford.info/cachedir/): the account makes its folders itself, private, so it writes the tag in each.
+ */
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
+
+/**
+ * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
+ * why one can't be written, or one there isn't Cargo's, or nothing. A tag already there is read, never written over: it
+ * must be a regular file that starts with the tag's signature, as Cargo checks before it cleans, or the account stops
+ * and says to remove it, since cargo clean would refuse the folder and leave stale builds the account would read.
+ */
+function tagged(folders: readonly string[]): string | undefined {
+  const signature = cacheDirTag.slice(0, cacheDirTag.indexOf("\n"));
+  for (const folder of folders) {
+    const tag = join(folder, "CACHEDIR.TAG");
+    try {
+      writeFileSync(tag, cacheDirTag, { flag: "wx", mode: 0o600 });
+      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${(error as Error).message}`;
+    }
+    // The tag there, read only from the regular file its name holds itself: opened without following a link or waiting
+    // on a pipe or device, then that same file by its name, looked at without following one (Windows has no O_NOFOLLOW),
+    // and no more of it than the signature.
+    let start = "";
+    try {
+      const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const opened = fstatSync(descriptor, { bigint: true });
+        const named = lstatSync(tag, { bigint: true, throwIfNoEntry: false });
+        if (opened.isFile() && named?.isFile() === true && named.dev === opened.dev && named.ino === opened.ino) {
+          const bytes = Buffer.alloc(signature.length);
+          start = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, 0)).toString("latin1");
+        }
+      } finally {
+        closeSync(descriptor);
+      }
+    } catch {
+      start = "";
+    }
+    if (start !== signature) return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
+  }
+  return undefined;
+}
+
+/**
+ * The targets one trust account has placed, each by its crate and the settings that place it, for that account alone:
+ * its first look checks the whole way to the folder (see privateChain), which no other user can change once it passed,
+ * so the rest of the same account builds and cleans there without asking the system again, as on Windows each look
+ * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
+ */
+const placements = new AsyncLocalStorage<Map<string, string>>();
+
+/** Where each target the account placed was checked from: the account's own folder above it and the checkout. */
+const placedFrom = new Map<string, { own: string; checkout: string }>();
+
+/**
+ * The account's folder `folder`, one of a placed target's folders (see accountFolders), after the whole way to it is
+ * checked again, as its first look did (see privateChain), with Cargo's tag in it: each cleanup and removal there looks
+ * again first, since the account's own builds run the checkout's build scripts, which run as the user. Throws with the
+ * reason when it no longer passes, or when it isn't a folder the account placed, and nothing is cleaned.
+ */
+function checkedAgain(folder: string): string {
+  const target = [...placedFrom.keys()].find(placed => accountFolders(placed).includes(folder));
+  if (target === undefined) throw new Error(`ACCOUNT TARGET: ${printedPath(folder)} isn't a folder the account placed, so nothing is cleaned there`);
+  const { own, checkout } = placedFrom.get(target)!;
+  const placed = privateChain(accountFolders(target), own, checkout);
+  if ("problem" in placed) throw new Error(placed.problem);
+  const untagged = tagged(accountFolders(target));
+  if (untagged !== undefined) throw new Error(untagged);
+  return folder;
+}
+
+/** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
+function placedTarget(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const placed = placements.getStore();
+  const key = JSON.stringify([resolve(crate), process.env.CARGO_TARGET_DIR ?? null, toolsHome()]);
+  const known = placed?.get(key);
+  if (known !== undefined) return { target: known };
+  const found = accountTargetPlace(crate, metadata);
+  if ("target" in found) placed?.set(key, found.target);
+  return found;
+}
+
+function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const project = projectRootOf(crate);
+  const insideCheckout = (folder: string, what: string) => under(folder, [project, realPath(project)]) || under(realPath(folder), [realPath(project)])
+    ? { problem: `ACCOUNT TARGET: ${what}, ${printedPath(folder)}, is inside the checkout ${printedPath(project)}, whose names the checkout controls: name a folder of your own outside it` }
+    : undefined;
+  // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
+  // crate and of its copies, which run in other folders, share one folder. It is held to the same rule: outside the
+  // checkout, every folder on its way this user's or the system's and writable by no one else, and the account's own
+  // folder in it private to this user.
+  if (process.env.CARGO_TARGET_DIR) {
+    const base = physical(resolve(crate, process.env.CARGO_TARGET_DIR));
+    const inside = insideCheckout(base, "CARGO_TARGET_DIR");
+    if (inside !== undefined) return inside;
+    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+    const target = join(base, "pdd-kit-account", checkout);
+    const placed = privateChain(accountFolders(target), dirname(target), project);
+    if ("problem" in placed) return placed;
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined) return { problem: untagged };
+    const outside = insideCheckout(base, "CARGO_TARGET_DIR");
+    if (outside !== undefined) return outside;
+    placedFrom.set(target, { own: dirname(target), checkout: project });
+    return { target };
+  }
+  const state = physical(dirname(toolsHome()));
+  const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
+  if (inside !== undefined) return inside;
+  const home = join(state, "verus", "targets");
+  const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
+  const placed = privateChain(accountFolders(target), home, project);
+  if ("problem" in placed) return placed;
+  const untagged = tagged(accountFolders(target));
+  if (untagged !== undefined) return { problem: untagged };
+  placedFrom.set(target, { own: home, checkout: project });
+  const marked = placed.made.has(home);
+  // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
+  // one that was there before stays unmarked, and uninstall keeps it.
+  if (marked) {
+    try {
+      writeFileSync(join(home, accountTargetsMark.name), accountTargetsMark.text, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      return { problem: `ACCOUNT TARGET: ${printedPath(home)} can't be marked as pdd-kit's: ${(error as Error).message}` };
+    }
+  }
+  return { target };
 }
 
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
@@ -263,7 +569,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
   // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
   const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
   try {
-    await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
+    await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: crate });
     // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
     // output, whatever a crate of another package prints of its own.
     const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
@@ -336,7 +642,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
   const noCheating = async (where: string, shownAs: string) => {
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-no-cheating-"));
     try {
-      await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where });
+      await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where });
       const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--no-verify", "--no-cheating", "--log", "vir", "--log-dir", logs];
       const result = await run(command, { cwd: where });
       const output = `${result.stdout}${result.stderr}`;
@@ -774,7 +1080,7 @@ async function plainExpansion(where: string, packageName: string, flags: readonl
   const target = `${accountTarget(crate, metadata)}-plain`;
   const verus = await verusToolchain(run, where);
   const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
-  await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where, env });
+  await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
   return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
 
@@ -835,11 +1141,12 @@ async function compareExpansions(crate: string, packageName: string, flags: read
       if (plain.exit_code === 0 && !expansionPrinted(plain.stdout)) return failed("the plain build of a copy without the build-only attributes printed no expansion, so there is nothing to compare");
       if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
     }
-    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
+    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
     else {
       // The library is built as it is verified, and only the binary is compiled again.
       await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-      await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]!);
+      const forgot = await forgetBinary(checkedAgain(accountTarget(crate, metadata)), packageName, flags[1]!);
+      if (forgot !== undefined) return failed(forgot);
     }
     const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
     const removed = buildOnly.map(found => `#[${found.attribute}] on ${found.item}`).join(", ");
@@ -1072,17 +1379,30 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * out, is removed. `cargo clean -p` would also clean the package's library, which Verus, taking its arguments per
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
+ *
+ * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls; on Windows, a folder whose access list is
+ * yours alone. Below it, Cargo lays out plain folders, so a
+ * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
+ * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
-async function forgetBinary(target: string, packageName: string, binary: string): Promise<void> {
+export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
+  const fingerprints: string[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
-        if ((await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) await rm(dir, { recursive: true, force: true });
+        if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
+        const link = linkBelow(target, dir);
+        if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${printedPath(dir)}, is reached through the symbolic link ${printedPath(link)}, so nothing was removed`;
+        fingerprints.push(dir);
       }
     }
   }
+  for (const dir of fingerprints) await rm(dir, { recursive: true, force: true });
+  return undefined;
 }
+
 
 /**
  * A trait impl the build compiles: the names its trait may have (the last segment written, and each name a `use … as`
@@ -1908,7 +2228,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
       // In the C locale, as the reader reads what the tools print.
       const verify = async (verusArgs: readonly string[], functions?: () => Promise<RefuteFunction[] | undefined>): Promise<RefuteRun> => {
-        if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+        if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, "--target-dir", checkedAgain(targetDir)], { cwd: crate });
         const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
         return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
       };
@@ -2810,6 +3130,8 @@ export type TrustAccount = { lines: string[]; matches: boolean; refused?: true }
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
 export async function trustAccount(opened: string, expectFile: string | undefined, spawner: RunCommand, release: VerusRelease, files?: readonly string[]): Promise<TrustAccount> {
+  // The account runs with targets of its own to place once (see placements).
+  if (placements.getStore() === undefined) return await placements.run(new Map(), () => trustAccount(opened, expectFile, spawner, release, files));
   const verusVersion = release.version;
   // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
   const crate = realPath(opened);

@@ -452,7 +452,8 @@ test(`class guard ${nativeWrites.id}: ${nativeWrites.why}`, t => {
  */
 const kinds = [
   "door: ", "scratch: ", "tools home: ", "user state: ", "work folder the person named: ", "output the person named: ",
-  "image build: ", "pool host: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
+  "image build: ", "pool host: ", "pdd-kit's own build: ", "build tool's folder: ", "message text: ", "reads the name only: ",
+  "to migrate: ",
 ];
 
 /**

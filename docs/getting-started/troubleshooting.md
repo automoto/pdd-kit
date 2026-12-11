@@ -22,6 +22,19 @@ The following table matches each common installer or `pdd-kit setup` message to 
 
 In the table, `PLATFORM` is the name of your system, such as `linux-x64-gnu`, `darwin-arm64`, or `win32-x64-msvc`.
 
+## Verus trust account problems
+
+The Verus trust account builds each checkout in a folder that only you can change, and refuses any other folder with an `ACCOUNT TARGET` line. The following table matches each problem to its fix:
+
+| Problem | Fix |
+| --- | --- |
+| `~/.pdd-kit/verus/targets` takes a lot of disk space. | The Verus trust account builds each checkout in its own folder there, and Cargo's build output grows with each crate and each toolchain. To clear it, remove the folder: `rm -rf ~/.pdd-kit/verus/targets`. The next trust check builds again from scratch. `pdd-kit uninstall --purge` removes it too. If `PDD_KIT_TOOLS_HOME` is set, the folder is `verus/targets` beside that folder. |
+| `ACCOUNT TARGET: … isn't a folder of its own`, `belongs to another user`, or `has mode …, not 700` | The account builds only in a folder that is yours alone. Remove the folder that the message names, and the account makes it again with mode 700. Or set `CARGO_TARGET_DIR` to a folder for the account's builds. |
+| `ACCOUNT TARGET: …, on the way to the account's builds, has mode …, which lets others write in it` | Each folder above the account's folder must be writable by you alone, unless it is sticky, as `/tmp` is. Run `chmod go-w` on the folder that the message names. Or set `CARGO_TARGET_DIR` to a folder of your own. |
+| On Windows, `ACCOUNT TARGET: … isn't yours alone` | The account builds only in a folder whose access list gives access to you alone, with no entry inherited from the folder above. PDD Kit sets that list with `icacls` when it makes the folder. Remove the folder that the message names, and the account makes it again. |
+| On Windows, `ACCOUNT TARGET: … is on the way to the account's builds, and other users can change it` | Each folder above the account's folder must be owned by you or by Windows, and must not let another user delete, rename or replace what it holds, or change its access list. Keep PDD Kit's folder in your user profile, which is the default. Or set `CARGO_TARGET_DIR` to a folder of your own in your profile. |
+| On Windows, `ACCOUNT TARGET:` with `SystemRoot isn't an absolute folder on a drive` or `but Windows loaded its own libraries from …` | The account runs Windows' own `whoami`, `icacls` and PowerShell only from the `System32` folder that Windows itself loaded. Set `SystemRoot` to Windows' folder, such as `C:\Windows`, in the shell that runs `pdd-kit`. |
+
 ## Get more help
 
 - For full install steps and options, see [Install PDD Kit](installation.md).

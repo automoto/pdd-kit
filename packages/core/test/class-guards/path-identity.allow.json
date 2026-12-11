@@ -506,13 +506,6 @@
   {
     "rule": "PI-4",
     "file": "packages/core/src/backends/verus/account.ts",
-    "symbol": "buildOutputOf",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
-    "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "langTraits",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."

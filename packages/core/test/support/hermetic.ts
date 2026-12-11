@@ -63,7 +63,8 @@ const outsideCheckouts = (): string => {
 const parent = outsideCheckouts();
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
 const linked = join(own, "link");
-mkdirSync(join(own, "real"));
+// Private, whatever the umask, as a folder of the user's own work is: code that refuses a folder others can write in runs here.
+mkdirSync(join(own, "real"), { mode: 0o700 });
 // A junction on Windows, which needs no privilege to make; elsewhere the type is ignored.
 symlinkSync(join(own, "real"), linked, "junction");
 for (const name of windows ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = linked;

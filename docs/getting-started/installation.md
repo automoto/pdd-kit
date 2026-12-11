@@ -244,7 +244,7 @@ Uninstall takes these options:
 | Option | What it does |
 | --- | --- |
 | `--dry-run` | Prints what uninstall would remove, and removes nothing. You can use it with `--purge`. |
-| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
+| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. It also removes `~/.pdd-kit/verus/targets`, where the Verus trust account builds, when it holds the `.pdd-kit-verus-targets` mark that the account writes. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
 | `--yes`, `-y` | Removes without asking. Uninstall needs it if there is no terminal to ask in. |
 
 > [!CAUTION]

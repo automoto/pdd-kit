@@ -27,14 +27,16 @@ export const uninstallHelp = [
     "again, then pdd-kit uninstall, to finish.",
   ].join("\n"),
   [
-    "With --purge it also removes setup's record and each proof toolchain PDD Kit installed in ~/.pdd-kit/tools. It keeps",
-    "a folder PDD Kit didn't mark as its own install, and anything else in ~/.pdd-kit. Before it removes anything,",
-    "uninstall lists what it removes, with sizes, and what it keeps.",
+    "With --purge it also removes setup's record, each proof toolchain PDD Kit installed in ~/.pdd-kit/tools, and the",
+    "Verus account's build folders in ~/.pdd-kit/verus/targets when PDD Kit marked them as its own. It keeps a folder",
+    "PDD Kit didn't mark as its own, and anything else in ~/.pdd-kit. Before it removes anything, uninstall lists what it",
+    "removes, with sizes, and what it keeps.",
   ].join("\n"),
   [
     "Options:",
     "  --dry-run   Prints what uninstall would remove, and removes nothing.",
-    "  --purge     Also removes setup's record and the proof toolchains PDD Kit installed. You type purge to confirm.",
+    "  --purge     Also removes setup's record, the proof toolchains PDD Kit installed and the Verus account's build",
+    "              folders. You type purge to confirm.",
     "  --yes, -y   Removes without asking. Without a terminal to ask in, uninstall needs it.",
     "  -h, --help  Prints this help and exits.",
   ].join("\n"),
@@ -135,11 +137,26 @@ function identity(path: string, file: string): string | undefined {
   }
 }
 
-/** The identity of a path --purge removes: setup's record, or a tool's folder by its mark. */
 /** The tools folder's folder of PDD Kit's own records of its installs: their locks (see the core's install.ts). */
 const installRecords = ".pdd-kit";
 
-const purgedIdentity = (path: string) => identity(path, basename(path) === "setup.json" ? path : join(path, ".pdd-kit-tool.json"));
+/** The folder in PDD Kit's data folder where the Verus account builds, one private folder per checkout (see the core's account.ts). */
+const verusTargets = join("verus", "targets");
+
+/** The mark the core's account.ts writes in the folder of the Verus account's builds it made (`accountTargetsMark`). */
+const verusTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
+
+/** Whether `folder` is the Verus account's build folder that PDD Kit made: a folder, never a link, holding its mark exactly. */
+function markedTargets(folder: string): boolean {
+  if (!realFolder(folder)) return false;
+  return readRegularFile(join(folder, verusTargetsMark.name))?.toString("utf8") === verusTargetsMark.text;
+}
+
+/** The identity of a path --purge removes: setup's record, or a tool's folder or the Verus account's build folder by its mark. */
+function purgedIdentity(path: string): string | undefined {
+  if (path.endsWith(`${sep}${verusTargets}`)) return identity(path, join(path, verusTargetsMark.name));
+  return identity(path, basename(path) === "setup.json" ? path : join(path, ".pdd-kit-tool.json"));
+}
 
 /**
  * What --purge removes from PDD Kit's data folder `data` besides the installer's copy: setup's record, and each
@@ -156,6 +173,9 @@ function purgePlan(data: string, ownApp: boolean): { remove: string[]; keep: str
     if (entry.name === "app" && ownApp) continue;
     if (entry.name === "setup.json" && entry.isFile()) {
       remove.push(path);
+    } else if (entry.name === "verus" && entry.isDirectory()) {
+      // The Verus account's build folders go whole when PDD Kit marked them as its own; anything else in verus stays.
+      for (const inner of entries(path)) (inner.name === "targets" && markedTargets(join(path, inner.name)) ? remove : keep).push(join(path, inner.name));
     } else if (entry.name === "tools" && entry.isDirectory()) {
       for (const tool of entries(path)) {
         if (tool.name === installRecords) continue;
@@ -249,6 +269,7 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   ];
   if (keeps.length) io.out(`It keeps what PDD Kit didn't put there, or what changed since:\n${keeps.join("")}`);
   if (!purge && present(join(data, "tools"))) io.out(`It keeps the proof toolchains in ${join(data, "tools")}; pass --purge to remove the ones PDD Kit installed.\n`);
+  if (!purge && present(join(data, verusTargets))) io.out(`It keeps the Verus account's build folders in ${join(data, verusTargets)}; pass --purge to remove them.\n`);
   if (dryRun) {
     io.out("\n");
     for (const { agent, file } of found) {
@@ -363,7 +384,7 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
           const records = join(tools, installRecords);
           if (entries(tools).every(inner => inner.name === installRecords) && present(records) && safeToRemove(records, machine)) rmSync(records, { recursive: true, force: true });
         }
-        for (const folder of [tools, data]) removeIfEmpty(folder);
+        for (const folder of [tools, join(data, "verus"), data]) removeIfEmpty(folder);
       } else {
         problems.push(`kept ${data}: it is a link, or not a folder, so uninstall removes nothing in it. Replace it with a folder, or remove what you don't need in it yourself.`);
       }

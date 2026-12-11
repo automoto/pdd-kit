@@ -5,6 +5,7 @@ import type { Readable } from "node:stream";
 import { posixPathText, windowsPathText } from "./backends/path-folders.ts";
 import { absolutePathFolders, pathName, programOnPath, qualified } from "./backends/path-program.ts";
 import { shProgram } from "./backends/sh.ts";
+import { windowsFolder } from "./backends/windows-folder.ts";
 
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
@@ -47,25 +48,15 @@ export const notOnPath = (program: string) => `${program} isn't in any absolute 
  * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
  * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
  * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
- * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
- * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty or missing PATH
+ * names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
   const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
   const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
   const folders = absolutePathFolders({ [path]: env[path] }, platform);
-  return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
-}
-
-/**
- * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
- * which PATH would read as more than one folder, else in `C:\Windows`.
- */
-function windowsFolder(env: NodeJS.ProcessEnv): string {
-  const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
-  const root = name === undefined ? undefined : env[name];
-  return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
+  return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
 /**
@@ -172,8 +163,7 @@ function commandInterpreter(env: NodeJS.ProcessEnv): string {
   const named = (wanted: string) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
   const comSpec = named("COMSPEC");
   if (comSpec !== undefined && qualified(comSpec)) return comSpec;
-  const root = named("SYSTEMROOT");
-  return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+  return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
 }
 
 /** What starting a program runs: the file, its arguments, and whether Windows hands them on as they are, unquoted. */
