@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { Node, ts } from "ts-morph";
 
+import { declaredInTypeScriptLibrary } from "../../src/backends/lemmascript/typescript-library.mjs";
 import { guardRule, hit, plantedViolation, type GuardRule } from "./support/guard.ts";
 
 type Project = ReturnType<Node["getProject"]>;
@@ -10,8 +11,8 @@ type Project = ReturnType<Node["getProject"]>;
 /** The globals with no declaration of their own: TypeScript knows them by name. */
 const undeclared = ["globalThis", "undefined", "NaN", "Infinity"];
 
-/** Whether TypeScript node `declaration` is declared by the standard library (`lib.*.d.ts`). */
-const standard = (project: Project, declaration: ts.Node) => project.getProgram().compilerObject.isSourceFileDefaultLibrary(declaration.getSourceFile());
+/** Whether TypeScript node `declaration` is declared by the standard library (`lib.*.d.ts`), by where its file is (TL-1). */
+const standard = (_project: Project, declaration: ts.Node) => declaredInTypeScriptLibrary(declaration);
 
 /**
  * Whether identifier `name` is a global the runtime defines: one that only the standard library's declarations declare,

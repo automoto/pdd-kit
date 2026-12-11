@@ -2214,7 +2214,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
     }
 });
 
-test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules", async () => {
+test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
     // Its real path: the probe runs its main block only when the path it's started by is its own, as on macOS, where the
     // temporary folder is behind a link, a path through the link isn't.
     const project = await realpath(temporary("pdd-kit-union-probe-"));
@@ -2230,9 +2230,15 @@ test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit
         // It loaded, and went as far as the fake package's missing pipeline.
         assert.match((JSON.parse(run.stdout) as { problem: string }).problem, /config\.js/);
     } finally { await rm(project, { recursive: true, force: true }); }
-    const imports = [...readFileSync(fileURLToPath(new URL("../src/backends/lemmascript/union-fields.mjs", import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]);
+    // Node's own modules, and .mjs files beside it that import only Node's own modules themselves.
+    const importsOf = (file: string) => [...readFileSync(fileURLToPath(new URL(`../src/backends/lemmascript/${file}`, import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]!);
+    const imports = importsOf("union-fields.mjs");
     assert.ok(imports.length > 0);
-    for (const specifier of imports) assert.match(specifier!, /^node:/);
+    for (const specifier of imports) {
+        if (/^node:/.test(specifier)) continue;
+        assert.match(specifier, /^\.\/[\w-]+\.mjs$/);
+        for (const inner of importsOf(specifier.slice(2))) assert.match(inner, /^node:/, `${specifier} imports ${inner}`);
+    }
 });
 
 test("the printed lines find the tools folder as lscHome does, from PDD_KIT_TOOLS_HOME trimmed, else under the home folder", async () => {

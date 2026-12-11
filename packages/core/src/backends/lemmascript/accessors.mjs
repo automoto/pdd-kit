@@ -3,6 +3,8 @@
 // compiler API lsc carries (`ts`), a source file of a program it made and that program's checker; accessors.ts runs it
 // and words each problem.
 
+import { declaredInTypeScriptLibrary, isTypeScriptLibrary } from "./typescript-library.mjs";
+
 /** The only use of a global in `reachingGlobals` the check admits: a direct call of one of these `Object` members, which read an object and define nothing on it. */
 export const pureObjectCalls = ["keys", "values", "entries", "fromEntries", "is", "hasOwn", "getOwnPropertyNames", "freeze", "isFrozen"];
 /** The globals that reach property definition, proxies or new code; any other mention of them refuses, an alias included. */
@@ -91,7 +93,7 @@ const inType = (ts, node) => {
  * declare. A dynamic `import()` or `require` call inside these files still makes every parameter no number.
  */
 const unitFiles = (ts, program, unit) => {
-  const own = file => file !== undefined && !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file) && !program.isSourceFileDefaultLibrary(file);
+  const own = file => file !== undefined && !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file) && !isTypeScriptLibrary(file);
   if (unit === undefined) return program.getSourceFiles().filter(own);
   const checker = program.getTypeChecker();
   const reached = new Set();
@@ -112,7 +114,7 @@ const unitFiles = (ts, program, unit) => {
 
 const runtimeNumbers = (ts, program, unit, trustMath = false) => {
   const checker = program.getTypeChecker();
-  const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
+  const library = declaredInTypeScriptLibrary;
   const files = unitFiles(ts, program, unit);
   const symbolOf = node => {
     const parent = node.parent;
@@ -596,7 +598,7 @@ const literalKey = (ts, key) => {
  */
 export function accessorProblems(ts, program, source, unit) {
   const checker = program.getTypeChecker();
-  const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
+  const library = declaredInTypeScriptLibrary;
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const text = node => node.getText(source).replace(/\s+/g, " ");

@@ -44,18 +44,26 @@ const everyDoorChecks: GuardRule = {
   },
 };
 
-/** LF-2: the subset is decided in one place, by code that imports nothing. */
+/**
+ * LF-2: the subset is decided in one place, by code that imports only typescript-library.mjs, the one test of what
+ * TypeScript's own library is, which imports nothing itself.
+ */
 const oneDoor: GuardRule = {
   id: "LF-2",
-  why: "the faithful subset is decided in one place: faithful.mjs, which imports nothing (so the committed trust gate can carry it), run only through faithful.ts",
-  fix: "call faithfulProblemsIn from faithful.ts instead of faithful.mjs's faithfulProblems, and keep faithful.mjs free of imports",
+  why: "the faithful subset is decided in one place: faithful.mjs, which imports only typescript-library.mjs, which imports nothing, run only through faithful.ts",
+  fix: "call faithfulProblemsIn from faithful.ts instead of faithful.mjs's faithfulProblems, and keep faithful.mjs's only import typescript-library.mjs, and typescript-library.mjs free of imports",
   find: project => {
     const found: Hit[] = [];
     for (const file of project.getSourceFiles()) {
       const path = file.getFilePath();
-      if (path.endsWith(`${lemmascript}faithful.mjs`)) {
-        for (const declaration of file.getImportDeclarations()) found.push(hit(declaration, "faithful.mjs imports a module"));
-        for (const call of file.getDescendants().filter(node => Node.isCallExpression(node) && ["require", "import"].includes(node.getExpression().getText()))) found.push(hit(call, "faithful.mjs loads a module"));
+      const closed = path.endsWith(`${lemmascript}faithful.mjs`) || path.endsWith(`${lemmascript}typescript-library.mjs`);
+      if (closed) {
+        const name = path.slice(path.lastIndexOf("/") + 1);
+        for (const declaration of file.getImportDeclarations()) {
+          if (name === "faithful.mjs" && declaration.getModuleSpecifierValue() === "./typescript-library.mjs") continue;
+          found.push(hit(declaration, `${name} imports a module`));
+        }
+        for (const call of file.getDescendants().filter(node => Node.isCallExpression(node) && ["require", "import"].includes(node.getExpression().getText()))) found.push(hit(call, `${name} loads a module`));
         continue;
       }
       if (path.endsWith(`${lemmascript}faithful.ts`)) continue;
@@ -79,11 +87,12 @@ test("LF-1 finds a door to LemmaScript that doesn't run the faithful-subset chec
   }, 4);
 });
 
-test("LF-2 finds faithful.mjs imported around faithful.ts, and an import in faithful.mjs", () => {
+test("LF-2 finds faithful.mjs imported around faithful.ts, an import in faithful.mjs but typescript-library.mjs, and an import or require in typescript-library.mjs", () => {
   plantedViolation(oneDoor, {
-    "packages/core/src/backends/lemmascript/faithful.mjs": "import { readFileSync } from \"node:fs\";\nexport function faithfulProblems() {\n  return readFileSync(\"x\");\n}\n",
+    "packages/core/src/backends/lemmascript/faithful.mjs": "import { readFileSync } from \"node:fs\";\nimport { declaredInTypeScriptLibrary } from \"./typescript-library.mjs\";\nexport function faithfulProblems() {\n  return readFileSync(\"x\") && declaredInTypeScriptLibrary;\n}\n",
+    "packages/core/src/backends/lemmascript/typescript-library.mjs": "import { sep } from \"node:path\";\nconst { posix } = require(\"node:path\");\nexport const declaredInTypeScriptLibrary = () => sep + posix.sep;\n",
     "packages/core/src/backends/lemmascript/faithful.ts": "import { faithfulProblems } from \"./faithful.mjs\";\nexport const faithfulProblemsIn = () => faithfulProblems();\n",
     "packages/core/src/backends/lemmascript/support.ts": "import { faithfulProblems } from \"./faithful.mjs\";\nexport const admits = () => faithfulProblems();\n",
     "packages/core/src/backends/lemmascript/types.ts": "import type { FaithfulProblem } from \"./faithful.mjs\";\nexport type Problem = FaithfulProblem;\n",
-  }, 2);
+  }, 4);
 });

@@ -1,8 +1,10 @@
 // The faithful subset: the TypeScript the pinned lsc translates to Lean that computes what Node computes, read with the
 // TypeScript compiler the pinned lsc carries. faithful.ts says why the subset exists and runs this file; the entries it
 // admits are the data in faithful-subset.json, and each entry's constraint is a rule here, keyed by the entry's id. A node
-// no entry admits is refused, so anything this file doesn't know is refused too. It imports nothing, so the committed
-// trust gate can carry it.
+// no entry admits is refused, so anything this file doesn't know is refused too. It imports only typescript-library.mjs,
+// the one test of what TypeScript's own library is, which imports nothing.
+
+import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
 
 /**
  * The problems in `source`, a file of a LemmaScript unit read by `program` with `ts`: each node of the file that no
@@ -108,7 +110,7 @@ function makeContext(ts, program, source) {
     named: (node, name) => {
       const symbol = typeOf(node).getSymbol?.() ?? typeOf(node).symbol;
       const declarations = symbol?.declarations ?? [];
-      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaredInTypeScriptLibrary);
     },
   };
   is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);
