@@ -194,7 +194,7 @@ export function testName(name: string): boolean {
 /** Whether `path`, a unit's file without its line range, is a test by the usual conventions. */
 export function isTestPath(path: string): boolean {
   //@ type pos nat
-  // A path is a test when a folder above it is named test, tests or __tests__, or its name starts with test_, or ends in _test, .test or .spec and one more extension
+  // A path is a test when a folder above it is named test, tests, or tests with two underscores on each side, or its name starts with test_, or ends in _test, .test or .spec and one more extension
   //@ ensures \result === (exists(i: nat, i < path.length && testFolderAt(path, i)) || isTestName(path.slice(lastNameStart(path, path.length), path.length)))
   let byFolder = false;
   let nameStart = 0;
