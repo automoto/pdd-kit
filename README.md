@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <em>PDD Kit is <a href="https://github.com/githubnext/pdd-kit/actions/workflows/test.yml">built with PDD Kit</a>.</em>
+  <em>PDD Kit is built with PDD Kit.</em>
 </p>
 
 <p align="center">
