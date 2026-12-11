@@ -199,17 +199,17 @@ test("each rule meets its contract, read as JavaScript, on lone surrogates, astr
     { found: true, text: "\u{1F600}\r\r\n", written: "\u{1F600}\r\n" },
     { found: true, text: low, written: high },
   ];
-  for (const files of joined(kinds.map((_, k) => String(k)), 2).map(code => [...code].map(k => kinds[Number(k)]!))) {
+  for (const files of joined(kinds.map((_, k) => String(k)), 2).map(code => [...code].map(k => kinds[+k]!))) {
     for (const [gateFound, serves, retired] of [[false, false, false], [true, false, true], [true, true, false], [true, true, true]] as const) {
       const got = gateStanding(gateFound, serves, retired, files);
-      const all = (k: number) => range(0, k).every(j => holdsWritten(files[j]!));
+      const all = (k: number) => files.slice(0, k).every(file => holdsWritten(file));
       const reading = JSON.stringify({ gateFound, serves, retired, files });
       assert.equal(got.state === "current", gateFound && serves && !retired && files.length >= 1 && all(files.length), reading);
       assert.equal(got.state === "leftover", gateFound && serves && retired && files.length >= 1 && all(files.length), reading);
       assert.equal(got.state === "unserved", gateFound && !serves, reading);
-      assert.equal(got.state === "stale", gateFound && serves && range(0, files.length).some(k => files[k]!.found && !holdsWritten(files[k]!) && all(k)), reading);
-      assert.equal(got.state === "missing", !gateFound || (serves && (files.length === 0 || range(0, files.length).some(k => !files[k]!.found && all(k)))), reading);
-      if (got.state === "missing" && gateFound) assert.ok((files.length === 0 && got.missing === 0) || (got.missing < files.length && !files[got.missing]!.found && all(got.missing)), reading);
+      assert.equal(got.state === "stale", gateFound && serves && files.some((file, k) => file.found && !holdsWritten(file) && all(k)), reading);
+      assert.equal(got.state === "missing", !gateFound || (serves && (files.length === 0 || files.some((file, k) => !file.found && all(k)))), reading);
+      if (got.state === "missing" && gateFound) assert.ok((files.length === 0 && got.missing === 0) || (got.missing < files.length && !files.slice(got.missing, got.missing + 1)[0]!.found && all(got.missing)), reading);
       else assert.equal(got.missing, 0, reading);
     }
   }
