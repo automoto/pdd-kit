@@ -449,7 +449,7 @@ export function targetsFrom(text: string, at: number, found: string[]): string[]
 /** The link targets of the Markdown `text`, as `targetsFrom` reads them. */
 export function linkTargetsOf(text: string): string[] {
   //@ type at nat
-  // A link's target is read as written: the characters after ]( up to the first ), # or space, and a link with none is no target.
+  // A link's target is read as written: the characters after the ] and ( that open it, up to the first ), # or space, and a link with none is no target.
   //@ ensures \result === targetsFrom(text, 0, [])
   //@ ensures forall(i: nat, i < \result.length ==> \result[i] !== "")
   const targets: string[] = [];
