@@ -1119,7 +1119,14 @@ jobs:
 
       - name: 'Install the Rust channel the Verus release names'
         run: |
-          sh -c 'r="$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install 1.100.0 && "$r" component add rust-src --toolchain 1.100.0 && { "$r" default >/dev/null 2>&1 || "$r" default 1.100.0; }'
+          sh -c 'r="$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install 1.100.0 && "$r" component add rust-src --toolchain 1.100.0 && { "$r" default >/dev/null 2>&1 || "$r" default 1.100.0; } || exit 1
+          command -v cargo >/dev/null 2>&1 && exit 0
+          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
+          f="$r"; while [ -L "$f" ]; do l="$(system_run readlink "$f")"; case "$l" in /*) f="$l" ;; *) f="${f%/*}/$l" ;; esac; done
+          bin=; for folder in "${r%/*}" "${f%/*}"; do if [ -f "$folder/cargo" ] && [ -x "$folder/cargo" ]; then bin="$(CDPATH= cd -P -- "$folder" && pwd -P && echo x)" && bin="${bin%?x}"; break; fi; done
+          [ -n "$bin" ] || { echo "cargo isn'\''t on PATH, and the rustup at $r has none beside it, so cargo verus can'\''t run: install Rust with rustup, then run this again" >&2; exit 1; }
+          case "$bin" in *[[:cntrl:]]* | *:* | [!/]*) echo "cargo isn'\''t on PATH, and the folder of the cargo beside the rustup at $r can'\''t be one PATH entry: it isn'\''t absolute, or its name holds a control character or a colon, so it wasn'\''t put on PATH" >&2; exit 1 ;; esac
+          if [ -n "${GITHUB_PATH:-}" ]; then printf '\''%s\n'\'' "$bin" >> "$GITHUB_PATH"; else echo "cargo isn'\''t on PATH: add $bin, where the cargo of the rustup at $r is, to PATH" >&2; fi'
 
       - name: 'Install the pinned Verus release bundle'
         run: |
