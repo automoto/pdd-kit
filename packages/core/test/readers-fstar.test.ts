@@ -37,7 +37,7 @@ test("readers: every line the pinned F* printed for each fixture reads, as the i
 const place = (line: number) => ({ file_name: "M.fst", start_pos: { line, col: 0 }, end_pos: { line, col: 4 } });
 const issue = (fields: Record<string, unknown>) => JSON.stringify({ msg: ["Assertion failed"], level: "Error", range: { def: place(3), use: place(5) }, number: 19, ctx: [], ...fields });
 
-test("readers: an F* issue reads only in F*'s own shape, so a line shaped any other way is unread, never taken as no issue", () => {
+test("readers: an F* issue reads only in F*'s own shape, so a JSON line shaped any other way is unread, never taken as no issue", () => {
   assert.deepEqual(readFStarOutput(issue({})).records, [{ kind: "issue", issue: { level: "Error", number: 19, text: "Assertion failed", file: "M.fst", line: 5 } }]);
   assert.deepEqual(readFStarOutput(issue({ range: null, number: null, level: "Info" })).records, [{ kind: "issue", issue: { level: "Info", number: undefined, text: "Assertion failed", file: undefined, line: 0 } }]);
   const bad = [
@@ -49,23 +49,6 @@ test("readers: an F* issue reads only in F*'s own shape, so a line shaped any ot
     issue({ range: { def: place(3), use: { file_name: "M.fst", start_pos: { line: 1 } } } }),
     issue({ extra: true }),
     JSON.stringify({ msg: ["x"], level: "Error", range: null, number: 1 }),
-    "  {\"msg\":[]}",
-    "Fatal error: exception Stack_overflow",
-    "Verified module:",
-    "Verified module: M (12 milliseconds)",
-    "2 error was reported (see above)",
-    "1 errors were reported (see above)",
-    "0 errors were reported (see above)",
-    "02 errors were reported (see above)",
-    "1234567890123456 errors were reported (see above)",
   ];
   for (const line of bad) assert.deepEqual(readFStarOutput(`${line}\nVerified module: M\n`), { records: [{ kind: "verified", module: "M", iface: false }], unread: [line] }, line);
-});
-
-test("readers: F*'s own lines read as what it verified and how many errors it reported, a Windows line end included", () => {
-  assert.deepEqual(readFStarOutput("Verified i'face (or impl+i'face): Func_pay\r\nVerified module: Func_pay\r\n3 errors were reported (see above)\r\n\r\n").records, [
-    { kind: "verified", module: "Func_pay", iface: true },
-    { kind: "verified", module: "Func_pay", iface: false },
-    { kind: "errors", count: 3 },
-  ]);
 });

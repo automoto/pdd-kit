@@ -8,6 +8,8 @@
  * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
  */
 
+import { readLine, splitOutput } from "./fstar-rules.ts";
+
 /** One issue F* reported: its level, its warning or error number (none for an info), its text, and the file and line it is about. */
 export type FStarIssue = { level: "Error" | "Warning" | "Info" | "NotImplemented"; number: number | undefined; text: string; file: string | undefined; line: number };
 
@@ -50,21 +52,19 @@ function issueOf(line: string): FStarIssue | undefined {
 
 /**
  * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
- * each other line that isn't blank, unread.
+ * each other line that isn't blank, unread. fstar-rules.ts splits the output and reads each line's form; a line that
+ * starts with `{` is an issue only when it holds one in F*'s shape.
  */
 export function readFStarOutput(output: string): { records: FStarRecord[]; unread: string[] } {
   const records: FStarRecord[] = [];
   const unread: string[] = [];
-  for (const line of output.split(/\r?\n/)) {
-    if (line === "") continue;
-    const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
-    // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
-    const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
-    const issue = line.startsWith("{") ? issueOf(line) : undefined;
+  for (const line of splitOutput(output)) {
+    const read = readLine(line);
+    if (read.kind === "blank") continue;
+    const issue = read.kind === "issue" ? issueOf(line) : undefined;
     if (issue !== undefined) records.push({ kind: "issue", issue });
-    else if (verified !== null) records.push({ kind: "verified", module: verified[2]!, iface: verified[1] !== "module" });
-    else if (errors !== null) records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
-    else if (line === "All verification conditions discharged successfully") records.push({ kind: "errors", count: 0 });
+    else if (read.kind === "verified") records.push({ kind: "verified", module: read.name, iface: read.iface });
+    else if (read.kind === "errors") records.push({ kind: "errors", count: read.count });
     else unread.push(line);
   }
   return { records, unread };
