@@ -228,6 +228,11 @@ lean_lib PalAnnotationRules where
   srcDir := "src/backends/pulse-c"
   roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
 
+-- src/readers/palcs-ranges-rules.ts and its tests
+lean_lib PalcsRangesRules where
+  srcDir := "src/readers"
+  roots := #[`«palcs-ranges-rules.types», `«palcs-ranges-rules.def», `«palcs-ranges-rules.spec», `«palcs-ranges-rules.proof», `«palcs-ranges-rules.test.def»]
+
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
   srcDir := "src/backends"

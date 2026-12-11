@@ -19,12 +19,13 @@ test("pulse-csharp: an entry out of palcs's shape, or text that isn't its list, 
     entry,
     { ...entry, extra: 1 },
     { ...entry, source: { ...entry.source, range: { start: { line: 1.5, character: 0 }, end: entry.source.range.end } } },
-    { ...entry, source: { ...entry.source, range: { start: { line: -1, character: 0 }, end: entry.source.range.end } } },
     { ...entry, construct: 7 },
     "Func_A_F",
   ]));
   assert.deepEqual(read.records, [{ module: "Func_A_F", construct: "func_A_F", file: "A.cs", line: 3, character: 4 }]);
-  assert.equal(read.unread.length, 5);
+  // An entry whose range starts or ends below line or character 0 is unread too: palcs-ranges-rules.ts proves it
+  // (entryRead and unreadEntries), and test/palcs-ranges-rules-domain.test.ts checks the edge.
+  assert.equal(read.unread.length, 4);
   assert.match(read.unread[0]!, /^source_range_info\.json's entry 1 isn't a construct/);
   assert.deepEqual(readSourceRanges("{}").unread, ["source_range_info.json isn't a list of constructs"]);
   assert.match(readSourceRanges("[{").unread[0]!, /^source_range_info\.json isn't JSON: /);

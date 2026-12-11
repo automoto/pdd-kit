@@ -13887,6 +13887,166 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// readers/palcs-ranges-rules.ts
+const module_readers_palcs_ranges_rules = (() => {
+/**
+ * The decisions readers/palcs-ranges.ts makes while it reads palcs's `source_range_info.json`, on plain values, proved
+ * with LemmaScript: whether an entry places a construct, and which entries become records and which are unread, every
+ * entry one or the other, in their order. JSON.parse, the shape checks of an entry and of each position, and the words
+ * of each unread line stay in palcs-ranges.ts.
+ */
+/** Whether `line` and `character` are a position palcs writes: both 0-based, so neither is below 0. */
+//@ pure
+function positionRead(line, character) {
+    return line >= 0 && character >= 0;
+}
+/** Whether an entry places a construct: it is in palcs's shape, and its range starts and ends at positions palcs writes. */
+//@ pure
+function entryRead(entry) {
+    // Note: the call is the function itself, which readRecords and unreadEntries rely on.
+    //@ ensures \result === entryRead(entry)
+    return entry.shaped && positionRead(entry.startLine, entry.startCharacter) && positionRead(entry.endLine, entry.endCharacter);
+}
+/** How many of the first `n` entries place a construct. */
+//@ pure
+function readBefore(entries, n) {
+    //@ type n nat
+    //@ type \result nat
+    //@ decreases n
+    if (n < 1 || n > entries.length)
+        return 0;
+    return readBefore(entries, n - 1) + (entryRead(entries[n - 1]) ? 1 : 0);
+}
+/**
+ * The constructs the entries place, in the entries' order: each entry that places one, as its module, its construct,
+ * its C# file and where its range starts.
+ */
+function readRecords(entries) {
+    //@ type i nat
+    // Every entry that places a construct is a record, in order, as its module, construct, file and the start of its range, and nothing else is
+    //@ ensures \result.length === readBefore(entries, entries.length)
+    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> readBefore(entries, k) < \result.length)
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].module === entries[k].module && \result[j].construct === entries[k].construct && \result[j].file === entries[k].file))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].line === entries[k].startLine && \result[j].character === entries[k].startCharacter))
+    const records = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant records.length === readBefore(entries, i)
+        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> readBefore(entries, k) < records.length)
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].module === entries[k].module && records[j].construct === entries[k].construct && records[j].file === entries[k].file))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].line === entries[k].startLine && records[j].character === entries[k].startCharacter))
+        //@ decreases entries.length - i
+        const entry = entries[i];
+        if (entryRead(entry))
+            records.push({ module: entry.module, construct: entry.construct, file: entry.file, line: entry.startLine, character: entry.startCharacter });
+        i = i + 1;
+    }
+    return records;
+}
+/** The entries that place no construct, by their index in the array, in order. */
+function unreadEntries(entries) {
+    //@ type i nat
+    // Every entry that places no construct is unread, by its index, in order, and nothing else is, so with the records every entry is told
+    //@ ensures \result.length + readBefore(entries, entries.length) === entries.length
+    //@ ensures forall(k: nat, k < entries.length && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < \result.length + readBefore(entries, k))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < \result.length ==> \result[j] === k))
+    const unread = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant unread.length + readBefore(entries, i) === i
+        //@ invariant forall(k: nat, k < i && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < unread.length + readBefore(entries, k))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < unread.length ==> unread[j] === k))
+        //@ decreases entries.length - i
+        if (!entryRead(entries[i]))
+            unread.push(i);
+        i = i + 1;
+    }
+    return unread;
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. palcs-ranges-rules.test.ts runs them in Node, and
+// its refuted spots claim a wrong answer from a spot's proved contract.
+/** Three entries as palcs's shape checks see them, each starting at line 5, character 4: one in palcs's shape, one not, and one whose range ends before line 0. */
+//@ pure
+function sampleEntries() {
+    // Note: the call is the function itself, which the spot functions rely on.
+    //@ ensures \result === sampleEntries()
+    const line = 5;
+    const character = 4;
+    return [
+        { shaped: true, module: "M", construct: "Pay", file: "Pay.cs", startLine: line, startCharacter: character, endLine: 9, endCharacter: 1 },
+        { shaped: false, module: "", construct: "", file: "", startLine: line, startCharacter: character, endLine: line, endCharacter: character },
+        { shaped: true, module: "M", construct: "Fee", file: "Fee.cs", startLine: line, startCharacter: character, endLine: -1, endCharacter: character },
+    ];
+}
+// pdd_spot: an entry in palcs's shape at positions palcs writes is a record, at its range's start.
+//@ ensures \result === 5
+function spotRecordStart() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].line;
+}
+// pdd_spot: a record starts at its range's start character.
+//@ ensures \result === 4
+function spotRecordCharacter() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].character;
+}
+// pdd_spot: a record names the construct its entry names.
+//@ ensures \result === "Pay"
+function spotRecordConstruct() {
+    const records = readRecords(sampleEntries());
+    if (records.length !== 1)
+        return "";
+    return records[0].construct;
+}
+// pdd_spot: an entry not in palcs's shape is unread, by its index.
+//@ ensures \result === 1
+function spotUnshapedUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[0];
+}
+// pdd_spot: an entry whose range ends before line 0 is unread, though it is in palcs's shape.
+//@ ensures \result === 2
+function spotNegativeEndUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[1];
+}
+// pdd_spot: a position at line 0 and character 0 is one palcs writes.
+//@ ensures \result === true
+function spotOriginRead() {
+    const origin = 0;
+    return positionRead(origin, origin);
+}
+// pdd_spot: a position at character -1 is not.
+//@ ensures \result === false
+function spotNegativeCharacter() {
+    const negative = -1;
+    return positionRead(0, negative);
+}
+// pdd_spot: no entries are neither records nor unread.
+//@ ensures \result === 0
+function spotEmpty() {
+    const records = readRecords([]);
+    const unread = unreadEntries([]);
+    return records.length + unread.length;
+}
+return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sampleEntries, spotRecordStart, spotRecordCharacter, spotRecordConstruct, spotUnshapedUnread, spotNegativeEndUnread, spotOriginRead, spotNegativeCharacter, spotEmpty };
+})();
+
 // readers/palcs-ranges.ts
 const module_readers_palcs_ranges = (() => {
 /**
@@ -13894,22 +14054,27 @@ const module_readers_palcs_ranges = (() => {
  * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
  * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
  * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
- * it can't place for one palcs never emitted.
+ * it can't place for one palcs never emitted. Which entries are records and which are unread, every entry one or the
+ * other, in order, is decided in palcs-ranges-rules.ts, proved with LemmaScript.
  */
+const { readRecords, unreadEntries } = module_readers_palcs_ranges_rules;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
-/** The construct one entry of the array names, or undefined when the entry isn't in palcs's shape. */
-function constructOf(entry) {
+/** Whether `value` is a position in palcs's shape: exactly a line and a character, both safe integers. Whether they are 0 or more, palcs-ranges-rules.ts decides. */
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character);
+/** An entry not in palcs's shape, as palcs-ranges-rules.ts takes one. */
+const unshaped = { shaped: false, module: "", construct: "", file: "", startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 };
+/** One entry of the array as palcs-ranges-rules.ts reads it: whether it is in palcs's shape, and its fields when it is. */
+function entryOf(entry) {
     if (!isObject(entry) || !hasExactly(entry, ["module", "file", "construct", "source"]))
-        return undefined;
+        return unshaped;
     const { module, file, construct, source } = entry;
     if (typeof module !== "string" || typeof file !== "string" || typeof construct !== "string" || !isObject(source) || !hasExactly(source, ["file", "range"]))
-        return undefined;
+        return unshaped;
     const { range } = source;
     if (typeof source.file !== "string" || !isObject(range) || !hasExactly(range, ["start", "end"]) || !isPosition(range.start) || !isPosition(range.end))
-        return undefined;
-    return { module, construct, file: source.file, line: range.start.line, character: range.start.character };
+        return unshaped;
+    return { shaped: true, module, construct, file: source.file, startLine: range.start.line, startCharacter: range.start.character, endLine: range.end.line, endCharacter: range.end.character };
 }
 /** What `source_range_info.json` holds, read whole: each construct, and each entry, or the whole text, it can't read. */
 function readSourceRanges(text) {
@@ -13922,16 +14087,10 @@ function readSourceRanges(text) {
     }
     if (!Array.isArray(value))
         return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
-    const records = [];
-    const unread = [];
-    value.forEach((entry, at) => {
-        const read = constructOf(entry);
-        if (read === undefined)
-            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
-        else
-            records.push(read);
-    });
-    return { records, unread };
+    const listed = value;
+    const entries = listed.map(entryOf);
+    const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(listed[at]).slice(0, 200)}`);
+    return { records: readRecords(entries), unread };
 }
 return { readSourceRanges };
 })();
