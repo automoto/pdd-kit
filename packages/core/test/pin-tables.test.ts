@@ -47,13 +47,7 @@ const versionSources = new Map<string, string>([
  * URLs no pin covers yet, each with why. The list only shrinks: a URL that is pinned now, or gone, fails the test until
  * its entry is deleted, and a new unpinned URL fails it until it is pinned.
  */
-const unpinned = new Map<string, string>([
-  ["https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl", "pal-csharp's Z3 5.3.0 for linux-x64 has no SHA-256 yet"],
-  ["https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip", "pal-csharp's Z3 5.3.0 for linux-arm64 has no SHA-256 yet"],
-  ["https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip", "pal-csharp's Z3 5.3.0 for darwin-x64 has no SHA-256 yet"],
-  ["https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip", "pal-csharp's Z3 5.3.0 for darwin-arm64 has no SHA-256 yet"],
-  ["https://dot.net/v1/dotnet-install.sh", "the .NET install script runs as fetched, with no SHA-256 checked"],
-]);
+const unpinned = new Map<string, string>();
 
 const commit = /^[0-9a-f]{40}$/;
 const sha256 = /^[0-9a-f]{64}$/;

@@ -7,10 +7,10 @@ import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
-import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } from "./setup.ts";
+import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
 
 /** How to get the pinned SDK, for a refusal. */
-export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
@@ -53,7 +53,8 @@ export function dotnetProgram(env: NodeJS.ProcessEnv = process.env): string {
  */
 async function pinnedDotnet(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
-    if (!existsSync(pinned)) return undefined;
+    // A folder an install left unfinished can list the SDK all the same: only one it finished counts (see setup.ts).
+    if (!existsSync(pinned) || !existsSync(join(dotnetSdkHome(env), sdkInstalledMark))) return undefined;
     const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
     if (listed.code !== 0) return undefined;
     const sdks = readDotnetSdks(listed.stdout);

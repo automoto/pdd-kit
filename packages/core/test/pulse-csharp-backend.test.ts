@@ -124,9 +124,9 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" -W tools\/install-fstar\.sh tools/);
     assert.ok(script.includes('GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools'), "F*'s own libraries are built with their proofs admitted, as F*'s release builds are");
-    assert.ok(script.includes(`printf '%s\\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' > "$d/global.json"`), "palcs's global.json pins the SDK with no roll-forward");
+    assert.ok(script.includes(`"$d" '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' || exit 1`), "palcs's global.json pins the SDK with no roll-forward");
     assert.ok(script.includes('(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function, and leaves no MSBuild node or compiler server running, which the install would wait for");
-    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405 --install-dir "$sdk" --no-path'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
+    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.includes('system_run tar -xzf "$archive" -C "$staging"'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /^make -C "\$d" lib$/m, "pal-csharp's Pulse library is checked, with no proof admitted");
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
