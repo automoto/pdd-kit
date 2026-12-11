@@ -14,12 +14,12 @@ method slashedPrefix (text : String) (separator : String) (n : Nat) returns (res
 method fromRelative (relativePath : String) (isAbsolute : Bool) (separator : String) returns (res : Option String)
   requires require_1: (separator = "/" ∨ separator = "\\" : Prop)
   ensures ensures_1: (relativePath = "" → (match res with | .some _value => _value == "." | .none => false) : Prop)
-  ensures ensures_2: (relativePath ≠ "" → ¬(insideFolder relativePath isAbsolute) → (match res with | .some _ => false | .none => true) : Prop)
-  ensures ensures_3: (relativePath ≠ "" → insideFolder relativePath isAbsolute → (match res with | .some _value => _value == Pure.slashedPrefix relativePath separator relativePath.length | .none => false) : Prop)
+  ensures ensures_2: (relativePath ≠ "" → isAbsolute ∨ relativePath = ".." ∨ JSString.slice relativePath 0 3 = ".." ++ separator → (match res with | .some _ => false | .none => true) : Prop)
+  ensures ensures_3: (relativePath ≠ "" → ¬(isAbsolute) → relativePath ≠ ".." → JSString.slice relativePath 0 3 ≠ ".." ++ separator → (match res with | .some _value => _value == Pure.slashedPrefix relativePath separator relativePath.length | .none => false) : Prop)
   do
     if relativePath = "" then
       return some "."
-    if !(insideFolder relativePath isAbsolute) then
+    if isAbsolute || relativePath = ".." || JSString.slice relativePath 0 3 = ".." ++ separator then
       return none
     let mut shown : String := ""
     let mut «at» : Nat := 0
@@ -75,8 +75,14 @@ method spotAbsoluteOutside  returns (res : Option String)
     let _t6 ← fromRelative "D:\\a" true "\\"
     return _t6
 
-method spotBackslashParentOnPosix  returns (res : Option String)
-  ensures ensures_1: ((match res with | .some _ => false | .none => true) : Prop)
+method spotBackslashNameOnPosix  returns (res : Option String)
+  ensures ensures_1: ((match res with | .some _value => _value == "..\\a.c" | .none => false) : Prop)
   do
     let _t7 ← fromRelative "..\\a.c" false "/"
     return _t7
+
+method spotBackslashParentOnWindows  returns (res : Option String)
+  ensures ensures_1: ((match res with | .some _ => false | .none => true) : Prop)
+  do
+    let _t8 ← fromRelative "..\\a.c" false "\\"
+    return _t8

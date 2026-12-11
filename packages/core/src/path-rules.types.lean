@@ -4,9 +4,6 @@
 import LemmaScript
 import LemmaScript.JSString
 
-opaque insideFolder (relativePath : String) (isAbsolute : Bool) : Bool
-@[grind] axiom insideFolder_spec (relativePath : String) (isAbsolute : Bool) : (insideFolder relativePath isAbsolute → relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0) ∧ (relativePath = "" ∨ ¬(isAbsolute) ∧ relativePath ≠ ".." ∧ JSString.indexOf relativePath "../" ≠ 0 ∧ JSString.indexOf relativePath "..\\" ≠ 0 → insideFolder relativePath isAbsolute)
-
 namespace Pure
 
 def slashedPrefix (text : String) (separator : String) (n : Nat) : String :=

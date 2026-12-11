@@ -8037,38 +8037,8 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
-// protocol-rules.ts
-const module_mcp_protocol_rules = (() => {
-/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
-/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
-function negotiateVersion(versions, requested) {
-    //@ requires versions.length > 0
-    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
-    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
-    if (versions.includes(requested))
-        return requested;
-    return versions[0];
-}
-/**
- * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
- * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
- * the segment; a folder named `..cache` is a folder like any other.
- */
-function insideFolder(relativePath, isAbsolute) {
-    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
-    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
-    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
-    const start = relativePath.slice(0, 3);
-    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
-}
-return { negotiateVersion, insideFolder };
-})();
-
 // path-rules.ts
 const module_path_rules = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
 function slashedPrefix(text, separator, n) {
@@ -8082,20 +8052,23 @@ function slashedPrefix(text, separator, n) {
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
  * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
- * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * itself, undefined for a path outside it, and otherwise the same names with `/` between them. A path is outside when it
+ * is absolute, or its first name, up to the system's separator, is `..`. On POSIX a backslash is part of a name, so a
+ * file named `..\a.c` is inside and keeps its key. Whether a write may leave a folder is a different question, which the
+ * folder rule answers.
  * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
  * either separator.
  */
 function fromRelative(relativePath, isAbsolute, separator) {
     //@ type at nat
     //@ requires separator === "/" || separator === "\\"
-    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    // A path as a repository shows it is . for the folder itself, nothing for a path that is absolute or whose first name up to the system's separator is .., and otherwise its names with / for the separator
     //@ ensures relativePath === "" ==> \result === "."
-    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
-    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    //@ ensures relativePath !== "" && (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) ==> \result === undefined
+    //@ ensures relativePath !== "" && !isAbsolute && relativePath !== ".." && relativePath.slice(0, 3) !== ".." + separator ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
     if (relativePath === "")
         return ".";
-    if (!insideFolder(relativePath, isAbsolute))
+    if (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator)
         return undefined;
     let shown = "";
     let at = 0;
@@ -8144,12 +8117,17 @@ function spotParentItselfOutside() {
 function spotAbsoluteOutside() {
     return fromRelative("D:\\a", true, "\\");
 }
-// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
-//@ ensures \result === undefined
-function spotBackslashParentOnPosix() {
+// pdd_spot: on POSIX, a backslash is part of a name, so a file whose name starts with ..\ is inside and keeps its name.
+//@ ensures \result === "..\\a.c"
+function spotBackslashNameOnPosix() {
     return fromRelative("..\\a.c", false, "/");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+// pdd_spot: on Windows, a first name .. ended by \ is outside.
+//@ ensures \result === undefined
+function spotBackslashParentOnWindows() {
+    return fromRelative("..\\a.c", false, "\\");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // repository-paths.ts
@@ -8186,9 +8164,10 @@ function realPathAsStored(path, systemOnly = false) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
- * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
- * them alike.
+ * is outside: the path between them is absolute, or its first name, up to the system's separator, is `..`. On POSIX a
+ * backslash is part of a name, so a file named `..\a.c` keeps its repository path. Every spelling of one file (through
+ * a link, in another case on a case-blind file system, or by its Windows 8.3 short name) gives one repository path, so
+ * a trust account compares and shows them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -8202,7 +8181,7 @@ function repositoryPath(root, path) {
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * outside `root`, as repositoryPath counts it. A tool that must not act through a link (mutate writes only to a file
  * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {

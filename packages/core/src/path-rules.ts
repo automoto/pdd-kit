@@ -1,5 +1,3 @@
-import { insideFolder } from "./mcp/protocol-rules.ts";
-
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
 function slashedPrefix(text: string, separator: string, n: number): string {
@@ -13,19 +11,22 @@ function slashedPrefix(text: string, separator: string, n: number): string {
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
  * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
- * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * itself, undefined for a path outside it, and otherwise the same names with `/` between them. A path is outside when it
+ * is absolute, or its first name, up to the system's separator, is `..`. On POSIX a backslash is part of a name, so a
+ * file named `..\a.c` is inside and keeps its key. Whether a write may leave a folder is a different question, which the
+ * folder rule answers.
  * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
  * either separator.
  */
 export function fromRelative(relativePath: string, isAbsolute: boolean, separator: string): string | undefined {
   //@ type at nat
   //@ requires separator === "/" || separator === "\\"
-  // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+  // A path as a repository shows it is . for the folder itself, nothing for a path that is absolute or whose first name up to the system's separator is .., and otherwise its names with / for the separator
   //@ ensures relativePath === "" ==> \result === "."
-  //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
-  //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+  //@ ensures relativePath !== "" && (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) ==> \result === undefined
+  //@ ensures relativePath !== "" && !isAbsolute && relativePath !== ".." && relativePath.slice(0, 3) !== ".." + separator ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
   if (relativePath === "") return ".";
-  if (!insideFolder(relativePath, isAbsolute)) return undefined;
+  if (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) return undefined;
   let shown = "";
   let at = 0;
   while (at < relativePath.length) {
@@ -81,8 +82,14 @@ export function spotAbsoluteOutside(): string | undefined {
   return fromRelative("D:\\a", true, "\\");
 }
 
-// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
-//@ ensures \result === undefined
-export function spotBackslashParentOnPosix(): string | undefined {
+// pdd_spot: on POSIX, a backslash is part of a name, so a file whose name starts with ..\ is inside and keeps its name.
+//@ ensures \result === "..\\a.c"
+export function spotBackslashNameOnPosix(): string | undefined {
   return fromRelative("..\\a.c", false, "/");
+}
+
+// pdd_spot: on Windows, a first name .. ended by \ is outside.
+//@ ensures \result === undefined
+export function spotBackslashParentOnWindows(): string | undefined {
+  return fromRelative("..\\a.c", false, "\\");
 }

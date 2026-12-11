@@ -43,7 +43,7 @@ test("a path from the project as written follows no link: a file reached through
   assert.equal(pathFrom(join(scratch, "real"), join(scratch, "linked.js")), join(scratch, "linked.js"), "outside, as given");
 });
 
-test("a path from a folder is shown with / between names, and the folder rule alone decides what is outside", () => {
+test("a path from a folder is shown with / between names, and is outside only when absolute or its first name up to the system's separator is ..", () => {
   assert.equal(fromRelative("", false, "/"), ".", "the folder itself");
   assert.equal(fromRelative("src/spec/Increment.lean", false, "/"), "src/spec/Increment.lean");
   assert.equal(fromRelative("src\\spec\\Increment.lean", false, "\\"), "src/spec/Increment.lean", "Windows' separator becomes /");
@@ -51,7 +51,7 @@ test("a path from a folder is shown with / between names, and the folder rule al
   assert.equal(fromRelative("..", false, "/"), undefined);
   assert.equal(fromRelative("../a.c", false, "/"), undefined);
   assert.equal(fromRelative("..\\a.c", false, "\\"), undefined);
-  assert.equal(fromRelative("..\\a.c", false, "/"), undefined, "a first name `..` ended by a backslash is outside on every system, as the folder rule reads it");
+  assert.equal(fromRelative("..\\a.c", false, "/"), "..\\a.c", "on POSIX a backslash is part of a name");
   assert.equal(fromRelative("D:\\other\\a.c", true, "\\"), undefined, "another drive");
 });
 
@@ -67,6 +67,19 @@ test("a file in a folder whose name starts with two dots is in the repository, b
   assert.equal(repositoryPath(linked, join(linked, "..cache", "a.c")), "..cache/a.c");
   assert.equal(pathFrom(root, join(root, "..cache", "a.c")), "..cache/a.c");
   assert.equal(pathFrom(root, join(scratch, "elsewhere.c")), join(scratch, "elsewhere.c"), "outside, the path as given");
+});
+
+test("on POSIX, a file whose name starts with two dots and a backslash is in the repository, by one path however it is reached", { skip: process.platform === "win32" ? "a backslash separates names on Windows" : false }, async t => {
+  const scratch = temporary("pdd-kit-repository-path-backslash-");
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const root = join(scratch, "repo");
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, "..\\a.c"), "");
+  const linked = join(scratch, "linked");
+  await symlink(root, linked, "dir");
+  assert.equal(repositoryPath(root, join(root, "..\\a.c")), "..\\a.c");
+  assert.equal(repositoryPath(linked, join(linked, "..\\a.c")), "..\\a.c");
+  assert.equal(shownPath(root, join(root, "..\\a.c")), "..\\a.c");
 });
 
 test("an account prints a path with a control character in it quoted, with each control escaped, so a name can't drive the terminal and no two paths print alike", async t => {
