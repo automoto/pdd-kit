@@ -29,7 +29,7 @@ method chooseAlias (keys : Array String) (specifier : String) returns (res : Ali
   ensures ensures_5: (∀ j : Nat, j < keys.size → (Pure.splitAtStar keys[j]!).stars = 1 → Pure.encloses specifier (Pure.splitAtStar keys[j]!).head (Pure.splitAtStar keys[j]!).tail → res.index ≥ 0 : Prop)
   ensures ensures_6: (res.index ≥ 0 → (Pure.splitAtStar keys[(res.index).toNat]!).stars = 1 → ∀ j : Nat, j < keys.size → (Pure.splitAtStar keys[j]!).stars = 1 → Pure.encloses specifier (Pure.splitAtStar keys[j]!).head (Pure.splitAtStar keys[j]!).tail → ((Pure.splitAtStar keys[j]!).head).length ≤ ((Pure.splitAtStar keys[(res.index).toNat]!).head).length ∧ (j < res.index → ((Pure.splitAtStar keys[j]!).head).length < ((Pure.splitAtStar keys[(res.index).toNat]!).head).length) : Prop)
   do
-    let mut index : Int := 0 - 1
+    let mut index : Int := -1
     let mut exact : Bool := false
     let mut longest : Int := 0
     let mut captured : String := ""
@@ -58,7 +58,7 @@ method chooseAlias (keys : Array String) (specifier : String) returns (res : Ali
         if _branch0 then
           let _t1 ← encloses specifier key.head key.tail
           _branch0 := _t1
-        if _branch0 && (index < 0 || (key.head).length > longest) then
+        if _branch0 && specifier.length ≥ (key.tail).length && (index < 0 || (key.head).length > longest) then
           index := i
           longest := (key.head).length
           captured := JSString.slice specifier (key.head).length (specifier.length - (key.tail).length)

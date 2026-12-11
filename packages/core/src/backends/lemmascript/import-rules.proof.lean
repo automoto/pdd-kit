@@ -5,7 +5,7 @@ set_option velvet.semantics.termination "total"
 
 prove_correct encloses by
   velvet_vcgen [encloses] with (expose_names; try finish)
-  simp [Pure.encloses]
+  exact ImportRules.encloses_pure specifier head tail
 
 prove_correct hasSuffix by
   velvet_vcgen [hasSuffix] with (expose_names; try finish)
@@ -22,6 +22,15 @@ prove_correct isTypeScriptPath by
 prove_correct compiledSource by
   velvet_vcgen [compiledSource] with (expose_names; try finish)
   all_goals (unfold Pure.compiledSource; split <;> simp_all)
+  all_goals
+    rename_i h
+    by_cases hl : 2 ≤ path.length
+    · exact h hl
+    · simp only [Pure.hasSuffix, decide_eq_false_iff_not, not_and]
+      have l1 : ".js".length = 3 := rfl
+      have l2 : ".mjs".length = 4 := rfl
+      have l3 : ".cjs".length = 4 := rfl
+      refine ⟨?_, ?_, ?_⟩ <;> intro hh <;> omega
 
 prove_correct fillTarget by
   velvet_vcgen [fillTarget] with (expose_names; try finish)
@@ -54,5 +63,5 @@ prove_correct chooseAlias by
   velvet_vcgen [chooseAlias]
   all_goals expose_names
   all_goals (try (guard_hyp a; obtain ⟨D1, D2, D3⟩ := ImportRules.determined keys[i]! a ⟨ensures_1, ensures_2, ensures_3, ensures_4, ensures_5⟩))
-  all_goals (try (guard_hyp a_1; have E : a_1 = Pure.encloses specifier a.head a.tail := (by rw [Bool.eq_iff_iff, ensures_1_1]; simp [Pure.encloses])))
+  all_goals (try (guard_hyp a_1; have E : a_1 = Pure.encloses specifier a.head a.tail := (by rw [Bool.eq_iff_iff, ensures_1_1, ImportRules.encloses_pure])))
   all_goals grind

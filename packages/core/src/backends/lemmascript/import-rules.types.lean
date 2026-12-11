@@ -42,7 +42,7 @@ def splitAtStar (text : String) : StarSplit :=
       { stars := 1, head := JSString.slice text 0 star, tail := tail }
 
 def encloses (specifier : String) (head : String) (tail : String) : Bool :=
-  specifier.length ≥ head.length + tail.length ∧ JSString.slice specifier 0 head.length = head ∧ JSString.slice specifier (specifier.length - tail.length) specifier.length = tail
+  specifier.length ≥ head.length + tail.length ∧ specifier.length ≥ tail.length ∧ JSString.slice specifier 0 head.length = head ∧ JSString.slice specifier (specifier.length - tail.length) specifier.length = tail
 
 def fillTarget (target : String) (captured : String) : FilledTarget :=
   let split := splitAtStar target
@@ -64,7 +64,7 @@ def isTypeScriptPath (path : String) : Bool :=
   hasSuffix path ".ts" ∨ hasSuffix path ".mts" ∨ hasSuffix path ".cts"
 
 def compiledSource (path : String) : CompiledSource :=
-  if hasSuffix path ".js" ∨ hasSuffix path ".mjs" ∨ hasSuffix path ".cjs" then
+  if path.length ≥ 2 ∧ (hasSuffix path ".js" ∨ hasSuffix path ".mjs" ∨ hasSuffix path ".cjs") then
     { found := true, source := JSString.slice path 0 (path.length - 2) ++ "ts" }
   else
     { found := false, source := "" }

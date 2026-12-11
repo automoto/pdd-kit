@@ -294,4 +294,17 @@ theorem node_modules_iff (path separator : String) :
   rw [indexOf_nonneg_iff _ _ (by simp [String.toList_append])]
   simp only [String.append_assoc]
 
+/-- The encloses rule, read without its implied length check: a specifier long enough for both, starting with the head and ending with the tail. -/
+theorem encloses_pure (specifier head tail : String) :
+    Pure.encloses specifier head tail = true ↔
+      (specifier.length ≥ head.length + tail.length ∧ JSString.slice specifier 0 head.length = head ∧
+        JSString.slice specifier (specifier.length - tail.length) specifier.length = tail) := by
+  unfold Pure.encloses
+  simp only [decide_eq_true_eq]
+  constructor
+  · rintro ⟨a, _, b, c⟩
+    exact ⟨a, b, c⟩
+  · rintro ⟨a, b, c⟩
+    exact ⟨a, by omega, b, c⟩
+
 end ImportRules

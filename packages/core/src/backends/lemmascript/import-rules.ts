@@ -29,7 +29,7 @@ export function splitAtStar(text: string): StarSplit {
 export function encloses(specifier: string, head: string, tail: string): boolean {
   // Note: the rule itself, so a proof that imports this file can apply it to a given key.
   //@ ensures \result <==> (specifier.length >= head.length + tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail)
-  return specifier.length >= head.length + tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail;
+  return specifier.length >= head.length + tail.length && specifier.length >= tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail;
 }
 
 /** Which `paths` key an alias specifier matches, its position in `keys` or -1 for none, and the text its `*` captures. */
@@ -48,7 +48,7 @@ export function chooseAlias(keys: string[], specifier: string): AliasChoice {
   //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 0 && keys[j] === specifier ==> (\result.index >= 0 && keys[\result.index] === specifier && splitAtStar(keys[\result.index]).stars === 0))
   //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> \result.index >= 0)
   //@ ensures \result.index >= 0 && splitAtStar(keys[\result.index]).stars === 1 ==> forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> (splitAtStar(keys[j]).head.length <= splitAtStar(keys[\result.index]).head.length && (j < \result.index ==> splitAtStar(keys[j]).head.length < splitAtStar(keys[\result.index]).head.length)))
-  let index = 0 - 1;
+  let index = -1;
   let exact = false;
   let longest = 0;
   let captured = "";
@@ -70,7 +70,7 @@ export function chooseAlias(keys: string[], specifier: string): AliasChoice {
         longest = 0;
         captured = "";
       }
-    } else if (key.stars === 1 && !exact && encloses(specifier, key.head, key.tail) && (index < 0 || key.head.length > longest)) {
+    } else if (key.stars === 1 && !exact && encloses(specifier, key.head, key.tail) && specifier.length >= key.tail.length && (index < 0 || key.head.length > longest)) {
       index = i;
       longest = key.head.length;
       captured = specifier.slice(key.head.length, specifier.length - key.tail.length);
@@ -124,7 +124,7 @@ export function compiledSource(path: string): CompiledSource {
   // A module path ending in .js, .mjs or .cjs names the TypeScript file it is compiled from, the same path with its final js written as ts
   //@ ensures \result.found <==> (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs"))
   //@ ensures \result.found ==> \result.source === path.slice(0, path.length - 2) + "ts"
-  if (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs")) return { found: true, source: path.slice(0, path.length - 2) + "ts" };
+  if (path.length >= 2 && (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs"))) return { found: true, source: path.slice(0, path.length - 2) + "ts" };
   return { found: false, source: "" };
 }
 
