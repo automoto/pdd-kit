@@ -23,7 +23,9 @@
 
 /**
  * The F* source scan's lexer: which text of an F* or Pulse file F* reads as code, as F*'s tokens, the text with what
- * F* doesn't read as code blanked, and the option pragmas. report.ts's scan marks what fstar-scan-rules.ts's rules pick
+ * F* doesn't read as code blanked, and the option pragmas. fstar-lexer-rules.ts, which LemmaScript proves, decides all of
+ * it from the text's units and the Unicode tables this file reads (`fstarMarks`); this file reads the tables, turns the
+ * marks back into the blanked text, the tokens and the pragmas, and reads a pragma's string as F* does. report.ts's scan marks what fstar-scan-rules.ts's rules pick
  * out of them. The lexer is a port of F*'s own lexer at the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar
  * lexes fenced blocks and `#lang-` sections with too): at each token it takes the longest match among F*'s rules, a tie
  * going to the earlier rule, so every token ends where F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
@@ -32,6 +34,7 @@
  * the line F* reports.
  */
 
+import { fstarMarks, type Tables } from "./fstar-lexer-rules.ts";
 import { isFieldName } from "./fstar-scan-rules.ts";
 import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
 
@@ -127,51 +130,16 @@ function isNewlineChar(c: number): boolean {
   return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
 }
 
-function isOpChar(c: number): boolean {
-  return c >= 0 && c < 128 && "!$%&*+-.<>=?^|~:@#\\/".includes(String.fromCharCode(c));
-}
-
-function isSymbolChar(c: number): boolean {
-  return c >= 0 && c < 128 && "!~?|&=<>$@^+-*/%.:".includes(String.fromCharCode(c));
-}
-
-/** The fixed tokens F* tries first: splices, quotations, `seq![` and the pragmas. */
-const earlyLiterals = ["%splice", "%splice_t", "`%", "`#", "`@", "seq![", "#show-options", "#set-options", "#reset-options", "#push-options", "#pop-options", "#restart-solver", "#print-effects-graph", "#check", "#eval"];
-/** The pragmas whose string sets options. */
-const optionPragmas = ["#set-options", "#reset-options", "#push-options"];
-/** The keywords F* reads together with the operator characters after them, as in `let!`. */
-const keywordOperators = ["match", "if", "let", "exists", "∃", "forall", "∀", "and", ";"];
-/** F*'s ASCII operator tokens. */
-const operatorTokens = ["~", "-", "/\\", "\\/", "<:", "$:", "<@", "(|", "|)", "#", "u#", "&", "()", "(", ")", ",", "~>", "->", "<--", "<-", "<==>", "==>", ".", "?.", "?", ".[|", ".[", ".(|", ".(", "$", "{:pattern", "{:well-founded", ":", "::", ":=", ";", "=", "%[", "returns$", "!{", "[@@@", "[@@", "[@", "[|", "{|", "[", "|>", "]", "|]", "|}", "{", "|", "}"];
-/** F*'s mixfix operator tokens. */
-const mixfixTokens = [".[]<-", ".()<-", ".(||)<-", ".[||]<-", ".[]", ".()", ".(||)", ".[||]"];
-
-function matchLit(text: string, i: number, literal: string): number {
-  return text.startsWith(literal, i) ? i + literal.length : -1;
-}
-
 function star(text: string, i: number, f: (c: number) => boolean): number {
   let j = i;
   while (f(codePointAt(text, j))) j = nextAt(text, j);
   return j;
 }
 
-function plus(text: string, i: number, f: (c: number) => boolean): number {
-  return f(codePointAt(text, i)) ? star(text, nextAt(text, i), f) : -1;
-}
-
 function matchNewline(text: string, i: number): number {
   const c = codePointAt(text, i);
   if (c === 13 && text.charCodeAt(i + 1) === 10) return i + 2;
   return isNewlineChar(c) ? nextAt(text, i) : -1;
-}
-
-function matchIdent(text: string, i: number): number {
-  return isIdentStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
-}
-
-function matchConstructor(text: string, i: number): number {
-  return isConstructorStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
 }
 
 /** Where the escape at `i` ends: `\` and one of `\"'bfntrv0`, `\x` and two hex digits, or `\u` and four; -1 for none. */
@@ -196,203 +164,7 @@ function unescape(text: string, i: number): number {
   return codePointAt(text, i + 1);
 }
 
-function matchChar(text: string, i: number): number {
-  const c = codePointAt(text, i);
-  if (c < 0) return -1;
-  return c !== 92 ? nextAt(text, i) : matchEscape(text, i);
-}
-
-function matchCharLit(text: string, i: number, withB: boolean): number {
-  if (text.charAt(i) !== "'") return -1;
-  const j = matchChar(text, i + 1);
-  if (j < 0 || text.charAt(j) !== "'") return -1;
-  if (withB) return text.charAt(j + 1) === "B" ? j + 2 : -1;
-  return j + 1;
-}
-
-function matchInteger(text: string, i: number): number {
-  return plus(text, i, isDigit);
-}
-
-function matchXInteger(text: string, i: number): number {
-  if (text.charAt(i) !== "0") return -1;
-  const c = text.charAt(i + 1);
-  if (c === "x" || c === "X") return plus(text, i + 2, isHex);
-  if (c === "o" || c === "O") return plus(text, i + 2, d => d >= 48 && d <= 55);
-  if (c === "b" || c === "B") return plus(text, i + 2, d => d === 48 || d === 49);
-  return -1;
-}
-
-function anyIntegerEnds(text: string, i: number): number[] {
-  return [matchInteger(text, i), matchXInteger(text, i)].filter(e => e >= 0);
-}
-
-function matchIntSuffix(text: string, i: number, suffix: string): number {
-  return Math.max(-1, ...anyIntegerEnds(text, i).map(e => matchLit(text, e, suffix)));
-}
-
-function matchIntUSuffix(text: string, i: number, suffix: string): number {
-  return Math.max(-1, ...anyIntegerEnds(text, i).map(e => (text.charAt(e) === "u" || text.charAt(e) === "U" ? matchLit(text, e + 1, suffix) : -1)));
-}
-
-function matchFloatp(text: string, i: number): number {
-  const j = matchInteger(text, i);
-  return j < 0 || text.charAt(j) !== "." ? -1 : star(text, j + 1, isDigit);
-}
-
-function skipSign(text: string, k: number): number {
-  return text.charAt(k) === "+" || text.charAt(k) === "-" ? k + 1 : k;
-}
-
-function isE(c: string): boolean {
-  return c === "e" || c === "E";
-}
-
-function matchFloate(text: string, i: number): number {
-  const j = matchInteger(text, i);
-  if (j < 0) return -1;
-  const exponent = (k: number) => (isE(text.charAt(k)) ? matchInteger(text, skipSign(text, k + 1)) : -1);
-  const withDot = text.charAt(j) === "." ? exponent(star(text, j + 1, isDigit)) : -1;
-  return Math.max(exponent(j), withDot);
-}
-
-function matchReal(text: string, i: number): number {
-  const j = matchFloatp(text, i);
-  return j >= 0 && text.charAt(j) === "R" ? j + 1 : -1;
-}
-
-/** A number with identifier characters after it, which F* rejects. */
-function matchBadNumber(text: string, i: number): number {
-  const xi = matchXInteger(text, i);
-  const xieee = xi >= 0 ? matchLit(text, xi, "LF") : -1;
-  const j = matchInteger(text, i);
-  const floatpMin = j >= 0 && text.charAt(j) === "." ? j + 1 : -1;
-  const exponentMin = (k: number) => {
-    if (!isE(text.charAt(k))) return -1;
-    const d = skipSign(text, k + 1);
-    return isDigit(text.charCodeAt(d)) ? d + 1 : -1;
-  };
-  const floateMin = j < 0 ? -1 : floatpMin < 0 ? exponentMin(j) : Math.max(exponentMin(j), exponentMin(star(text, floatpMin, isDigit)));
-  const ends = [j, xi, matchFloatp(text, i), matchFloate(text, i), xieee, floatpMin, floateMin];
-  return Math.max(-1, ...ends.map(e => (e < 0 ? -1 : plus(text, e, isIdentChar))));
-}
-
-/** Where the double-backtick identifier at `i` ends: two backticks, one or more characters other than a line end, a backtick only before such a character, and two backticks. */
-function matchBacktickIdent(text: string, i: number): number {
-  if (text.charAt(i) !== "`" || text.charAt(i + 1) !== "`") return -1;
-  const ok = (c: number) => c >= 0 && c !== 96 && !isNewlineChar(c);
-  let j = i + 2;
-  let n = 0;
-  for (;;) {
-    const c = codePointAt(text, j);
-    if (ok(c)) j = nextAt(text, j);
-    else if (c === 96 && ok(codePointAt(text, j + 1))) j = nextAt(text, j + 1);
-    else return n > 0 && c === 96 && text.charAt(j + 1) === "`" ? j + 2 : -1;
-    n++;
-  }
-}
-
-/** Where `[i, e)` stops: at its first `//`, which starts a line comment even inside an operator. */
-function noComment(text: string, i: number, e: number): number {
-  for (let j = i; j + 1 < e; j++) if (text.charAt(j) === "/" && text.charAt(j + 1) === "/") return j;
-  return e;
-}
-
 export type Rule = "any" | "code" | "ident" | "name" | "backtick" | "white" | "early" | "block" | "lang" | "keywordOperator" | "comment" | "inFStar" | "lineComment" | "string" | "greater" | "operator";
-
-/** F*'s choice of token at `i`: the longest match among its rules, a tie going to the earlier rule, and where it ends. */
-function select(text: string, i: number): { rule: Rule; end: number } {
-  const c = codePointAt(text, i);
-  if (c === 32 || c === 9 || c === 11 || c === 12) return { rule: "white", end: plus(text, i, isAnyWhite) };
-  if (c === 10 || c === 13) return { rule: "white", end: matchNewline(text, i) };
-  let rule: Rule = "any";
-  let end = -1;
-  const attempt = (r: Rule, e: number) => {
-    if (e > i && e > end) {
-      rule = r;
-      end = e;
-    }
-  };
-  for (const literal of earlyLiterals) attempt("early", matchLit(text, i, literal));
-  if (c === 96) {
-    const e = matchLit(text, i, "```");
-    if (e >= 0) attempt("block", matchIdent(text, e));
-  }
-  if (c === 35) {
-    const e = matchLit(text, i, "#lang-");
-    if (e >= 0) attempt("lang", matchIdent(text, e));
-  }
-  if (c === 95) for (const literal of ["__SOURCE_FILE__", "__LINE__", "__FILELINE__"]) attempt("code", matchLit(text, i, literal));
-  if (c >= 128) {
-    attempt("white", plus(text, i, isAnyWhite));
-    attempt("white", matchNewline(text, i));
-  }
-  if (c === 39) {
-    attempt("code", matchCharLit(text, i, false));
-    attempt("code", matchCharLit(text, i, true));
-  }
-  attempt("code", c === 96 ? i + 1 : -1);
-  for (const literal of keywordOperators) {
-    const e = matchLit(text, i, literal);
-    if (e >= 0) attempt("keywordOperator", plus(text, e, isOpChar));
-  }
-  if (c === 59) attempt("code", matchLit(text, i, ";;"));
-  attempt("ident", matchIdent(text, i));
-  attempt("name", matchConstructor(text, i));
-  if (isDigit(c)) {
-    attempt("code", Math.max(-1, ...anyIntegerEnds(text, i)));
-    attempt("code", Math.max(matchIntUSuffix(text, i, "y"), matchIntSuffix(text, i, "z")));
-    attempt("code", matchIntSuffix(text, i, "y"));
-    for (const suffix of ["s", "l", "L"]) {
-      attempt("code", matchIntUSuffix(text, i, suffix));
-      attempt("code", matchIntSuffix(text, i, suffix));
-    }
-    attempt("code", matchIntSuffix(text, i, "sz"));
-    attempt("code", matchReal(text, i));
-    attempt("code", matchBadNumber(text, i));
-  }
-  if (c === 40) attempt("comment", matchLit(text, i, "(*"));
-  if (c === 47) {
-    attempt("inFStar", matchLit(text, i, "// IN F*:"));
-    attempt("lineComment", matchLit(text, i, "//"));
-  }
-  attempt("string", c === 34 ? i + 1 : -1);
-  if (c === 96) attempt("backtick", matchBacktickIdent(text, i));
-  if (c === 60) attempt("code", matchLit(text, i, "<|"));
-  if (c === 124) attempt("code", matchLit(text, i, "|>"));
-  if (c === 46) attempt("code", matchLit(text, i, ".."));
-  for (const literal of operatorTokens) attempt("code", matchLit(text, i, literal));
-  if (isOpChar(c)) {
-    const after = (e: number) => (e < 0 ? -1 : star(text, e, isSymbolChar));
-    const oneOf = (chars: string) => (chars.includes(String.fromCharCode(c)) ? i + 1 : -1);
-    attempt("code", c === 60 ? i + 1 : -1);
-    attempt("greater", c === 62 ? star(text, i + 1, isSymbolChar) : -1);
-    attempt("operator", after(matchLit(text, i, "**")));
-    attempt("operator", after(matchLit(text, i, "|->")));
-    for (const chars of ["!~?", "|", "&", "=<", "$", "@^", "+-", "*/%"]) attempt("operator", after(oneOf(chars)));
-  }
-  if (c >= 128) attempt("code", inCategory(c, mathSymbol) ? nextAt(text, i) : -1);
-  for (const literal of mixfixTokens) attempt("code", matchLit(text, i, literal));
-  return { rule, end };
-}
-
-/** Where the comment whose body starts at `i` ends: comments nest, and one F* never closes ends with the text. */
-function commentEnd(text: string, i: number): number {
-  let depth = 1;
-  let j = i;
-  while (j < text.length) {
-    if (text.startsWith("(*", j)) {
-      depth++;
-      j += 2;
-    } else if (matchNewline(text, j) >= 0) j = matchNewline(text, j);
-    else if (text.startsWith("*)", j)) {
-      depth--;
-      j += 2;
-      if (depth === 0) return j;
-    } else j = nextAt(text, j);
-  }
-  return j;
-}
 
 /** The string whose body starts at `i`: where its body ends, whether a quote closes it, and its value with the escapes read. */
 function stringLiteral(text: string, i: number): { body: number; closed: boolean; value: string } {
@@ -417,69 +189,79 @@ function stringLiteral(text: string, i: number): { body: number; closed: boolean
   }
 }
 
-function blank(text: string): string {
-  return text.replace(/[^\n]/g, " ");
+/** The rule each token mark stands for (see `fstarMarks`). */
+const markRules: Record<string, Rule> = {
+  a: "any", b: "backtick", c: "code", e: "early", g: "greater", i: "ident", k: "block", l: "lang", n: "name", o: "operator", p: "early", s: "string", v: "string", w: "keywordOperator",
+};
+
+/**
+ * `text` as fstar-lexer-rules.ts reads it: `units`, each UTF-16 unit that is ASCII as itself and each other as U+007F,
+ * and the tables, each set at a code point's first unit from F*'s Unicode tables (see `Tables`).
+ */
+function unitsOf(text: string): { units: string; tables: Tables } {
+  const units: string[] = [];
+  const columns: string[][] = [[], [], [], [], [], [], [], []];
+  for (let i = 0; i < text.length; ) {
+    const c = codePointAt(text, i);
+    const width = c > 0xffff ? 2 : 1;
+    const flags = [
+      isIdentStart(c),
+      isIdentChar(c),
+      isConstructorStart(c),
+      isAnyWhite(c),
+      false,
+      c >= 128 && inCategory(c, mathSymbol),
+      c === 0x2203 || c === 0x2200,
+      width === 2,
+    ];
+    for (let unit = 0; unit < width; unit++) {
+      const code = text.charCodeAt(i + unit);
+      units.push(code < 128 ? text.charAt(i + unit) : "\u007f");
+      flags.forEach((flag, k) => columns[k]!.push(k === 4 ? (unit === 0 && c === 13 ? "2" : unit === 0 && isNewlineChar(c) ? "1" : "0") : unit === 0 && flag ? "1" : "0"));
+    }
+    i += width;
+  }
+  const [identStart, identChar, ctorStart, white, lineBreak, math, quant, wide] = columns.map(column => column.join(""));
+  return { units: units.join(""), tables: { identStart: identStart!, identChar: identChar!, ctorStart: ctorStart!, white: white!, lineBreak: lineBreak!, math: math!, quant: quant!, wide: wide! } };
 }
 
 /** `text` lexed as F* lexes it from its start: the text with comments and string bodies blanked, the tokens F* reads as code, and its option pragmas. */
 export function lex(text: string): { blanked: string; tokens: Token[]; pragmas: Pragma[] } {
+  const { units, tables } = unitsOf(text);
+  const marks = fstarMarks(units, tables);
   let blanked = "";
+  for (let k = 0; k < text.length; k++) blanked += (marks[k] === "#" || marks[k] === "*") && text[k] !== "\n" ? " " : text[k];
   const tokens: Token[] = [];
-  const pragmas: Pragma[] = [];
-  let pending: Pragma | undefined;
-  let i = 0;
-  while (i < text.length) {
-    const { rule, end: matched } = select(text, i);
-    const end = matched > i ? matched : nextAt(text, i);
-    if (rule === "white" || rule === "inFStar") {
-      blanked += text.slice(i, end);
-      i = end;
+  const letters: string[] = [];
+  for (let k = 0; k < marks.length; ) {
+    const letter = marks[k]!;
+    if (!(letter in markRules)) {
+      k++;
       continue;
     }
-    if (rule === "comment") {
-      const e = commentEnd(text, end);
-      blanked += blank(text.slice(i, e));
-      i = e;
-      continue;
-    }
-    const truncated = rule === "operator" || rule === "keywordOperator" ? noComment(text, i, end) : rule === "greater" ? noComment(text, i + 1, end) : end;
-    if (rule === "lineComment" || truncated === i) {
-      const e = star(text, i, c => c >= 0 && !isNewlineChar(c));
-      blanked += blank(text.slice(i, e));
-      i = e;
-      continue;
-    }
-    if (pending !== undefined && rule === "string") pending.options = stringLiteral(text, end).value;
-    pending = undefined;
-    if (rule === "early" && optionPragmas.includes(text.slice(i, end))) {
-      pending = { at: i, options: undefined };
-      pragmas.push(pending);
-    }
-    if (rule === "string") {
-      const literal = stringLiteral(text, end);
-      const e = literal.closed ? literal.body + 1 : literal.body;
-      blanked += `"${blank(text.slice(end, literal.body))}${literal.closed ? "\"" : ""}`;
-      tokens.push({ start: i, end: e, rule });
-      i = e;
-    } else if (rule === "block") {
-      const close = text.indexOf("```", end);
-      const stop = close < 0 ? text.length : close;
-      const inner = lex(text.slice(end, stop));
-      blanked += text.slice(i, end) + inner.blanked + (close < 0 ? "" : "```");
-      tokens.push({ start: i, end, rule });
-      for (const token of inner.tokens) tokens.push({ start: token.start + end, end: token.end + end, rule: token.rule });
-      for (const pragma of inner.pragmas) pragmas.push({ at: pragma.at + end, options: pragma.options });
-      if (close >= 0) tokens.push({ start: close, end: close + 3, rule });
-      i = close < 0 ? stop : close + 3;
-    } else {
-      blanked += text.slice(i, truncated);
-      tokens.push({ start: i, end: truncated, rule });
-      i = truncated;
-    }
+    const inString = letter === "s" || letter === "v";
+    let end = k + 1;
+    while (end < marks.length && (marks[end] === "-" || (inString && marks[end] === "*"))) end++;
+    tokens.push({ start: k, end, rule: markRules[letter]! });
+    letters.push(letter);
+    k = end;
   }
+  const pragmas: Pragma[] = [];
+  tokens.forEach((token, index) => {
+    if (letters[index] !== "p") return;
+    const next = tokens[index + 1];
+    let options: string | undefined;
+    if (next !== undefined && letters[index + 1] === "v") {
+      let body = next.start + 1;
+      while (body < marks.length && marks[body] === "*") body++;
+      options = stringLiteral(text.slice(0, body), next.start + 1).value;
+    }
+    pragmas.push({ at: token.start, options });
+  });
   return { blanked, tokens, pragmas };
 }
 
+/**
 /**
  * `source` with what F* doesn't read as code blanked: each character of a comment and of a string's body becomes a
  * space, except a line feed, which stays. Everything else, the quotes around strings included, is kept as it is, so
