@@ -221,6 +221,93 @@ test("a refuted test's run whose output the runner cut short judges nothing, wha
     assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
 
+// The evidence-ablation suite for Verus's check step (refuteRuns, which mutate's check runs through refutedTests): a
+// refuted test counts as refuted only on Verus's rejection inside it, and as verified only on Verus's clean results that
+// list it with the VIR log telling which function it is. On a crate whose refuted test Verus rejects in its integration
+// test, and on the same crate where Verus verifies it, each piece of that run's evidence is changed in turn: every variant
+// must leave the test unattributed (or the run interrupted), name why, and leave the ledger exactly one problem short of
+// justified, plus the line of any output it couldn't read whole.
+test("Verus's check step, evidence ablation: each piece of the evidence a refuted test's run gives, changed in turn, leaves the test neither refuted nor verified, naming why", async () => {
+    const workspace = resolve("/x");
+    const file = (path: string) => resolve(workspace, path);
+    const entry = { id: packageId("counter"), name: "counter", targets: [{ kind: ["lib"], name: "counter", src_path: file("src/lib.rs") }, { kind: ["test"], name: "spots", src_path: file("tests/spots.rs") }] };
+    const items = [{ name: "t", fn: "t", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: file("tests/spots.rs") }];
+    const spots = { crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] } };
+    /**
+     * What one run gives: its exit status, its output, the VIR log it writes (none when undefined), and whether the runner
+     * cut it short; and, when the run asked for a VIR log gives otherwise, what that run gave (`logged`).
+     */
+    type Given = { exit_code: number | null; stdout: string; log?: string; truncated?: true; logged?: Given };
+    const ownLog = verusLog([{ path: "spots::t", file: "tests/spots.rs", line: 2 }]);
+    const baselines: Record<"refuted" | "verified", Given> = {
+        // Verus rejects the test inside it: an error at its line 3.
+        refuted: { exit_code: 1, stdout: verusRunOutput({ ...spots, errors: [{ file: "tests/spots.rs", line: 3 }] }), log: ownLog },
+        // Verus verifies the test: its results list it, and the log says it is the function at tests/spots.rs:2.
+        verified: { exit_code: 0, stdout: verusRunOutput({ ...spots, functions: ["spots::t", "vstd::pervasive::runtime_assert"] }), log: ownLog },
+    };
+    /** The library's run, which doesn't compile the integration test: its log declares no function of it. */
+    const library: Given = { exit_code: 0, stdout: verusRunOutput({ crate: "counter", functions: ["counter::other"] }), log: verusLog([{ path: "counter::other", file: "src/lib.rs", line: 1 }]) };
+    const account = async (spotsRun: Given) => {
+        const run: RunCommand = async argv => {
+            if (argv[1] === "clean") return { exit_code: 0, stdout: "", stderr: "", timed_out: false };
+            const logs = argv.includes("--log-dir") ? argv[argv.indexOf("--log-dir") + 1]! : undefined;
+            const given = argv.includes("--lib") ? library : logs !== undefined ? spotsRun.logged ?? spotsRun : spotsRun;
+            if (logs !== undefined && given.log !== undefined) await writeFile(join(logs, "crate.vir"), given.log);
+            return { exit_code: given.exit_code, stdout: given.stdout, stderr: "", timed_out: false, ...given.truncated ? { stdout_truncated: true as const } : {} };
+        };
+        const ledger = new TrustLedger();
+        const ran = await refuteRuns(ledger, workspace, entry, items, run, workspace, path => pathFrom(workspace, path));
+        return { ...ran, verdict: ledger.verdict() };
+    };
+    for (const [baseline, given] of Object.entries(baselines)) {
+        const whole = await account(given);
+        assert.equal(whole.outcome, baseline, whole.lines.join("\n"));
+    }
+    /** One variant: a change to the integration test's run, the outcome it must give, why, and how many problems the ledger counts. */
+    type Variant = { name: string; baseline: "refuted" | "verified"; change: (given: Given) => Given; why: RegExp; outcome?: "unattributed" | "interrupted"; problems?: number };
+    const document = (stdout: string) => stdout.split("\n").findIndex(line => line.startsWith("{") && !line.includes("\"reason\"")) ;
+    const withoutDocument = (stdout: string) => {
+        const lines = stdout.split("\n");
+        const at = document(stdout);
+        const end = lines.findIndex((line, index) => index > at && line === "}");
+        return [...lines.slice(0, at), ...lines.slice(end + 1)].join("\n");
+    };
+    const variants: Variant[] = [
+        { name: "the run exiting 0 with its error", baseline: "refuted", change: given => ({ ...given, exit_code: 0 }), why: /the run exits 0 with 1 error\(s\)/ },
+        { name: "the run exiting 1 with no error", baseline: "refuted", change: given => ({ ...given, stdout: verusRunOutput(spots) }), why: /the run exits 1 with no verification error/ },
+        { name: "its error outside the test", baseline: "refuted", change: given => ({ ...given, stdout: verusRunOutput({ ...spots, errors: [{ file: "tests/spots.rs", line: 9 }] }) }), why: /1 verification error\(s\), none of them inside the refuted test/ },
+        { name: "its error another package's", baseline: "refuted", change: given => ({ ...given, stdout: verusRunOutput({ ...spots, package: "other", errors: [{ file: "tests/spots.rs", line: 3 }] }) }), why: /none of them inside the refuted test/ },
+        { name: "a line nothing reads in its output", baseline: "refuted", change: given => ({ ...given, stdout: `${given.stdout}a line nothing reads\n` }), why: /its output holds records that can't be read/, problems: 2 },
+        { name: "its output cut short", baseline: "refuted", change: given => ({ ...given, truncated: true }), why: /the runner cut its output short/, problems: 2 },
+        { name: "Verus's results taken away", baseline: "refuted", change: given => ({ ...given, stdout: withoutDocument(given.stdout) }), why: /Verus wrote no results for spots/ },
+        { name: "Verus's results given twice", baseline: "refuted", change: given => ({ ...given, stdout: `${given.stdout}${given.stdout}` }), why: /Verus wrote 2 results for spots/ },
+        { name: "a VIR error", baseline: "refuted", change: given => ({ ...given, stdout: verusRunOutput({ ...spots, vir: true, errors: [{ file: "tests/spots.rs", line: 3 }] }) }), why: /Verus stopped at a VIR error/ },
+        // As the pinned Verus does when its VIR printer meets a name it can't print: the run with the log stops before it
+        // verifies anything, and the account runs it again without the log. Here the first run's output also held a line
+        // nothing reads, so the second run's rejection, whole, is no evidence.
+        { name: "the first of two runs, the one asking for a VIR log, held a line nothing reads", baseline: "refuted", change: given => ({ ...given, logged: { exit_code: 101, stdout: `${verusRunOutput(spots)}a line nothing reads\n` } }), why: /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --test spots run couldn't be read whole/m, problems: 2 },
+        { name: "the run stopped by a signal", baseline: "refuted", change: given => ({ ...given, exit_code: null }), why: /the run was stopped by a signal/, outcome: "interrupted" },
+        { name: "the run exiting 127", baseline: "refuted", change: given => ({ ...given, exit_code: 127 }), why: /the run exited 127, a program that couldn't run/, outcome: "interrupted" },
+        { name: "its VIR log taken away", baseline: "verified", change: ({ log: _, ...given }) => given, why: /Verus wrote no VIR log that can be read/ },
+        { name: "its VIR log declaring two functions of the test's name inside it", baseline: "verified", change: given => ({ ...given, log: verusLog([{ path: "spots::t", file: "tests/spots.rs", line: 2 }, { path: "spots::inner::t", file: "tests/spots.rs", line: 3 }]) }), why: /declares 2 functions of the test's name inside it/ },
+        { name: "its results not listing the test", baseline: "verified", change: given => ({ ...given, stdout: verusRunOutput(spots) }), why: /Verus's results for spots don't list spots::t/ },
+        { name: "the run exiting 0 with an error", baseline: "verified", change: given => ({ ...given, stdout: verusRunOutput({ ...spots, functions: ["spots::t"], errors: [{ file: "tests/spots.rs", line: 3 }] }) }), why: /the run exits 0 with 1 error\(s\)/ },
+        { name: "a line nothing reads in its output", baseline: "verified", change: given => ({ ...given, stdout: `${given.stdout}a line nothing reads\n` }), why: /its output holds records that can't be read/, problems: 2 },
+        { name: "its output cut short", baseline: "verified", change: given => ({ ...given, truncated: true }), why: /the runner cut its output short/, problems: 2 },
+        { name: "Verus's results taken away", baseline: "verified", change: given => ({ ...given, stdout: withoutDocument(given.stdout) }), why: /Verus wrote no results for spots/ },
+    ];
+    /** Each variant that left the test refuted or verified, or whose line or count of problems wasn't the one it causes. */
+    const held: string[] = [];
+    // Each account here only reads what the stand-in runs give it, so the variants run on every system.
+    for (const variant of variants) {
+        const ran = await account(variant.change(baselines[variant.baseline]));
+        const lines = ran.lines.join("\n");
+        const counted = ran.verdict.lines.at(-1) === `trust account: ${variant.problems ?? 1} problem(s): read the lines above`;
+        if (ran.outcome !== (variant.outcome ?? "unattributed") || !counted || !variant.why.test(lines)) held.push(`${variant.baseline}, ${variant.name}: ${ran.outcome}\n${lines}\n${ran.verdict.lines.join("\n")}`);
+    }
+    assert.deepEqual(held, []);
+});
+
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
 // until the answer it rules out follows would pass. The check's step runs each one alone, as prove's account does.
 test("Verus's check step runs each refuted test alone in each test target, and counts it refuted only when Verus's error is inside it", { skip: process.platform === "win32" ? "the stand-in cargo is an sh script" : false }, async () => {

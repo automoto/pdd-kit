@@ -1944,6 +1944,9 @@ async function lemmascriptAblations(t: TestContext, ablations: readonly Lemmascr
 
 const exits = (result: RunResult): RunResult => ({ ...result, code: 1, stderr: `${result.stderr}error: stopped\n` });
 const unreadLine = (result: RunResult): RunResult => ({ ...result, stdout: `${result.stdout}\na line nothing reads\n` });
+/** A message line Lean printed, cut short before its end, so it isn't JSON. */
+const garbled = (result: RunResult): RunResult => ({ ...result, stdout: `{"severity":"error","data":"a message cut short\n${result.stdout}` });
+const cutShort = `line 1 isn't JSON: \\{"severity":"error","data":"a message cut short$`;
 /** What a run printed, its line `at` (from 0, among the lines that aren't blank) taken away. */
 const without = (at: number) => (result: RunResult): RunResult => {
   const lines = result.stdout.split("\n").filter(line => line.trim());
@@ -1990,9 +1993,6 @@ test("LemmaScript, evidence ablation, Lean: lake build, each line of Lean's audi
   const unbuilt = (why: string) => ["src/clamp.ts", "src/clamp.test.ts"].map(file => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")} didn't run: lake build of its Lake package's modules ${why}`, "m"));
   const refuted = unproved("src/clamp.test.ts", "refuted", "refuted");
   const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
-  /** A message line Lean printed, cut short before its end, so it isn't JSON. */
-  const garbled = (result: RunResult): RunResult => ({ ...result, stdout: `{"severity":"error","data":"a message cut short\n${result.stdout}` });
-  const cutShort = `line 1 isn't JSON: \\{"severity":"error","data":"a message cut short$`;
   const ablations: LemmascriptAblation[] = [
     { name: "lake build exiting 1", run: "lake build", change: exits, shows: [...unbuilt("exited 1: error: stopped"), ...everyUnproved], problems: 7 },
     { name: "a declaration using sorry in lake build's output", run: "lake build", change: result => ({ ...result, stdout: `${result.stdout}\nwarning: clamp.proof.lean:3:8: declaration uses 'sorry'` }), shows: [...unbuilt("reports a declaration that uses sorry"), ...everyUnproved], problems: 7 },
@@ -2024,6 +2024,74 @@ test("LemmaScript, evidence ablation, Lean: lake build, each line of Lean's audi
     { name: "a message cut short in Lean's check of the refuted SPOT", run: "lake lean <copy>.check.lean", change: garbled, shows: [unchecked(`a message Lean printed about the check doesn't have the shape of one: ${cutShort}`), refuted], problems: 2 },
   ];
   await lemmascriptAblations(t, ablations);
+});
+
+// mutate's check step for LemmaScript (refuteSpots) judges a unit's refuted SPOTs from its test file alone: refuted when
+// Lean proves none of them, verified when it proves one, and unattributed when one can't be checked. A mutant counts as
+// killed when they're verified and as survived when they're refuted, so a verdict that a change to Lean's runs leaves
+// standing kills a mutant, or lets one through, on nothing. On the unit whose refuted SPOT Lean doesn't prove, and on the
+// same unit where Lean proves it, each run of the check, and what it needs, is changed in turn: every variant must make
+// the step unattributed, print the line that names why, and count exactly the problems it causes.
+test("LemmaScript, evidence ablation, mutate's check step: each run that checks the refuted SPOT, and each thing it needs, changed in turn, leaves the SPOT neither refuted nor verified, naming why", async t => {
+  const root = realpathSync.native(await project(t, lemmascriptUnit));
+  const noTools = temporary("pdd-kit-refute-no-tools-");
+  const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
+  const refutedUnproved = /^UNPROVED {3}src\/clamp\.test\.ts {2}refuted refuted in src\/clamp\.test\.ts: /m;
+  /** One variant: a change to every run `run` names, or the fake Lean's own answer, or the project or the step's environment. */
+  type Variant = { name: string; run?: string; change?: (result: RunResult) => RunResult; refute?: FakeRefute; file?: { path: string; change: (text: string) => string | undefined }; env?: NodeJS.ProcessEnv; shows: RegExp[]; problems: number; refutedOnly?: true; windows?: true };
+  const variants: Variant[] = [
+    { name: "lsc gen of the copy exiting 1", windows: true, run: "lsc gen <copy>.ts", change: exits, shows: [unchecked("lsc gen exited 1: error: stopped$")], problems: 2 },
+    ...["types", "spec", "def"].map((part): Variant => ({ name: `lake lean of the copy's ${part} module exiting 1`, run: `lake lean <copy>.${part}.lean`, change: exits, shows: [unchecked(`the scratch copy's ${part} doesn't build: lake lean exited 1: error: stopped$`)], problems: 2 })),
+    { name: "a message cut short in the copy's types build", run: "lake lean <copy>.types.lean", change: garbled, shows: [unchecked(`the scratch copy's types doesn't build: a message Lean printed doesn't have the shape of one: ${cutShort}`)], problems: 2 },
+    { name: "Lean's reading of the proof exiting 1", run: "lake env lean --run PddKitCommands.lean", change: exits, shows: [unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, exited 1: error: stopped$")], problems: 2 },
+    { name: "a line nothing reads in Lean's reading of the proof", run: "lake env lean --run PddKitCommands.lean", change: unreadLine, shows: [/^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: a line nothing reads$/m, unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, isn't whole: it printed the UNREAD lines above$")], problems: 3 },
+    { name: "the check's exit status turned around", run: "lake lean <copy>.check.lean", change: result => ({ ...result, code: result.code === 0 ? 1 : 0 }), shows: [unchecked("lake lean exited [01] with [01] error\\(s\\): ")], problems: 2 },
+    { name: "a message cut short in the check", windows: true, run: "lake lean <copy>.check.lean", change: garbled, shows: [unchecked(`a message Lean printed about the check doesn't have the shape of one: ${cutShort}`)], problems: 2 },
+    { name: "an error outside the blocks", refute: { stray: true }, shows: [unchecked("Lean reports an error outside them, in the test's own Lean the check runs again, at line ")], problems: 2 },
+    { name: "an error in another file", refute: { elsewhere: true }, shows: [unchecked("Lean reports an error in \\S*clamp\\.test\\.spec\\.lean, not the check: ")], problems: 2 },
+    { name: "the control proved with sorry", refute: { control: "sorry" }, shows: [unchecked("the check's control, the SPOT inside, doesn't prove there, so a refuted SPOT that doesn't prove there says nothing$")], problems: 2 },
+    { name: "the control's axioms never printed", refute: { control: "unprinted" }, shows: [unchecked("the check's control, the SPOT inside, doesn't prove there")], problems: 2 },
+    { name: "the refuted SPOT's error a column away from its marker", refutedOnly: true, refute: { blocks: { refuted: "misplaced" } }, shows: [/^PROBLEM {4}refuted {2}src\/clamp\.test\.ts:13 {2}with its \/\/@ skip off, Lean didn't reach its claim: /m], problems: 2 },
+    { name: "the Lake package's lakefile taken away", file: { path: "lakefile.lean", change: () => undefined }, shows: [/^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m], problems: 2 },
+    { name: "the Lake package naming another Lean toolchain", file: { path: "lean-toolchain", change: () => "leanprover/lean4:v4.30.0\n" }, shows: [unchecked("\\S*lean-toolchain names leanprover/lean4:v4\\.30\\.0, not leanprover/lean4:v\\S+, the toolchain PDD Kit pins and checks")], problems: 2 },
+    { name: "no pinned lsc in the tools folder", env: { ...process.env, PDD_KIT_TOOLS_HOME: noTools }, shows: [unchecked("the pinned lsc can't run: ")], problems: 2 },
+  ];
+  const step = (refute: FakeRefute, variant: Partial<Variant> = {}) => refuteSpots({
+    files: lemmascriptAnswers.files.map(file => join(root, file)), root, typescript: checkoutTypeScript, ...variant.env === undefined ? {} : { env: variant.env },
+    run: async (argv, cwd, env) => {
+      const answer = await fakeRun({ ...lemmascriptAnswers, refute: { ...refute, ...variant.refute, blocks: { ...refute.blocks, ...variant.refute?.blocks } } })(argv, cwd, env);
+      return variant.run !== undefined && lemmascriptRunKey(asLsc(argv)) === variant.run ? variant.change!(answer) : answer;
+    },
+  });
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  const start = await holds();
+  /** Each variant that left the SPOT refuted or verified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  for (const [baseline, refute] of [["refuted", {}], ["verified", { blocks: { refuted: "proves" } }]] as const) {
+    const whole = await step(refute);
+    assert.equal(whole.outcome, baseline, whole.lines.join("\n"));
+    for (const variant of variants.filter(entry => (baseline === "refuted" || !entry.refutedOnly) && (process.platform !== "win32" || entry.windows))) {
+      const path = variant.file === undefined ? undefined : join(root, variant.file.path);
+      const text = path === undefined ? undefined : await readFile(path, "utf8");
+      if (path !== undefined) {
+        const changed = variant.file!.change(text!);
+        if (changed === undefined) await rm(path);
+        else await writeFile(path, changed);
+      }
+      const result = await step(refute, variant);
+      const lines = result.lines.join("\n");
+      const counted = result.lines.at(-1) === `trust account: ${variant.problems} problem(s): read the lines above`;
+      if (result.outcome !== "unattributed" || !counted || ![...variant.shows, refutedUnproved].every(line => line.test(lines))) held.push(`${baseline}, ${variant.name}: ${result.outcome}\n${lines}`);
+      // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+      if (path !== undefined) await writeFile(path, text!);
+      assert.deepEqual(await holds(), start, `${baseline}, ${variant.name}: the project holds what it held at the start`);
+    }
+  }
+  assert.deepEqual(held, []);
 });
 
 test("LemmaScript: an extern a test's Lean declares for a function its core imports is read through every import the test reaches, proved only when they all name one checked definition whose contract is the axiom, and carried only by an import in a checked file", async t => {
