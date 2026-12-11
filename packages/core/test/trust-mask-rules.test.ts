@@ -7,7 +7,7 @@ import { maskSource, readSourceText, type Language, type LineComment } from "../
 
 // The masking as sites.ts wrote it before its rules had a core of their own, with regular expressions for character
 // literals and white space. The core's masking must read every source the same. sites.ts reads a C source otherwise,
-// as every C dialect does (c-comments.ts, tested against clang in packages/core/test/trust-c-comments.test.ts), so C is compared
+// as every C dialect does (c-rules.ts, tested against clang in packages/core/test/trust-c-comments.test.ts), so C is compared
 // through the core's own reading.
 /** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
 function earlierQuotedEnd(text: string, at: number, quote: string): number {

@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { cDialects, readC } from "../src/backends/trust-kit/c-comments.ts";
+import { gnuC17, gnuC23, isoC17, isoC23, readCText } from "../src/backends/trust-kit/c-rules.ts";
 import { maskSource } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -63,18 +63,18 @@ const pieces = ["//", "/*", "*/", "\"", "'", "\\", "\n", "\\\n", "??/", "??/\n",
 
 test("in each C dialect, the reading records a line comment exactly where clang's raw lexer starts one", { skip }, () => {
   const folder = temporary("pdd-kit-c-comments-");
-  for (const dialect of cDialects) {
-    const std = clangStd(dialect.std, folder);
+  // Each dialect, read with clang's lexer (2).
+  for (const [name, read] of [["c17", isoC17(2)], ["gnu17", gnuC17(2)], ["c23", isoC23(2)], ["gnu23", gnuC23(2)]] as const) {
+    const std = clangStd(name, folder);
     for (const text of seededTexts(20261210, 60, pieces, 12)) {
-      const read = readC(text, dialect, "clang").comments.map(comment => comment.start);
-      assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
+      assert.deepEqual(readCText(text, read).starts, clangLineComments(text, std, folder), JSON.stringify([name, text]));
     }
   }
 });
 
 test("a C source's line comments are comments in every dialect clang reads, preprocessor lines and trigraphs among them", { skip }, () => {
   const folder = temporary("pdd-kit-c-comments-");
-  const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
+  const stds = ["c17", "gnu17", "c23", "gnu23"].map(std => clangStd(std, folder));
   let recorded = 0;
   // $, letters past ASCII and universal character names, which gcc and clang may take into an identifier or a number.
   const unsettled = ["$", "é", "©", "\\u00A9", "\\u00e9", "1", "R\"", "#if 0\n"];

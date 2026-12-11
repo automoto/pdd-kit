@@ -5,11 +5,11 @@
  * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
  * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
  * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
- * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * clang lex alike (c-rules.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
  * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
-import { maskC } from "./c-comments.ts";
+import { agreeReadings, commentLines } from "./c-rules.ts";
 import { attributeLineFlags, maskText } from "./trust-mask-rules.ts";
 import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
@@ -32,7 +32,11 @@ export const writtenText = (source: SourceText) => source.lines.map((line, index
 
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
-  if (language === "c") return maskC(text);
+  if (language === "c") {
+    const agreed = agreeReadings(text);
+    const lines = commentLines(text, agreed.starts);
+    return { code: agreed.code, uncommented: agreed.uncommented, comments: agreed.starts.map((start, index) => ({ line: lines[index]!, text: text.slice(start, agreed.ends[index]) })) };
+  }
   const masked = maskText(text, language !== "typescript", language === "csharp");
   const comments = masked.starts.map((start, index) => ({ line: masked.lines[index]!, text: text.slice(start, masked.ends[index]) }));
   return { code: masked.code, uncommented: masked.uncommented, comments };
