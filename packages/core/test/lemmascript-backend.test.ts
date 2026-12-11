@@ -23,7 +23,7 @@ import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean
 import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
-import { attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
+import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
@@ -2747,6 +2747,29 @@ test("real Lean: a refuted SPOT's attempt that runs out of Lean's limits has fai
         const messages = out.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { severity: string; pos: { line: number }; data: string });
         assert.deepEqual(messages.filter(message => message.severity === "error").map(message => [message.pos.line, message.data.split("\n")[0]]), [[lines.indexOf("    | pdd_kit_reach (first | done | fail \"MARKER\")") + 1, "MARKER"]], out);
         assert.ok(messages.some(message => message.severity === "information" && message.data.startsWith("'provedAfterBlow' depends on axioms")), out);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("real Lean: an attempt that uses up the whole heartbeat budget has failed, and the check goes on past it, so a refuted SPOT's block ends at the marker and a SPOT another attempt proves still proves", { skip: real, timeout: 600_000 }, async () => {
+    const dir = temporary("pdd-kit-attempts-");
+    try {
+        // pdd_test_burn allocates until Lean's heartbeat check stops it: an attempt, as grind can be, that runs to the
+        // declaration's whole budget and fails there.
+        const burn = { scope: [], script: ["pdd_test_burn"] };
+        const omega = { scope: [], script: ["omega"] };
+        const refuted = attemptsBlock("theorem burntRefuted (n : Nat) (h : n = 5) : n + 0 = 6 := by", [burn, omega], [], "MARKER");
+        const proved = attemptsBlock("theorem provedAfterBurn (n : Nat) (h : n = 5) : n + 1 = 6 := by", [burn, omega], [], "MARKER");
+        const header = ["import Lean", "", ...attemptTactic, "",
+            "open Lean Elab Tactic Meta in", "elab \"pdd_test_burn\" : tactic => do", "  repeat", "    Core.checkMaxHeartbeats \"pdd_test_burn\"", "    discard <| mkFreshExprMVar (mkConst ``Nat)", "",
+            "set_option maxHeartbeats 50 in"];
+        const lines = [...header, ...refuted.lines, "", "set_option maxHeartbeats 50 in", ...proved.lines, "", "#print axioms provedAfterBurn", ""];
+        await writeFile(join(dir, "attempts.lean"), lines.join("\n"));
+        const out = await execFileAsync("lake", ["env", "lean", "--json", join(dir, "attempts.lean")], { cwd: checkout!, timeout: 300_000 }).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
+        const messages = out.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { severity: string; pos: { line: number }; data: string });
+        assert.deepEqual(messages.filter(message => message.severity === "error").map(message => [message.pos.line, message.data.split("\n")[0]]), [[header.length + refuted.marker.line, "MARKER"]], out);
+        assert.ok(messages.some(message => message.severity === "information" && message.data.startsWith("'provedAfterBurn' depends on axioms") && !message.data.includes("sorryAx")), out);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

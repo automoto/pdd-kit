@@ -5113,6 +5113,23 @@ function indented(script, column) {
 /** `line` with the Lean name `from`, and `Pure.from`, as `to`. */
 const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
 /**
+ * One block of the refuted SPOTs' check: `head`, then `first` over the attempts, each through pdd_kit_attempt under the
+ * commands that scope it, as Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with `marker`,
+ * all inside pdd_kit_unbounded (`attemptTactic`). Its lines, and the marker's line and column in them, from 1.
+ */
+function attemptsBlock(head, attempts, reach, marker) {
+    const lines = [head, "  pdd_kit_unbounded (first"];
+    for (const { scope, script } of attempts) {
+        const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+        lines.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+    }
+    const last = `        first | done | fail ${JSON.stringify(marker)}`;
+    lines.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+    const at = { line: lines.length, column: last.indexOf("fail ") };
+    lines.push("      )", "  )");
+    return { lines, marker: at };
+}
+/**
  * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
  * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
  * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
@@ -5121,7 +5138,10 @@ const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${esc
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
  * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
  * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
- * budget, so `pdd_kit_attempt` sets the budget from the option.
+ * budget, so `pdd_kit_attempt` sets the budget from the option. Lean counts every attempt's heartbeats against the
+ * declaration too, so once one has used up its budget, `first` itself would run out on its way to the next attempt, and
+ * the block would end in a timeout rather than at its marker: `pdd_kit_unbounded`, around the whole `first`, lifts the
+ * declaration's limit there, and only the attempts and the last step are held to a budget.
  */
 const attemptTactic = [
     "open Lean Elab Tactic in",
@@ -5143,7 +5163,11 @@ const attemptTactic = [
     "    Core.setMessageLog log",
     "    throwError \"pdd-kit: the attempt failed\"",
     "open Lean Elab Tactic in",
-    "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+    "elab \"pdd_kit_reach \" t:tactic : tactic => do",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats (evalTactic t)",
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_unbounded \" t:tactic : tactic => withTheReader Core.Context (fun context => { context with maxHeartbeats := 0 }) (evalTactic t)",
 ];
 /** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
 function commentRanges(ts, file, text) {
@@ -5338,23 +5362,12 @@ async function refuteCheck(options) {
             }
             return attempts;
         };
-        /**
-         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
-         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
-         * marker's line and column.
-         */
+        /** One block (`attemptsBlock`) added to the check: its first and last lines there, and the marker's line and column. */
         const block = (head, attempts, reach) => {
             const start = check.length + 1;
-            check.push(head, "  first");
-            for (const { scope, script } of attempts) {
-                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
-                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
-            }
-            const last = `        first | done | fail ${JSON.stringify(marker)}`;
-            check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
-            const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
-            check.push("      )", "");
-            return at;
+            const made = attemptsBlock(head, attempts, reach, marker);
+            check.push(...made.lines, "");
+            return { start, line: start + made.marker.line - 1, column: made.marker.column, end: start + made.lines.length - 1 };
         };
         const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
         // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
@@ -5407,7 +5420,7 @@ async function refuteCheck(options) {
         await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptTactic, refuteCopy };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptsBlock, attemptTactic, refuteCopy };
 })();
 
 // readers/fstar.ts
