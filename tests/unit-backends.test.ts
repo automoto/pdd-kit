@@ -17,21 +17,57 @@ test("each committed unit is checked apart: its source, its test, and the units 
     "packages/core/src/path-rules.test.def.lean": "",
     "packages/core/src/slug-rules.ts": `export const slug = 1;\n`,
     "packages/core/src/slug-rules.def.lean": "",
-    // A unit whose test isn't proved, a module that is no unit, and generated Lean with no TypeScript beside it.
+    // A unit whose test isn't proved, and a module that is no unit.
     "packages/core/src/name-rules.ts": `import { plain } from "./plain.ts";\nexport const named = plain;\n`,
     "packages/core/src/name-rules.def.lean": "",
     "packages/core/src/name-rules.test.ts": `import { named } from "./name-rules.ts";\n`,
     "packages/core/src/plain.ts": `import { slug } from "./slug-rules.ts";\nexport const plain = slug;\n`,
-    "models/orphan.def.lean": "",
+    // lsc gen names a source's modules by its //@ lean-module name, else by its file name with a final .ts taken off,
+    // so an .mts source's are module.mts.def.lean, and its test's module.test.mts.def.lean.
+    "packages/core/src/renamed.ts": `//@ lean-module chosen\nimport { slug } from "./slug-rules.ts";\nexport const renamed = slug;\n`,
+    "packages/core/src/chosen.def.lean": "",
+    "packages/core/src/module.mts": `export const moduled = 1;\n`,
+    "packages/core/src/module.mts.def.lean": "",
+    "packages/core/src/module.test.mts": `import { moduled } from "./module.mts";\n`,
+    "packages/core/src/module.test.mts.def.lean": "",
+    // A name of dots is a file name once .def.lean is on it: lsc writes src/...def.lean, not a file in another folder.
+    "packages/core/src/dots.ts": `//@ lean-module ..\nexport const dots = 1;\n`,
+    "packages/core/src/...def.lean": "",
+    // The backend reads a declaration file as TypeScript, as the CI steps' lean_unit lists it, so lsc's name pairs it.
+    "packages/core/src/shapes.d.ts": `export type Shape = number;\n`,
+    "packages/core/src/shapes.d.def.lean": "",
   };
-  const units = committedUnits({ files: Object.keys(files), read: path => files[path] ?? "" });
-  assert.deepEqual(units.map(unit => ({ name: unit.name, files: [...unit.files].sort() })), [
+  const found = committedUnits({ files: Object.keys(files), read: path => files[path] ?? "" });
+  assert.deepEqual(found.units.map(unit => ({ name: unit.name, files: [...unit.files].sort() })).sort((a, b) => a.name.localeCompare(b.name)), [
+    { name: "dots", files: ["packages/core/src/dots.ts"] },
     { name: "folder-rules", files: ["packages/core/src/folder-rules.test.ts", "packages/core/src/folder-rules.ts"] },
-    { name: "path-rules", files: ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"] },
-    { name: "slug-rules", files: ["packages/core/src/slug-rules.ts"] },
+    { name: "module", files: ["packages/core/src/module.mts", "packages/core/src/module.test.mts"] },
     { name: "name-rules", files: ["packages/core/src/name-rules.ts"] },
+    { name: "path-rules", files: ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"] },
+    { name: "renamed", files: ["packages/core/src/renamed.ts", "packages/core/src/slug-rules.ts"] },
+    { name: "shapes.d", files: ["packages/core/src/shapes.d.ts"] },
+    { name: "slug-rules", files: ["packages/core/src/slug-rules.ts"] },
   ]);
-  assert.deepEqual(committedUnits({ files: [], read: () => "" }), [], "an index with no units checks none");
+  assert.deepEqual(found.unmatched, []);
+  assert.deepEqual(committedUnits({ files: [], read: () => "" }), { units: [], unmatched: [] }, "an index with no units checks none");
+});
+
+test("a generated file no one tracked source is named by is unmatched, so the check fails rather than leaving its unit out", () => {
+  const files: Record<string, string> = {
+    // Generated Lean with no source, one whose source names its modules otherwise, and two sources that name the same.
+    "models/orphan.def.lean": "",
+    "packages/core/src/moved.ts": `//@ lean-module elsewhere\nexport const moved = 1;\n`,
+    "packages/core/src/moved.def.lean": "",
+    "packages/core/src/twice.ts": `export const one = 1;\n`,
+    "packages/core/src/other.ts": `//@ lean-module twice\nexport const two = 2;\n`,
+    "packages/core/src/twice.def.lean": "",
+    // TSX, which the backend refuses and the CI steps never list, is no unit's source.
+    "packages/core/src/view.tsx": `export const view = 1;\n`,
+    "packages/core/src/view.tsx.def.lean": "",
+  };
+  const found = committedUnits({ files: Object.keys(files), read: path => files[path] ?? "" });
+  assert.deepEqual(found.unmatched.sort(), ["models/orphan.def.lean", "packages/core/src/moved.def.lean", "packages/core/src/twice.def.lean", "packages/core/src/view.tsx.def.lean"]);
+  assert.deepEqual(found.units, []);
 });
 
 test("the check processes keep every core but one busy, about one process for each four", () => {

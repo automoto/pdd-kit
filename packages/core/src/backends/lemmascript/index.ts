@@ -210,7 +210,8 @@ const listTracked = String.raw`const cp = require("node:child_process"); const m
  * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it), and fails
  * when it can't read the file, which may hold a directive;
  * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
- * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
+ * included) whose `lean_base` is `x`, and fails, naming the `.def.lean`, when none is, and naming both when two are, so
+ * no committed unit is left out of a step that pairs them. Each reads a path
  * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
  * `listTracked`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
  * `lean_defs` lists every committed `.def.lean` the same way.
@@ -237,7 +238,8 @@ export const leanBaseFunctions = [
   `      [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }`,
   '      lean_found="$lean_ts"',
   "    done",
-  `    [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
+  `    [ -n "$lean_found" ] || { printf '%s\\n' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can't be checked: commit its source, or remove it" >&2; exit 1; }`,
+  `    printf '%s\\n' "$lean_found"`,
   "  }",
   "}",
   "lean_defs() {",
@@ -430,7 +432,7 @@ const regenerate: Command = {
     'for generated in $lean_all; do',
     '  IFS="$lean_ifs"; set +f',
     '  source="$(lean_unit "$generated")"',
-    '  [ -z "$source" ] || [ ! -f "$source" ] || lsc gen --backend=lean "$source"',
+    '  lsc gen --backend=lean "$source"',
     "done",
     'IFS="$lean_ifs"; set +f',
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
@@ -445,12 +447,12 @@ const buildStrict: Command = {
     ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step, and
-    // kept whole as a positional parameter.
+    // Each unit's TypeScript file, found here, in this shell, so a .def.lean no file or two files are named for stops the
+    // step, and kept whole as a positional parameter.
     'lean_all="$(lean_defs)"',
     "set --",
     'IFS="$lean_nl"; set -f',
-    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done',
     'IFS="$lean_ifs"; set +f',
     'lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"',
     'IFS="$lean_nl"; set -f',
@@ -482,7 +484,7 @@ const trustGateStep: Command = {
     'lean_all="$(lean_defs)"',
     "set --",
     'IFS="$lean_nl"; set -f',
-    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || [ ! -f "$f" ] || set -- "$@" "$f"; done',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done',
     'IFS="$lean_ifs"; set +f',
     `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,

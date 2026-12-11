@@ -931,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /lean_all="\$\(lean_defs\)"\nset --\nIFS="\$lean_nl"; set -f\nfor g in \$lean_all; do IFS="\$lean_ifs"; set \+f; f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| set -- "\$@" "\$f"; done\nIFS="\$lean_ifs"; set \+f\nlean_pkgs="\$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\)"\nIFS="\$lean_nl"; set -f\nfor pkg in \$lean_pkgs; do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nIFS="\$lean_nl"; set -f; set -- \$mods; IFS="\$lean_ifs"; set \+f\nout="\$\("\$LAKE" build "\$@" 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /lean_all="\$\(lean_defs\)"\nset --\nIFS="\$lean_nl"; set -f\nfor g in \$lean_all; do IFS="\$lean_ifs"; set \+f; f="\$\(lean_unit "\$g"\)"; set -- "\$@" "\$f"; done\nIFS="\$lean_ifs"; set \+f\nlean_pkgs="\$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\)"\nIFS="\$lean_nl"; set -f\nfor pkg in \$lean_pkgs; do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nIFS="\$lean_nl"; set -f; set -- \$mods; IFS="\$lean_ifs"; set \+f\nout="\$\("\$LAKE" build "\$@" 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1114,6 +1114,32 @@ test("check, prove, the CI steps and the committed trust gate never run an sh, g
             assert.match(await run(ls.commands.check(unit())), /Built \+«clamp\.def», \+«clamp\.proof»\n/);
             assert.match(await run(ls.commands.prove(unit())), /\ntrust account: justified\n/);
             for (const step of ls.ci.steps) await run(step.run);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("the CI steps take each committed unit as lsc gen names its generated Lean, by its //@ lean-module name or an .mts file's whole name, and stop on a generated file no tracked source beside it is named by", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const renamed = `//@ lean-module chosen\n${clampSource}`;
+    const cwd = await lemmascriptProject({
+        files: { "src/renamed.ts": renamed, "src/chosen.def.lean": clampDefinition, "src/module.mts": clampSource, "src/module.mts.def.lean": clampDefinition },
+        units: {
+            "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } },
+            "src/renamed.ts": { report: clampReport, gen: { "src/chosen.def.lean": clampDefinition } },
+            "src/module.mts": { report: clampReport, gen: { "src/module.mts.def.lean": clampDefinition } },
+        },
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["-C", cwd, "add", "-A"]);
+        await withTools(() => inProject(cwd, async () => {
+            const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env }).then(done => `${done.stdout}${done.stderr}`);
+            await run(ls.ci.steps[0]!.run);
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).sort(), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/module.mts", "gen --backend=lean src/renamed.ts"], "each generated file is regenerated from the source lsc gen named it by");
+            assert.match(await run(ls.ci.steps[1]!.run), /Built [^\n]*\+«chosen\.def»[^\n]*\+«module\.mts\.def»|Built [^\n]*\+«module\.mts\.def»[^\n]*\+«chosen\.def»/, "each unit's modules are built by the names lsc gen gave them");
+            // A generated file no tracked source is named by stops every step, naming it, rather than leaving its unit out.
+            await writeFile(join(cwd, "src", "orphan.def.lean"), clampDefinition);
+            execFileSync("git", ["-C", cwd, "add", "src/orphan.def.lean"]);
+            for (const step of ls.ci.steps) await assert.rejects(run(step.run), /src\/orphan\.def\.lean: no TypeScript file git tracks beside it is named for it/, step.name);
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -1557,7 +1583,7 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
         assert.equal(shell("lean_unit src/module.mts.def.lean"), "src/module.mts", "an .mts file, named with its extension, as lsc names it");
         assert.equal(shell("lean_unit src/ctsnamed.def.lean"), "src/other.cts", "a renamed .cts file");
-        assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
+        fails("lean_unit src/named.def.lean", /^src\/named\.def\.lean: no TypeScript file git tracks beside it is named for it \(by its \/\/@ lean-module name, else by its file name without \.ts\), so its unit can't be checked: commit its source, or remove it$/m, "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed, so the .def.lean stops the step rather than being left out");
         fails("lean_unit src/dup.def.lean", /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m, "two files named for one .def.lean stop the step");
         fails("lean_unit src/nl/a.def.lean", /a path git tracks has a line break in it, which the step cannot keep whole/, "a tracked source the step can't keep whole stops it");
         // A source grep can't read may hold a directive: a failure, never read as a file with none. (Root reads it anyway.)
