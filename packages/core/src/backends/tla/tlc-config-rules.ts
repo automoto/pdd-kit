@@ -87,13 +87,17 @@ export function pairAt(text: string, at: Index, pair: string): boolean {
   return at + 2 <= text.length && text.slice(at, at + 2) === pair;
 }
 
-/** Where the `(* … *)` comment opening at `start` closes, nested comments included; the text's end when it never closes, where TLC's reader stops too. */
+/**
+ * Where the `(* … *)` comment opening at `start` closes, nested comments included; the text's end when it never closes,
+ * where TLC's reader stops too, and for a `start` past the text's end.
+ */
 export function blockCommentEnd(text: string, start: Index): Index {
   //@ type at nat
   //@ type end nat
-  //@ requires start <= text.length
-  //@ ensures start <= \result && \result <= text.length
+  //@ ensures (start <= text.length ==> start <= \result) && \result <= text.length
   //@ ensures \result === text.length || (start + 2 <= \result && text.slice(\result - 2, \result) === "*)")
+  //@ ensures text.length < start ==> \result === text.length
+  if (start > text.length) return text.length;
   let depth = 0;
   let at = start;
   let end = text.length;
@@ -147,13 +151,17 @@ export function stringEnd(text: string, start: Index): Index {
   return end;
 }
 
-/** Where the line holding `from` ends: the index of the first line feed at or after `from`, or the text's end. */
+/**
+ * Where the line holding `from` ends: the index of the first line feed at or after `from`, or the text's end, which is
+ * also where a `from` past the text's end gives.
+ */
 export function lineEnd(text: string, from: Index): Index {
   //@ type at nat
-  //@ requires from <= text.length
-  //@ ensures from <= \result && \result <= text.length
+  //@ ensures (from <= text.length ==> from <= \result) && \result <= text.length
   //@ ensures \result === text.length || text.slice(\result, \result + 1) === "\n"
   //@ ensures forall(k: nat, from <= k && k < \result ==> text.slice(k, k + 1) !== "\n")
+  //@ ensures text.length < from ==> \result === text.length
+  if (from > text.length) return text.length;
   let at = from;
   while (at < text.length && text.slice(at, at + 1) !== "\n") {
     //@ invariant from <= at && at <= text.length
@@ -164,13 +172,17 @@ export function lineEnd(text: string, from: Index): Index {
   return at;
 }
 
-/** Where the run of word characters from `from` ends: the first index at or after `from` that holds no word character, or the text's end. */
+/**
+ * Where the run of word characters from `from` ends: the first index at or after `from` that holds no word character,
+ * or the text's end, which is also where a `from` past the text's end gives.
+ */
 export function wordEnd(text: string, from: Index): Index {
   //@ type at nat
-  //@ requires from <= text.length
-  //@ ensures from <= \result && \result <= text.length
+  //@ ensures (from <= text.length ==> from <= \result) && \result <= text.length
   //@ ensures forall(k: nat, from <= k && k < \result ==> isWordChar(text.slice(k, k + 1)))
   //@ ensures \result === text.length || !isWordChar(text.slice(\result, \result + 1))
+  //@ ensures text.length < from ==> \result === text.length
+  if (from > text.length) return text.length;
   let at = from;
   while (at < text.length) {
     //@ invariant from <= at && at <= text.length

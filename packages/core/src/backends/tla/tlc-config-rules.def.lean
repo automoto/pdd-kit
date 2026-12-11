@@ -90,11 +90,13 @@ method pairAt (text : String) («at» : Index) (pair : String) returns (res : Bo
     return Pure.pairAt text «at» pair
 
 method blockCommentEnd (text : String) (start : Index) returns (res : Index)
-  requires require_1: (start ≤ text.length : Prop)
-  ensures ensures_1: (start ≤ res : Prop)
+  ensures ensures_1: (start ≤ text.length → start ≤ res : Prop)
   ensures ensures_2: (res ≤ text.length : Prop)
   ensures ensures_3: (res = text.length ∨ start + 2 ≤ res ∧ JSString.slice text (res - 2) res = "*)" : Prop)
+  ensures ensures_4: (text.length < start → res = text.length : Prop)
   do
+    if start > text.length then
+      return text.length
     let mut depth : Int := 0
     let mut «at» : Nat := start
     let mut «end» : Nat := text.length
@@ -143,12 +145,14 @@ method stringEnd (text : String) (start : Index) returns (res : Index)
     return «end»
 
 method lineEnd (text : String) («from» : Index) returns (res : Index)
-  requires require_1: («from» ≤ text.length : Prop)
-  ensures ensures_1: («from» ≤ res : Prop)
+  ensures ensures_1: («from» ≤ text.length → «from» ≤ res : Prop)
   ensures ensures_2: (res ≤ text.length : Prop)
   ensures ensures_3: (res = text.length ∨ JSString.slice text res (res + 1) = "\n" : Prop)
   ensures ensures_4: (∀ k : Nat, «from» ≤ k → k < res → JSString.slice text k (k + 1) ≠ "\n" : Prop)
+  ensures ensures_5: (text.length < «from» → res = text.length : Prop)
   do
+    if «from» > text.length then
+      return text.length
     let mut «at» : Nat := «from»
     while «at» < text.length && JSString.slice text «at» («at» + 1) ≠ "\n"
       invariant invariant_1: («from» ≤ «at» : Prop)
@@ -160,12 +164,14 @@ method lineEnd (text : String) («from» : Index) returns (res : Index)
     return «at»
 
 method wordEnd (text : String) («from» : Index) returns (res : Index)
-  requires require_1: («from» ≤ text.length : Prop)
-  ensures ensures_1: («from» ≤ res : Prop)
+  ensures ensures_1: («from» ≤ text.length → «from» ≤ res : Prop)
   ensures ensures_2: (res ≤ text.length : Prop)
   ensures ensures_3: (∀ k : Nat, «from» ≤ k → k < res → Pure.isWordChar (JSString.slice text k (k + 1)) : Prop)
   ensures ensures_4: (res = text.length ∨ ¬(Pure.isWordChar (JSString.slice text res (res + 1))) : Prop)
+  ensures ensures_5: (text.length < «from» → res = text.length : Prop)
   do
+    if «from» > text.length then
+      return text.length
     let mut «at» : Nat := «from»
     while «at» < text.length
       invariant invariant_1: («from» ≤ «at» : Prop)
