@@ -48,7 +48,11 @@ export const trustMarkers: readonly string[] = [
  * `!`, a literal or an index's `]` opens an index, such as `xs[Lemma]`, not an attribute), its brackets followed over
  * lines from wherever they open, a member's line included, with a line inside them that starts with `[` read as part of
  * them and not as an attribute, its name read as C# compares names: a Unicode escape of an ASCII character read as that
- * character, and any other character outside ASCII dropped.
+ * character, and any other character outside ASCII dropped. A `using` alias, `using unsafe` too, read over lines up to
+ * its `;` (`using var = …` too, an alias named `var`), each directive on a line in turn, fails when its target is a
+ * type named `Lemma` or `LemmaAttribute` (not one that only names it as a type argument), since the check reads names
+ * as written and doesn't follow an alias, and when it holds a character outside ASCII, a form feed, a vertical tab or a
+ * Unicode escape. An alias of the PalLang namespace needs no refusal: `[P.Lemma]` reads as a qualified name.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
@@ -119,6 +123,11 @@ export const lemmaConditionalAwk = [
   "}",
   "function escaped(text) {",
   "  if (text ~ /\\\\[uU][0-9A-Fa-f]/) { print FILENAME \":\" FNR \": an attribute line spells a name with a Unicode escape, which this check does not read; write the name plainly\"; bad = 1 }",
+  "}",
+  "function aliased(text, at) {",
+  "  if (text !~ /=/) return",
+  "  if (text ~ /[\\f\\v\\200-\\377]/ || text ~ /\\\\[uU][0-9A-Fa-f]/) { print FILENAME \":\" at \": a using alias with a character outside ASCII, a form feed, a vertical tab or a Unicode escape, which this check does not read; write it plainly\"; bad = 1 }",
+  "  else if (text ~ /^using[[:space:]]+(unsafe[[:space:]]+)?@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=([^;]*[^A-Za-z_0-9@])?@?Lemma(Attribute)?[[:space:]]*;/) { print FILENAME \":\" at \": a using alias of a Lemma attribute, which this check does not follow; write [Lemma] without an alias\"; bad = 1 }",
   "}",
   "function hidden(text) {",
   "  if (text ~ /[\\f\\v\\200-\\377]/) {",
@@ -257,7 +266,7 @@ export const lemmaConditionalAwk = [
   "  if (mode == \"verbatim\" || mode == \"raw\") text = text \"\\n\"",
   "  return out",
   "}",
-  "FNR == 1 { if (NR > 1) unclosed(); block = \"\"; start = 0; open = 0; mode = \"\"; checked = 0; clear(\"c\"); pc[\"c\"] = pp[\"c\"] = pw[\"c\"] = rw[\"c\"] = \"\"; lc[\"c\"] = 0; cdepth = 0; refused = 0 }",
+  "FNR == 1 { if (NR > 1) unclosed(); block = \"\"; start = 0; open = 0; mode = \"\"; checked = 0; clear(\"c\"); pc[\"c\"] = pp[\"c\"] = pw[\"c\"] = rw[\"c\"] = \"\"; lc[\"c\"] = 0; cdepth = 0; refused = 0; pending = \"\" }",
   "{",
   "  if ($0 ~ /\\r./ || $0 ~ /\\302\\205|\\342\\200\\250|\\342\\200\\251/) {",
   "    print FILENAME \":\" FNR \": a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline\"; bad = 1",
@@ -268,6 +277,21 @@ export const lemmaConditionalAwk = [
   "  if (line == \"#\" && (open > 0 || cdepth > 0)) { print FILENAME \":\" FNR \": a conditional directive inside an open bracket, which this check does not read across its branches; close the bracket before the directive\"; bad = 1 }",
   "  if (midline(line)) {",
   "    print FILENAME \":\" FNR \": an attribute after code on its line, which this check reads only at the start of a line; put it on a line of its own\"; bad = 1; refused = FNR",
+  "  }",
+  "  rest = line",
+  "  while (rest != \"\") {",
+  "    if (pending != \"\") {",
+  "      if (pending == \"using\" && rest ~ /^[[:space:]]*(\\(|var[[:space:]]+[A-Za-z_@\\\\\\200-\\377]|static([[:space:]]|$))/) { pending = \"\"; continue }",
+  "      semi = index(rest, \";\")",
+  "      if (!semi) { pending = pending \" \" rest; if (pending ~ /[{}]/) pending = \"\"; break }",
+  "      chunk = pending \" \" substr(rest, 1, semi); pending = \"\"",
+  "      if (chunk !~ /[{}]/) aliased(chunk, usingAt)",
+  "      rest = substr(rest, semi + 1); continue",
+  "    }",
+  "    if (!match(rest, /(^|[^A-Za-z_0-9.@\\\\])using([[:space:]\\200-\\377]|$)/)) break",
+  "    rest = substr(rest, RSTART); sub(/^[^u]/, \"\", rest)",
+  "    if (rest !~ /^using[[:space:]]*(\\(|var[[:space:]]+[A-Za-z_@\\\\\\200-\\377]|static([[:space:]]|$))/) { pending = \"using\"; usingAt = FNR }",
+  "    rest = substr(rest, 6)",
   "  }",
   "}",
   "open > 0 {",
@@ -293,7 +317,7 @@ export const lemmaConditionalAwk = [
   "  }",
   "  block = \"\"",
   "}",
-  "END { unclosed(); exit bad }",
+  "END { unclosed(); if (pending != \"\") aliased(pending, usingAt); exit bad }",
 ].join("\n");
 
 /**

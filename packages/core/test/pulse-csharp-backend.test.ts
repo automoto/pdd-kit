@@ -182,7 +182,7 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 110);
+    assert.ok(files.length >= 131);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
             .then(() => 0, (error: { code: number }) => error.code);
@@ -304,6 +304,27 @@ test("the [Lemma] check refuses an attribute after code on its line, and reads a
         .then(() => "", (error: { code: number; stdout: string }) => error.stdout);
     assert.deepEqual(both.split("\n").filter(Boolean), [`${first}:1: ${midline}`, `${second}:1: ${outside}`], "a refusal on a line of one file hides nothing on that line of the next");
     await execFileAsync("awk", [lemmaConditionalAwk, join(folder, "ok_index_named_lemma.cs")], { env: { ...process.env, LC_ALL: "C" } });
+});
+
+test("the [Lemma] check refuses a using alias of a Lemma attribute, which it does not follow, naming the file and line, and lets other aliases of PalLang through", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const alias = "a using alias of a Lemma attribute, which this check does not follow; write [Lemma] without an alias";
+    const unread = "a using alias with a character outside ASCII, a form feed, a vertical tab or a Unicode escape, which this check does not read; write it plainly";
+    const cases: [string, number, string][] = [
+        ["bad_alias_type.cs", 1, alias], ["bad_alias_global.cs", 1, alias],
+        ["bad_alias_split.cs", 1, alias], ["bad_alias_escape.cs", 1, unread], ["bad_alias_no_break_space.cs", 1, unread],
+        ["bad_alias_after_using.cs", 1, alias], ["bad_alias_after_using_static.cs", 1, alias], ["bad_alias_after_alias.cs", 1, alias],
+        ["bad_alias_after_using_statement_split.cs", 13, alias],
+        ["bad_alias_named_var.cs", 1, alias], ["bad_alias_named_var_split.cs", 1, alias],
+        ["bad_alias_unsafe.cs", 1, alias], ["bad_alias_global_unsafe.cs", 1, alias],
+    ];
+    for (const [name, line, message] of cases) {
+        const file = join(folder, name);
+        const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+        assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
+    }
+    for (const name of ["ok_using_palLang.cs", "ok_using_split.cs", "ok_alias_namespace.cs", "ok_alias_generic.cs", "ok_alias_other_attribute.cs", "ok_using_statement_split_non_ascii.cs", "ok_using_var_declaration_split.cs", "ok_alias_type_argument_named_lemma.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {

@@ -46,9 +46,10 @@ Everything lives in the user's projects, with no folder of its own.
   a `[Lemma]` without it, and on attributes, or the gap before their member, written with a character outside ASCII, a
   form feed or a vertical tab outside a string or comment, so write them with spaces and tabs, and on a line holding a
   character C# reads as a line break, U+0085, U+2028, U+2029 or a carriage return inside it. They also fail on an
-  attribute after code on its line, such as `{ [Lemma]`, and on a name spelled with a Unicode escape, so start each
-  member's attributes on a line of their own. `il` shows the stock build keeps no call into `PalLang` outside `[Spec]`
-  and `[Lemma]` bodies. No project defines `PAL` for its own build: only palcs does.
+  attribute after code on its line, such as `{ [Lemma]`, on a name spelled with a Unicode escape, and on a `using`
+  alias of `LemmaAttribute`, so start each member's attributes on a line of their own and write `[Lemma]` without an
+  alias. `il` shows the stock build keeps no call into `PalLang` outside `[Spec]` and `[Lemma]` bodies. No project
+  defines `PAL` for its own build: only palcs does.
 - **The plan's words above each promise.** The `//` comment above each `[Ensures]` that states one of the plan's
   invariants is that invariant's sentence, word for word, as the plan titles its fold. One invariant over several
   clauses carries it above the first; a clause that states none by itself carries none, and a fact the build needs
