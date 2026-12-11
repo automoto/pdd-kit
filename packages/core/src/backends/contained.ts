@@ -2,6 +2,7 @@ import { lstat, stat } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * The repository `path` is in, found from the path as written, never through a link the repository commits. Going up,
@@ -52,7 +53,7 @@ export async function repositoryTopFound(path: string): Promise<FoundFolder | un
     const identity = found === undefined ? undefined : await observedIdentity(at, found);
     if (identity !== undefined && await stat(join(at, ".git")).then(() => true, () => false)) {
       const again = await lstat(at, { bigint: true }).then(seen => observedIdentity(at, seen), () => undefined);
-      if (again !== identity) throw new Error(`${at} changed while its repository was found, so nothing was read or written below it.`);
+      if (again !== identity) throw new Error(`${printedPath(at)} changed while its repository was found, so nothing was read or written below it.`);
       if (top === undefined && !link) top = { path: at, identity };
       else if (top !== undefined && linkAbove) {
         top = { path: at, identity };

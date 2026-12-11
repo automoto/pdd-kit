@@ -125,9 +125,9 @@ function tracksFilesIn(checkout: string, folder: string, env: NodeJS.ProcessEnv,
   });
   const git = resolveProgram("git", { PATH: outside.join(delimiter) });
   const realGit = git === undefined ? undefined : realOrUndefined(git);
-  if (git === undefined || realGit === undefined || projects.some(project => within(project, realGit))) return `no folder of PATH outside ${projects.join(" and ")} holds a git, so whether ${checkout}, a Git checkout that holds the home folder, tracks files in the tools folder ${folder} can't be told. Put a git outside it on PATH`;
+  if (git === undefined || realGit === undefined || projects.some(project => within(project, realGit))) return `no folder of PATH outside ${projects.map(printedPath).join(" and ")} holds a git, so whether ${printedPath(checkout)}, a Git checkout that holds the home folder, tracks files in the tools folder ${printedPath(folder)} can't be told. Put a git outside it on PATH`;
   const listed = spawnProgramSync(programAt(realGit), ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", checkout, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
-  const failed = `git couldn't list what ${checkout}, a Git checkout that holds the home folder, tracks in the tools folder ${folder}`;
+  const failed = `git couldn't list what ${printedPath(checkout)}, a Git checkout that holds the home folder, tracks in the tools folder ${printedPath(folder)}`;
   if (listed.error !== undefined) return `${failed}: ${listed.error.message}`;
   if (listed.status !== 0) return `${failed}: it exited ${listed.status ?? listed.signal} with ${JSON.stringify(listed.stderr.trim())}`;
   // Any output at all is a path git tracks there: whether there is one is all this asks, so nothing reads the listing.

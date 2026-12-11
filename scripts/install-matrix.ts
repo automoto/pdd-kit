@@ -354,8 +354,8 @@ async function main(args: readonly string[]): Promise<number> {
   const ran = await sh(`${toolEnv} && ${shellLine(checkCommand(backend, files))}`, project, env);
   const passed = phase === "prove" ? ran.code === 0 : ran.code !== 0 && cell.refuted.says.test(ran.out);
   const what = phase === "prove"
-    ? `the check of ${files.join(", ")} exited ${ran.code}${ran.code === 0 ? "" : `: ${lastLine(ran.out)}`}`
-    : `the check of ${files.join(", ")} exited ${ran.code}, ${cell.refuted.says.test(ran.out) ? "saying" : "not saying"} ${cell.refuted.says}`;
+    ? `the check of ${files.map(printedPath).join(", ")} exited ${ran.code}${ran.code === 0 ? "" : `: ${lastLine(ran.out)}`}`
+    : `the check of ${files.map(printedPath).join(", ")} exited ${ran.code}, ${cell.refuted.says.test(ran.out) ? "saying" : "not saying"} ${cell.refuted.says}`;
   await summary(`**${where}** ${phase}: ${passed ? "PASSED" : "FAILED"}: ${what}`);
   if (!passed) console.log(`::error title=${where}::${phase}: ${what}`);
   return passed ? 0 : 1;

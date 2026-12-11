@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isPrerelease, isReleaseVersion, releaseTagOf } from "../packages/core/src/release-rules.ts";
+import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = file => readFileSync(join(root, file), "utf8");
@@ -75,7 +76,7 @@ function setVersion(version) {
   for (const file of jsonManifests()) {
     const updated = read(file).replace(topLevelVersion, `$1${version}$3`).replace(ownDependency, `$1${version}$3`);
     if (JSON.parse(updated).version !== version) {
-      console.error(`${file} has no top-level "version" line, indented two spaces, to change.`);
+      console.error(`${printedPath(file)} has no top-level "version" line, indented two spaces, to change.`);
       process.exit(1);
     }
     writeFileSync(join(root, file), updated);
@@ -99,7 +100,7 @@ if (!isReleaseVersion(version)) {
 }
 const behind = versions().filter(entry => entry.version !== version);
 if (behind.length > 0) {
-  const list = behind.map(entry => `${entry.file} (${entry.version ?? "no version"})`).join(", ");
+  const list = behind.map(entry => `${printedPath(entry.file)} (${entry.version ?? "no version"})`).join(", ");
   console.error(`These files aren't at the root package.json's version ${version}: ${list}. Run: node scripts/release-version.mjs --set ${version}`);
   process.exit(1);
 }

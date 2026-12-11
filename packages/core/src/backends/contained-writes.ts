@@ -4,6 +4,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { BUILD_COMMAND, hasCrateSources, loadNativeBinding, nativesDirectory } from "@githubnext/pdd-kit-natives/binding";
 
 import { identityOf, observedIdentity, repositoryTopFound, type FoundFolder } from "./contained.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /** Writes for the files pdd-kit makes, edits or removes in one folder the user named, and the lookups that decide them. */
 export type ContainedWrites = {
@@ -73,7 +74,7 @@ const shapeOf = (value: unknown) => value === null ? "null" : Array.isArray(valu
 function taken<T>(name: string, takes: string, value: unknown, fits: (value: unknown) => value is T): T {
   if (fits(value)) return value;
   const fix = hasCrateSources()
-    ? `Rebuild it: in the PDD Kit checkout, ${resolve(nativesDirectory, "..", "..")}, run ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`
+    ? `Rebuild it: in the PDD Kit checkout, ${printedPath(resolve(nativesDirectory, "..", ".."))}, run ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`
     : "Run PDD Kit's installer again: it installs the native module built with this PDD Kit.";
   throw new NativeModuleMismatch(`PDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${shapeOf(value)}, where this PDD Kit takes ${takes}.\n${fix}`);
 }
@@ -95,7 +96,7 @@ async function nearestExisting(folder: string): Promise<FoundFolder> {
     try {
       // The folder's identity is the one this observation saw: its own, or where a link at it leads.
       const identity = await observedIdentity(at, await lstat(at, { bigint: true }));
-      if (identity === undefined) throw Object.assign(new Error(`${at} is a link that leads nowhere`), { code: "ENOENT" });
+      if (identity === undefined) throw Object.assign(new Error(`${printedPath(at)} is a link that leads nowhere`), { code: "ENOENT" });
       return { path: at, identity };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(at) === at) throw error;

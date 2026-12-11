@@ -7,6 +7,7 @@ import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "release-version.mjs");
 const rules = join(import.meta.dirname, "..", "packages", "core", "src", "release-rules.ts");
+const printed = join(import.meta.dirname, "..", "packages", "core", "src", "workflows", "lib", "printed-path.ts");
 const scratch = temporary("pdd-kit-release-version-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -22,6 +23,8 @@ function repository(files: Record<string, string>): string {
   copyFileSync(script, join(root, "scripts", "release-version.mjs"));
   mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
   copyFileSync(rules, join(root, "packages", "core", "src", "release-rules.ts"));
+  mkdirSync(join(root, "packages", "core", "src", "workflows", "lib"), { recursive: true });
+  copyFileSync(printed, join(root, "packages", "core", "src", "workflows", "lib", "printed-path.ts"));
   for (const args of [["init", "--quiet"], ["add", "--all"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
   return root;
 }

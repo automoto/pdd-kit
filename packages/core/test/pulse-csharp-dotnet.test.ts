@@ -60,7 +60,8 @@ test("dotnetSdk takes PATH's dotnet only when it runs exactly the pinned SDK und
 
 test("dotnetSdk refuses another SDK, or a dotnet that can't run the pinned one, and says how to install it", { skip: skipOnWindows }, async t => {
   const { bin } = await standIn(t);
-  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*pdd-setup does: it unpacks Microsoft's archive of that SDK/);
+  // The hint names the folder as the shell word pdd-setup installs into, never quoted again.
+  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*pdd-setup does: it unpacks Microsoft's archive of that SDK, .* into "\$\{PDD_KIT_TOOLS_HOME:-\$HOME\/\.pdd-kit\/tools\}\/dotnet-sdk\/10\.0\.405", the folder/);
   await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/./`, FAKE_SDK: "" }), /\.NET SDK 10\.0\.405 exactly.*can't run it: A compatible \.NET SDK was not found\./);
 });
 
