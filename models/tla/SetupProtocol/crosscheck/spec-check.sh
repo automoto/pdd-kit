@@ -3,7 +3,7 @@
 # these hold:
 # - TLC passes every configuration in models/tla/SetupProtocol;
 # - with Fixed = FALSE, the protocol before setup saved its record around each command, TLC gives a counterexample for
-#   SetupFinishes and for UninstallFinishes;
+#   BeforeFixSetupFinishes and for BeforeFixUninstallFinishes (MCSetupProtocol.tla);
 # - TLC gives a counterexample for every refuted SPOT in SetupProtocolSpots.tla: Refuted*, claims about the stories, and
 #   RefutedSpec*, broken protocols' behaviors that SetupProtocolSpec must reject;
 # - every property of SetupProtocolSpec accepts the good behaviors (SpotSpecAcceptsGood).
@@ -35,10 +35,10 @@ for cfg in "$here"/*.cfg; do
   run PASS "$work/$base.cfg" "$base.tla" "$base" &
   throttle
 done
-for name in SetupFinishes UninstallFinishes; do
-  echo "BeforeFix$name" >> "$work/expected"
-  printf 'CONSTANTS\n    MaxKills = 2\n    Fixed = FALSE\nSPECIFICATION Spec\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$name" > "$work/BeforeFix$name.cfg"
-  run COUNTEREXAMPLE "$work/BeforeFix$name.cfg" MCSetupProtocol.tla "BeforeFix$name" &
+for name in BeforeFixSetupFinishes BeforeFixUninstallFinishes; do
+  echo "$name" >> "$work/expected"
+  printf 'CONSTANTS\n    MaxKills = 2\n    Fixed = FALSE\nSPECIFICATION Spec\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$name" > "$work/$name.cfg"
+  run COUNTEREXAMPLE "$work/$name.cfg" MCSetupProtocol.tla "$name" &
   throttle
 done
 constants='CONSTANTS
