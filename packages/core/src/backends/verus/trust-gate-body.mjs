@@ -10168,6 +10168,11 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const verified = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
+        // Each test build's run is a target that must verify too: its crate verified whole, whatever SPOT it holds.
+        const label = `${packageName} ${flags.join(" ")}`;
+        const unknownTarget = targetObligation(ledger, label);
+        if (unknownTarget !== undefined)
+            lines.push(unknownTarget);
         const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
         lines.push(...account.lines);
         problems.push(...account.problems ?? []);
@@ -10178,6 +10183,7 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
         // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
         // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
         if (verifiedWhole(account, flags, entry)) {
+            ledger.evidence("verified", label, `Verus's run of ${label}`);
             for (const fn of account.checked ?? []) {
                 const file = resolveFile(fn.file, crate, projectRootOf(crate));
                 if (file !== undefined)
@@ -11010,9 +11016,9 @@ function verifiedWhole(account, flags, entry) {
     return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
 }
 /**
- * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only a run
- * that shows each crate it builds verified whole (see verifiedWhole) is evidence of, whatever a crate of another
- * package prints.
+ * The obligation of one target the account runs Verus on, a library or binary, or a test build when its sources hold a
+ * SPOT or a refuted test, its source: `verified`, which only a run that shows each crate it builds verified whole (see
+ * verifiedWhole) is evidence of, whatever a crate of another package prints.
  */
 function targetObligation(ledger, target) {
     ledger.source(target);
