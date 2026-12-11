@@ -69,19 +69,22 @@ export function identifierAt(text: string[], masked: boolean[], startChars: stri
   return identifierAt(text, masked, startChars, partChars, i + 1, false, s);
 }
 
-/** Just past the identifier code points of `text` from `j` on; `parts` is the set of `partChars`. */
+/**
+ * Just past the identifier code points of `text` from `j` on, `parts` being the set of `partChars`. A `j` past the text's
+ * end gives the text's end, as partEnd does.
+ */
 export function partEndAt(text: string[], masked: boolean[], parts: Set<string>, partChars: string[], j: number): Offset {
   //@ type j nat
   //@ type end nat
-  //@ requires j <= text.length
-  //@ requires forall(x: string, parts.has(x) === partChars.includes(x))
-  //@ ensures \result === partEnd(text, masked, partChars, j)
+  //@ ensures forall(x: string, parts.has(x) === partChars.includes(x)) ==> \result === partEnd(text, masked, partChars, j)
+  //@ ensures j >= text.length ==> \result === text.length
+  if (j >= text.length) return text.length;
   let end = j;
   let more = true;
   while (more && end < text.length) {
     //@ invariant j <= end && end <= text.length
-    //@ invariant partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
-    //@ invariant !more ==> end === partEnd(text, masked, partChars, j)
+    //@ invariant forall(x: string, parts.has(x) === partChars.includes(x)) ==> partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
+    //@ invariant forall(x: string, parts.has(x) === partChars.includes(x)) ==> (!more ==> end === partEnd(text, masked, partChars, j))
     //@ decreases text.length - end + (more ? 1 : 0)
     if (end < masked.length && !masked.slice(end, end + 1)[0]! && parts.has(text.slice(end, end + 1)[0]!)) end = end + 1;
     else more = false;
@@ -130,7 +133,7 @@ export function replacedFrom(text: string[], partChars: string[], word: string[]
   //@ decreases text.length - p
   if (p >= text.length) return [];
   if (skip > 0) return replacedFrom(text, partChars, word, name, p + 1, skip - 1);
-  if (wholeAt(text, partChars, word, p)) return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length - 1)];
+  if (wholeAt(text, partChars, word, p)) return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length > 0 ? word.length - 1 : 0)];
   return [text[p]!, ...replacedFrom(text, partChars, word, name, p + 1, 0)];
 }
 
@@ -158,7 +161,7 @@ export function standInFrom(text: string[], masked: boolean[], startChars: strin
   const e = partEnd(text, masked, partChars, i + 1);
   const k = entryFrom(names, text.slice(i, e), 0);
   const piece = k < names.length && k < standIns.length ? standIns.slice(k, k + 1)[0]! : text.slice(i, e);
-  return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e - i - 1)];
+  return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e > i ? e - i - 1 : 0)];
 }
 
 /** Whether `a` and `b` are the same code points. */
@@ -367,4 +370,12 @@ export function spotTwoEntriesRoundTrip(): string[] {
   index.set("未", 1);
   const written = toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
   return readBack(written, ["é", "未", "p", "0", "1"], [["é"], ["未"]], [["p", "0"], ["p", "1"]]);
+}
+
+// pdd_spot: a start past the text's end gives the text's end.
+//@ ensures \result === 1
+export function spotPartEndAtPastEnd(): Offset {
+  const parts = new Set<string>();
+  parts.add("a");
+  return partEndAt(["a"], [false], parts, ["a"], 2);
 }

@@ -84,7 +84,7 @@ method skipSpaceBack (text : String) (j : Nat) returns (res : Nat)
       let _t2 ← isSpace (JSString.slice text (k - 1) k)
       _branch2 := _t2
     let mut more : Bool := _branch2
-    while more
+    while more && k > 0
       invariant invariant_1: (k ≤ j : Prop)
       invariant invariant_2: (Pure.spaceStart text k = Pure.spaceStart text j : Prop)
       invariant invariant_3: (more = (k > 0 ∧ Pure.isSpace (JSString.slice text (k - 1) k)) : Prop)

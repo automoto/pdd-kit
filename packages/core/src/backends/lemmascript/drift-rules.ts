@@ -55,7 +55,7 @@ export function trimText(text: string): string {
   }
   let end = text.length;
   let drop = end > 0 && isTrimmed(text.slice(end - 1, end));
-  while (drop) {
+  while (drop && end > 0) {
     //@ invariant end <= text.length
     //@ invariant keptTo(text, end) === keptTo(text, text.length)
     //@ invariant drop <==> end > 0 && isTrimmed(text.slice(end - 1, end))

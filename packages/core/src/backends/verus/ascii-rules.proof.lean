@@ -32,15 +32,17 @@ prove_correct partEndAt by
   velvet_vcgen [partEndAt] with (expose_names; try finish)
   all_goals (try simp only [extract_get0] at *)
   all_goals (try simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop)
-  all_goals (try rw [continuesAt_set text masked partChars parts «end» require_2 h_loop.2] at if_cond)
+  all_goals intro hp
+  all_goals (try rw [continuesAt_set text masked partChars parts «end» hp h_loop.2] at if_cond_1)
+  · exact (partEnd_ge text masked partChars j if_cond).symm
   · simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at h_done_with
     by_cases hm : more = true
     · have := h_done_with hm
-      rw [← invariant_3, partEnd_ge text masked partChars «end» (by omega)]; omega
-    · exact invariant_4 hm
-  · rw [← invariant_3, partEnd_step text masked partChars «end» h_loop.2 if_cond]
+      rw [← invariant_3 hp, partEnd_ge text masked partChars «end» (by omega)]; omega
+    · exact invariant_4 hp hm
+  · rw [← invariant_3 hp, partEnd_step text masked partChars «end» h_loop.2 if_cond_1]
   · intro _
-    rw [← invariant_3, partEnd_stop text masked partChars «end» h_loop.2 if_cond]
+    rw [← invariant_3 hp, partEnd_stop text masked partChars «end» h_loop.2 if_cond_1]
 
 prove_correct samePointsFrom by
   velvet_vcgen [samePointsFrom] with (expose_names; try finish)
@@ -185,6 +187,8 @@ prove_correct readBack by
 set_option maxHeartbeats 4000000 in
 prove_correct toStandInPoints by
   velvet_vcgen [toStandInPoints] with (expose_names)
+  -- partEndAt gives partEnd's end, the part set being the part code points
+  all_goals (try (have he := ensures_1_2 invariant_4; subst he))
   all_goals (try simp only [extract_get0] at *)
   all_goals (try subst_vars)
   all_goals (try simp only [Int.ofNat_lt, Int.toNat_natCast] at *)
@@ -200,9 +204,7 @@ prove_correct toStandInPoints by
     simp only [Array.append_empty] at invariant_2
     rw [invariant_2]
     exact round_trip text masked startChars partChars names standIns
-  -- an identifier starts at i: what partEndAt and entryAt require
-  · omega
-  · assumption
+  -- an identifier starts at i: what entryAt requires
   · assumption
   -- its piece is written
   · omega
@@ -232,6 +234,9 @@ prove_correct toStandInPoints by
   · rw [← invariant_2, Array.push_eq_append, standInFrom_plain _ _ _ _ _ _ _ h_loop (by simpa using if_cond)]
     simp only [Array.append_assoc]
   all_goals assumption
+
+prove_correct spotPartEndAtPastEnd by
+  velvet_vcgen [spotPartEndAtPastEnd] with (expose_names; try finish)
 
 prove_correct spotStandInReplaces by
   velvet_vcgen [spotStandInReplaces] with (expose_names; try finish)

@@ -195,7 +195,7 @@ function skipSpaceBack(text: string, j: number): number {
   //@ ensures \result === spaceStart(text, j)
   let k = j;
   let more = k > 0 && isSpace(text.slice(k - 1, k));
-  while (more) {
+  while (more && k > 0) {
     //@ invariant k <= j
     //@ invariant spaceStart(text, k) === spaceStart(text, j)
     //@ invariant more === (k > 0 && isSpace(text.slice(k - 1, k)))

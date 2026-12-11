@@ -41,17 +41,18 @@ method identifierAt (text : Array String) (masked : Array Bool) (startChars : Ar
     return Pure.identifierAt text masked startChars partChars i inside s
 
 method partEndAt (text : Array String) (masked : Array Bool) (parts : Std.HashSet String) (partChars : Array String) (j : Nat) returns (res : Offset)
-  requires require_1: (j ≤ text.size : Prop)
-  requires require_2: (∀ x : String, parts.contains x = partChars.contains x : Prop)
-  ensures ensures_1: (res = Pure.partEnd text masked partChars j : Prop)
+  ensures ensures_1: ((∀ x : String, parts.contains x = partChars.contains x) → res = Pure.partEnd text masked partChars j : Prop)
+  ensures ensures_2: (j ≥ text.size → res = text.size : Prop)
   do
+    if j ≥ text.size then
+      return text.size
     let mut «end» : Nat := j
     let mut more : Bool := true
     while more && «end» < text.size
       invariant invariant_1: (j ≤ «end» : Prop)
       invariant invariant_2: («end» ≤ text.size : Prop)
-      invariant invariant_3: (Pure.partEnd text masked partChars «end» = Pure.partEnd text masked partChars j : Prop)
-      invariant invariant_4: (¬(more) → «end» = Pure.partEnd text masked partChars j : Prop)
+      invariant invariant_3: ((∀ x : String, parts.contains x = partChars.contains x) → Pure.partEnd text masked partChars «end» = Pure.partEnd text masked partChars j : Prop)
+      invariant invariant_4: ((∀ x : String, parts.contains x = partChars.contains x) → ¬(more) → «end» = Pure.partEnd text masked partChars j : Prop)
       decreasing text.size - «end» + (if more then 1 else 0)
     do
       if «end» < masked.size && !((masked.extract «end» («end» + 1))[0]!) && parts.contains (text.extract «end» («end» + 1))[0]! then
@@ -279,3 +280,11 @@ method spotTwoEntriesRoundTrip  returns (res : Array String)
     let mut written : Array String := _t14
     let _t15 ← readBack written #["é", "未", "p", "0", "1"] #[#["é"], #["未"]] #[#["p", "0"], #["p", "1"]]
     return _t15
+
+method spotPartEndAtPastEnd  returns (res : Offset)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut parts : Std.HashSet String := ∅
+    parts := parts.insert "a"
+    let _t16 ← partEndAt #["a"] #[false] parts #["a"] 2
+    return _t16

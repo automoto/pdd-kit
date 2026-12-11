@@ -35,6 +35,7 @@ import {
   spotLifetimeIsCode,
   spotLineCommentEnd,
   spotNestedComment,
+  spotNewlinesBetweenReversed,
   spotOuterBlockOnly,
   spotPlainCodeNoSpans,
   spotRawStringHashes,
@@ -171,8 +172,16 @@ export function refuteEscapedLineBreaks(): number {
   return breaks.length > 0 ? breaks[0]! : -1;
 }
 
+// pdd_refute: reversed_range_counts_newlines
+//@ skip
+//@ ensures \result === 2
+export function refuteNewlinesBetweenReversed(): number {
+  return spotNewlinesBetweenReversed();
+}
+
 test("spots", () => {
   assert.equal(spotNestedComment(), 17);
+  assert.equal(spotNewlinesBetweenReversed(), 0);
   assert.equal(spotLineCommentEnd(), 4);
   assert.equal(spotRawStringHashes(), 8);
   assert.equal(spotEscapedQuote(), 6);

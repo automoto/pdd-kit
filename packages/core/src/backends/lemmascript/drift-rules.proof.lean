@@ -87,11 +87,14 @@ prove_correct trimText by
     | (obtain ⟨hlt, ht⟩ := invariant_3.mp h_loop
        rw [← keptFrom_skip hlt ht]
        exact invariant_2)
-    | (obtain ⟨hpos, ht⟩ := invariant_6.mp h_loop
+    | (have hd : drop = true := by simp only [Bool.and_eq_true] at h_loop; exact h_loop.1
+       obtain ⟨hpos, ht⟩ := invariant_6.mp hd
        rw [← keptTo_skip hpos ht]
        exact invariant_5)
     | (have hs := keptFrom_stop (fun h => h_done_with (invariant_3.mpr h))
-       have he := keptTo_stop (fun h => h_done_with_1 (invariant_6.mpr h))
+       have hstop : ¬(0 < «end» ∧ Pure.isTrimmed (JSString.slice text (↑«end» - 1) ↑«end») = true) :=
+         fun h => h_done_with_1 (by simp [invariant_6.mpr h, h.1])
+       have he := keptTo_stop hstop
        unfold Pure.trimmed
        rw [← invariant_2, ← invariant_5, hs, he])
 

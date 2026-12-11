@@ -296,7 +296,7 @@ function namedBefore(units: string[], low: number, end: number, name: string): b
   //@ ensures \result === namedBefore(units, low, end, name)
   //@ type low nat
   //@ type end nat
-  return end >= low + name.length && units.slice(end - name.length, end).join("") === name
+  return name.length <= end && low <= end - name.length && units.slice(end - name.length, end).join("") === name
     && bracketBefore(units, low, end - name.length);
 }
 

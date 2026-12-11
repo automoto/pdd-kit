@@ -66,10 +66,10 @@ theorem comma_not_trimmed : Pure.isTrimmed "," = false := by decide
 theorem clearBefore_iff (t : String) (n p a : Nat) (invariant_1 : n ≤ a) (invariant_2 : a ≤ p)
     (invariant_3 : ∀ m, a ≤ m → m < p → Pure.isTrimmed (Pure.charOf t m) = true)
     (h_done_with : a ≤ n ∨ ¬Pure.isTrimmed (Pure.charOf t (a - 1)) = true) :
-    (a = n ∨ Pure.charOf t (a - 1) = ",") ↔
+    (a ≤ n ∨ Pure.charOf t (a - 1) = ",") ↔
       ∃ b, n ≤ b ∧ b ≤ p ∧ (b = n ∨ Pure.charOf t (b - 1) = ",") ∧ ∀ m, b ≤ m → m < p → Pure.isTrimmed (Pure.charOf t m) = true := by
   constructor
-  · intro h; exact ⟨a, invariant_1, invariant_2, h, invariant_3⟩
+  · intro h; exact ⟨a, invariant_1, invariant_2, h.imp_left (fun h' => by omega), invariant_3⟩
   · rintro ⟨b, hb1, hb2, hb3, hb4⟩
     by_contra hne
     simp only [not_or] at hne
@@ -78,7 +78,7 @@ theorem clearBefore_iff (t : String) (n p a : Nat) (invariant_1 : n ≤ a) (inva
     · rcases Nat.lt_trichotomy b a with hlt | heq | hgt
       · exact h (hb4 (a - 1) (by omega) (by omega))
       · subst heq; rcases hb3 with h3 | h3
-        · exact hne.1 h3
+        · exact hne.1 (by omega)
         · exact hne.2 h3
       · have htr := invariant_3 (b - 1) (by omega) (by omega)
         rcases hb3 with h3 | h3

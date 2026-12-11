@@ -50,7 +50,7 @@ method trimText (text : String) returns (res : String)
       let _t2 ← isTrimmed (JSString.slice text («end» - 1) «end»)
       _branch2 := _t2
     let mut drop : Bool := _branch2
-    while drop
+    while drop && «end» > 0
       invariant invariant_4: («end» ≤ text.length : Prop)
       invariant invariant_5: (Pure.keptTo text «end» = Pure.keptTo text text.length : Prop)
       invariant invariant_6: (drop ↔ «end» > 0 ∧ Pure.isTrimmed (JSString.slice text («end» - 1) «end») : Prop)

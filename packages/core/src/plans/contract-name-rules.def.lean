@@ -125,6 +125,7 @@ method parenthesized (text : String) (paren : Nat) returns (res : String)
     let mut depth : Nat := 1
     while j < text.length && !(JSString.slice text j (j + 1) = ")" && depth ≤ 1)
       invariant invariant_1: (Pure.closingFrom text j depth = Pure.closingFrom text (paren + 1) 1 : Prop)
+      invariant invariant_2: (depth ≥ 1 : Prop)
       decreasing text.length - j
     do
       if JSString.slice text j (j + 1) = "(" then

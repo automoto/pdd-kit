@@ -115,7 +115,7 @@ def bracketBefore (units : Array String) (low : Nat) (start : Nat) : Bool :=
 termination_by start
 
 def namedBefore (units : Array String) (low : Nat) («end» : Nat) (name : String) : Bool :=
-  «end» ≥ low + name.length ∧ (String.intercalate "" (units.extract («end» - name.length) «end»).toList) = name ∧ bracketBefore units low («end» - name.length)
+  name.length ≤ «end» ∧ low ≤ «end» - name.length ∧ (String.intercalate "" (units.extract («end» - name.length) «end»).toList) = name ∧ bracketBefore units low («end» - name.length)
 
 def attributeNamedBefore (units : Array String) (low : Nat) («end» : Nat) : Bool :=
   namedBefore units low «end» "Requires" ∨ namedBefore units low «end» "Ensures" ∨ namedBefore units low «end» "Invariant" ∨ namedBefore units low «end» "LoopInvariant" ∨ namedBefore units low «end» "Decreases"

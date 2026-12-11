@@ -156,7 +156,7 @@ function clearBefore(t: string, n: number, p: number): boolean {
     if (!isTrimmed(charOf(t, a - 1))) break;
     a = a - 1;
   }
-  return a === n || charOf(t, a - 1) === ",";
+  return a <= n || charOf(t, a - 1) === ",";
 }
 
 /** Whether only characters trim takes off, on the same line, sit between index `q` and the next comma or the line's end. */

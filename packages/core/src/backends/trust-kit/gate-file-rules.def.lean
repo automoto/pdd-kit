@@ -115,7 +115,7 @@ method clearBefore (t : String) (n : Nat) (p : Nat) returns (res : Bool)
       if !(_t1) then
         break
       a := a - 1
-    let mut _branch1 : Bool := a = n
+    let mut _branch1 : Bool := a ≤ n
     if !(_branch1) then
       let _t3 ← charOf t (a - 1)
       _branch1 := _t3 = ","

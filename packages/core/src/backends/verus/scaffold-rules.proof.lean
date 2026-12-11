@@ -49,10 +49,13 @@ prove_correct skipSpace by
 prove_correct skipSpaceBack by
   velvet_vcgen [skipSpaceBack] with (expose_names; try finish)
   all_goals first
-    | (rw [invariant_3] at h_done_with
-       rw [← invariant_2]; exact (spaceStart_here text k h_done_with).symm)
-    | (rw [invariant_3] at h_loop
-       rw [spaceStart_skip text k h_loop.1 h_loop.2]; exact invariant_2)
+    | (have hs : ¬(0 < k ∧ Pure.isSpace (JSString.slice text (↑k - 1) ↑k) = true) := fun h => h_done_with (by
+          have hm : more = true := by rw [invariant_3]; exact h
+          simp [hm, h.1])
+       rw [← invariant_2]; exact (spaceStart_here text k hs).symm)
+    | (have hm : more = true ∧ 0 < k := by simpa using h_loop
+       have h : 0 < k ∧ Pure.isSpace (JSString.slice text (↑k - 1) ↑k) = true := by rw [← invariant_3]; exact hm.1
+       rw [spaceStart_skip text k h.1 h.2]; exact invariant_2)
 
 prove_correct trimmed by
   velvet_vcgen [trimmed] with (expose_names; try finish)

@@ -73,13 +73,13 @@ def closingFrom (text : String) (j : Nat) (depth : Nat) : Nat :=
     if c = "(" then
       closingFrom text (j + 1) (depth + 1)
     else
-      if c = ")" ∧ depth ≤ 1 then
-        j
-      else
-        if c = ")" then
-          closingFrom text (j + 1) (depth - 1)
+      if c = ")" then
+        if depth ≤ 1 then
+          j
         else
-          closingFrom text (j + 1) depth
+          closingFrom text (j + 1) (depth - 1)
+      else
+        closingFrom text (j + 1) depth
 termination_by text.length - j
 
 def macroCallAt (text : String) (macros : Array String) (p : Nat) : Bool :=

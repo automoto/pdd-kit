@@ -61,7 +61,7 @@ prove_correct spanRule by
 
 prove_correct newlinesBetween by
   velvet_vcgen [newlinesBetween, charAt] with (expose_names; try finish)
-  all_goals (rw [newlinesBefore_succ]; simp [if_cond]; ((try unfold Offset at *); omega))
+  all_goals (rw [newlinesBefore_succ]; simp [if_cond_1]; ((try unfold Offset at *); omega))
 
 prove_correct lineCommentEnd by
   velvet_vcgen [lineCommentEnd, charAt] with (expose_names; try finish)
@@ -201,8 +201,7 @@ prove_correct rustSpans by
   -- a comment or literal starts at at
   · omega
   · have := spanRule_bounds chars «at» h_loop; omega
-  · have := spanRule_bounds chars «at» h_loop; omega
-  · omega
+  · have := ensures_1_1 (by omega); omega
   · intro k hk
     simp only [Array.size_push] at hk
     rw [push_getElem! _ _ k hk]
@@ -522,6 +521,9 @@ prove_correct attributeRanges by
     · have : n = i := by omega
       subst this; omega
   all_goals assumption
+
+prove_correct spotNewlinesBetweenReversed by
+  velvet_vcgen [spotNewlinesBetweenReversed] with (expose_names; try finish)
 
 prove_correct spotNestedComment by
   velvet_vcgen [spotNestedComment] with (expose_names; try finish)

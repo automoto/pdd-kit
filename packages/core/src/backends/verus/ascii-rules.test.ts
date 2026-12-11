@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { entryAt, spotLiteralKept, spotLongerIdentifierKept, spotPartOfLongerKept, spotReadBack, spotRoundTrip, spotStandInReplaces, spotTwoEntries, spotTwoEntriesRoundTrip } from "./ascii-rules.ts";
+import { entryAt, spotLiteralKept, spotLongerIdentifierKept, spotPartEndAtPastEnd, spotPartOfLongerKept, spotReadBack, spotRoundTrip, spotStandInReplaces, spotTwoEntries, spotTwoEntriesRoundTrip } from "./ascii-rules.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 
 // Each refuted spot below claims a wrong answer from a spot's proved contract, and must not prove.
@@ -34,6 +34,13 @@ export function refutePartOfLongerKept(): string[] {
   return spotPartOfLongerKept();
 }
 
+// pdd_refute: past_end_start_kept
+//@ skip
+//@ ensures \result === 2
+export function refutePartEndAtPastEnd(): number {
+  return spotPartEndAtPastEnd();
+}
+
 test("spots", () => {
   assert.deepEqual(spotStandInReplaces(), ["l", "e", "t", " ", "p", "0", ";"]);
   assert.deepEqual(spotLiteralKept(), ["\"", "é", "\""]);
@@ -43,6 +50,7 @@ test("spots", () => {
   assert.deepEqual(spotRoundTrip(), ["f", "n", " ", "é", "(", ")"]);
   assert.deepEqual(spotTwoEntries(), ["p", "0", " ", "p", "1"]);
   assert.deepEqual(spotTwoEntriesRoundTrip(), ["é", " ", "未"]);
+  assert.equal(spotPartEndAtPastEnd(), 1);
 });
 
 test("the stand-ins of a crate read back as its identifiers, astral and combining ones included, and its literals stay", () => {

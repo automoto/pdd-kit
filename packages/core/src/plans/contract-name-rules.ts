@@ -184,8 +184,7 @@ export function closingFrom(text: string, j: number, depth: number): number {
   if (j >= text.length) return j;
   const c = text.slice(j, j + 1);
   if (c === "(") return closingFrom(text, j + 1, depth + 1);
-  if (c === ")" && depth <= 1) return j;
-  if (c === ")") return closingFrom(text, j + 1, depth - 1);
+  if (c === ")") return depth <= 1 ? j : closingFrom(text, j + 1, depth - 1);
   return closingFrom(text, j + 1, depth);
 }
 
@@ -203,6 +202,7 @@ export function parenthesized(text: string, paren: number): string {
   let depth = 1;
   while (j < text.length && !(text.slice(j, j + 1) === ")" && depth <= 1)) {
     //@ invariant closingFrom(text, j, depth) === closingFrom(text, paren + 1, 1)
+    //@ invariant depth >= 1
     //@ decreases text.length - j
     if (text.slice(j, j + 1) === "(") depth = depth + 1;
     else if (text.slice(j, j + 1) === ")") depth = depth - 1;

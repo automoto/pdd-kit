@@ -205,14 +205,15 @@ export function spanRule(chars: string[], at: number): SpanEnd {
   return { end: at, comment: false, lineComment: false };
 }
 
-/** How many newlines `chars` holds from `from` up to `to`. */
+/** How many newlines `chars` holds from `from` up to `to`: none when `to` comes before `from`. */
 export function newlinesBetween(chars: string[], from: number, to: number): Offset {
   //@ type from nat
   //@ type to nat
   //@ type k nat
   //@ type count nat
-  //@ requires from <= to
-  //@ ensures \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+  //@ ensures from <= to ==> \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+  //@ ensures to < from ==> \result === 0
+  if (to < from) return 0;
   let count = 0;
   let k = from;
   while (k < to) {
@@ -883,4 +884,10 @@ export function spotHexDigits(): boolean[] {
 export function spotEscapedLineBreaks(): Offset[] {
   return [charLiteralLength(["'", "\\", "\u2028", "'"], 0), charLiteralLength(["'", "\\", "\u2029", "'"], 0),
     charLiteralLength(["'", "\\", "\n", "'"], 0), charLiteralLength(["'", "\\", "\r", "'"], 0), charLiteralLength(["'", "\\", "t", "'"], 0)];
+}
+
+// pdd_spot: a range that ends before it starts holds no newlines.
+//@ ensures \result === 0
+export function spotNewlinesBetweenReversed(): Offset {
+  return newlinesBetween(["\n", "\n"], 2, 0);
 }
