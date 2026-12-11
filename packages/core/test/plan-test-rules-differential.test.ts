@@ -71,10 +71,11 @@ test("the name rules match a scenario's test to a declaration, and find the test
     const oldDeclares = (declared: string[], test: string) => declared.some(declaration => declaration === test || declaration.split(".").at(-1) === test);
     const unknown = names.length === 1 && tags.some(tag => ran.includes(tag)) && !files.some(file => oldDeclares(file, names[0]!));
     assert.equal(isUnknownTest(tags, ran, names, files), unknown);
+    const linkedNames = files.filter(() => next(2) === 0).flat();
     for (const file of files) {
       const linked = next(2) === 0;
       assert.equal(declaresName(file, wanted), oldDeclares(file, wanted));
-      assert.equal(isTestsFile(linked, file, scenarioTests), linked || [...named].some(test => oldDeclares(file, test)));
+      assert.equal(isTestsFile(linked, file, scenarioTests, linkedNames), linked || [...named].some(test => oldDeclares(file, test) && !oldDeclares(linkedNames, test)));
       for (const declaration of file) {
         assert.equal(lastPart(declaration), declaration.split(".").at(-1));
         const isTest = next(2) === 0;

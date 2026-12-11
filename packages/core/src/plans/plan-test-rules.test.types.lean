@@ -22,8 +22,8 @@ opaque declaresName (names : Array String) (name : String) : Bool
 opaque isUnknownTest (tags : Array String) (ran : Array String) (names : Array String) (declared : Array (Array String)) : Bool
 @[grind] axiom isUnknownTest_spec (tags : Array String) (ran : Array String) (names : Array String) (declared : Array (Array String)) : (isUnknownTest tags ran names declared ↔ names.size = 1 ∧ (∃ i : Nat, i < tags.size ∧ ran.contains tags[i]!) ∧ (∀ g : Nat, g < declared.size → ¬(∃ i : Nat, i < (declared[g]!).size ∧ (declared[g]![i]! = names[0]! ∨ isLastPart declared[g]![i]! names[0]!))))
 
-opaque isTestsFile (linked : Bool) (names : Array String) (scenarioTests : Array String) : Bool
-@[grind] axiom isTestsFile_spec (linked : Bool) (names : Array String) (scenarioTests : Array String) : (isTestsFile linked names scenarioTests ↔ linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ isLastPart names[i]! scenarioTests[j]!))))
+opaque isTestsFile (linked : Bool) (names : Array String) (scenarioTests : Array String) (linkedNames : Array String) : Bool
+@[grind] axiom isTestsFile_spec (linked : Bool) (names : Array String) (scenarioTests : Array String) (linkedNames : Array String) : (isTestsFile linked names scenarioTests linkedNames ↔ linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ isLastPart names[i]! scenarioTests[j]!)) ∧ ¬(∃ i : Nat, i < linkedNames.size ∧ (linkedNames[i]! = scenarioTests[j]! ∨ isLastPart linkedNames[i]! scenarioTests[j]!))))
 
 opaque isMissingTest (test : Bool) (name : String) (last : String) (scenarioTests : Array String) : Bool
 @[grind] axiom isMissingTest_spec (test : Bool) (name : String) (last : String) (scenarioTests : Array String) : (isLastPart name last) → (isMissingTest test name last scenarioTests ↔ test ∧ ¬(scenarioTests.contains name) ∧ ¬(scenarioTests.contains last))
@@ -82,13 +82,16 @@ def spotTwoNamesNotReported  : Bool :=
   isUnknownTest #["refuted"] #["proved", "checked", "refuted"] #["spot_a", "spot_b"] #[]
 
 def spotLinkedTestsFile  : Bool :=
-  isTestsFile true #[] #["spot_renew"]
+  isTestsFile true #[] #["spot_renew"] #[]
 
 def spotDeclaringTestsFile  : Bool :=
-  isTestsFile false #["helper", "Loans.spot_renew"] #["spot_renew"]
+  isTestsFile false #["helper", "Loans.spot_renew"] #["spot_renew"] #["helper"]
 
 def spotOtherFileNotTestsFile  : Bool :=
-  isTestsFile false #["spot_other"] #["spot_renew"]
+  isTestsFile false #["spot_other"] #["spot_renew"] #[]
+
+def spotLinkedNameNotTestsFile  : Bool :=
+  isTestsFile false #["spot_renew", "spot_other"] #["spot_renew"] #["Loans.spot_renew"]
 
 def spotMissingTestReported  : Bool :=
   let scenarioTests := #["spot_renew"]

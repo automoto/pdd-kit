@@ -32,9 +32,9 @@ theorem isUnknownTest_eq (tags : Array String) (ran : Array String) (names : Arr
     isUnknownTest tags ran names declared = decide (names.size = 1 ∧ (∃ i : Nat, i < tags.size ∧ ran.contains tags[i]!) ∧ (∀ g : Nat, g < declared.size → ¬(∃ i : Nat, i < (declared[g]!).size ∧ (declared[g]![i]! = names[0]! ∨ isLastPart declared[g]![i]! names[0]!)))) := by
   rw [Bool.eq_iff_iff, decide_eq_true_eq]; exact isUnknownTest_spec tags ran names declared
 
-theorem isTestsFile_eq (linked : Bool) (names : Array String) (scenarioTests : Array String) :
-    isTestsFile linked names scenarioTests = decide (linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ isLastPart names[i]! scenarioTests[j]!)))) := by
-  rw [Bool.eq_iff_iff, decide_eq_true_eq]; exact isTestsFile_spec linked names scenarioTests
+theorem isTestsFile_eq (linked : Bool) (names : Array String) (scenarioTests : Array String) (linkedNames : Array String) :
+    isTestsFile linked names scenarioTests linkedNames = decide (linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ isLastPart names[i]! scenarioTests[j]!)) ∧ ¬(∃ i : Nat, i < linkedNames.size ∧ (linkedNames[i]! = scenarioTests[j]! ∨ isLastPart linkedNames[i]! scenarioTests[j]!)))) := by
+  rw [Bool.eq_iff_iff, decide_eq_true_eq]; exact isTestsFile_spec linked names scenarioTests linkedNames
 
 theorem isMissingTest_eq (test : Bool) (name last : String) (s : Array String) (h : isLastPart name last = true) :
     isMissingTest test name last s = decide (test = true ∧ ¬s.contains name = true ∧ ¬s.contains last = true) := by

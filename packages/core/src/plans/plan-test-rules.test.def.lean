@@ -81,6 +81,11 @@ method spotOtherFileNotTestsFile  returns (res : Bool)
   do
     return Pure.spotOtherFileNotTestsFile
 
+method spotLinkedNameNotTestsFile  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotLinkedNameNotTestsFile
+
 method spotMissingTestReported  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do

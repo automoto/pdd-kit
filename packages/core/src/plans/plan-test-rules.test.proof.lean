@@ -95,6 +95,12 @@ prove_correct spotOtherFileNotTestsFile by
   simp only [isTestsFile_eq, isLastPart_eq]
   decide +kernel
 
+prove_correct spotLinkedNameNotTestsFile by
+  velvet_vcgen [spotLinkedNameNotTestsFile]
+  unfold Pure.spotLinkedNameNotTestsFile
+  simp only [isTestsFile_eq, isLastPart_eq]
+  decide +kernel
+
 prove_correct spotMissingTestReported by
   velvet_vcgen [spotMissingTestReported]
   unfold Pure.spotMissingTestReported

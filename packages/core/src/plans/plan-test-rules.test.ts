@@ -131,26 +131,39 @@ export function spotTwoNamesNotReported(): boolean {
 // pdd_spot: a linked file is one of the unit's tests files, whatever it declares.
 //@ ensures \result === true
 export function spotLinkedTestsFile(): boolean {
-  return isTestsFile(true, [], ["spot_renew"]);
+  return isTestsFile(true, [], ["spot_renew"], []);
 }
 
 // pdd_spot: so is a file that declares a test a scenario names.
 //@ ensures \result === true
 export function spotDeclaringTestsFile(): boolean {
-  return isTestsFile(false, ["helper", "Loans.spot_renew"], ["spot_renew"]);
+  return isTestsFile(false, ["helper", "Loans.spot_renew"], ["spot_renew"], ["helper"]);
 }
 
 // pdd_spot: a file neither linked nor declaring a named test is not.
 //@ ensures \result === false
 export function spotOtherFileNotTestsFile(): boolean {
-  return isTestsFile(false, ["spot_other"], ["spot_renew"]);
+  return isTestsFile(false, ["spot_other"], ["spot_renew"], []);
+}
+
+// pdd_spot: nor is a file that declares a named test only by a name a linked file declares too, as another unit's may.
+//@ ensures \result === false
+export function spotLinkedNameNotTestsFile(): boolean {
+  return isTestsFile(false, ["spot_renew", "spot_other"], ["spot_renew"], ["Loans.spot_renew"]);
+}
+
+// pdd_refute: shared_name_makes_tests_file
+//@ skip
+//@ ensures \result === true
+export function refuteLinkedNameNotTestsFile(): boolean {
+  return isTestsFile(false, ["spot_renew", "spot_other"], ["spot_renew"], ["Loans.spot_renew"]);
 }
 
 // pdd_refute: unrelated_file_is_tests_file
 //@ skip
 //@ ensures \result === true
 export function refuteOtherFileNotTestsFile(): boolean {
-  return isTestsFile(false, ["spot_other"], ["spot_renew"]);
+  return isTestsFile(false, ["spot_other"], ["spot_renew"], []);
 }
 
 // pdd_spot: a test no scenario names is reported.

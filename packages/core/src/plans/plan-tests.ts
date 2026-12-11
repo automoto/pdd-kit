@@ -311,7 +311,11 @@ async function testProblemsIn(repo: string, files: ContainedWrites, tests: Retur
   for (const { at, tags, names } of scenarios) {
     if (isUnknownTest(tags, ran, names, declaredNames)) problems.push({ at, problem: "test-unknown", found: names[0]! });
   }
-  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests)).sort();
+  // A test a linked file declares is that file's, so its name makes no other file one of the unit's tests files. Only its
+  // tests count: an ordinary function there that shares a test's name leaves the test's own file in.
+  const linkedNames = [...declared.keys()].filter(file => linked.has(file))
+    .flatMap(file => declared.get(file)!.filter(({ test }) => test).map(({ name }) => name));
+  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests, linkedNames)).sort();
   for (const file of testsFiles) {
     for (const { name, line, test } of declared.get(file)!) {
       if (isMissingTest(test, name, lastPart(name), scenarioTests)) {

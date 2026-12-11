@@ -119,21 +119,25 @@ export function isUnknownTest(tags: string[], ran: string[], names: string[], de
 
 /**
  * Whether a file whose declarations have the names `names` is one of the unit's tests files: a formal group links it
- * (`linked`), or it declares a test one of the scenarios names (`scenarioTests`).
+ * (`linked`), or it declares a test one of the scenarios names (`scenarioTests`) that no linked file declares
+ * (`linkedNames`, the names of the tests the linked files declare). A test a linked file declares is that file's, so
+ * another unit's file that declares a test of the same name isn't one of this unit's tests files on that account.
  */
-export function isTestsFile(linked: boolean, names: string[], scenarioTests: string[]): boolean {
+export function isTestsFile(linked: boolean, names: string[], scenarioTests: string[], linkedNames: string[]): boolean {
   //@ type k nat
-  // A file is one of the unit's tests files when a formal group links it or it declares a test some scenario names
-  //@ ensures \result <==> (linked || exists(j: nat, j < scenarioTests.length && exists(i: nat, i < names.length && (names[i] === scenarioTests[j] || isLastPart(names[i], scenarioTests[j])))))
+  // A file is one of the unit's tests files when a formal group links it or it declares a test some scenario names that no linked file declares
+  //@ ensures \result <==> (linked || exists(j: nat, j < scenarioTests.length && exists(i: nat, i < names.length && (names[i] === scenarioTests[j] || isLastPart(names[i], scenarioTests[j]))) && !exists(i: nat, i < linkedNames.length && (linkedNames[i] === scenarioTests[j] || isLastPart(linkedNames[i], scenarioTests[j])))))
   if (linked) return true;
   let declares = false;
   let k = 0;
   while (!declares && k < scenarioTests.length) {
     //@ invariant k <= scenarioTests.length
-    //@ invariant declares ==> k >= 1 && exists(i: nat, i < names.length && (names[i] === scenarioTests[k - 1] || isLastPart(names[i], scenarioTests[k - 1])))
-    //@ invariant !declares ==> forall(j: nat, j < k ==> !exists(i: nat, i < names.length && (names[i] === scenarioTests[j] || isLastPart(names[i], scenarioTests[j]))))
+    //@ invariant declares ==> k >= 1 && exists(i: nat, i < names.length && (names[i] === scenarioTests[k - 1] || isLastPart(names[i], scenarioTests[k - 1]))) && !exists(i: nat, i < linkedNames.length && (linkedNames[i] === scenarioTests[k - 1] || isLastPart(linkedNames[i], scenarioTests[k - 1])))
+    //@ invariant !declares ==> forall(j: nat, j < k ==> !(exists(i: nat, i < names.length && (names[i] === scenarioTests[j] || isLastPart(names[i], scenarioTests[j]))) && !exists(i: nat, i < linkedNames.length && (linkedNames[i] === scenarioTests[j] || isLastPart(linkedNames[i], scenarioTests[j])))))
     //@ decreases scenarioTests.length - k
-    declares = declaresName(names, scenarioTests[k]!);
+    const inFile = declaresName(names, scenarioTests[k]!);
+    const inLinked = declaresName(linkedNames, scenarioTests[k]!);
+    declares = inFile && !inLinked;
     k = k + 1;
   }
   return declares;

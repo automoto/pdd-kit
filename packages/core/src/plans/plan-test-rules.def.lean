@@ -89,8 +89,8 @@ method isUnknownTest (tags : Array String) (ran : Array String) (names : Array S
       f := f + 1
     return !(anywhere)
 
-method isTestsFile (linked : Bool) (names : Array String) (scenarioTests : Array String) returns (res : Bool)
-  ensures ensures_1: (res ↔ linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ Pure.isLastPart names[i]! scenarioTests[j]!))) : Prop)
+method isTestsFile (linked : Bool) (names : Array String) (scenarioTests : Array String) (linkedNames : Array String) returns (res : Bool)
+  ensures ensures_1: (res ↔ linked ∨ (∃ j : Nat, j < scenarioTests.size ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ Pure.isLastPart names[i]! scenarioTests[j]!)) ∧ ¬(∃ i : Nat, i < linkedNames.size ∧ (linkedNames[i]! = scenarioTests[j]! ∨ Pure.isLastPart linkedNames[i]! scenarioTests[j]!))) : Prop)
   do
     if linked then
       return true
@@ -98,11 +98,15 @@ method isTestsFile (linked : Bool) (names : Array String) (scenarioTests : Array
     let mut k : Nat := 0
     while !(declares) && k < scenarioTests.size
       invariant invariant_1: (k ≤ scenarioTests.size : Prop)
-      invariant invariant_2: (declares → k ≥ 1 ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[k - 1]! ∨ Pure.isLastPart names[i]! scenarioTests[k - 1]!)) : Prop)
-      invariant invariant_3: (¬(declares) → ∀ j : Nat, j < k → ¬(∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ Pure.isLastPart names[i]! scenarioTests[j]!)) : Prop)
+      invariant invariant_2: (declares → k ≥ 1 ∧ (∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[k - 1]! ∨ Pure.isLastPart names[i]! scenarioTests[k - 1]!)) ∧ ¬(∃ i : Nat, i < linkedNames.size ∧ (linkedNames[i]! = scenarioTests[k - 1]! ∨ Pure.isLastPart linkedNames[i]! scenarioTests[k - 1]!)) : Prop)
+      invariant invariant_3: (¬(declares) → ∀ j : Nat, j < k → ¬((∃ i : Nat, i < names.size ∧ (names[i]! = scenarioTests[j]! ∨ Pure.isLastPart names[i]! scenarioTests[j]!)) ∧ ¬(∃ i : Nat, i < linkedNames.size ∧ (linkedNames[i]! = scenarioTests[j]! ∨ Pure.isLastPart linkedNames[i]! scenarioTests[j]!))) : Prop)
       decreasing scenarioTests.size - k
     do
-      declares ← declaresName names scenarioTests[k]!
+      let _t2 ← declaresName names scenarioTests[k]!
+      let inFile := _t2
+      let _t3 ← declaresName linkedNames scenarioTests[k]!
+      let inLinked := _t3
+      declares := inFile && !(inLinked)
       k := k + 1
     return declares
 
@@ -143,25 +147,25 @@ method isMarkedAbove (trimmed : Array String) (above : Nat) (markers : Array Str
       let next := trimmed[count - 1]!
       let mut _branch2 : Bool := inBlock
       if !(_branch2) then
-        let _t2 ← endsWithOne next «syntax».closes
-        _branch2 := _t2
+        let _t4 ← endsWithOne next «syntax».closes
+        _branch2 := _t4
       let block := _branch2
       let mut _branch3 : Bool := block
       if !(_branch3) then
-        let _t3 ← startsWithOne next «syntax».lineStarts
-        _branch3 := _t3
+        let _t5 ← startsWithOne next «syntax».lineStarts
+        _branch3 := _t5
       if _branch3 then
         text := text ++ next
         let mut _branch4 : Bool := block
         if _branch4 then
-          let _t4 ← startsWithOne next «syntax».opens
-          _branch4 := !(_t4)
+          let _t6 ← startsWithOne next «syntax».opens
+          _branch4 := !(_t6)
         inBlock := _branch4
         count := count - 1
       else
         count := 0
-    let _t5 ← holdsOne text markers
-    return _t5
+    let _t7 ← holdsOne text markers
+    return _t7
 
 method hostedTail (parts : Array String) (known : Std.HashSet String) returns (res : Int)
   ensures ensures_1: (res = 0 ∨ (∃ a : Nat, res = a ∧ 1 ≤ a ∧ a < parts.size ∧ known.contains ((String.intercalate "/" (parts.extract a parts.size).toList)) ∧ (∀ b : Nat, 1 ≤ b → b < a → ¬(known.contains ((String.intercalate "/" (parts.extract b parts.size).toList))))) : Prop)
@@ -209,8 +213,8 @@ method spotCommentsReadUpward  returns (res : String)
 method spotCodeLineStopsReading  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t6 ← commentSyntax
-    let «syntax» := _t6
+    let _t8 ← commentSyntax
+    let «syntax» := _t8
     let mut text : String := "unread"
     text ← commentsAbove #["fn other() {}"] 1 false «syntax»
     return text
@@ -218,41 +222,41 @@ method spotCodeLineStopsReading  returns (res : String)
 method spotMarkedByLineComment  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t8 ← commentSyntax
-    let _t7 ← isMarkedAbove #["/// pdd_spot: a loan due on day 10 renewed on day 3 is due on day 24.", "proof fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t8
-    return _t7
+    let _t10 ← commentSyntax
+    let _t9 ← isMarkedAbove #["/// pdd_spot: a loan due on day 10 renewed on day 3 is due on day 24.", "proof fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t10
+    return _t9
 
 method spotBlankLineEndsReading  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t10 ← commentSyntax
-    let _t9 ← isMarkedAbove #["// pdd_spot: renews", "", "fn renews() {}"] 2 #["pdd_spot", "pdd_refute"] _t10
-    return _t9
+    let _t12 ← commentSyntax
+    let _t11 ← isMarkedAbove #["// pdd_spot: renews", "", "fn renews() {}"] 2 #["pdd_spot", "pdd_refute"] _t12
+    return _t11
 
 method spotMarkedByBlockComment  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t12 ← commentSyntax
-    let _t11 ← isMarkedAbove #["/*", "pdd_spot: renews", "*/", "void renews(void);"] 3 #["pdd_spot", "pdd_refute"] _t12
-    return _t11
+    let _t14 ← commentSyntax
+    let _t13 ← isMarkedAbove #["/*", "pdd_spot: renews", "*/", "void renews(void);"] 3 #["pdd_spot", "pdd_refute"] _t14
+    return _t13
 
 method spotMarkedByAttribute  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t14 ← commentSyntax
-    let _t13 ← isMarkedAbove #["#[cfg(pdd_refute = \"renews twice\")]", "fn renews_twice() {}"] 1 #["pdd_spot", "pdd_refute"] _t14
-    return _t13
+    let _t16 ← commentSyntax
+    let _t15 ← isMarkedAbove #["#[cfg(pdd_refute = \"renews twice\")]", "fn renews_twice() {}"] 1 #["pdd_spot", "pdd_refute"] _t16
+    return _t15
 
 method spotMarkerInCodeUnread  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t16 ← commentSyntax
-    let _t15 ← isMarkedAbove #["let pdd_spot = 1;", "fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t16
-    return _t15
+    let _t18 ← commentSyntax
+    let _t17 ← isMarkedAbove #["let pdd_spot = 1;", "fn renews() {}"] 1 #["pdd_spot", "pdd_refute"] _t18
+    return _t17
 
 method spotFirstLineUnmarked  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t18 ← commentSyntax
-    let _t17 ← isMarkedAbove #["fn renews() {}"] 0 #["pdd_spot", "pdd_refute"] _t18
-    return _t17
+    let _t20 ← commentSyntax
+    let _t19 ← isMarkedAbove #["fn renews() {}"] 0 #["pdd_spot", "pdd_refute"] _t20
+    return _t19
