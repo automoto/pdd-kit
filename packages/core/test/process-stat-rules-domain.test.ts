@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { isStatSpace, statGroupId, statGroupOf } from "../src/process-stat-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of process-stat-rules.ts read a string as Unicode characters, and Node reads it as UTF-16 code units, so
 // an index means something else in each. Every character the reader looks for is one code unit: `)`, the ASCII digits
@@ -28,15 +29,6 @@ const lone = ["\uD800", "\uDBFF", "\uDC00", "\uDFFF", "\uDC00\uD800"];
 const pieces = [")", "(", "0", "1", "9", "00", "007", "2147483647", "2147483648", "4294967296", "99999999999999999999", "-1", "+1", "a", "S", "é", "\u0085", ...astral, ...lone, ...spaces];
 const wellFormed = [...pieces.filter(piece => !lone.includes(piece)), ...astral];
 const words = ["S", "R", "1", "0", "10", "007", "2147483647", "2147483648", "99", "x", "1)", "(2", "3 4", "", ...astral, ...lone];
-
-/** A deterministic sequence of whole numbers below n, so a failure names a line that reproduces. */
-function sequence(seed: number): (n: number) => number {
-  let state = seed;
-  return n => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state % n;
-  };
-}
 
 /** The line with each astral character written as the one code unit "x", where Node's and the proof's indexes agree. */
 const oneUnitEach = (stat: string) => stat.replace(/[\u{10000}-\u{10FFFF}]/gu, "x");
@@ -89,7 +81,7 @@ test("statGroupId reads named lines as the earlier reading did: U+0085, white sp
 });
 
 test("statGroupId reads the group as the earlier reading did, on random lines with astral characters, lone surrogates and every white space", () => {
-  const next = sequence(7);
+  const next = seeded(7);
   for (let at = 0; at < 100_000; at++) {
     let stat = "";
     for (let length = next(12); length > 0; length--) stat += pieces[next(pieces.length)];
@@ -100,7 +92,7 @@ test("statGroupId reads the group as the earlier reading did, on random lines wi
 });
 
 test("statGroupId reads the group as the earlier reading did, on stat-shaped lines", () => {
-  const next = sequence(11);
+  const next = seeded(11);
   const gap = () => {
     let text = "";
     for (let count = 1 + next(3); count > 0; count--) text += spaces[next(spaces.length)];
@@ -121,7 +113,7 @@ test("statGroupId reads the group as the earlier reading did, on stat-shaped lin
 });
 
 test("an astral character counts as one character other than white space, as it does in the proof", () => {
-  const next = sequence(13);
+  const next = seeded(13);
   for (let at = 0; at < 20_000; at++) {
     let stat = "";
     for (let length = next(12); length > 0; length--) stat += wellFormed[next(wellFormed.length)];

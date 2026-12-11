@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { copyAllowed, hasKey, packageAccepted } from "../src/backends/pulse-csharp/nuget-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The NuGet rules' proof reads a string as Lean's, a list of Unicode characters, which holds every well-formed string,
 // astral characters included, and no lone surrogate. These check the contracts in Node on texts the proof can't hold
@@ -45,11 +46,7 @@ test("hasKey and packageAccepted keep their contracts in Node on edge texts, lon
 
 /** Restores from a fixed seed: unique pin keys as palcsPackages has, a restore that is the pins in any order or differs by one package, and every kind of fault. */
 function* restores(count: number) {
-  let seed = 0x6e75;
-  const next = (bound: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return (seed >>> 16) % bound;
-  };
+  const next = seeded(0x6e75);
   const names = ["a/1", "a/10", "b/2", "😀/1", "\uD83D/1", "c/3", ""];
   const shas = ["aa", "bb", "", "😀", "\uDE00"];
   for (let n = 0; n < count; n++) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { applied, keyOrder, operatorFirsts, restByInsertion, restByKey, sampledIndices, sortedByKey } from "../src/workflows/lib/mutant-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of mutant-rules.ts read strings as Unicode characters and numbers as integers. Node reads strings as UTF-16
 // code units, and a mutant's start and end are UTF-16 offsets. applied's contract speaks only of lengths and slices, so
@@ -29,15 +30,6 @@ test("applied keeps its contract on astral characters, lone surrogates and spans
     }
   }
 });
-
-/** A seeded run of small whole numbers, so every case is the same on each run. */
-function numbers(seed: number): (below: number) => number {
-  let state = seed;
-  return below => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return state % below;
-  };
-}
 
 const operatorNames = ["a", "b", "😀", "\uD800", "\uDE00", "é", "e\u0301"];
 const keyValues = [0, 1, 7, 2 ** 31, 4294967295];
@@ -73,7 +65,7 @@ function spoiled(order: number[], next: (below: number) => number): number[][] {
 }
 
 test("operatorFirsts, sortedByKey, restByKey and keyOrder keep their contracts on astral and lone-surrogate operators and keys up to 2^32 - 1, and a wrong order changes nothing", () => {
-  const next = numbers(29);
+  const next = seeded(29);
   for (let run = 0; run < 3000; run++) {
     const { operators, keys } = mutants(next);
     const at = JSON.stringify([operators, keys]);
@@ -120,7 +112,7 @@ test("operatorFirsts, sortedByKey, restByKey and keyOrder keep their contracts o
 });
 
 test("restByKey and restByInsertion keep their contract when firsts holds indices out of range, repeats or -0", () => {
-  const next = numbers(31);
+  const next = seeded(31);
   for (let run = 0; run < 2000; run++) {
     const { keys } = mutants(next);
     const firsts = Array.from({ length: next(4) }, () => [0, 1, 2, 5, 9, -1, -0, 2][next(8)]!);
@@ -143,7 +135,7 @@ function holdsContract(order: number[], max: number, sample: number[]): boolean 
 }
 
 test("sampledIndices keeps its contract for whole-number max, and a fraction, NaN or an infinite max acts as slice does", () => {
-  const next = numbers(37);
+  const next = seeded(37);
   for (let run = 0; run < 3000; run++) {
     const count = next(8);
     const keys = Array.from({ length: count }, () => next(5));

@@ -3,19 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { commitPart, linkPinsCommit } from "../src/plans/commit-link-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The commit link rules as Node runs them, on values the proofs read another way. Node counts a link in UTF-16 code
 // units, so an astral character takes two and a lone surrogate is one; whether a link names its commit, and which part
 // of its path the commit is, must still be the answers of the regular expressions they replaced, with one change: a
 // link that starts with two slashes is no root path, and names no commit.
-
-/** A generator of the same values on every run. */
-function generator(seed: number) {
-  return (below: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 4294967296) * below);
-  };
-}
 
 /** Whether a link names its commit, as the regular expressions linkPinsCommit replaced read it. */
 function pinsBefore(target: string): boolean {
@@ -53,7 +46,7 @@ test("a link names its commit exactly when the regular expressions said so, astr
   const hosts = ["github.com", "gitlab.com", "dev.azure.com", "o.visualstudio.com", "x.dev.azure.com", "notdev.azure.com", "h", "", "😀.io"];
   const pieces = ["o/", "r/", "blob/", "tree/", "main/", "6b4e8c6/", "-/", "/", "blob/", "Blob/", "src/", "tree/", "raw/", "-/", "main/", "6b4e8c6/", "0123ABCD/", "abc123/", "a".repeat(41) + "/",
     "a.rs", "_git/", "?version=GC0123abc", "?version=GBmain", "?version=GB0123abc", "?version=gc0123abcd", "#L1", " ", "\u00a0", "\u2028", "😀", "\uD83D", "\uDE00", "é"];
-  const next = generator(29);
+  const next = seeded(29);
   let compared = 0;
   for (let round = 0; round < 20000; round++) {
     // Most links open as a code host's file does, so the ref's every place is tried.
@@ -74,7 +67,7 @@ test("a link that starts with two slashes names no commit, where the regular exp
 test("a link's commit part is the one the regular expressions found, on every host", () => {
   const hosts = ["github.com", "bitbucket.org", "gitlab.com", "example.org"];
   const words = ["", "o", "r", "-", "blob", "BLOB", "Tree", "raw", "src", "SRC", "main", "a.rs", "-x", "😀", "\uD83D"];
-  const next = generator(5);
+  const next = seeded(5);
   for (let round = 0; round < 20000; round++) {
     const host = hosts[next(hosts.length)]!;
     const parts = ["", ...Array.from({ length: next(8) }, () => words[next(words.length)]!)];

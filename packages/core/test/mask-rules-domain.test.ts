@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { maskSpans } from "../src/workflows/lib/mask-rules.ts";
 import { codeMask, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proof of mask-rules.ts reads the text as an array of units, one string each, and mutants.ts hands it the text's
 // UTF-16 code units (`text.split("")`). So the proof and Node read the same units, astral characters as two and a lone
@@ -295,17 +296,8 @@ const pieces = ["//", "//@", "/*", "*/", "/-", "-/", "--", "(*", "*)", "\\*", "#
   "[Invariant(", ",Decreases(", "(", ")", "😀", "\uD83D", "\uDE00", "\uDE00\uD83D", "\uD800", "é", "e\u0301", "||", "<", "+",
   "/", "/", "[", "]", "if", "while ", "for", "await ", "return ", "typeof", ".", "++", "--", ";", "=", "g", "/* c */", "//@ x\n", ":", "{", "}", "=>", "do ", "?", "?.", "??", "case ", "yield", "${", "${", "`", "$"];
 
-/** A seeded run of small whole numbers, so every case is the same on each run. */
-function numbers(seed: number): (below: number) => number {
-  let state = seed;
-  return below => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return state % below;
-  };
-}
-
 test("the scanner masks as the regex scanner did, on astral characters, lone surrogates and every language's openers", () => {
-  const next = numbers(40);
+  const next = seeded(40);
   for (let run = 0; run < 6000; run++) {
     let text = "";
     for (let count = 1 + next(20); count > 0; count--) text += pieces[next(pieces.length)];

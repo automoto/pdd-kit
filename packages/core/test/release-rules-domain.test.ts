@@ -15,6 +15,7 @@ import {
   releaseTagOf,
   shippedPath,
 } from "../src/release-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of release-rules.ts read a string as Unicode characters, and Node reads it as UTF-16 code units. An
 // archive entry's name is its path's bytes, one per character, so every character is below 256 and both readings index
@@ -84,15 +85,6 @@ function written(differences: ArchiveDifference[]): string[] {
   });
 }
 
-/** A deterministic sequence of whole numbers below n, so a failure names an input that reproduces. */
-function sequence(seed: number): (n: number) => number {
-  let state = seed;
-  return n => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return Math.floor(state / 65536) % n;
-  };
-}
-
 const astral = ["\u{1F600}", "\u{10000}", "\u{1D7CE}"];
 const lone = ["\uD800", "\uDFFF", "\uDC00\uD800"];
 
@@ -107,7 +99,7 @@ test("the version and tag rules take what the earlier patterns took, on named ve
   const named = ["0.0.0", "0.2.0", "10.20.30", "0.2.0-rc.1", "1.0.0-alpha.1.2", "1.0.0-0", "1.0.0-00", "01.0.0", "0.01.0", "0.0.01", "0.2", "0.2.0.1",
     "0.2.0-", "0.2.0-rc..1", "0.2.0-.rc", "0.2.0-rc.", "0.2.0-rc-1", "0.2.0+build.1", "0.2.0 ", " 0.2.0", "", "v0.2.0", "0.2.0-r\u00e9", "0.2.0-\u{1D7CE}", "\uff10.2.0", "0.2.0-\uD800"];
   const pieces = ["0", "1", "9", "01", "10", ".", "-", "a", "Z", "rc", "_", "+", " ", "v", ...astral, ...lone];
-  const next = sequence(17);
+  const next = seeded(17);
   const built = Array.from({ length: 20_000 }, () => {
     const core = `${next(3)}.${next(12)}.${[0, 7, 10][next(3)]}`;
     let tail = "";
@@ -129,7 +121,7 @@ test("the version and tag rules take what the earlier patterns took, on named ve
 
 test("the archive's path rule and native module names read as the earlier rules did, on bytes held one per character", () => {
   const pieces = ["packages/natives/vendor/", "packages/natives/pdd-kit-natives.", "linux-x64-gnu", ".node", "/", "LICENSE", "NOTICE", "LICENSE-MIT", "src", "a.c", "\\", "\u00ff", "\u00e9", "\n", ".", " "];
-  const next = sequence(19);
+  const next = seeded(19);
   for (let at = 0; at < 50_000; at++) {
     let path = "";
     for (let k = next(6); k > 0; k--) path += pieces[next(pieces.length)];
@@ -146,7 +138,7 @@ test("the archive's path rule and native module names read as the earlier rules 
 
 test("the marker rule finds what the earlier filter found, in texts read one byte per character", () => {
   const pieces = [marker, variable, "gh-release-", "shim", "PDD_KIT_RELEASE_", "TEST", "x", " ", "\u00ff", "\n"];
-  const next = sequence(23);
+  const next = seeded(23);
   for (let at = 0; at < 20_000; at++) {
     let text = "";
     for (let k = next(6); k > 0; k--) text += pieces[next(pieces.length)];
@@ -158,7 +150,7 @@ test("the archive comparison names what the earlier one named, on thousands of b
   const names = ["README.md", "bin/pdd-kit", "CLAUDE.md", "n\u00ff", "n\u00fe", "pipe",
     "packages/natives/pdd-kit-natives.linux-x64-gnu.node", "packages/natives/pdd-kit-natives.linux-x64-musl.node", "packages/natives/pdd-kit-natives.win32-x64-msvc.node"];
   const kinds = ["file", "file", "file", "link", "other", "changed"] as const;
-  const next = sequence(29);
+  const next = seeded(29);
   const archive = (): ArchiveEntry[] => {
     const entries: ArchiveEntry[] = [];
     for (const name of names) {

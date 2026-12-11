@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { blankFStar, lex } from "../src/backends/fstar-kit/fstar-lexer.ts";
 import { lex as lexBefore } from "./support/fstar-lexer-before.ts";
+import { seeded } from "./support/seeded.ts";
 
 /**
  * Pieces of F* and Pulse text that reach every rule the lexer chooses among: comments, strings and their escapes,
@@ -20,15 +21,10 @@ const pieces = ["(*", "*)", "//", "// IN F*:", "\"", "\\", "\\\"", "\\x4", "\\x4
 
 /**
  * The pieces of `count` texts of up to `most` pieces each, by their place in `pieces`, from a fixed seed, so every run
- * reads the same ones. The generator works modulo 2^31 with Math.imul, so each step is exact: a product of two numbers
- * that large is past 2^53, where a JavaScript number drops low bits and the sequence collapses onto a few values.
+ * reads the same ones.
  */
 function draws(count: number, most: number, seed: number): number[][] {
-  let state = seed;
-  const next = (n: number) => {
-    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
-    return state % n;
-  };
+  const next = seeded(seed);
   return Array.from({ length: count }, () => Array.from({ length: 1 + next(most) }, () => next(pieces.length)));
 }
 

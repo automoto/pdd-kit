@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bestIndex, commentCut } from "../src/plans/promise-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The promise rules as Node runs them, on values the proofs read another way. Node counts a line in UTF-16 code units,
 // so an astral character takes two and a lone surrogate is one, and commentCut's offsets count those units; the text
@@ -45,11 +46,7 @@ test("the comment rule cuts the text and leaves open the block the regular expre
   const marks = ["", "//", "///", "//!", "//@", "/*", "/**", "(*", "(**", "\\*", "\\**", "*", "*/", "*)", "-/"];
   const pieces = ["/", "//", "@", "!", " contract", "contract", "contracts", "/*", "*/", "*", "(*", "*)", "\\*", "-/", "x", " ", "\u00a0",
     "\u2028", "\ufeff", "😀", "\uD83D", "\uDE00", "é"];
-  let seed = 23;
-  const next = (below: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 4294967296) * below);
-  };
+  const next = seeded(23);
   let compared = 0;
   for (let round = 0; round < 20000; round++) {
     const trimmed = (marks[next(marks.length)]! + Array.from({ length: next(6) }, () => pieces[next(pieces.length)]!).join("")).trim();

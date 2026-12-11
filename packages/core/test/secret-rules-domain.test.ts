@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { redactSecrets } from "../src/secret.mjs";
+import { seeded } from "./support/seeded.ts";
 
 /**
  * The domain of secret-rules.ts's masking: any text and any credential JavaScript can hold, read as UTF-16 code units
@@ -52,8 +53,7 @@ test("redactSecrets masks each run of a credential's occurrences once, at the ed
 
 test("redactSecrets masks as the rule says on seeded random texts of units that meet at the edges", () => {
   const units = ["a", "b", "*", "%", "0", "\ud800", "\udc00", "😀", "\u0000", "\uffff"];
-  let seed = 7;
-  const next = (n: number) => (seed = (seed * 1103515245 + 12345) >>> 0) % n;
+  const next = seeded(7);
   const word = (length: number) => Array.from({ length }, () => units[next(units.length)]!).join("");
   for (let n = 0; n < 2000; n++) {
     const text = word(next(12));

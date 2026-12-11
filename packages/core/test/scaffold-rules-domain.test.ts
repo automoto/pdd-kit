@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { isSpace, passes, tableEnd, tableStart, trimmed } from "../src/backends/verus/scaffold-rules.ts";
 import { manifestInPlace, rootWithSpecModule } from "../src/backends/verus/scaffold.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The scaffold rules' proof reads a string as Lean's, a list of Unicode characters, which holds every well-formed string
 // and no lone surrogate, and it counts characters where Node counts UTF-16 code units. These check the rules in Node
@@ -25,17 +26,8 @@ const spaces = [..." \t\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\
 const pieces = ["vstd", "vstdx", "verify", "workspace", "unexpected_cfgs", "pdd_refute", "true", "false", "=", ".", "[", "]", "[package]", "#", "x", "\"0.1\"", "😀", "\uD83D", "\uDE00", "é", "e\u0301", ...spaces, ...spaces];
 const ends = ["", "", "", "\r", "\u2028", "\u2029", " \r"];
 
-/** A seeded generator, so a failure names a line that can be run again. */
-function random(seed: number) {
-    let state = seed >>> 0;
-    return (n: number) => {
-        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-        return state % n;
-    };
-}
-
 function lines(): string[] {
-    const next = random(30062);
+    const next = seeded(30062);
     const made = [
         "", " ", "vstd = \"0.1\"", "  vstd.workspace = true", "vstd", "verify = true", "verify=true\t", "verify = true # on", "verify = false",
         "workspace = true", "workspace=truex", "unexpected_cfgs = { level = \"warn\" }", "[package]", " [package] \u00a0", "[packages]", "\ufeff[package]",
@@ -124,7 +116,7 @@ function legacyManifestInPlace(text: string, vstdLine: string): { text: string; 
 const vstdLine = "vstd = { git = \"https://github.com/verus-lang/verus\", rev = \"0\" }";
 
 test("manifestInPlace edits and notes every generated manifest as scaffold did before, where TOML has a line break only at \\n", () => {
-    const next = random(62062);
+    const next = seeded(62062);
     const headers = ["[package]", "[dependencies]", " [dependencies] ", "[package.metadata.verus]", "[lints]", "[lints.rust]", "[workspace]", "[dev-dependencies]"];
     const body = ["name = \"shop\"", "vstd = \"0.0\"", "vstd.workspace = true", "serde = \"1\"", "verify = true", "verify = false", "verify = true # on", "workspace = true",
         "unexpected_cfgs = { level = \"warn\" }", "x = ['cfg(pdd_refute)']", "# vstd = 1", "", "  ", "\t", "note = \"😀 \\uD83D\"", "é = 1", "[[bin]]"];

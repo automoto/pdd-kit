@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { spliceAt, spliceOffsets } from "../src/workflows/lib/c-lex-rules.ts";
 import { codeMask, sourceTokens } from "../src/workflows/lib/mutants.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proof of c-lex-rules.ts reads the text as an ASCII string as long as the text in UTF-16 code units, which mutants.ts
 // builds with each ASCII unit as itself, each other unit that `\s` reads as white space as a space and each other unit as
@@ -98,15 +99,6 @@ const pieces = ["\\\n", "\\\r\n", "\\", "\r", "\n", "\r\n", "//", "/*", "*/", "/
   "\u3000", "\ufeff", "x", "y1", "_", "9", "é", "e\u0301", "𝐱", "😀", "\uD835", "\uDC31", "\uDC31\uD835", "\uD800", "r#", "r#x", "#", "(", ")",
   "<==>", "==>", "===", "!==", "->", "=>", "::", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", "-", ":", "&", "|", ".", ";"];
 
-/** A seeded run of small whole numbers, so every case is the same on each run. */
-function numbers(seed: number): (below: number) => number {
-  let state = seed;
-  return below => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return state % below;
-  };
-}
-
 const ours = (text: string) => ({ code: codeMask(text, "c"), tokens: sourceTokens(text, "c")! });
 const theirs = (text: string) => {
   const { code, tokens } = oldLexC(text);
@@ -114,7 +106,7 @@ const theirs = (text: string) => {
 };
 
 test("lexC reads C as the lexer it replaced did, on splices, surrogates, names, comments, quotes and punctuation", () => {
-  const next = numbers(57);
+  const next = seeded(57);
   for (let run = 0; run < 20000; run++) {
     let text = "";
     for (let count = 1 + next(16); count > 0; count--) text += pieces[next(pieces.length)];
@@ -131,7 +123,7 @@ test("a splice inside a name, a comment's opener or close, or a literal reads as
 });
 
 test("each splice offset is left out of the offsets C reads, and every other offset is in them, in order", () => {
-  const next = numbers(58);
+  const next = seeded(58);
   const bits = ["\\", "\n", "\r", "a"];
   for (let run = 0; run < 5000; run++) {
     let text = "";

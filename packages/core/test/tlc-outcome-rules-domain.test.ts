@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { readTlcConfig, tlcConfigGaps } from "../src/backends/tla/config.ts";
 import { parseTlcOutput, type TlcOutcome, type TlcRunFacts } from "../src/backends/tla/output.ts";
 import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader } from "../src/backends/tla/tlc-outcome-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 /**
  * parseTlcOutput decided its verdict inline before the TLC rule decided it. These tests run the inline decision as it
@@ -82,11 +83,7 @@ const configs = [undefined, "SPECIFICATION Spec\nINVARIANT Safe\nCHECK_DEADLOCK 
 
 /** Runs from a fixed seed, so every run asks the same: lines in any order, and every kind of ending. */
 function* runs(count: number) {
-  let seed = 0x7c1c;
-  const next = (bound: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return (seed >>> 16) % bound;
-  };
+  const next = seeded(0x7c1c);
   for (let n = 0; n < count; n++) {
     const complete = next(2) === 0;
     const length = complete ? next(3) : next(8);

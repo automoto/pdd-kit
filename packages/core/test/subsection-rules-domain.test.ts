@@ -4,23 +4,16 @@ import { test } from "node:test";
 
 import { entrypointSubsections } from "../src/plans/plan-shape.ts";
 import { foldKind, numberIs, numberedTitle, subsectionOrder } from "../src/plans/subsection-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The subsection rules as Node runs them, on values the proofs read another way. Node counts a heading in UTF-16 code
 // units, so an astral character takes two and a lone surrogate is one; the digits, the name and the kind the rules read
 // must still be the ones the regular expressions they replaced gave. An entrypoint's place counts from 1.
 
-/** A generator of the same values on every run. */
-function generator(seed: number) {
-  return (below: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 4294967296) * below);
-  };
-}
-
 test("a heading's number and name are the ones ^(\\d+)\\.\\s+(.*)$ read, astral characters and lone surrogates included", () => {
   const pieces = ["1", "2", "0", "12", ".", " ", "\t", "\u00a0", "\u2028", "\u2029", "\n", "\r", "\ufeff", "x", "Pay", "😀", "\uD83D",
     "\uDE00", "é", "١"];
-  const next = generator(41);
+  const next = seeded(41);
   for (let round = 0; round < 20000; round++) {
     const title = Array.from({ length: next(7) }, () => pieces[next(pieces.length)]!).join("");
     const match = /^(\d+)\.\s+(.*)$/.exec(title);
@@ -29,7 +22,7 @@ test("a heading's number and name are the ones ^(\\d+)\\.\\s+(.*)$ read, astral 
 });
 
 test("digits number a place exactly when Number reads them as it, long and zero-padded ones included", () => {
-  const next = generator(7);
+  const next = seeded(7);
   for (let round = 0; round < 20000; round++) {
     const digits = Array.from({ length: next(6) }, () => "0123456789"[next(10)]!).join("");
     const place = 1 + next(120);
@@ -45,7 +38,7 @@ test("digits number a place exactly when Number reads them as it, long and zero-
 test("a fold's kind is the one ^Formal (spec|model)s?(?:\\s+of\\s+\\S.*)?$ read, astral characters and lone surrogates included", () => {
   const openings = ["Formal spec", "Formal model", "Formal Spec", "Formal specs", "Formal models", "Formal", "formal spec", ""];
   const pieces = [" ", "of", "s", "\u00a0", "\u2028", "\n", "x", "Cart", "😀", "\uD83D", "\uDE00", "\t"];
-  const next = generator(13);
+  const next = seeded(13);
   for (let round = 0; round < 20000; round++) {
     const title = openings[next(openings.length)]! + Array.from({ length: next(6) }, () => pieces[next(pieces.length)]!).join("");
     const match = /^Formal (spec|model)s?(?:\s+of\s+\S.*)?$/.exec(title);

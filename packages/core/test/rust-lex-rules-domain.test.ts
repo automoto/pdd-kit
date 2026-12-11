@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { rustCommentEnd, rustLifetimeEnd, rustLiteralEnd, rustNumberEnd } from "../src/workflows/lib/rust-lex-rules.ts";
 import { codeMask, sourceTokens } from "../src/workflows/lib/mutants.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proof of rust-lex-rules.ts reads the text as an ASCII string as long as the text in UTF-16 code units, which
 // mutants.ts builds with each unit that isn't ASCII as `~`, and three tables of 0s and 1s it reads from Unicode for each
@@ -170,17 +171,8 @@ const pieces = ["//", "///", "//!", "/*", "*/", "/", "*", "\"", "'", "\\", "\\\\
   "\u0301", "\u0663", "ℕ", "😀", "𝑥", "\uD835", "\uDC65", "\uDC65\uD835", "\uD800", "{", "}", ";", "<", ">", "&", "'a", "'r#a", "b'",
   "c'", "c\"", "b\"", "\u2028", "\u00a0"];
 
-/** A seeded run of small whole numbers, so every case is the same on each run. */
-function numbers(seed: number): (below: number) => number {
-  let state = seed;
-  return below => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return state % below;
-  };
-}
-
 test("the proved readers end each comment, literal, lifetime and number where the old Rust lexer did, at every offset", () => {
-  const next = numbers(58);
+  const next = seeded(58);
   for (let run = 0; run < 4000; run++) {
     let text = "";
     for (let count = 1 + next(16); count > 0; count--) text += pieces[next(pieces.length)];

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { closingBracket } from "../src/backends/verus/rust-text-rules.ts";
 import { deriveEntries, readSpan, recordFreeTokens, rustTokens, unmarkedOffset } from "../src/backends/verus/derives.ts";
 import { derivedContext, entryAt, keptToken, localExpansionOf, readSpanText } from "../src/backends/verus/derive-rules.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of derive-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // compare characters only with ASCII or with the one-character texts JavaScript's \s matches, all below U+FFFF, and cut
@@ -71,13 +72,6 @@ function oldUnmarkedOffset(marks: readonly { at: number; length: number }[]) {
 const spaces = [" ", "\t", "\n", "\v", "\f", "\r", "\u00a0", "\u1680", "\u2000", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\ufeff"];
 const notSpaces = ["\u200b", "\u180e", "\u0085", "x"];
 const odd = ["\u{1F600}", "\uD800", "\uDC00", "\uDC00\uD800", "é", "e\u0301"];
-/** A generator of numbers below `below` from a fixed seed, so every run checks the same cases. */
-function seeded(seed: number) {
-  return (below: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed % below;
-  };
-}
 const pick = <T>(next: (below: number) => number, from: readonly T[]) => from[next(from.length)]!;
 
 test("isSpace's set is exactly JavaScript's \\s, so derive-rules reads spaces as the code it replaced did", () => {

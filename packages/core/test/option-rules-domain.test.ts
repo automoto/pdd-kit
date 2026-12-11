@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { isAsciiLetter, isDigitCharacter, isNameCharacter, isOptionWord, isSpaceCharacter, optionNames, optionTakesValue } from "../src/backends/option-rules.ts";
 import { readOptions, type ToolHelp } from "../src/backends/tool-help.ts";
+import { seeded } from "./support/seeded.ts";
 
 // option-rules.ts replaced regular expressions with loops LemmaScript proves. Its proofs read strings as Unicode
 // characters; node reads UTF-16 code units, lone surrogates included, which a proof's string can't hold. These tests run
@@ -53,15 +54,6 @@ function regexReadOptions(command: string, args: readonly string[], help: ToolHe
   return { args: read };
 }
 
-/** A small seeded generator, so every run checks the same cases. */
-function generator(seed: number): (n: number) => number {
-  let state = seed >>> 0;
-  return n => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % n;
-  };
-}
-
 test("each character class is the one its regular expression matched, on every UTF-16 code unit", () => {
   for (let unit = 0; unit <= 0xffff; unit++) {
     const c = String.fromCharCode(unit);
@@ -84,7 +76,7 @@ test("a word reads as an option exactly when /^--?[^\\d\\s-]/u matched it, on a 
 test("an option term's names and whether it takes a value are the ones the regular expressions read, on pdd-kit's own terms and generated ones", () => {
   const terms = ["-h, --help", "--crate <dir>", "--kind {spec|code}", "--input <file>…", "--max <n>", "--check <command>", "-deadlock", "--config <file>", "---x", "-a--b", "--x_y-z <v> --late", "{a|-b}"];
   const pieces = ["-", "--", "<", "{", ">", "}", "a", "Z", "_", "0", " ", ",", "|", "é", "😀", "\uD800", "x-y", "-h", "--help"];
-  const pick = generator(0x5eed);
+  const pick = seeded(0x5eed);
   for (let n = 0; n < 3000; n++) {
     let term = "";
     const length = 1 + pick(8);
@@ -107,7 +99,7 @@ test("a command line reads to the same words or the same message as before, on g
     ["--x", "--x <v>"],
   ].map(options => ({ summary: "", usage: "", options: options.map(term => ({ term, description: "" })), exitCodes: [], example: "", expectedOutput: "" }));
   const words = ["--", "-", "-h", "--help", "--crate", "--crate=d", "--crate=", "--crate=--quiet", "--quiet", "--quiet=1", "--kind=spec", "--kind", "spec", "--count", "-3", "-v", "--verbose", "--config=a.cfg", "--config", "a.cfg", "--x", "--x=1", "--workers", "--workers=4", "x", "", "--çheck", "-😀", "\uD800", "--\uDE00", "--=v", "-=1", "a=b", "-1"];
-  const pick = generator(0xc0ffee);
+  const pick = seeded(0xc0ffee);
   for (let n = 0; n < 4000; n++) {
     const args: string[] = [];
     const length = pick(6);
