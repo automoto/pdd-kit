@@ -43,6 +43,7 @@ import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, fi
 import { itemHeads } from "./expand-rules.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
+import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
@@ -756,15 +757,23 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
  * stopped by a signal or a deadline, had its output cut by the runner, or exited otherwise, is cut short.
  */
 export function cutShort(result: CommandResult): string | undefined {
-  if (result.error !== undefined) return `it couldn't be run: ${result.error}`;
-  if (result.timed_out || result.exit_code === null) return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
+  // The output's lines, split where `^` and `$` split it with the m flag; account-run-rules.ts reads each line, and decides.
+  const lines = `${result.stdout}${result.stderr}`.split(/[\n\r\u2028\u2029]/);
+  const closings = lines.map(closingCount).filter(count => count >= 0);
+  const errorLines = lines.filter(isErrorLine).length;
   // The runner keeps only so much output: a count of refusals read from part of it says nothing.
-  if (result.stdout_truncated || result.stderr_truncated) return "the runner cut its output short, so the errors it printed can't all be counted";
-  if (result.exit_code === 0) return undefined;
-  const output = `${result.stdout}${result.stderr}`;
-  const closings = [...output.matchAll(/^error: could not compile `[^`]+` \([^)]*\) due to (\d+) previous errors?(?:; \d+ warnings? emitted)?$/gm)].map(match => Number(match[1]));
-  const errors = (output.match(/^error(?:\[[A-Z0-9]+\])?: /gm) ?? []).length - closings.length;
-  return closings.length === 1 && closings[0] === errors ? undefined : `it exited ${result.exit_code} without the compiler's count of the errors it printed, so it may not have run to its end`;
+  const truncated = result.stdout_truncated === true || result.stderr_truncated === true;
+  const exitCode = result.exit_code ?? -1;
+  // An exit status is a whole number; one that isn't, which no process gives, is read as no exit 0.
+  if (!Number.isSafeInteger(exitCode)) return cutShort({ ...result, exit_code: -1 });
+  switch (runCut(result.error === undefined, result.timed_out, result.exit_code === null, truncated, exitCode, closings, errorLines)) {
+    case 0: return undefined;
+    case 1: return `it couldn't be run: ${result.error}`;
+    case 2: return "it was stopped at its deadline before it ran to its end";
+    case 3: return "it was stopped by a signal before it ran to its end";
+    case 4: return "the runner cut its output short, so the errors it printed can't all be counted";
+    default: return `it exited ${result.exit_code} without the compiler's count of the errors it printed, so it may not have run to its end`;
+  }
 }
 
 /**
@@ -818,10 +827,9 @@ export function logDrift(original: string, retry: string): string[] {
     if (!(error instanceof VirLogError)) throw error;
     return [`a log can't be read: ${error.message}`];
   }
-  const drift: string[] = [];
-  if (before.length !== after.length) drift.push(`it holds ${after.length} forms, and the crate's ${before.length}`);
-  for (let at = 0; at < Math.min(before.length, after.length) && drift.length < 4; at++) if (before[at]!.digest !== after[at]!.digest) drift.push(`${before[at]!.name} differs`);
-  return drift;
+  // account-run-rules.ts compares the digests: -1 when the numbers of forms differ, then each place whose digest differs.
+  return driftOf(before.map(form => form.digest), after.map(form => form.digest))
+    .map(at => at === -1 ? `it holds ${after.length} forms, and the crate's ${before.length}` : `${before[at]!.name} differs`);
 }
 
 /**

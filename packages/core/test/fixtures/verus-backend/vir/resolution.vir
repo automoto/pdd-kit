@@ -1,0 +1,228 @@
+(@ "src/io.rs:15:5: 15:30 (#0)" (Function
+  :name (Fun :path increment::t%io::t%lemmas::read_input) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to increment::t%io::t%lemmas)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module increment::t%io::t%lemmas :mode Proof :typ_params () :typ_bounds () :params () :outer_ret (@ "src/io.rs:15:30: 15:30 (#0)"
+   (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype (Dt Tuple 0) () ()) :mode Proof :user_mut
+    false :unwrapped_info None)
+  ) :inner_ret (@ "src/io.rs:15:30: 15:30 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Proof :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ((@@ "src/io.rs:16:17: 16:22 (#0)" (> Const (Constant Bool false)) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body true :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/../spec/increment.rs:6:1: 6:36 (#0)" (Function
+  :name (Fun :path increment::t%increment_spec::increment) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to increment::t%increment_spec)) :opaqueness (Opaqueness
+   Opaque
+  ) :owning_module increment::t%increment_spec :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/../spec/increment.rs:6:18: 6:24 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (IntRange
+       U 64)
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/../spec/increment.rs:6:33: 6:36 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 28)) :typ
+    (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/../spec/increment.rs:6:33: 6:36 (#0)" (Param :name (VarIdent "r" (VarIdentDisambiguate RustcId 28)) :typ
+    (Typ Int (IntRange U 64)) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require (
+   (@@ "src/../spec/increment.rs:9:9: 9:21 (#0)" (> Binary (BinaryOp Inequality (InequalityOp Lt)) (@@ "src/../spec/increment.rs:9:9: 9:10 (#0)"
+      (> ReadPlace (@@ "src/../spec/increment.rs:9:9: 9:10 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2))) (Typ
+         Int (IntRange U 64))
+       ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 0)
+      ) (Typ Int (IntRange U 64))
+     ) (@@ "src/../spec/increment.rs:9:13: 9:21 (#0)" (> Const (Constant Int 18446744073709551615)) (Typ Int (IntRange U 64)))
+    ) (Typ Bool))
+  ) :ensure (
+   tuple
+   ((@@ "src/../spec/increment.rs:12:9: 12:19 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/../spec/increment.rs:12:9: 12:10 (#0)"
+       (> ReadPlace (@@ "src/../spec/increment.rs:12:9: 12:10 (#0)" (Place Local (VarIdent "r" (VarIdentDisambiguate RustcId 28)))
+         (Typ Int (IntRange U 64))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 1)
+       ) (Typ Int (IntRange U 64))
+      ) (@@ "src/../spec/increment.rs:12:14: 12:19 (#0)" (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Truncate (IntRange
+            Int)))
+        ) (@@ "src/../spec/increment.rs:12:14: 12:15 (#0)" (> ReadPlace (@@ "src/../spec/increment.rs:12:14: 12:15 (#0)" (Place Local
+            (VarIdent "x" (VarIdentDisambiguate RustcId 2))
+           ) (Typ Int (IntRange U 64))
+          ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 2)
+         ) (Typ Int (IntRange U 64))
+        ) (@@ "src/../spec/increment.rs:12:18: 12:19 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange Nat)))
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Bool)))
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/../spec/increment.rs:13:1: 16:2 (#0)" (> Block (
+     (@ "src/../spec/increment.rs:13:1: 16:2 (#0)" (Stmt Expr (@@ "src/../spec/increment.rs:13:1: 16:2 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/../spec/increment.rs:13:1: 16:2 (#0)" (> UnaryOpr (UnaryOpr HasResolved (Typ MutRef (Typ Int (IntRange U 64)))) (@@ "src/../spec/increment.rs:13:1: 16:2 (#0)"
+          (> ReadPlace (@@ "src/../spec/increment.rs:13:1: 16:2 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (Typ Int (IntRange U 64)))
+           ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+          ) (Typ MutRef (Typ Int (IntRange U 64))))
+        ) (Typ Bool)
+       ) :msg None
+      ) (Typ Datatype (Dt Tuple 0) () ()))))
+     (@ "src/../spec/increment.rs:14:9: 14:10 (#0)" (Stmt Decl :pattern (@@ "src/../spec/increment.rs:14:9: 14:10 (#0)" (Pattern Var
+         (PatternBinding :name (VarIdent "r" (VarIdentDisambiguate RustcId 70)) :by_ref (ByRef No) :typ (Typ Int (IntRange U 64)) :user_mut
+          false :copy true :move_exec_to_proof_okay (MoveExecToProofOkay Yes))
+        ) (Typ Int (IntRange U 64))
+       ) :mode (tuple Exec (DeclProph Default)) :init (@@ "src/../spec/increment.rs:14:13: 14:18 (#0)" (Place Temporary (@@ "src/../spec/increment.rs:14:13: 14:18 (#0)"
+          (> Binary (BinaryOp Arith (ArithOp Add (OverflowBehavior Error (IntRange U 64)))) (@@ "src/../spec/increment.rs:14:13: 14:14 (#0)"
+            (> ReadPlace (@@ "src/../spec/increment.rs:14:13: 14:14 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2)))
+              (Typ Int (IntRange U 64))
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 3)
+            ) (Typ Int (IntRange U 64))
+           ) (@@ "src/../spec/increment.rs:14:17: 14:18 (#0)" (> Const (Constant Int 1)) (Typ Int (IntRange U 64)))
+          ) (Typ Int (IntRange U 64)))
+        ) (Typ Int (IntRange U 64))
+       ) :els None :assert_irrefutable false))
+    ) (@@ "src/../spec/increment.rs:15:5: 15:6 (#0)" (> ReadPlace (@@ "src/../spec/increment.rs:15:5: 15:6 (#0)" (Place Local (VarIdent
+         "r" (VarIdentDisambiguate RustcId 70))
+       ) (Typ Int (IntRange U 64))
+      ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 4)
+     ) (Typ Int (IntRange U 64)))
+   ) (Typ Int (IntRange U 64))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/../spec/increment.rs:18:1: 18:38 (#0)" (Function
+  :name (Fun :path increment::t%increment_spec::twice) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to None)) :opaqueness (Opaqueness Revealed :visibility
+   (Visibility :restricted_to None)
+  ) :owning_module increment::t%increment_spec :mode Spec :typ_params () :typ_bounds () :params (
+   (@ "src/../spec/increment.rs:18:24: 18:30 (#0)" (Param :name (VarIdent "x" (VarIdentDisambiguate RustcId 2)) :typ (Typ Int (
+       IntRange Int)
+     ) :mode Spec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/../spec/increment.rs:18:35: 18:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal))
+    :typ (Typ Int (IntRange Int)) :mode Spec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/../spec/increment.rs:18:35: 18:38 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal))
+    :typ (Typ Int (IntRange Int)) :mode Spec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args false :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/../spec/increment.rs:18:39: 20:2 (#0)" (> Block () (@@ "src/../spec/increment.rs:19:5: 19:10 (#0)" (> Binary
+      (BinaryOp Arith (ArithOp Add (OverflowBehavior Truncate (IntRange Int)))) (@@ "src/../spec/increment.rs:19:5: 19:6 (#0)" (
+        > ReadPlace (@@ "src/../spec/increment.rs:19:5: 19:6 (#0)" (Place Local (VarIdent "x" (VarIdentDisambiguate RustcId 2))) (
+          Typ Int (IntRange Int))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 5)
+       ) (Typ Int (IntRange Int))
+      ) (@@ "src/../spec/increment.rs:19:9: 19:10 (#0)" (> ReadPlace (@@ "src/../spec/increment.rs:19:9: 19:10 (#0)" (Place Local (
+           VarIdent "x" (VarIdentDisambiguate RustcId 2))
+         ) (Typ Int (IntRange Int))
+        ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 6)
+       ) (Typ Int (IntRange Int)))
+     ) (Typ Int (IntRange Int)))
+   ) (Typ Int (IntRange Int))
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/../spots/increment.rs:6:1: 6:30 (#0)" (Function
+  :name (Fun :path increment::t%increment_spots::spot_increment_three) :proxy None :kind (FunctionKind Static) :visibility
+  (Visibility :restricted_to None) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to increment::t%increment_spots))
+  :opaqueness (Opaqueness Opaque) :owning_module increment::t%increment_spots :mode Exec :typ_params () :typ_bounds () :params
+  () :outer_ret (@ "src/../spots/increment.rs:6:30: 6:30 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal))
+    :typ (Typ Datatype (Dt Tuple 0) () ()) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/../spots/increment.rs:6:30: 6:30 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal))
+    :typ (Typ Datatype (Dt Tuple 0) () ()) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body (@@ "src/../spots/increment.rs:6:31: 9:2 (#0)" (> Block (
+     (@ "src/../spots/increment.rs:7:9: 7:15 (#0)" (Stmt Decl :pattern (@@ "src/../spots/increment.rs:7:9: 7:15 (#0)" (Pattern Var
+         (PatternBinding :name (VarIdent "result" (VarIdentDisambiguate RustcId 8)) :by_ref (ByRef No) :typ (Typ Int (IntRange U 64))
+          :user_mut false :copy true :move_exec_to_proof_okay (MoveExecToProofOkay Yes))
+        ) (Typ Int (IntRange U 64))
+       ) :mode (tuple Exec (DeclProph Default)) :init (@@ "src/../spots/increment.rs:7:18: 7:30 (#0)" (Place Temporary (@@ "src/../spots/increment.rs:7:18: 7:30 (#0)"
+          (> Call :target (CallTarget Fun (CallTargetKind Static) (Fun :path increment::t%increment_spec::increment) () () (CallTargetAttrs
+             :autospec (AutospecUsage Final) :const_var false :assume_external_allowed false)
+           ) :args ((@@ "src/../spots/increment.rs:7:28: 7:29 (#0)" (> Const (Constant Int 3)) (Typ Int (IntRange U 64)))) :post_args
+           None :body None
+          ) (Typ Int (IntRange U 64)))
+        ) (Typ Int (IntRange U 64))
+       ) :els None :assert_irrefutable false))
+     (@ "src/../spots/increment.rs:8:5: 8:11 (#0)" (Stmt Expr (@@ "src/../spots/increment.rs:8:5: 8:11 (#0)" (> Ghost :alloc_wrapper
+         false :tracked false :expr (@@ "src/../spots/increment.rs:8:5: 8:11 (#0)" (> Block (
+            (@ "src/../spots/increment.rs:8:5: 8:11 (#0)" (Stmt Expr (@@ "src/../spots/increment.rs:8:5: 8:11 (#0)" (> Block () (@@ "src/../spots/increment.rs:8:5: 8:11 (#0)"
+                 (> AssertAssume :is_assume false :expr (@@ "src/../spots/increment.rs:8:12: 8:23 (#0)" (> Binary (BinaryOp Eq Spec) (@@ "src/../spots/increment.rs:8:12: 8:18 (#0)"
+                     (> ReadPlace (@@ "src/../spots/increment.rs:8:12: 8:18 (#0)" (Place Local (VarIdent "result" (VarIdentDisambiguate RustcId 8)))
+                       (Typ Int (IntRange U 64))
+                      ) (UnfinalizedReadKind :preliminary_kind (ReadKind Copy) :id 7)
+                     ) (Typ Int (IntRange U 64))
+                    ) (@@ "src/../spots/increment.rs:8:22: 8:23 (#0)" (> Const (Constant Int 4)) (Typ Int (IntRange Nat)))
+                   ) (Typ Bool)
+                  ) :msg None
+                 ) (Typ Datatype (Dt Tuple 0) () ()))
+               ) (Typ Datatype (Dt Tuple 0) () ()))))
+           ) None
+          ) (Typ Datatype (Dt Tuple 0) () ()))
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) None
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/io.rs:7:1: 7:27 (#0)" (Function
+  :name (Fun :path increment::t%io::read_input) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to
+   None
+  ) :body_visibility (BodyVisibility Visibility (Visibility :restricted_to increment::t%io)) :opaqueness (Opaqueness Opaque)
+  :owning_module increment::t%io :mode Exec :typ_params () :typ_bounds () :params () :outer_ret (@ "src/io.rs:7:24: 7:27 (#0)"
+   (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Int (IntRange U 64)) :mode Exec :user_mut false
+    :unwrapped_info None)
+  ) :inner_ret (@ "src/io.rs:7:24: 7:27 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Int
+     (IntRange U 64)
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec None :atomic_update None
+  :unwind_spec None :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false :broadcast_forall false :broadcast_forall_only
+   false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by true :ensures true :invariant true) :autospec
+   None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear false :spinoff_prover
+   false :memoize false :rlimit None :print_zero_args true :print_as_method false :prophecy_dependent false :size_of_broadcast_proof
+   false :is_type_invariant_fn false :is_external_body true :no_cheating_trusted false :is_unsafe false :impls_cannot_extend_spec
+   false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause false :tracked_swap
+   false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop false :has_trivial_clone false
+  ) :body None :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(module_id increment::t%io::t%lemmas)
+
+(module_id increment::t%increment_spec)
+
+(module_id increment::t%increment_spots)
+
+(module_id increment::t%io)
+
+(arch_word_bits (ArchWordBits Either32Or64))

@@ -1303,3 +1303,66 @@ test("trust-gate.mjs verus --help or -h alone prints how to call it on stdout an
     }
     assert.deepEqual(await calls(), [], "nothing ran");
 });
+
+// The resolution check's own run, Verus with --no-cheating (checkResolutions): on a crate whose log reads one
+// assume(has_resolved(…)) as Verus's own resolution inference, and which the account justifies, that run counts only
+// when it ran to its end (cutShort) and its log is the crate's form for form (logDrift). Each variant takes one of those
+// away, and must leave the account unjustified by exactly one problem, the resolution assume left unchecked.
+test("evidence ablation, the resolution check: its --no-cheating run cut short each way, or its VIR log drifted, leaves the account unjustified by one problem, where it was justified whole", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("resolution.vir") }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    await mkdir(join(crate, "spots"));
+    await writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", "/// pdd_spot: three goes to four.", "fn spot_increment_three() {}", "", "} // verus!", ""].join("\n"));
+    const noCheating = (argv: readonly string[]) => argv.includes("--no-cheating");
+    const logOf = (argv: readonly string[]) => join(argv[argv.indexOf("--log-dir") + 1]!, "crate.vir");
+    // Each check is known by its arguments, but for its log's folder, a new one each run.
+    const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" || argv[at - 1] === "--target-dir" ? "<folder>" : arg).join(" ");
+    const checks: string[] = [];
+    const baseline = await withVariables(env, () => trustAccount(crate, undefined, async (argv, options) => {
+        if (noCheating(argv)) checks.push(runKey(argv));
+        return await spawnCommand(argv, options);
+    }, verusRelease));
+    assert.equal(baseline.matches, true, baseline.lines.join("\n"));
+    assert.equal(checks.length, 2, `the account checks the resolution assume once in each run that reads it, the library's and its test build's: ${checks.join("; ")}`);
+    type Ablation = { name: string; shows: RegExp; change: (result: CommandResult, argv: readonly string[]) => Promise<CommandResult> | CommandResult };
+    const unchecked = (why: string) => new RegExp(`^UNCHECKED RESOLUTION increment --lib(?: --profile test)?: .*${why}`, "m");
+    const ablations: Ablation[] = [
+        { name: "it couldn't be run", shows: unchecked("it couldn't be run: spawn cargo ENOENT"), change: result => ({ ...result, error: "spawn cargo ENOENT" }) },
+        { name: "it was stopped at its deadline", shows: unchecked("it was stopped at its deadline before it ran to its end"), change: result => ({ ...result, timed_out: true }) },
+        { name: "a signal stopped it", shows: unchecked("it was stopped by a signal before it ran to its end"), change: result => ({ ...result, exit_code: null }) },
+        { name: "the runner cut its output short", shows: unchecked("the runner cut its output short"), change: result => ({ ...result, stderr_truncated: true }) },
+        { name: "it exited 101 with no closing count", shows: unchecked("it exited 101 without the compiler's count"), change: result => ({ ...result, exit_code: 101 }) },
+        { name: "it exited 101 with a closing count of more errors than it printed", shows: unchecked("it exited 101 without the compiler's count"), change: result => ({ ...result, exit_code: 101, stderr: `${result.stderr}error: could not compile \`increment\` (lib) due to 2 previous errors\n` }) },
+        // Four differences at most: the numbers of forms, then the first three forms, each one place off.
+        { name: "its VIR log lost a form", shows: unchecked("its log isn't the crate's, .*: it holds 9 forms, and the crate's 10; function increment::io::lemmas::read_input differs; function increment::increment_spec::increment differs; function increment::increment_spec::twice differs; so whether"), change: async (result, argv) => {
+            const text = await readFile(logOf(argv), "utf8");
+            await writeFile(logOf(argv), text.slice(text.indexOf("\n(@ \"src/../spec/increment.rs:6:1") + 1));
+            return result;
+        } },
+        { name: "a form of its VIR log changed", shows: unchecked("its log isn't the crate's, so it may have been cut short or checked other code than Verus verified: function increment::[a-z_:]+ differs; so whether"), change: async (result, argv) => {
+            await writeFile(logOf(argv), (await readFile(logOf(argv), "utf8")).replace("(IntRange U 64)", "(IntRange U 32)"));
+            return result;
+        } },
+    ];
+    // On Windows each account also reads its folders' access lists through PowerShell, which is slow there: one variant
+    // of each outcome, a run cut short and a drifted log.
+    for (const [at, check] of checks.entries()) {
+        for (const ablation of process.platform === "win32" ? [ablations[at === 0 ? 2 : 6]!] : ablations) {
+            let applied = 0;
+            const ablated = await withVariables(env, () => trustAccount(crate, undefined, async (argv, options) => {
+                const result = await spawnCommand(argv, options);
+                if (!noCheating(argv) || runKey(argv) !== check) return result;
+                applied++;
+                return await ablation.change(result, argv);
+            }, verusRelease));
+            const name = `${check}: ${ablation.name}`;
+            assert.equal(applied, 1, name);
+            assert.equal(ablated.matches, false, `${name}: ${ablated.lines.join("\n")}`);
+            assert.match(ablated.lines.join("\n"), ablation.shows, name);
+            assert.equal(ablated.lines.at(-1), "trust account: 1 problem(s): read the lines above", `${name}: ${ablated.lines.join("\n")}`);
+        }
+    }
+});
