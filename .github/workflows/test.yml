@@ -132,6 +132,12 @@ jobs:
         run: |
           if [ -f packages/natives/package.json ]; then npm run build --workspace @githubnext/pdd-kit-natives; fi
 
+      # The addon's loader, packages/natives/index.js and its types, is what napi-rs's pinned CLI writes on each build,
+      # never code of PDD Kit's own: the build just rewrote both, and they must match what is committed.
+      - name: Check that the native addon's loader is napi-rs's own output
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- packages/natives/index.js packages/natives/index.d.ts
+
       - name: Typecheck
         run: |
           if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
