@@ -118,4 +118,4 @@ These scripts support every family:
 | `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
 | `zip-read.mjs` | Reads the entries of a zip archive or jar. It reads an archive only when each entry's bytes lie in the file, one after another before the central directory, and the end records' counts and offsets agree. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
-| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. |
+| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. Which modules can be checked next, and which files F\* gave no rule for, are `packages/core/src/fstar-lib-rules.ts`'s proved rules. |

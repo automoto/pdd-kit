@@ -5,6 +5,8 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { missingSources, readyModules } from "../../packages/core/src/fstar-lib-rules.ts";
+
 /**
  * Checks every *.fst and *.fsti of one F* library folder into its cache folder, as a Makefile that runs
  * `fstar.exe <flags> <file>` per module after `fstar.exe <flags> --dep full` would, but without make (Git Bash has none):
@@ -15,7 +17,10 @@ import { parseArgs } from "node:util";
  * Every F* run gets, in this order: one `--include <folder>` per --include, then `--cache_checked_modules --cache_dir
  * <cache-dir> --already_cached <modules> --include <cache-dir>`, and runs in the library folder. The order of the
  * modules comes from F*'s own `--dep full`; up to --jobs (default: the machine's parallelism) run at once. It stops at
- * the first module F* fails on, printing F*'s output, and leaves no .depend behind.
+ * the first module F* fails on, printing F*'s output, and leaves no .depend behind. Which files F* gave no rule for, and
+ * which modules can be checked next, are packages/core/src/fstar-lib-rules.ts's proved rules: a module is checked only
+ * once every module of the library it needs is, each module once, and a cycle leaves modules no rule makes ready, which
+ * stops the check.
  */
 const { values } = parseArgs({
   options: {
@@ -58,16 +63,30 @@ for (const block of readFileSync(resolve(library, ".depend"), "utf8").split(/\n\
   rules.set(target, { source, needs: parts.slice(1).filter(part => part.startsWith(prefix) && part !== target) });
 }
 rmSync(resolve(library, ".depend"));
-const missing = sources.filter(source => ![...rules.values()].some(rule => rule.source === source));
+const missing = missingSources(sources, [...rules.values()].map(rule => rule.source));
 if (missing.length) {
   process.stderr.write(`F* --dep full gave no rule for ${missing.join(", ")}\n`);
   process.exit(1);
 }
 
+// The modules by number, in the order F* listed them, and each need one of them has on another as a pair of numbers. A
+// need on a module outside the library, which F* finds already checked, is none.
+const targets = [...rules.keys()];
+const numbers = new Map(targets.map((target, number) => [target, number]));
+const needFrom = [];
+const needTo = [];
+for (const [number, target] of targets.entries()) {
+  for (const need of rules.get(target).needs) {
+    if (numbers.has(need)) {
+      needFrom.push(number);
+      needTo.push(numbers.get(need));
+    }
+  }
+}
 const done = new Set();
 const running = new Set();
 let failed = false;
-const ready = () => [...rules.keys()].filter(target => !done.has(target) && !running.has(target) && rules.get(target).needs.every(need => done.has(need) || !rules.has(need)));
+const ready = () => readyModules(targets, needFrom, needTo, targets.map(target => done.has(target)), targets.map(target => running.has(target))).map(number => targets[number]);
 await new Promise(finish => {
   const next = () => {
     if (failed) { if (!running.size) finish(); return; }
