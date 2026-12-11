@@ -1554,6 +1554,110 @@ test("pulse-csharp, evidence ablation: each piece of evidence palcs and F* leave
     const counted = result.text.split("\n").at(-1) === `trust account: ${ablation.problems} problem(s): read the lines above`;
     if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
     // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    await writeFile(path, whole[ablation.file]!);
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
+});
+
+test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken away in turn, and an error, an escape, an error count, a line nothing reads or a line PAL doesn't write, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
+  const root = await project(t, {
+    "lib/pal.h": testPalHeader,
+    "lib/pal_specs.h": "#include \"pal.h\"\n#include <stdint.h>\n\n// TRUSTED: the platform's doubling is audited\nint32_t ext_double(int32_t x)\n    _requires(x < 100)\n    _ensures(return == x * 2);\n",
+    "lib/unit.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext_double(int32_t x);\nint32_t g;\nint32_t quad(int32_t x)\n{\n    return ext_double(ext_double(x));\n}\n\nint32_t inc(int32_t x)\n{\n    return x + 1;\n}\n",
+  });
+  const doubling = "(Int32.v ret_ext_double) == (Int32.v var_x) * 2";
+  const literal = "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames emp\n";
+  const globalFacts = "assume val addr_var_g : ptr\nassume val addr_var_g_not_null : squash (not (is_null addr_var_g))\nassume val acquire_var_g : unit -> stt_ghost unit emp_inames emp\n  (fun _ -> emp)\n";
+  await palOut(root, [
+    { file: "Func_quad.fst", text: proved("quad"), fsti: iface("quad", "True"), messages: targetMessages("Func_quad"), decl: "quad", from: "lib/unit.c", line: 5, end: [8, 0] },
+    { file: "Func_inc.fst", text: proved("inc", "  (var_x `Int32.add` 1l)").replace(targetFacts, `${targetFacts}${literal}`), fsti: iface("inc", "True"), messages: targetMessages("Func_inc"), decl: "inc", from: "lib/unit.c", line: 10, end: [13, 0] },
+    { file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), messages: targetMessages("Func_ext_double"), decl: "ext_double", from: "lib/unit.c", line: 3, end: [3, 27] },
+    { file: "Global_g.fst", text: `${palHeader("Global_g")}${globalFacts}`, decl: "g", from: "lib/unit.c", line: 4 },
+  ]);
+  await palOut(root, [{ file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), decl: "ext_double", from: "lib/pal_specs.h", line: 5, end: [5, 27] }], { out: "spec" });
+  const out = join(root, "out");
+  /** What PAL and F* leave in out/ and spec/, the whole of it: each file's text by its path in the project. */
+  const whole: Record<string, string> = {};
+  for (const folder of ["out", "spec"]) for (const name of await readdir(join(root, folder))) whole[`${folder}/${name}`] = await readFile(join(root, folder, name), "utf8");
+  const account = () => palTrust({ runs: [{ files: [join(root, "lib/unit.c")], specs: [{ file: join(root, "lib/pal_specs.h"), out: join(root, "spec") }], out }], root });
+  const justified = await account();
+  assert.equal(lastLine(justified.text), "trust account: justified", justified.text);
+  assert.equal(justified.ok, true);
+
+  /**
+   * One variant: what it does to one file of out/ or spec/, its new text or none to take the file away, the lines it must
+   * cause, and how many problems the account must count, each line's and no other.
+   */
+  type Ablation = { name: string; file: string; change: (text: string) => string | undefined; shows: RegExp[]; problems: number; windows?: true };
+  const unproved = (name: string, line: number) => new RegExp(`^UNPROVED {3}lib/unit\\.c:${line} ${name} {2}pal-function ${name} at lib/unit\\.c:${line} in run 1: the tools' output holds no evidence for it$`, "m");
+  const escape = (module: string, line: number, marker: string, text: string) => new RegExp(`^ESCAPE {5}generated ${module}\\.fst:${line}: ${marker}: ${text}.* {2}\\(an assume or admit is never trusted`, "m");
+  const skipped = /^SKIPPED {4}lib\/unit\.c in run 1: no obligation was enumerated from it, and nothing says it holds none$/m;
+  const unstated = /^MISSING {4}the outside function ext_double, whose contract PAL assumes {2}lib\/unit\.c:3 {2}\(PAL reads its contract at this declaration, which doesn't state it/m;
+  const stray = /^STRAY {6}lib\/pal_specs\.h:4 {2}"\/\/ TRUSTED: the platform's doubling is audited" sits on nothing the tool takes on trust$/m;
+  const ablations: Ablation[] = [
+    { name: "diagnostics.json taken away", file: "out/diagnostics.json", change: () => undefined, shows: [/^PAL {8}out\/diagnostics\.json is missing$/m], problems: 1 },
+    { name: "an error added to diagnostics.json", file: "out/diagnostics.json", change: () => JSON.stringify({ "lib/unit.c": [{ severity: "error", message: "unsupported construct", range: { start: { line: 6, character: 4 } } }] }), shows: [/^PAL {8}out\/diagnostics\.json is not \{\}: /m], problems: 1 },
+    { name: "pal.ir taken away", file: "out/pal.ir", change: () => undefined, shows: [/^PAL {8}out\/pal\.ir is missing: /m], problems: 1 },
+    { name: "an _inline_pulse added to pal.ir", file: "out/pal.ir", change: () => "_let(int32_t quad(int32_t x)) _inline_pulse(\"assert (pure False)\")\n", shows: [/^MISSING {4}_inline_pulse in quad, raw Pulse the proof takes as written {2}lib\/unit\.c:5 {2}\(no "\/\/ TRUSTED: <why>"/m], problems: 1 },
+    { name: "pal.argv taken away", windows: true, file: "out/pal.argv", change: () => undefined, shows: [/^PAL {8}PAL's command line can't be read \(out\/pal\.argv is missing\)/m, skipped], problems: 2 },
+    { name: "source_range_info.json taken away", file: "out/source_range_info.json", change: () => undefined, shows: [/^PAL {8}PAL wrote no source_range_info\.json$/m, skipped], problems: 2 },
+    // The spec header's run places the outside function's contract only where it states the same contract.
+    { name: "the spec header's interface taken away", file: "spec/Func_ext_double.fsti", change: () => undefined, shows: [unstated, stray], problems: 2 },
+    { name: "another contract in the spec header's interface", file: "spec/Func_ext_double.fsti", change: text => text.replace("* 2)", "* 3)"), shows: [unstated, stray], problems: 2 },
+    { name: "the spec header's source_range_info.json taken away", file: "spec/source_range_info.json", change: () => undefined, shows: [unstated, stray], problems: 2 },
+    // What PAL writes, read by the PAL output rules: an outside function's body, a target fact, a literal's step and a
+    // global's fact, each changed until PAL wouldn't write it, or moved where PAL doesn't.
+    { name: "the external body's comment changed", windows: true, file: "out/Func_ext_double.fst", change: text => text.replace("(* external: the contract is assumed *)", "(* assumed *)"), shows: [escape("Func_ext_double", 20, "assume", "assume \\(pure False\\);"), stray], problems: 2 },
+    { name: "a target fact with more after it", file: "out/Func_quad.fst", change: text => text.replace("max_align == 16\n", "max_align == 16 /\\ False\n"), shows: [/^ESCAPE {5}F\* reports 335, Func_quad\.fst:11: Admitting a top-level assumption Func_quad\.Palow_max_align$/m, escape("Func_quad", 11, "assume", "assume Palow_max_align : "), unproved("quad", 5)], problems: 3 },
+    { name: "the literal's step with another type", file: "out/Func_inc.fst", change: text => text.replace(literal, "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames (pure False)\n"), shows: [escape("Func_inc", 13, "assume", "assume val acquire_literal_1 : "), unproved("inc", 10)], problems: 2 },
+    { name: "a global's fact in a function's module", file: "out/Func_inc.fst", change: text => text.replace(literal, `${literal}assume val addr_var_g_not_null : squash (not (is_null addr_var_g))\n`), shows: [escape("Func_inc", 14, "assume", "assume val addr_var_g_not_null : "), unproved("inc", 10)], problems: 2 },
+    ...[{ name: "quad", line: 5, end: 20 }, { name: "inc", line: 10, end: 21 }].flatMap(({ name, line, end }): Ablation[] => {
+      const module = `Func_${name}`;
+      const fst = `out/${module}.fst`;
+      const messages = `${fst}.messages`;
+      const fstar = (text: string) => new RegExp(`^F\\* {9}${text}$`, "m");
+      return [
+        // Without its entry, the module is no function's: its assumes are no longer PAL's, and it is raw Pulse to trust.
+        { name: `${module}'s entry taken out of source_range_info.json`, file: "out/source_range_info.json", change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: { fstFile: string }[] }[] }).sourceFiles.map(file => ({ ...file, modules: file.modules.filter(entry => entry.fstFile !== `${module}.fst`) })) }),
+          shows: [new RegExp(`^MISSING {4}module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
+        { name: `${module}.fst taken away`, file: fst, change: () => undefined, shows: [unproved(name, line)], problems: 1 },
+        { name: `${module}'s body taken out`, ...name === "inc" ? { windows: true as const } : {}, file: fst, change: text => text.slice(0, text.lastIndexOf("{")), shows: [unproved(name, line)], problems: 1 },
+        { name: `an admit written into ${module}.fst`, file: fst, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [escape(module, end, "admit", "let cheat \\(\\) : Lemma False = admit \\(\\)"), unproved(name, line)], problems: 2 },
+        { name: `an assume PAL doesn't write added to ${module}.fst`, file: fst, change: text => `${text}assume val cheat : squash False\n`, shows: [escape(module, end, "assume", "assume val cheat : squash False"), unproved(name, line)], problems: 2 },
+        { name: `${module}.fst.messages taken away`, file: messages, change: () => undefined, shows: [fstar(`${module}\\.fst: F\\* wasn't run on it, or its messages weren't kept in ${module}\\.fst\\.messages`), unproved(name, line)], problems: 2 },
+        { name: `its line Verified module: ${module} taken out of its messages`, file: messages, change: text => text.replace(`Verified module: ${module}\n`, ""), shows: [unproved(name, line)], problems: 1 },
+        { name: `an error added to ${module}'s messages`, file: messages, change: text => `${message(19, "Error", "assertion failed", fst, 3)}\n${text}`, shows: [fstar(`ERROR 19 ${module}\\.fst:3: assertion failed`), unproved(name, line)], problems: 2 },
+        { name: `F*'s count of 1 error added to ${module}'s messages`, file: messages, change: text => `${text}\n1 error was reported (see above)`, shows: [fstar(`${module}\\.fst: F\\* says it reported 1 error\\(s\\), and none of them is in its messages`), unproved(name, line)], problems: 2 },
+        // An escape F* reports, or a line nothing reads, is a problem of its own; the module's evidence stands beside it.
+        { name: `an escape F* reports (335) added to ${module}'s messages`, file: messages, change: text => `${message(335, "Warning", "Assumed: x", fst, 3)}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 335, ${module}\\.fst:3: Assumed: x$`, "m")], problems: 1 },
+        { name: `a tactic's admit F* reports (296) added to ${module}'s messages`, file: messages, change: text => `${message(296, "Warning", "Tactic admitted a goal", fst, 3)}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 296, a goal a tactic admitted, ${module}\\.fst:3: Tactic admitted a goal$`, "m")], problems: 1 },
+        { name: `a line nothing reads added to ${module}'s messages`, ...name === "quad" ? { windows: true as const } : {}, file: messages, change: text => `${text}\na line nothing reads`, shows: [fstar(`${module}\\.fst: a line F\\* printed that pdd-kit can't read: a line nothing reads`)], problems: 1 },
+      ];
+    }),
+  ];
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  // Each account here runs the build's compiler, nm and clang's AST on the C, about a second a variant on Linux. On
+  // Windows, as for Verus's and pulse-csharp's ablations, one variant of each outcome runs: an obligation never
+  // enumerated, a refusal through the PAL output rules, a line nothing reads, and a function left unproved.
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    const path = join(root, ablation.file);
+    const changed = ablation.change(whole[ablation.file]!);
+    if (changed === undefined) await rm(path);
+    else await writeFile(path, changed);
+    const result = await account();
+    const counted = lastLine(result.text) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
     await writeFile(path, whole[ablation.file]!);
     assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
   }
