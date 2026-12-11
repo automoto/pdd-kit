@@ -11,6 +11,7 @@ import {
   currentProcessGroupId,
   isSafeProcessGroupId,
   isValidPositivePid,
+  killProcessTree,
   maxPosixPid,
   parseLinuxStatPgrp,
   signalProcessGroup,
@@ -183,6 +184,23 @@ test("stopChildProcessGroup falls back to child.kill on POSIX only when process.
   stopChildProcessGroup({ pid: target, kill: s => { ckSignals.push(s); return true; } }, "SIGKILL", true);
   assert.deepEqual(pkCalls, [{ pid: -target, signal: "SIGKILL" }]);
   assert.deepEqual(ckSignals, ["SIGKILL"]);
+});
+
+// killProcessTree signals a group and single processes; the same refusals hold: no group of an unsafe id, and never init
+// (1), group 0 or this process. A real process tree's ending is tested in mutate-runs.test.ts.
+test("killProcessTree refuses unsafe child pids without calling process.kill or child.kill, and stops, then kills, a valid group", { skip: process.platform === "win32" ? "POSIX process groups" : false }, t => {
+  const pkCalls = withMockedKill(t);
+  for (const pid of invalidGroupPids) {
+    let childKills = 0;
+    killProcessTree({ pid: pid as number | undefined, kill: () => { childKills++; return true; } });
+    assert.equal(childKills, 0, `no fallback to child.kill for ${String(pid)}`);
+  }
+  assert.equal(pkCalls.length, 0, "process.kill is never called for any unsafe child.pid");
+  // A group that no process leads any more has no process listed under it: it is stopped and killed, nothing else.
+  const valid = safePid(2_000_000_001);
+  killProcessTree({ pid: valid, kill: () => { throw new Error("unexpected fallback"); } });
+  assert.deepEqual(pkCalls, [{ pid: -valid, signal: "SIGSTOP" }, { pid: -valid, signal: "SIGKILL" }]);
+  assert.ok(pkCalls.every(call => call.pid !== 0 && call.pid !== 1 && call.pid !== -1 && call.pid !== process.pid), "never init, group 0 or this process");
 });
 
 test("the static scan flags raw process-group and unsafe-pid process.kill call forms, and leaves safe single-pid calls", () => {

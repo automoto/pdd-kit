@@ -15,6 +15,7 @@ import { UsageError } from "../src/backends/tool-help.ts";
 import { isSafeProcessGroupId, isValidPositivePid } from "../src/process-group.ts";
 import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
+import { eventually } from "./support/eventually.ts";
 
 /**
  * How `pdd-kit tool <backend> mutate` runs a check on many mutants: side by side on fresh copies of the project, an
@@ -568,6 +569,32 @@ const stopIfRunning = (pid: number) => {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
     }
 };
+
+// A check whose mutant's time runs out is ended with all it started, wherever that runs: a tool's own commands run in
+// process groups of their own, as pdd-kit's do, which the check's group doesn't hold, so a SIGKILL to the check's group
+// alone would leave them running for as long as they take, reparented away from mutate.
+test("a check that outlives its mutant's time limit leaves nothing it started running, even a process in a group of its own", posix, async t => {
+    const { root, scratch } = await project("");
+    const pids = join(scratch, "pids");
+    await writeFile(join(root, "check.mjs"), [
+        "import { spawn } from 'node:child_process';",
+        "import { appendFileSync } from 'node:fs';",
+        "if (process.env.PDD_KIT_MUTANT) {",
+        "    const tool = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });",
+        `    appendFileSync(${JSON.stringify(pids)}, tool.pid + '\\n');`,
+        "    setInterval(() => {}, 1000);",
+        "}",
+        "",
+    ].join("\n"));
+    const started = async () => (await readFile(pids, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
+    t.after(async () => { for (const pid of await started()) stopIfRunning(pid); });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "2", "--max", "2", "--timeout", "1"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" timeout")), outcomes.join("\n"));
+    const tools = await started();
+    assert.ok(tools.length >= 2, `${tools.length} tool processes started`);
+    // Killed, each is gone once its new parent has reaped it.
+    assert.ok(await eventually(() => tools.every(pid => !alive(pid)), t), "each process a timed-out check started in a group of its own has ended");
+});
 
 test("killed outright mid-mutant, mutate leaves the project byte-identical, its symbolic and hard links too", posix, async () => {
     const { root, scratch } = await project(strongCheck);
