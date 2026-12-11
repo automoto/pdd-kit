@@ -98,7 +98,7 @@ To move a proof tool to a new release, follow these steps:
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
 1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
-1. Open the pull request. A pin change runs the `tools` workflow. It builds the tool from the new pin on every platform and smoke-tests it there.
+1. Open the pull request. A pin change runs the `tools` workflow. It builds, on every platform, each family whose scripts read the pin, and smoke-tests it there.
 
 A skill never names the version, so no skill changes.
 

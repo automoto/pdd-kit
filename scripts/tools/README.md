@@ -12,6 +12,19 @@ A run of the `tools` workflow has three stages:
 3. For a pushed `tools-YYYY.MM.DD[.n]` tag on a commit that is on `main`, it publishes the archives as one GitHub
    Release. A pull request, a nightly run and a manual run build and smoke-test only.
 
+A tag, a nightly run and a manual run build every family. A pull request builds only the families that its change
+reaches. Its `plan` job (`.github/scripts/tools-plan.ts`) follows each family's scripts through what they import and
+the paths that they name. It builds each family whose scripts read a changed file, the families that use that family's
+zips, and the families whose zips those use. A change builds every family when it touches any of these:
+
+- A file that every family reads, or that more than one family reads: the workflows, scripts/tools' own scripts, the
+  installer, or a shared pin module.
+- A deleted script.
+- A path that the plan can't follow.
+
+A family's dependencies are listed in the plan's `familyJobs` table. `tests/tools-plan.test.ts` checks that table
+against `tools.yml` and against the zips that each family's scripts read.
+
 ## The release
 
 Each archive is named `<tool>-<version>-<platform>.zip`. An archive that serves every platform is `<tool>-<version>.zip`.

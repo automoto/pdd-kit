@@ -71,6 +71,20 @@
   },
   {
     "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/checkout.ts",
+    "symbol": "lemmascriptCheckoutLines",
+    "count": 33,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/checkout.ts",
+    "symbol": "lemmascriptCheckoutLines.stop",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
     "file": "packages/core/src/backends/lemmascript/index.ts",
     "symbol": "<module>",
     "count": 8,
@@ -81,20 +95,6 @@
     "file": "packages/core/src/backends/lemmascript/index.ts",
     "symbol": "generateAndBuild",
     "count": 5,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
-  },
-  {
-    "rule": "SL-1",
-    "file": "packages/core/src/backends/lemmascript/index.ts",
-    "symbol": "lemmascriptCheckoutLines",
-    "count": 33,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
-  },
-  {
-    "rule": "SL-1",
-    "file": "packages/core/src/backends/lemmascript/index.ts",
-    "symbol": "lemmascriptCheckoutLines.stop",
-    "count": 1,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -129,7 +129,7 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-c/index.ts",
     "symbol": "<module>",
-    "count": 11,
+    "count": 9,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -207,6 +207,13 @@
     "file": "packages/core/src/backends/pulse-c/index.ts",
     "symbol": "trustGateInputs",
     "count": 3,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/llvm-install.ts",
+    "symbol": "<module>",
+    "count": 2,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -372,7 +379,7 @@
   },
   {
     "rule": "SL-3",
-    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "file": "packages/core/src/backends/pulse-c/llvm-install.ts",
     "symbol": "<module>",
     "count": 1,
     "reason": "apt-config shell prints its settings as assignments quoted for eval, which is its documented use; no value of pdd-kit's reaches it"

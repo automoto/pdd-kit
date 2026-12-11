@@ -8,7 +8,7 @@ const [root] = process.argv.slice(2);
 const load = path => import(pathToFileURL(join(root, "packages/core/src/backends", path)).href);
 const { palPin, palLlvmDarwinX64 } = await load("pulse-c/pal.ts");
 const { palLlvmMajor, palLlvmAptKey } = await load("pulse-c/llvm.ts");
-const { llvmInstall } = await load("pulse-c/index.ts");
+const { llvmInstall } = await load("pulse-c/llvm-install.ts");
 const { fstarPin } = await load("pulse-c/toolchain.ts");
 const { verusRust } = await load("verus/release.ts");
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;

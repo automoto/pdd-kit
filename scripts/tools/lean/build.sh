@@ -212,7 +212,7 @@ stage_lake() {
   # lines trim it, so a user's unit named like one of LemmaScript's examples (clamp.ts) builds. pdd-kit-build.json
   # records the trim as a step.
   node -e 'import(process.argv[1]).then(m => process.stdout.write(["set -eu", ...m.lemmascriptCheckoutLines(process.argv[2], { repository: "https://github.com/midspiral/LemmaScript", commit: process.argv[3] })].join("\n")))' \
-    "$repo/packages/core/src/backends/lemmascript/index.ts" "$full" "$lsc_commit" | sh
+    "$repo/packages/core/src/backends/lemmascript/checkout.ts" "$full" "$lsc_commit" | sh
   git_at "$full/velvet" https://github.com/namin/velvet "$(field lemmascript.velvetCommit)"
   deps="$(family git-deps "$full/LemmaScript/lake-manifest.json")"
   found="$(printf '%s\n' "$deps" | awk -F '\t' '$1 == "mathlib" { print $3 }')"

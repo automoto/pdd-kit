@@ -8,8 +8,12 @@ name: tools
 # - A pushed tools-* tag builds everything from its checked inputs, with no cache, and publishes the release once:
 #   a prerelease that is never "latest", so the installers keep reading pdd-kit's own releases. An existing release is
 #   never replaced.
-# - A pull request that changes a pin, a family's scripts or this workflow, a manual run and the nightly run build and
-#   smoke-test the same set without publishing.
+# - A manual run and the nightly run build and smoke-test the same set without publishing.
+# - A pull request builds and smoke-tests only the families its change reaches, as .github/scripts/tools-plan.ts plans
+#   them: each family whose scripts read a changed file, however deep through imports and the paths they name, with
+#   the families that use its zips and the ones whose zips it uses. A change to a file every family reads, or more than
+#   one does, a deleted script, or a path the plan can't follow builds every family. Only a run that builds every family
+#   checksums the set; a pull request's run that builds part of it stops at the smoke tests.
 #
 # Linux builds run on the oldest hosted Ubuntu they work on, ubuntu-22.04, so what we build runs there too; a family
 # whose upstream input needs a newer glibc (Verus's Z3; F*'s aarch64 release, which PAL's and pal-csharp's arm64 builds
@@ -20,20 +24,24 @@ on:
     tags:
       - "tools-[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]"
       - "tools-[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].*"
+  # Every file a family reads is under one of these, which tests/tools-plan.test.ts checks; the plan job then picks the
+  # families.
   pull_request:
     paths:
       - .github/workflows/tools.yml
       - .github/workflows/tools-family.yml
+      - .github/scripts/tools-plan.ts
+      - .github/scripts/test-plan.ts
+      - .npmrc
+      - package.json
+      - package-lock.json
+      - apps/*/package.json
+      - packages/*/package.json
       - scripts/tools/**
-      - packages/core/src/backends/verus/release.ts
-      - packages/core/src/backends/lemmascript/pins.ts
-      - packages/core/src/backends/lemmascript/lsc.ts
-      - packages/core/src/backends/lean-kit/pins.ts
-      - packages/core/src/backends/pulse-c/pal.ts
-      - packages/core/src/backends/pulse-c/llvm.ts
-      - packages/core/src/backends/pulse-c/toolchain.ts
-      - packages/core/src/backends/pulse-csharp/setup.ts
-      - packages/core/src/backends/tla/pins.ts
+      - packages/core/register-typescript.mjs
+      - packages/core/scripts/**
+      - packages/core/src/**
+      - packages/natives/**
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
@@ -45,8 +53,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The family jobs this run builds, by name: every one, except on a pull request (see tools-plan.ts).
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      every: ${{ steps.plan.outputs.every }}
+    steps:
+      # A pull request's merge commit and its first parent, main, so the plan can list the files it changes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The family jobs this run builds
+        id: plan
+        run: node .github/scripts/tools-plan.ts
+
   tag:
     name: tag
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -77,7 +110,8 @@ jobs:
           echo "tag=$t" >> "$GITHUB_OUTPUT"
 
   fstar:
-    needs: tag
+    needs: [plan, tag]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'fstar')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -92,7 +126,8 @@ jobs:
       smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
 
   fstar-source:
-    needs: tag
+    needs: [plan, tag]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'fstar-source')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -105,7 +140,8 @@ jobs:
          {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"}]
 
   verus:
-    needs: tag
+    needs: [plan, tag]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'verus')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -118,7 +154,8 @@ jobs:
          {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
 
   tla:
-    needs: tag
+    needs: [plan, tag]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'tla')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -132,7 +169,8 @@ jobs:
       smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
 
   lean:
-    needs: tag
+    needs: [plan, tag]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'lean')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -147,7 +185,8 @@ jobs:
       smoke-platforms: '[{"platform":"win32-arm64","host":"windows-11-arm","archive":"win32-x64"}]'
 
   palcs:
-    needs: fstar-source
+    needs: [plan, tag, fstar-source]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'palcs')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -161,7 +200,8 @@ jobs:
          {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
 
   pal:
-    needs: [fstar, verus]
+    needs: [plan, tag, fstar, verus]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'pal')
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -174,9 +214,11 @@ jobs:
          {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
          {"platform":"win32-x64","host":"windows-latest"}]
 
+  # The set is checked whole, so only a run that builds every family checksums it.
   checksums:
     name: checksums
-    needs: [tag, fstar, fstar-source, verus, tla, lean, palcs, pal]
+    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal]
+    if: needs.plan.outputs.every == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -8,7 +8,7 @@ import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { llvmInstall } from "../src/backends/pulse-c/index.ts";
+import { llvmInstall } from "../src/backends/pulse-c/llvm-install.ts";
 import { palLlvmAptKey } from "../src/backends/pulse-c/llvm.ts";
 
 const skipOnWindows = process.platform === "win32" ? "the fake apt is shell scripts" : false;
