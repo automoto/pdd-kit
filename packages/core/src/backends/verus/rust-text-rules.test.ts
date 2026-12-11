@@ -229,7 +229,7 @@ test("the contracts hold in Node on astral characters and lone surrogates", () =
     const covered = (i: number) => spans.some(span => span.start <= i && i < span.end);
     spans.forEach((span, k) => {
       assert.ok(span.start < span.end && span.end <= chars.length);
-      if (k + 1 < spans.length) assert.ok(span.end <= spans[k + 1]!.start);
+      if (k + 1 < spans.length) assert.ok(span.end <= spans.slice(k + 1, k + 2)[0]!.start);
       const rule = spanRule(chars, span.start);
       assert.deepEqual([rule.end, rule.comment, rule.lineComment], [span.end, span.comment, span.lineComment]);
       assert.equal(span.line, 1 + newlinesBefore(chars, span.start));
@@ -255,14 +255,14 @@ test("the contracts hold in Node on astral characters and lone surrogates", () =
       const opens = [...code].map((_, n) => verusOpenRule(code, n)).filter(brace => brace > 0);
       blocks.forEach((block, k) => {
         assert.ok(opens.includes(block.start) && block.end === closeRule(code, block.start, block.start));
-        if (k + 1 < blocks.length) assert.ok(block.start < blocks[k + 1]!.start);
+        if (k + 1 < blocks.length) assert.ok(block.start < blocks.slice(k + 1, k + 2)[0]!.start);
         for (let j = 0; j < k; j++) assert.ok(!(blocks[j]!.start <= block.start && block.start < blocks[j]!.end));
       });
       for (const brace of opens) assert.ok(blocks.some(block => block.start <= brace && brace < block.end));
       const found = attributeRanges(code);
       found.forEach((attribute, k) => {
         assert.ok(attribute.open > 0 && attribute.open === attributeOpenRule(code, attribute.start) && attribute.end === closeRule(code, attribute.open, attribute.open));
-        if (k + 1 < found.length) assert.ok(attribute.start < found[k + 1]!.start);
+        if (k + 1 < found.length) assert.ok(attribute.start < found.slice(k + 1, k + 2)[0]!.start);
       });
       for (let n = 0; n < code.length; n++) if (attributeOpenRule(code, n) > 0) assert.ok(found.some(attribute => attribute.start === n));
     }
