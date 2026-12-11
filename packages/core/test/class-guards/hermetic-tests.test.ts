@@ -7,8 +7,8 @@ import { callsTo, guardRule, hit, plantedViolation, testProject, type GuardRule,
 /**
  * The hermetic-tests class: a test waits for what it expects by the event or state that shows it happened, never for a
  * set time, so a slow machine makes it slower, never wrong. tests/support/eventually.ts is the one place that pauses.
- * And a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home,
- * so what one machine keeps there can't change its outcome.
+ * And a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder, home or
+ * Cargo build folder, so what one machine keeps there can't change its outcome.
  */
 const eventuallyModule = /(^|\/)tests?\/support\/eventually\.ts$/;
 const inEventually = (file: SourceFile) => eventuallyModule.test(file.getFilePath().split("\\").join("/"));
@@ -126,7 +126,7 @@ const unguardedStdin: GuardRule = {
 
 const hermeticModule = /(^|\/)tests?\/support\/hermetic\.ts$/;
 const inHermetic = (file: SourceFile) => hermeticModule.test(file.getFilePath().split("\\").join("/"));
-const runnerFolderVariables = new Set(["TMPDIR", "TMP", "TEMP", "HOME", "USERPROFILE"]);
+const runnerFolderVariables = new Set(["TMPDIR", "TMP", "TEMP", "HOME", "USERPROFILE", "CARGO_TARGET_DIR"]);
 // Windows finds an environment variable by its name in any case, so process.env.Home reads HOME there.
 const namesRunnerFolder = (name: string) => runnerFolderVariables.has(name.toUpperCase());
 const processModules = new Set(["process", "node:process"]);
@@ -245,9 +245,10 @@ function destructuredReads(members: readonly Node[]): Array<{ node: Node; detail
 }
 
 /**
- * The reads in `file` of a variable naming the runner's temporary folder or home from process.env, however process.env
- * is reached (see isProcessEnv): by a name or a key known without running the code, in any case, or destructured in a
- * declaration, a parameter or an assignment. A key the guard can't name counts too, as it may be one of them.
+ * The reads in `file` of a variable naming the runner's temporary folder, home or Cargo build folder from process.env,
+ * however process.env is reached (see isProcessEnv): by a name or a key known without running the code, in any case, or
+ * destructured in a declaration, a parameter or an assignment. A key the guard can't name counts too, as it may be one of
+ * them.
  */
 function runnerFolderReads(file: SourceFile): Array<{ node: Node; detail?: string }> {
   const reads: Array<{ node: Node; detail?: string }> = [];
@@ -271,11 +272,11 @@ function runnerFolderReads(file: SourceFile): Array<{ node: Node; detail?: strin
   return reads;
 }
 
-/** HT-3: a test reading the runner's temporary folder or home, which differ from one machine to the next. */
+/** HT-3: a test reading the runner's temporary folder, home or Cargo build folder, which differ from one machine to the next. */
 const runnerFolders: GuardRule = {
   id: "HT-3",
-  why: "a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home, so what a machine keeps there can't change its outcome",
-  fix: "make the folder with support/hermetic.ts: temporary(), home() for a HOME, or shortSocketFolder() for a Unix socket",
+  why: "a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder, home or Cargo build folder, so what a machine keeps there can't change its outcome",
+  fix: "make the folder with support/hermetic.ts: temporary(), home() for a HOME, or shortSocketFolder() for a Unix socket; or a Cargo build folder with support/cargo-target.ts's ownTargetDir()",
   find: project => [
     ...callsTo(project, ["node:os", "os"], ["tmpdir", "homedir"]).filter(call => !inHermetic(call.getSourceFile())).map(call => hit(call)),
     ...project.getSourceFiles().filter(file => !inHermetic(file)).flatMap(runnerFolderReads).map(read => hit(read.node, read.detail)),
@@ -433,7 +434,7 @@ test("HT-2 finds an assertion on a wall-clock difference, inline, through a vari
   }, 3);
 });
 
-test("HT-3 finds a read of the runner's temporary folder or home, through node:os or process.env however it's reached, by any key it may be, and not a write, a delete, a local tmpdir or require, another object, a name defined by itself or hermetic.ts", () => {
+test("HT-3 finds a read of the runner's temporary folder, home or Cargo build folder, through node:os or process.env however it's reached, by any key it may be, and not a write, a delete, a local tmpdir or require, another object, a name defined by itself or hermetic.ts", () => {
   plantedViolation(runnerFolders, {
     "tests/folders.test.ts": [
       'import os, { tmpdir } from "node:os";',
@@ -468,6 +469,9 @@ test("HT-3 finds a read of the runner's temporary folder or home, through node:o
       "function parameter({ HOME } = process.env) { return HOME; }",
       "const loop: any = loop.env;",
       "const throughLoop = loop.HOME;",
+      "const build = process.env.CARGO_TARGET_DIR;",
+      'const { CARGO_TARGET_DIR: cached } = process.env;',
+      'process.env.CARGO_TARGET_DIR = "/build";',
     ].join("\n"),
     "tests/local-require.test.ts": [
       "export {};",
@@ -484,7 +488,7 @@ test("HT-3 finds a read of the runner's temporary folder or home, through node:o
       'const { TMP } = require("node:process").env;',
     ].join("\n"),
     "tests/support/hermetic.ts": 'import { tmpdir } from "node:os";\nexport const inherited = tmpdir() + (process.env.TMPDIR ?? "");\n',
-  }, 21);
+  }, 23);
 });
 
 test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time, other child's or shadowed child's listener included, and not one with a listener around it or a bare end()", () => {

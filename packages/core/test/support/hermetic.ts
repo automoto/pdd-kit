@@ -2,8 +2,9 @@
  * Folders for tests that don't depend on the machine running them. Loaded first in every test file's process, this
  * module gives the process a temporary folder of its own, behind a link, and points TMPDIR (TEMP and TMP on Windows) at
  * the link; and it gives the process a home of its own, HOME (USERPROFILE on Windows) and the XDG folders, keeping only
- * the person's rustup and Elan homes. A test makes each folder it needs through the functions below, never under the
- * runner's temporary folder or home directly, which the hermetic-tests class guard (HT-3) checks.
+ * the person's rustup and Elan homes, and none of the runner's Cargo and Rust build settings. A test makes each folder
+ * it needs through the functions below, never under the runner's temporary folder, home or Cargo build folder directly,
+ * which the hermetic-tests class guard (HT-3) checks.
  *
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac. Like macOS's own
@@ -30,6 +31,8 @@ export const pinnedTools = resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || joi
 /**
  * The person's own home, Rust homes and Elan home, as they were when this module loaded, before it gave the process a
  * home of its own: a test that runs a real tool hands on the toolchains the person installed, which a fresh home lacks.
+ * And the Cargo build folder the runner named (CARGO_TARGET_DIR), if any, which support/cargo-target.ts keeps a
+ * real-Verus test's build in, so a cache the runner keeps there still holds vstd's build across runs.
  */
 export const personal = {
   home: homedir(),
@@ -37,6 +40,7 @@ export const personal = {
   cargo: process.env.CARGO_HOME || join(homedir(), ".cargo"),
   elan: process.env.ELAN_HOME || join(homedir(), ".elan"),
   tools: pinnedTools,
+  cargoTarget: process.env.CARGO_TARGET_DIR || undefined,
 };
 
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
@@ -109,6 +113,12 @@ if (!windows) {
 process.env.RUSTUP_HOME ||= personal.rustup;
 process.env.ELAN_HOME ||= personal.elan;
 process.env.PDD_KIT_TOOLS_HOME ||= personal.tools;
+// None of the runner's Cargo and Rust build settings: where cargo builds (CARGO_TARGET_DIR), and the target, profiles,
+// linkers, flags, unstable options and aliases it builds with, and the rustc it runs and around what (RUSTC,
+// RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER, RUSTFLAGS, RUSTDOCFLAGS), each of which the Verus trust account or its build
+// report reads, so none of them can change what a test sees. A test that builds with cargo sets its own.
+const buildSettings = /^(?:CARGO_(?:TARGET_|BUILD_|PROFILE_|HOST_|UNSTABLE_|ALIAS_|ENCODED_RUSTFLAGS$)|RUSTC$|RUSTC_WRAPPER$|RUSTC_WORKSPACE_WRAPPER$|RUSTFLAGS$|RUSTDOCFLAGS$)/;
+for (const name of Object.keys(process.env)) if (buildSettings.test(name.toUpperCase())) delete process.env[name];
 const ownHome = home();
 for (const [name, folder] of Object.entries({
   HOME: ownHome, USERPROFILE: ownHome,
