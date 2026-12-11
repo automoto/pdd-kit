@@ -44,16 +44,6 @@ export function transitionRefusal(current: PlanStep | undefined, next: PlanStep)
   return rules.transitionRefusal(current ?? "", next) || undefined;
 }
 
-/**
- * Why try `count` of `kind` can't follow `previous` tries, or undefined when it can. A try may start over at 1, repeat
- * the last one, or be the next one, up to the cap.
- */
-export function tryRefusal(kind: TryKind, previous: number, count: number): string | undefined {
-  // The rule reads safe whole numbers; a count that isn't one is refused as one below 1 is.
-  if (!Number.isSafeInteger(count)) return `--try takes a whole number from 1, not ${count}`;
-  return rules.tryRefusal(kind, previous, count) || undefined;
-}
-
 /** Who the run waits on at `step`. */
 export function waitingOn(step: Step): WaitingOn {
   return rules.waitingOn(step) as WaitingOn;
