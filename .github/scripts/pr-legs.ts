@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 
+import type { lscTypeScript } from "../../packages/core/src/backends/lemmascript/trust.ts";
 import { imports, type Repository } from "./test-plan.ts";
-import { provesEverything, readUnitTimes, runnerPlan, unitSeconds, unitTimesFile, type Change } from "./unit-shards.ts";
+import { declaresGlobally, provesEverything, readUnitTimes, runnerPlan, unitSeconds, unitTimesFile, type Change } from "./unit-shards.ts";
 
 /**
  * A pull request runs some of test.yml's costlier legs only when its change can reach what they test. A push to main,
@@ -37,33 +37,21 @@ export function changedLines(diff: string): string[] {
   return lines;
 }
 
-/**
- * Whether a TypeScript or JavaScript file's text may declare what every file of its project sees, as lsc reads it with
- * every unit: it has no import or export, so it's a script; it holds a triple-slash directive, a global augmentation,
- * an ambient module or a namespace export; or, for TypeScript, Node can't strip its types, so it may not parse. Read
- * from the text alone, it says yes wherever unit-shards.ts's compiler-read `declaresGlobally` could.
- */
-export function mayDeclareGlobally(path: string, text: string): boolean {
-  if (!/^\s*(?:import|export)\b/m.test(text)) return true;
-  if (/^\s*\/\/\/\s*</m.test(text) || /\bdeclare\s+global\b/.test(text) || /\bdeclare\s+module\s*["'`]/.test(text) || /\bexport\s+as\s+namespace\b/.test(text)) return true;
-  if (!/\.[cm]?tsx?$/.test(path)) return false;
-  try {
-    stripTypeScriptTypes(text);
-    return false;
-  } catch {
-    return true;
-  }
-}
+/** The TypeScript compiler the pinned lsc carries. */
+type Ts = NonNullable<ReturnType<typeof lscTypeScript>>;
 
 /**
- * `changes`, each TypeScript or JavaScript file marked global when it may declare globally (see `mayDeclareGlobally`)
- * at the head (`head` reads it) or the base (`base` reads it, undefined when the file wasn't there).
+ * `changes`, each TypeScript or JavaScript file marked global when it declares globally at the head (`head` reads it) or
+ * the base (`base` reads it, undefined when the file wasn't there), as unit-shards.ts's `declaresGlobally` reads it with
+ * `ts`, the TypeScript compiler of the pinned lsc that the proof runners use. With no compiler (`ts` undefined), every
+ * TypeScript and JavaScript file the change touches is marked global, so its units are all proved and all read.
  */
-export function markGlobal(changes: readonly Change[], head: (path: string) => string, base: (path: string) => string | undefined): Change[] {
+export function markGlobal(changes: readonly Change[], head: (path: string) => string, base: (path: string) => string | undefined, ts: Ts | undefined): Change[] {
   return changes.map(change => {
     if (!/\.[cm]?[jt]sx?$/.test(change.path)) return change;
+    if (ts === undefined) return { ...change, global: true };
     const sides = [...change.deleted ? [] : [head(change.path)], base(change.path)].filter(text => text !== undefined);
-    return { ...change, global: sides.some(text => mayDeclareGlobally(change.path, text)) };
+    return { ...change, global: sides.some(text => declaresGlobally(ts, change.path, text)) };
   });
 }
 
@@ -146,7 +134,7 @@ export function clausePlan(repository: Repository, changes: readonly Change[] | 
   const global = changes?.find(change => change.global);
   const every = everyLeg(changes)
     ?? (input === undefined ? undefined : `${input.path} is what the check reads besides the units`)
-    ?? (global === undefined ? undefined : `${global.path} may declare globally, before or after the change, and lsc reads what it declares with every unit`);
+    ?? (global === undefined ? undefined : `${global.path} declares globally, before or after the change, and lsc reads what it declares with every unit`);
   if (every !== undefined) return { runners: clauseRunners.full, why: `every unit: ${every}` };
   const changed = new Set(changes!.map(change => change.path));
   const edges = imports(repository);

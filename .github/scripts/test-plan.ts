@@ -216,13 +216,14 @@ async function main(): Promise<void> {
   const pullRequest = event === "pull_request";
   const prLegs = await import("./pr-legs.ts");
   const listed = pullRequest ? listedChanges() : undefined;
+  const { lscTypeScript } = await import("../../packages/core/src/backends/lemmascript/trust.ts");
   const changes = listed === undefined ? undefined : prLegs.markGlobal(listed, path => readFileSync(path, "utf8"), path => {
     try {
       return git("show", `HEAD^1:${path}`);
     } catch {
       return undefined;
     }
-  });
+  }, lscTypeScript());
   const selection: Selection = pullRequest
     ? changes === undefined ? { full: true, reason: "git can't list what the pull request changes" } : affectedTests(repository, tests, changes.map(change => change.path))
     : { full: true, reason: `a ${event || "local"} run tests everything` };

@@ -6,15 +6,21 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { changedLines, clausePlan, clauseUnits, lemmascriptRunnerCount, lemmascriptRunners, markGlobal, mayDeclareGlobally, windowsTests } from "../.github/scripts/pr-legs.ts";
+import { changedLines, clausePlan, clauseUnits, lemmascriptRunnerCount, lemmascriptRunners, markGlobal, windowsTests } from "../.github/scripts/pr-legs.ts";
+import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
+import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
 import { imports, type Repository } from "../.github/scripts/test-plan.ts";
 import { runnerPlan } from "../.github/scripts/unit-shards.ts";
-import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { pinnedTools, temporary } from "../packages/core/test/support/hermetic.ts";
 
 const root = join(import.meta.dirname, "..");
 const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
 const tree: Repository = { files, read: path => readFileSync(join(root, path), "utf8") };
 const edit = (...paths: string[]) => paths.map(path => ({ path, deleted: false }));
+/** The TypeScript compiler the pinned lsc carries, as the plan job and the proof runners load it. */
+const ts = lscTypeScript({ PDD_KIT_TOOLS_HOME: pinnedTools });
+/** Why a test that needs the pinned lsc skips; CI's Linux runners install it, so there it never skips. */
+const needsLsc = ts !== undefined || (process.env.CI === "true" && process.platform === "linux") ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`;
 const workflow = load(readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")) as { env: Record<string, string> };
 const diffOf = (path: string, line: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n${line}\n`;
 
@@ -38,15 +44,22 @@ test("a pull request runs the Windows test legs only for a change to setup, an i
   assert.notEqual(windowsTests(edit("packages/core/src/x.ts"), undefined), undefined, "a diff git can't give");
 });
 
-test("a changed TypeScript or JavaScript file that may declare globally, at the head or the base, is marked global: a script, a triple-slash directive, a global augmentation, an ambient module, a namespace export, or TypeScript that may not parse", () => {
+test("a changed TypeScript or JavaScript file is marked global as the proof runners' compiler reads it, at the head or the base, and every one is global with no compiler", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
   const module = "export const a = 1;\n";
-  for (const text of ["const a = 1;\n", "/// <reference types=\"node\" />\nexport const a = 1;\n", "export {};\ndeclare global { var x: number; }\n", "export {};\ndeclare module \"x\" {}\n", "export as namespace X;\nexport const a = 1;\n", "export const a: = 1;\n"]) {
-    assert.equal(mayDeclareGlobally("src/a.ts", text), true, text);
-  }
-  assert.equal(mayDeclareGlobally("src/a.ts", module), false);
-  assert.equal(mayDeclareGlobally("src/a.mjs", "import x from \"./x.mjs\";\nexport default x;\n"), false);
-  const marked = markGlobal([...edit("src/now.ts", "src/was.ts", "README.md"), { path: "src/gone.ts", deleted: true }], path => (path === "src/now.ts" ? "const a = 1;\n" : module), path => (path === "src/was.ts" || path === "src/gone.ts" ? "declare global {}\n" : undefined));
-  assert.deepEqual(marked.map(change => [change.path, change.global]), [["src/now.ts", true], ["src/was.ts", true], ["README.md", undefined], ["src/gone.ts", true]]);
+  // Each is global as TypeScript reads it, though a reading of the text alone could take it for a module.
+  const globals = [
+    "const a = 1;\n", "const m = await import(\"./x.ts\");\n", "const t = `\nimport x from \"y\";\n`;\n", "/*\nexport const x = 1;\n*/\n",
+    "export {};\ndeclare module \"foo\";\n", "declare namespace G {\n  export interface Bar { a: number; }\n}\n", "interface G {\n  export(): void;\n}\n",
+    "export {};\ndeclare/**/global {\n  interface Foo {}\n}\n", "const s = \"\\\nexport const x = 1;\\\n\";\n", "const r = /`/;\nconst s = `\nexport const fake = 1;\n`;\n",
+    "export as namespace X;\nexport const a = 1;\n", "/// <reference types=\"node\" />\nexport const a = 1;\n", "export const a: = 1;\n",
+  ];
+  const marked = (text: string, path = "src/a.ts") => markGlobal(edit(path), () => text, () => undefined, ts)[0]!.global;
+  for (const text of globals) assert.equal(marked(text), true, text);
+  for (const text of [module, "import x from \"./x.ts\";\nexport default x;\n", "import type { T } from \"./t.ts\";\nexport type U = T;\n"]) assert.equal(marked(text), false, text);
+  const both = markGlobal([...edit("src/now.ts", "src/was.ts", "README.md"), { path: "src/gone.ts", deleted: true }], path => (path === "src/now.ts" ? "const a = 1;\n" : module), path => (path === "src/was.ts" || path === "src/gone.ts" ? "declare global {}\n" : undefined), ts);
+  assert.deepEqual(both.map(change => [change.path, change.global]), [["src/now.ts", true], ["src/was.ts", true], ["README.md", undefined], ["src/gone.ts", true]]);
+  assert.deepEqual(markGlobal(edit("src/a.ts", "src/b.mjs", "README.md"), () => module, () => undefined, undefined).map(change => change.global), [true, true, undefined], "with no compiler, every TypeScript and JavaScript file is global");
   const global = [{ path: "packages/core/src/types.d.ts", deleted: false, global: true }];
   assert.equal(clausePlan(tree, global).units, undefined, "a global declaration reaches every unit's clauses");
   assert.equal(lemmascriptRunnerCount(tree, global).count, lemmascriptRunners.full, "and every unit is proved");
