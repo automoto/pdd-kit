@@ -32,6 +32,7 @@
  * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the other soundness
  * checks beside it; the trust gate doesn't run any of them yet.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -120,14 +121,35 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
   }
 }
 
+type Project = InstanceType<Morph["Project"]>;
+
+/** The projects of `withSharedLscPrograms`'s work, one per tsconfig.json. */
+const sharedProjects = new AsyncLocalStorage<Map<string, Project>>();
+
+/**
+ * Runs `work` with one lsc program per tsconfig.json for every check inside it, where each check would otherwise load
+ * its own: for a caller that checks many units of a tree that doesn't change while it runs, such as CI's check of every
+ * committed unit. A check of a file its tsconfig.json's project leaves out still loads a program of its own.
+ */
+export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
+  return sharedProjects.run(new Map(), work);
+}
+
 /**
  * lsc's own program for `path`, as its runFile loads it (tools/src/source-projects.ts): the nearest tsconfig.json with
  * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
  * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
- * the unit's other files beside it.
+ * the unit's other files beside it. Inside `withSharedLscPrograms`, a tsconfig.json's project that holds them all is
+ * loaded once.
  */
 export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
+  const shared = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
+  if (shared !== undefined && tsConfigFilePath !== undefined) {
+    const loaded = shared.get(tsConfigFilePath) ?? new morph.Project({ tsConfigFilePath });
+    shared.set(tsConfigFilePath, loaded);
+    if ([path, ...also].every(file => loaded.getSourceFile(file) !== undefined)) return loaded.getProgram().compilerObject;
+  }
   const project = tsConfigFilePath === undefined
     ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
     : new morph.Project({ tsConfigFilePath });
