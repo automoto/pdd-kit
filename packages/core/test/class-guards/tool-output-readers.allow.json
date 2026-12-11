@@ -274,6 +274,13 @@
   },
   {
     "rule": "TR-1",
+    "file": "packages/core/src/workflows/lib/printed-path.ts",
+    "symbol": "printedTail",
+    "count": 1,
+    "reason": "Prints a tool's output, it doesn't read it: the replace writes each control a terminal acts on as \\u{…} and keeps every other character, so no line is read, matched or dropped."
+  },
+  {
+    "rule": "TR-1",
     "file": "packages/setup/src/agents.ts",
     "symbol": "codexListing",
     "count": 1,

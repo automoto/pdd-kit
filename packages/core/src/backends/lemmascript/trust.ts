@@ -51,6 +51,7 @@ import { writeNewFile } from "../new-file.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -980,7 +981,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     sources.set(file, readSourceText(file, text, "typescript"));
     if (lsc === undefined) continue;
     const result = await run([process.execPath, lsc, "extract", file], root, env);
-    const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+    const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
     if (typeof report === "string") { lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`)); continue; }
     extracted.set(file, report);
   }
@@ -1116,7 +1117,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (ts !== undefined) {
       const git = resolveProgram("git");
       const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
-      if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+      if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${printedTail(listed.stderr.trim().slice(0, 200))}`);
       for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
         const text = await readFile(importer, "utf8").catch(() => undefined);
         if (text === undefined) continue;
@@ -1149,7 +1150,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const { pkg, lean, modules } = proof;
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
-    if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+    if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
     if (audit.code === 0 && !parsed.problems.length) ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
@@ -1325,7 +1326,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
 }
 
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
-const shown = (text: string) => text.split("\n")[0]!.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+const shown = (text: string) => text.split("\n")[0]!.replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 300);
 
 /** The last lines a run printed, as one line of an account. */
 const tail = (result: RunResult) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));

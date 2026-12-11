@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
+import { printedTail, printedText } from "../packages/core/src/workflows/lib/printed-path.ts";
+
 const [app, version] = process.argv.slice(2);
 if (!app || !version) {
   console.error("Usage: node scripts/release-smoke.mjs <app folder> <version>");
@@ -25,7 +27,7 @@ const fail = message => {
 
 const versionRun = spawnSync(process.execPath, [pddKit, "--version"], { encoding: "utf8" });
 if (versionRun.status !== 0 || versionRun.stdout !== `pdd-kit ${version}\n`) {
-  fail(`pdd-kit --version printed ${JSON.stringify(versionRun.stdout)} (exit ${versionRun.status}), not "pdd-kit ${version}": ${versionRun.stderr}`);
+  fail(`pdd-kit --version printed ${printedText(JSON.stringify(versionRun.stdout))} (exit ${versionRun.status}), not "pdd-kit ${version}": ${printedTail(versionRun.stderr)}`);
 }
 
 const project = mkdtempSync(join(tmpdir(), "pdd-kit-release-smoke-"));

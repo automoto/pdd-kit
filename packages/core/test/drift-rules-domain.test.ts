@@ -99,3 +99,10 @@ test("a long output and a long file list are read in one pass, each entry append
   assert.equal(names.length, 100_000);
   assert.deepEqual(names.slice(0, 2), ["1.def.lean", "3.def.lean"]);
 });
+
+// lsc's warnings and errors are printed: each control a terminal acts on reads as \u{…}, after a line's own ending, a
+// carriage return included, is trimmed off it as the warning is read.
+test("lsc's WARNING lines are read first and printed after: a CRLF line keeps no carriage return, and ESC and U+009B in one read as \\u{…}", () => {
+  assert.deepEqual(lscWarnings("WARNING: non-primitive ===\r\n", ""), ["non-primitive ==="]);
+  assert.deepEqual(lscWarnings("WARNING: a\u001b[2Jb\u009b31m\n", "WARNING: c\r\n"), ["a\\u{1b}[2Jb\\u{9b}31m", "c"]);
+});

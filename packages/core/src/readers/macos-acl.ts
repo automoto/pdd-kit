@@ -2,8 +2,9 @@
  * The reader of what macOS's `/bin/ls -led <folder>` prints, with LC_ALL=C: the folder's long listing, whose third
  * column is its owner, then one line for each entry of its access list, `<n>: <user|group>:<name> [inherited ]<allow|
  * deny> <right>,<right>…`. macOS's mode bits don't show an access list, so this is where its entries are read. It
- * imports nothing, since the committed Verus gate carries it.
+ * imports only printed-path.ts, which imports nothing, since the committed Verus gate carries it.
  */
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /** One entry of a folder's access list: who it names, whether it is inherited, whether it allows, and its rights. */
 export type MacAclEntry = { principal: string; inherited: boolean; allows: boolean; rights: string[]; text: string };
@@ -15,12 +16,12 @@ export type MacFolderAcl = { owner: string; entries: MacAclEntry[] };
 export function readMacAcl(output: string): { records: MacFolderAcl[]; unread: string[] } {
   const lines = output.split("\n").filter(line => line !== "");
   const listing = /^d[rwxsStT-]{9}[@+]? +[0-9]+ +(\S+) +\S+ /.exec(lines[0] ?? "");
-  if (listing === null) return { records: [], unread: [`"${lines[0] ?? ""}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${line}" follows no listing`)] };
+  if (listing === null) return { records: [], unread: [`"${printedText(lines[0] ?? "")}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${printedText(line)}" follows no listing`)] };
   const entries: MacAclEntry[] = [];
   const unread: string[] = [];
   for (const line of lines.slice(1)) {
     const entry = /^ *([0-9]+): ((?:user|group):\S+) (inherited )?(allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/.exec(line);
-    if (entry === null || Number(entry[1]) !== entries.length) unread.push(`"${line}" isn't the access list's next entry, ${entries.length}`);
+    if (entry === null || Number(entry[1]) !== entries.length) unread.push(`"${printedText(line)}" isn't the access list's next entry, ${entries.length}`);
     else entries.push({ principal: entry[2]!, inherited: entry[3] !== undefined, allows: entry[4] === "allow", rights: entry[5]!.split(","), text: line.trim() });
   }
   return { records: [{ owner: listing[1]!, entries }], unread };

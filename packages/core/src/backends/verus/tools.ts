@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 import { requireFolder, requireProgram } from "../programs.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
@@ -135,7 +136,7 @@ const report: BackendTool = {
     }
     const command = ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--", "--output-json", "--time-expanded"];
     const run = await runProcess(command, { cwd: crate, signal });
-    out.push(`$ ${command.join(" ")}   (in ${crate}, after cargo clean -p for each package)`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeResults(run.stdout), "--- stderr, last lines ---", tail(run.stderr, 1_500));
+    out.push(`$ ${command.join(" ")}   (in ${crate}, after cargo clean -p for each package)`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeResults(run.stdout), "--- stderr, last lines ---", printedTail(tail(run.stderr, 1_500)));
     return out.join("\n");
   },
 };
@@ -223,7 +224,7 @@ const build: BackendTool = {
     if (out.length === 1) out.push("none of the variables this tool looks at is set");
     out.push("--- cargo configuration keys that can change the build, as `cargo config get --show-origin` prints them: each value is followed by the file that set it");
     const config = await runProcess(["cargo", "config", "get", "-Zunstable-options", "--show-origin"], { cwd: crate, timeoutMs: quickTimeoutMs, signal, env: { ...process.env, RUSTC_BOOTSTRAP: "1" } });
-    if (config.exit_code !== 0) out.push(`cargo couldn't report its configuration: ${tail(config.stderr, 400)}`);
+    if (config.exit_code !== 0) out.push(`cargo couldn't report its configuration: ${printedTail(tail(config.stderr, 400))}`);
     else {
       const entries = configEntries(config.stdout).filter(entry => risky.test(entry));
       out.push(...entries.length ? entries : ["no key that substitutes programs, flags, sources or build-script output"]);

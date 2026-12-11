@@ -3,6 +3,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
 import { killProcessTree, signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
 import { processFailure as processFailureOf, stderrExcerpt, truncationNote as truncationNoteOf } from "./process-result-rules.ts";
+import { printedTail } from "./printed-path.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -354,7 +355,8 @@ export function truncationNote(result: ProcessResult): string | undefined {
 /** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
 export function processFailure(result: ProcessResult, timeoutMs?: number): string | undefined {
   const failed = result.exit_code !== 0;
-  const excerpt = failed ? stderrExcerpt(result.stderr.trim(), result.stderr_truncated === true) : "";
+  // The excerpt is cut first, then printed, so its last 500 characters are what the command wrote.
+  const excerpt = failed ? printedTail(stderrExcerpt(result.stderr.trim(), result.stderr_truncated === true)) : "";
   return processFailureOf(result.error || "", result.timed_out, `${timeoutMs}`, result.left_running || "", failed, `${result.exit_code ?? "by signal"}`, excerpt, result.stdout_truncated === true) || undefined;
 }
 

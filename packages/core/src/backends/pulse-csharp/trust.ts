@@ -46,7 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
-import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -527,7 +527,7 @@ export async function releaseBuild(files: readonly string[], root: string, proje
   }
   const sdk = await projectSdk(dotnet, dirname(csproj));
   const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const value = JSON.parse(evaluated.stdout) as { Properties?: Record<string, string>; Items?: Record<string, { Identity?: string; FullPath?: string; Alias?: string; Static?: string }[]> };
     const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -596,7 +596,7 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
     const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
-    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
     read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
       ...dotnetEnv(dotnet),
       PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -604,14 +604,14 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   } finally {
     await rm(project, { recursive: true, force: true });
   }
-  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
   const markers: Marker[] = [];
   for (const line of read.stdout.split("\n").filter(Boolean)) {
     try {
       const value = JSON.parse(line) as Marker;
       markers.push({ ...value, file: resolve(cwd, value.file) });
     } catch {
-      return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+      return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
     }
   }
   return markers;
@@ -803,7 +803,7 @@ export async function csharpProjectFiles(csproj: string, cwd: string): Promise<s
   const project = resolve(cwd, csproj);
   // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
   const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];

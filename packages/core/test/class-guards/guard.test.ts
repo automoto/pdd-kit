@@ -127,6 +127,69 @@ test("a run compares its hits with its base commit: where a branch left origin/m
   }
 });
 
+test("a change that adds a class guard, or changes one or its allowlist, runs the guards with their allowlists alone, as main's own run does: a hit the base already had fails", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // The branch adds a guard whose class src/a.ts:1 already has on main, and changes nothing else that main had.
+  git("checkout", "-q", "-b", "new-guard", "main");
+  writeFileSync(join(root, "tests", "class-guards", "calls.test.ts"), [
+    'import { Node } from "ts-morph";',
+    'import { guardRule, hit } from "./support/guard.ts";',
+    'guardRule({ id: "EV-5", why: "no eval", fix: "parse it", find: project => project.getSourceFiles().flatMap(file => file.getDescendants()',
+    '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) }, new URL("./calls.allow.json", import.meta.url));',
+    "",
+  ].join("\n"));
+  git("add", "-A");
+  git("commit", "-q", "-m", "a new guard");
+  for (const environment of [{}, { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" }] as Record<string, string>[]) {
+    if ("GITHUB_EVENT_NAME" in environment) {
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-ff", "-m", "merge new-guard", "new-guard");
+    }
+    const run = guard(environment, "tests/class-guards/calls.test.ts");
+    assert.equal(run.status, 1, run.output);
+    assert.match(run.output, /NEW {4}EV-5 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+    assert.match(run.output, /tests\/class-guards\/calls\.test\.ts, a class guard's own file, changed since/);
+  }
+  // On the work branch, an allowlist entry that main's guard had no use for: the list changed, so the base allows nothing.
+  git("checkout", "-q", "work");
+  writeFileSync(join(root, "tests", "class-guards", "evals.allow.json"), JSON.stringify([{ rule: "EV-1", file: "src/a.ts", symbol: "two", count: 1, reason: "a test" }]));
+  git("add", "-A");
+  git("commit", "-q", "-m", "allow two");
+  const listed = guard({});
+  assert.equal(listed.status, 1, listed.output);
+  assert.match(listed.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+  assert.doesNotMatch(listed.output, /src\/a\.ts:2 /);
+});
+
+test("a rule that holds everywhere is decided by its allowlist alone in every run, so a hit the base commit already had fails a branch's and a pull request's run too", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // main gains the rule, so the branch changes no guard: only `everywhere` takes the base's allowance away.
+  git("checkout", "-q", "main");
+  writeFileSync(join(root, "tests", "class-guards", "everywhere.test.ts"), [
+    'import { Node } from "ts-morph";',
+    'import { guardRule, hit } from "./support/guard.ts";',
+    'guardRule({ id: "EV-9", why: "no eval", fix: "parse it", everywhere: true, find: project => project.getSourceFiles().flatMap(file => file.getDescendants()',
+    '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) }, new URL("./everywhere.allow.json", import.meta.url));',
+    "",
+  ].join("\n"));
+  git("add", "-A");
+  git("commit", "-q", "-m", "a rule that holds everywhere");
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "work");
+  git("merge", "-q", "--no-edit", "main");
+  const both = (run: { status: number | null; output: string }) => {
+    assert.equal(run.status, 1, run.output);
+    assert.match(run.output, /NEW {4}EV-9 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+    assert.match(run.output, /NEW {4}EV-9 {2}src\/a\.ts:2 in two: eval\("2"\)/);
+  };
+  both(guard({}, "tests/class-guards/everywhere.test.ts"));
+  git("checkout", "-q", "main");
+  git("merge", "-q", "--no-ff", "-m", "merge work", "work");
+  both(guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" }, "tests/class-guards/everywhere.test.ts"));
+});
+
 test("the base reads each file it imports as it stood there, even one outside the guards' files, so a change to a type can't pass as the base's hit", t => {
   const { root, git, guard } = scratchRepository();
   t.after(() => rm(root, { recursive: true, force: true }));

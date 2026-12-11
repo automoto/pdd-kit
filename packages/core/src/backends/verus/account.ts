@@ -49,7 +49,7 @@ import { crateOf, isVstdPath } from "./trust-list-rules.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { insideFolder } from "../../mcp/protocol-rules.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
@@ -88,7 +88,7 @@ type CargoMetadata = {
 async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; metadata: CargoMetadata }> {
   const result = await run(["cargo", "metadata", ...graph ? [] : ["--no-deps"], "--format-version", "1"], { cwd: crate, timeoutMs: quickTimeoutMs });
   if (result.exit_code !== 0) {
-    const said = lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600);
+    const said = printedTail(lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600));
     // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
     // One that started and was stopped by a signal has no exit code either, and no error starting it.
     if (result.error !== undefined) return { error: `cargo couldn't start in ${printedPath(crate)} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
@@ -268,7 +268,7 @@ const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so 
  */
 function macAccessListProblem(folder: string, fix: string, scope: MacAclScope): string | undefined {
   const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
-  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${printedTail(ran.stderr.trim().slice(0, 300))})`, folder);
   const read = readMacAcl(ran.stdout);
   if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
   const problem = macAclProblem(read.records[0]!, scope);
@@ -339,7 +339,7 @@ let userSid: string | null = null;
 function currentSid(outside: readonly string[]): string | { problem: string } {
   if (userSid !== null) return userSid;
   const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
-  if (ran.status !== 0) return { problem: ran.stderr.trim().slice(0, 300) || `whoami exited ${ran.status}` };
+  if (ran.status !== 0) return { problem: printedTail(ran.stderr.trim().slice(0, 300)) || `whoami exited ${ran.status}` };
   const read = readWhoamiUser(ran.stdout);
   if (read.unread.length !== 0 || read.records.length !== 1) return { problem: read.unread.join("; ") || "it printed no SID" };
   userSid = read.records[0]!;
@@ -362,12 +362,12 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
   if (typeof sid !== "string") return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1)!);
   for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
     const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
-    if (set.status !== 0) return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
+    if (set.status !== 0) return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${printedTail((set.stdout + set.stderr).trim().slice(0, 300))})`, folder);
   }
   const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
   const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
   if (read.status !== 0 || unread.length) {
-    return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1)!);
+    return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : printedTail(read.stderr.trim().slice(0, 300))})`, folders.at(-1)!);
   }
   for (const [index, folder] of folders.entries()) {
     const mine = own(folder);
@@ -642,7 +642,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
     const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
     const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
-    if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
+    if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", printedTail(lastChars(output, 1_500))], unreadable: "no log" };
     try {
       const log = readVirLog(text);
       const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName);
@@ -664,7 +664,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
     } catch (error) {
       const why = error instanceof VirLogError ? error.message : String(error);
-      return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, lastChars(result.stderr, 600)], unreadable: why };
+      return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, printedTail(lastChars(result.stderr, 600))], unreadable: why };
     }
   } finally {
     await rm(logs, { recursive: true, force: true });
@@ -744,7 +744,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
       }
     }
   }
-  if (unchecked !== undefined) problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${lastChars(pass.output.trim(), 600)}`);
+  if (unchecked !== undefined) problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${printedTail(lastChars(pass.output.trim(), 600))}`);
   else if (pass.reported > shown) problems.push(`WRITTEN RESOLUTION ${label}: Verus with --no-cheating, checked before its resolution inference adds assumes of its own, reports ${pass.reported} assume or admit written in the crate, and its log shows ${shown} as the crate's, so the crate wrote ${pass.reported - shown} of the assume(has_resolved(…)) the log reads as Verus's own (in ${inferred.map(fn => friendlyName(fn.path)).join(", ")}), as a macro can: each is an unproved assumption`);
   return { lines, problems };
 }
@@ -1147,7 +1147,7 @@ async function plainExpansion(where: string, packageName: string, flags: readonl
 async function verusToolchain(run: RunCommand, cwd: string): Promise<{ toolchain: string } | { error: string }> {
   const version = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
   const toolchain = /^\s*Toolchain:\s*(\S+)/m.exec(`${version.stdout}${version.stderr}`)?.[1];
-  return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${lastChars(`${version.stdout}${version.stderr}`.trim(), 300)}` } : { toolchain };
+  return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${printedTail(lastChars(`${version.stdout}${version.stderr}`.trim(), 300))}` } : { toolchain };
 }
 
 /**
@@ -1185,7 +1185,7 @@ async function compareExpansions(crate: string, packageName: string, flags: read
   const failed = (why: string) => ({ lines: [`$ cargo rustc -p ${packageName} ${flags.join(" ")} -- -Zunpretty=expanded   (failed)`], problems: [`UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; ${why}`] });
   const shipped = await expand(crate);
   if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) return failed("the plain build printed no expansion, so there is nothing to compare: cargo may have found the crate fresh");
-  if (shipped.exit_code !== 0) return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${lastChars(shipped.stderr.trim(), 600)}`);
+  if (shipped.exit_code !== 0) return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
   const build = buildOnly.length ? buildFolders(crate, metadata) : undefined;
   const copy = build === undefined ? undefined : await copyBuild(build);
   try {
@@ -1198,7 +1198,7 @@ async function compareExpansions(crate: string, packageName: string, flags: read
       }
       plain = await expand(copy.at(crate));
       if (plain.exit_code === 0 && !expansionPrinted(plain.stdout)) return failed("the plain build of a copy without the build-only attributes printed no expansion, so there is nothing to compare");
-      if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
+      if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${printedTail(lastChars(plain.stderr.trim(), 600))}`);
     }
     if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
     else {
@@ -1213,7 +1213,7 @@ async function compareExpansions(crate: string, packageName: string, flags: read
     const erased = erasedPass(verifier.stdout);
     const first = firstPass(verifier.stdout);
     if (erased === undefined || first === undefined) {
-      const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600)}`;
+      const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${printedTail(lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600))}`;
       return { lines: [`$ ${command}   (failed)`], problems: [problem] };
     }
     const plainItems = expandedItems(plain.stdout);
@@ -1335,7 +1335,7 @@ async function resolvingInBuild(crate: string, packageName: string, flags: reado
       }
     }
     const shown = `$ ${command.slice(0, 4 + flags.length).join(" ")}, on a copy whose crate root also asks, in a plain build, what is at the path of each ghost item a verifier-only use imports`;
-    if (result.exit_code === null || (result.exit_code !== 0 && elsewhere)) return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${lastChars(result.stderr.trim(), 600)}`] };
+    if (result.exit_code === null || (result.exit_code !== 0 && elsewhere)) return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${printedTail(lastChars(result.stderr.trim(), 600))}`] };
     const absent = (index: number) => said[index]!.missing && !said[index]!.found;
     // `::<crate>` names a crate: the crate's own paths may lead to another crate of its name.
     const twin = !absent(0);
@@ -1360,7 +1360,7 @@ async function newCrateVstd(run: RunCommand): Promise<{ version: string } | { er
     const made = await run(["cargo", "verus", "new", "--lib", "probe"], { cwd: scratch, timeoutMs: quickTimeoutMs });
     const manifest = made.exit_code === 0 ? await readFile(join(scratch, "probe", "Cargo.toml"), "utf8").catch(() => "") : "";
     const version = /^\s*vstd\s*=\s*"=([^"]+)"\s*$/m.exec(manifest)?.[1];
-    return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${lastChars(`${manifest}${made.stderr}`.trim(), 300)}` } : { version };
+    return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${printedTail(lastChars(`${manifest}${made.stderr}`.trim(), 300))}` } : { version };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -1703,7 +1703,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       copied.set(copy.at(source.path), { source, text, marks: marks.reverse() });
     }
     const expanded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate);
-    if (expanded.exit_code !== 0) return { error: lastChars(expanded.stderr.trim(), 600) };
+    if (expanded.exit_code !== 0) return { error: printedTail(lastChars(expanded.stderr.trim(), 600)) };
     if (!expansionPrinted(expanded.stdout)) return { error: "the plain build printed no expansion, so no impl it compiles can be read" };
     const seen = new Map<number, number>();
     const marks: { at: number; index: number }[] = [];
@@ -1796,7 +1796,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       const recordedHeads = record === undefined ? [] : derivedHeads(recorded.stdout);
       const key = (output: string, head: ImplHead, read: (text: string) => string) => `${head.modules.join("::")}\0${implTraitWritten(head.head)}\0${implSelfWritten(head.head)}\0${read(output.slice(head.at, head.end))}`;
       const same = record !== undefined && compared.length === recordedHeads.length && compared.every((head, index) => key(text, head, part => recordFreeTokens(part)) === key(recorded.stdout, recordedHeads[index]!, part => recordFreeTokens(part)));
-      const why = recorded.exit_code !== 0 ? `rustc stopped: ${lastChars(recorded.stderr.trim(), 600)}`
+      const why = recorded.exit_code !== 0 ? `rustc stopped: ${printedTail(lastChars(recorded.stderr.trim(), 600))}`
         : record === undefined ? "rustc printed no record of its expansions that reads as one"
         : !same ? "the expansion rustc recorded doesn't hold the derived impls the account compared, one for one and token for token"
         : references.writers === undefined ? `rustc's record of its own derives in a file with nothing imported can't be read: ${references.unread}`
@@ -1892,7 +1892,7 @@ async function referenceDerives(types: readonly { definition: string; derives: r
       await writeFile(join(scratch, "reference.rs"), file);
       const expand = (print: readonly string[]) => run(["rustc", "--edition", edition, "--crate-type", "lib", "--crate-name", "pdd_kit_reference", ...print, join(scratch, "reference.rs")], { cwd: crate, timeoutMs: quickTimeoutMs, env });
       const expanded = await expand(["-Zunpretty=expanded"]);
-      if (!expansionPrinted(expanded.stdout)) return { error: `rustc printed no expansion of the reference derives: ${lastChars(expanded.stderr.trim(), 600)}` };
+      if (!expansionPrinted(expanded.stdout)) return { error: `rustc printed no expansion of the reference derives: ${printedTail(lastChars(expanded.stderr.trim(), 600))}` };
       const unknown = new Set([...expanded.stderr.matchAll(/cannot find derive macro `([A-Za-z_][A-Za-z0-9_]*)`/g)].map(match => match[1]!));
       if (unknown.size && attempt === 0) {
         refused = unknown;
@@ -1909,7 +1909,7 @@ async function referenceDerives(types: readonly { definition: string; derives: r
       // The same file again, with rustc's record of its expansions: the derive each impl's `automatically_derived` comes from.
       const recorded = await expand(expansionRecord);
       const record = readHygiene(recorded.stdout);
-      if (record === undefined) return { impls, unread: `rustc printed no record of them: ${lastChars(recorded.stderr.trim(), 600)}` };
+      if (record === undefined) return { impls, unread: `rustc printed no record of them: ${printedTail(lastChars(recorded.stderr.trim(), 600))}` };
       const writers = types.map(() => new Map<string, ReferenceWriter>());
       for (const impl of implsIn(recorded.stdout)) {
         const index = /^pdd_kit_reference_(\d+)$/.exec(impl.modules[0] ?? "")?.[1];
@@ -2027,7 +2027,7 @@ export async function langTraits(run: RunCommand, cwd: string): Promise<Set<Rust
   if (!rustcTraits.has(toolchain)) rustcTraits.set(toolchain, (async () => {
     const printed = await run(["rustc", "--print", "sysroot"], { cwd, timeoutMs: quickTimeoutMs, env: { RUSTUP_TOOLCHAIN: toolchain } });
     const sysroot = printed.stdout.trim();
-    if (printed.exit_code !== 0 || !isAbsolute(sysroot)) return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${lastChars(printed.stderr.trim(), 300)}` };
+    if (printed.exit_code !== 0 || !isAbsolute(sysroot)) return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${printedTail(lastChars(printed.stderr.trim(), 300))}` };
     const library = join(sysroot, "lib", "rustlib", "src", "rust", "library");
     const crates = await Promise.all(["core", "alloc", "std"].map(async crate => ({ crate, files: await rustSources(join(library, crate, "src")) })));
     const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
@@ -2420,7 +2420,7 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
         if (file !== undefined) verified.push({ ...fn, file });
       }
     }
-    if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
+    if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${printedTail(lastChars(account.output.trim(), 800))}`);
   }
   if (gated.length) {
     const refuted = await refuteRuns(ledger, crate, entry, gated, run, metadata.workspace_root ?? crate, show, accountTarget(crate, metadata));
@@ -3006,7 +3006,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   const inside = (file: string) => under(file, environment.untrusted);
   const ask = async (format: string[]) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
   const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
-  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stderr.trim(), 400))}`] };
   // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
   // that sets it, the file of each element.
   const origins = new Map<string, string>();
@@ -3021,7 +3021,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   try {
     parsed = JSON.parse(json.stdout);
   } catch {
-    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stdout.trim(), 200))}`] };
   }
   const keys: [string[], unknown][] = [];
   const flatten = (value: unknown, path: string[]) => {
@@ -3298,7 +3298,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // crate say nothing of the rest.
       if ((account.documents ?? []).some(each => !each.entire)) problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
       if (verifiedWhole(account, flags, entry)) ledger.evidence("verified", label, `Verus's run of ${label}`);
-      if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
+      if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${printedTail(lastChars(account.output.trim(), 600))}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
       if (flags[0] === "--lib") for (const item of account.verified ?? []) libraryItems.add(item);
@@ -3310,7 +3310,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
         const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
         if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
-        else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
+        else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
         else {
           // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
           // an item the build leaves out, or in another target's files, must not stand for another one.
@@ -3659,7 +3659,7 @@ async function installedVerus(cwd: string, run: RunCommand): Promise<{ version: 
   const result = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
   const version = /^\s*Version:\s*(\S+)/m.exec(result.stdout)?.[1];
   if (result.exit_code === 0 && version !== undefined) return { version };
-  return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${lastChars(`${result.stdout}${result.stderr}`.trim(), 300)}` };
+  return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${printedTail(lastChars(`${result.stdout}${result.stderr}`.trim(), 300))}` };
 }
 
 /**

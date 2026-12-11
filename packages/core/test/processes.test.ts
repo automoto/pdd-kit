@@ -13,6 +13,7 @@ import { runCommand } from "../src/backends/pulse-c/build.ts";
 import { shProgram } from "../src/backends/sh.ts";
 import { spawnCommand } from "../src/backends/verus/account.ts";
 import { isValidPositivePid } from "../src/process-group.ts";
+import { printedTail } from "../src/workflows/lib/printed-path.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary, withVariables } from "./support/hermetic.ts";
@@ -27,6 +28,33 @@ test("a command run with no timeout runs until it ends, and an abort still stops
     const running = runProcess([process.execPath, "-e", "setTimeout(() => {}, 30_000)"], { cwd: process.cwd(), signal: stop.signal });
     setTimeout(() => stop.abort(new Error("stopped by the test")), 100);
     await assert.rejects(running, /stopped by the test/);
+});
+
+// What a tool writes can drive the terminal that shows it: ESC [ 2 J clears the screen, U+009B starts the same kind of
+// sequence in one character, and a carriage return writes over a line. A failed command's message prints its stderr's
+// tail with each control as \u{…}, and keeps its line breaks and tabs, so a compiler's lines read as lines.
+test("a failed command's message prints its stderr's controls as \\u{…}, ESC and U+009B among them, and keeps its line breaks and tabs", async () => {
+    const stderr = "error[E0425]: cannot find value `x` in this scope\n --> src/lib.rs:1:5\n  |\n1 |\tx\u001b[2J\u009b31mred\r\n";
+    const failed = await runProcess([process.execPath, "-e", `process.stderr.write(${JSON.stringify(stderr)}); process.exit(1)`], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    const failure = processFailure(failed);
+    assert.equal(failure, "exited 1: error[E0425]: cannot find value `x` in this scope\n --> src/lib.rs:1:5\n  |\n1 |\tx\\u{1b}[2J\\u{9b}31mred");
+    assert.doesNotMatch(failure!, /[\u001b\u009b\r]/);
+});
+
+test("printedTail keeps line breaks and tabs, writes every other C0 and C1 control as \\u{…}, and leaves DEL and every other character as it is", () => {
+    assert.equal(printedTail("a\nb\tc"), "a\nb\tc");
+    assert.equal(printedTail("\u001b[2Jx\u009b31m\r"), "\\u{1b}[2Jx\\u{9b}31m\\u{d}");
+    assert.equal(printedTail("\u0000\u007f\u00a0é😀"), "\\u{0}\u007f\u00a0é😀");
+    for (let code = 0; code <= 0xa0; code++) {
+        const char = String.fromCharCode(code);
+        const control = code < 0x20 && code !== 0x09 && code !== 0x0a || code >= 0x80 && code <= 0x9f;
+        assert.equal(printedTail(char), control ? `\\u{${code.toString(16)}}` : char, `U+${code.toString(16).padStart(4, "0")}`);
+    }
+});
+
+test("printedTail keeps a Windows line break, a carriage return right before a line feed, and writes any other carriage return as \\u{d}", () => {
+    assert.equal(printedTail("rustup installed\r\nstable\r\n"), "rustup installed\r\nstable\r\n");
+    assert.equal(printedTail("50%\r100%\r\r\n\r"), "50%\\u{d}100%\\u{d}\r\n\\u{d}");
 });
 
 test("an abort once a command has exited, while its output is still read, signals no process group: the group's id may be another's by then", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async t => {

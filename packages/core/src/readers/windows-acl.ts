@@ -1,9 +1,10 @@
 /**
  * Readers of what Windows prints about this user and folders' access lists: `whoami /user /fo csv /nh`, and the lines
  * the Verus account's PowerShell prints from .NET's own read of each folder's security descriptor, each account named
- * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They import nothing, since the
- * committed Verus gate carries them.
+ * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They
+ * import only printed-path.ts, which imports nothing, since the committed Verus gate carries them.
  */
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /** What `whoami /user /fo csv /nh` printed, read whole: the user's SID, and each line that isn't the user's name and SID. */
 export type WhoamiUser = { records: string[]; unread: string[] };
@@ -18,7 +19,7 @@ export function readWhoamiUser(output: string): WhoamiUser {
   for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
     const user = new RegExp(`^"[^"]+","(${sidPattern})"$`).exec(line);
     if (user) records.push(user[1]!);
-    else unread.push(`"${line}" isn't a user's name and SID`);
+    else unread.push(`"${printedText(line)}" isn't a user's name and SID`);
   }
   return { records, unread };
 }
@@ -77,13 +78,13 @@ export function readFolderAcls(output: string, count: number): FolderAcls {
     if (folder) {
       close();
       if (Number(folder[1]) === records.length) at = { entries: [] };
-      else unread.push(`"${line}" isn't the next folder, ${records.length}`);
+      else unread.push(`"${printedText(line)}" isn't the next folder, ${records.length}`);
     } else if (at !== undefined && owned && at.owner === undefined) at.owner = owned[1]!;
     else if (at !== undefined && guarded && at.protected === undefined) at.protected = guarded[1] === "True";
     else if (at !== undefined && rule) {
       // PropagationFlags.InheritOnly is 2; InheritanceFlags.ContainerInherit is 1.
       at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3]!, rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
-    } else unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+    } else unread.push(`"${printedText(line)}" isn't a folder's owner, its protection or an entry of its access list`);
   }
   close();
   if (records.length !== count) unread.push(`it read ${records.length} of the ${count} folders asked`);

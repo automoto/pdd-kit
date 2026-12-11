@@ -289,7 +289,8 @@ jobs:
           node scripts/release-smoke.mjs "$CHECK/pdd-kit" "$VERSION"
 
       # A plain docker run registers qemu; docker/setup-qemu-action would be a third-party action. The command is sh's,
-      # since Alpine's image has no bash.
+      # since Alpine's image has no bash. The smoke prints a tool's output through core's printed-path.ts, which imports
+      # nothing, so that one file is mounted where the script's import finds it.
       - name: Install and check it in a ${{ matrix.container }} container
         if: matrix.container != ''
         env:
@@ -300,7 +301,8 @@ jobs:
           if [ "$CONTAINER" = linux/arm64 ]; then
             docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
           fi
-          docker run --rm --platform "$CONTAINER" -v "$CHECK:/check" -v "$PWD/scripts:/scripts:ro" "$IMAGE" \
+          docker run --rm --platform "$CONTAINER" -v "$CHECK:/check" -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/packages/core/src/workflows/lib/printed-path.ts:/packages/core/src/workflows/lib/printed-path.ts:ro" "$IMAGE" \
             sh -c 'cd /check/pdd-kit && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm run ensure --workspace @githubnext/pdd-kit-natives && node /scripts/release-smoke.mjs /check/pdd-kit "$0"' "$VERSION"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

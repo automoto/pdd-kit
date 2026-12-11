@@ -3,8 +3,10 @@
  * lsc's own `Generated: <path>` lines, and the capture's lines, each starting with the run's nonce, then JSON, either
  * `{ "path", "bytes" }`, a file lsc wrote, its bytes in base64, or `{ "denied" }`, a change the capture refused, by the
  * way's name; on standard error, Node.js's permission model's refusal, `ERR_ACCESS_DENIED` with the permission it names.
- * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread.
+ * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread, its text
+ * written through printedText.
  */
+import { printedText } from "../workflows/lib/printed-path.ts";
 
 /** One thing the run said: a file lsc wrote and the capture took, a file lsc said it generated, or a refused change. */
 export type LscGenRecord =
@@ -30,7 +32,7 @@ export function readLscGen(stdout: string, stderr: string, nonce: string): { rec
     if (typeof told?.denied === "string") records.push({ kind: "denied", way: told.denied });
     else if (typeof told?.path === "string" && typeof told.bytes === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(told.bytes)) {
       records.push({ kind: "wrote", path: told.path, bytes: Buffer.from(told.bytes, "base64") });
-    } else unread.push(`"${text.slice(0, 80)}" isn't a file lsc wrote or a change the capture refused`);
+    } else unread.push(`"${printedText(text.slice(0, 80))}" isn't a file lsc wrote or a change the capture refused`);
   }
   // Node.js prints an uncaught error's code and properties; its permission model names what it refused.
   if (/\bERR_ACCESS_DENIED\b/.test(stderr)) {

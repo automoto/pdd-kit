@@ -8,6 +8,7 @@ import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
 import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 /** How to get the pinned SDK, for a refusal. */
 export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
@@ -93,7 +94,7 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
             const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version) return program;
-            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
             throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
         } finally {
             await rm(scratch, { recursive: true, force: true });
@@ -107,5 +108,5 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 export async function projectSdk(program: string, folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
     const version = await run([program, "--version"], folder, env);
-    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+    return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }

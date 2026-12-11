@@ -21,7 +21,7 @@ import { systemProgramLine } from "../system.ts";
 import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 export { lscPin, lscTsMorph };
 
@@ -57,12 +57,12 @@ export type LscRun = {
 
 /** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
 function lscReason(stderr: string, stdout: string, fallback: string): string {
-  return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
+  return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:").map(printedTail), fallback);
 }
 
 /** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
 export function lscWarnings(stderr: string, stdout: string): string[] {
-  return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
+  return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:").map(printedTail);
 }
 
 /**

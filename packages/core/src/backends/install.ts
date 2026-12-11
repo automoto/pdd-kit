@@ -16,7 +16,7 @@ import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
 import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
 import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder, isPortableName } from "./install-rules.ts";
-import { printedPath } from "../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -305,9 +305,10 @@ export function setupCommand(command: Command): Command {
 /**
  * Runs `argv` in this process's folder while holding the install lock of `tool` at `version`, the lock pdd-kit's own
  * install of that tool takes, and waits as that install does for what the command leaves running. Its output is passed
- * on; the result is its exit status. It stops with ToolInstallStop, whatever the command's status, when `tool` or
- * `version` isn't a portable name (see isPortableName), as a tool pdd-kit installs must be, when `signal` ends the
- * command or the wait for what it started, and when the lock file was removed or replaced while it ran.
+ * on as printedTail prints it, so a control it writes can't drive the terminal; the result is its exit status. It stops
+ * with ToolInstallStop, whatever the command's status, when `tool` or `version` isn't a portable name (see
+ * isPortableName), as a tool pdd-kit installs must be, when `signal` ends the command or the wait for what it started,
+ * and when the lock file was removed or replaced while it ran.
  */
 export async function runUnderInstallLock(tool: string, version: string, argv: readonly string[], signal: AbortSignal): Promise<number> {
   // Both name the lock's folder and file under the tools folder, as they name the tool's own folder (pinnedToolHome).
@@ -328,8 +329,8 @@ export async function runUnderInstallLock(tool: string, version: string, argv: r
       throw error;
     }
     const { result, ended } = ran;
-    process.stdout.write(result.stdout);
-    process.stderr.write(result.stderr);
+    process.stdout.write(printedTail(result.stdout));
+    process.stderr.write(printedTail(result.stderr));
     if (result.error !== undefined) process.stderr.write(`${argv[0]} didn't run: ${result.error}\n`);
     if (signal.aborted || !ended) throw stopped();
     lock.check();

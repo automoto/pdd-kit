@@ -13,7 +13,7 @@ import { closingBracket } from "./rust-text-rules.ts";
 import { maskRust } from "./rusttext.ts";
 import { anyLine, manifestPlan, tableEnd, tableStart, withDeclaration, type LineTest } from "./scaffold-rules.ts";
 import { pinnedVerus } from "./support.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 const quickTimeoutMs = 120_000;
 
@@ -170,7 +170,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     let newManifest: string;
     try {
       const made = await runProcess(["cargo", "verus", "new", "--lib", fresh ? name : "probe"], { cwd: scratch, env, timeoutMs: quickTimeoutMs, signal });
-      if (made.exit_code !== 0) throw new Error([...out, `\`cargo verus new --lib\` failed (exit ${made.exit_code ?? "none"}), so nothing was written:`, tail(`${made.stdout}${made.stderr}`, 1_500)].join("\n"));
+      if (made.exit_code !== 0) throw new Error([...out, `\`cargo verus new --lib\` failed (exit ${made.exit_code ?? "none"}), so nothing was written:`, printedTail(tail(`${made.stdout}${made.stderr}`, 1_500))].join("\n"));
       newManifest = (await readFile(join(scratch, fresh ? name : "probe", "Cargo.toml"), "utf8")).trimStart();
       if (fresh) {
         if (!await create(files, manifest, `${newManifest.trimEnd()}\n`, written)) {
@@ -217,7 +217,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
 
   const run = await runProcess(check, { cwd: crate, env, signal });
   const results = `${run.stdout}${run.stderr}`.split("\n").filter(line => /verification results::|^error|Finished/.test(line.trim()));
-  out.push(`$ ${check.join(" ")}   (in ${crate}${env.CARGO_TARGET_DIR ? `, CARGO_TARGET_DIR=${env.CARGO_TARGET_DIR}` : ""})`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...results.map(line => line.trim()));
-  if (run.exit_code !== 0) out.push("--- last output", tail(`${run.stdout}${run.stderr}`, 1_500), `Verus didn't verify the crate. Run pdd-kit tool verus trust --crate ${shellQuote(crate)} for the verdict.`);
+  out.push(`$ ${check.join(" ")}   (in ${crate}${env.CARGO_TARGET_DIR ? `, CARGO_TARGET_DIR=${env.CARGO_TARGET_DIR}` : ""})`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...results.map(line => printedTail(line.trim())));
+  if (run.exit_code !== 0) out.push("--- last output", printedTail(tail(`${run.stdout}${run.stderr}`, 1_500)), `Verus didn't verify the crate. Run pdd-kit tool verus trust --crate ${shellQuote(crate)} for the verdict.`);
   return out.join("\n");
 }

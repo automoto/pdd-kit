@@ -21,7 +21,7 @@ import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 const read = (path: string) => readFile(path, "utf8").catch(() => undefined);
 
@@ -74,7 +74,7 @@ const report: BackendTool = {
     await pinnedLsc(signal);
     const version = await runLsc(["version"], cwd, signal, 60_000);
     if (!version.ok && version.why.includes("could not start")) throw new Error(`The pinned lsc didn't start: ${version.why}.`);
-    lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
+    lines.push(version.ok ? `lsc ${printedTail(version.stdout.trim())}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
     const extracts = new Map<string, Awaited<ReturnType<typeof lscExtract>>>();
     const extractOf = async (file: string) => {
       if (!extracts.has(file)) extracts.set(file, await lscExtract(file, cwd, signal));
@@ -106,7 +106,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const pkg = await lakePackage(file, await projectRoot(cwd, signal));
   const lean = pkg === undefined ? await pinnedLeanInstalled() : await pinnedLeanEnvironment(pkg);
   const lakeVersion = "problem" in lean ? undefined : await runProcess([lean.lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal, env: lean.env });
-  lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]!
+  lines.push(lakeVersion?.exit_code === 0 ? printedTail(lakeVersion.stdout.trim().split("\n")[0]!)
     : "problem" in lean ? `PROBLEM lake didn't run: ${lean.problem}`
     : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
 
@@ -132,7 +132,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
     try {
       const gaps = (JSON.parse(claims.stdout) as { gaps?: { specId: string; reason: string }[] }).gaps ?? [];
       lines.push(gaps.length ? `claimcheck gaps: a //@ contract with no formal clause behind it:\n${gaps.map(gap => `  ${gap.specId}: ${gap.reason}`).join("\n")}` : "claimcheck --claims-only reports no gap.");
-    } catch { lines.push(`claimcheck --claims-only printed no JSON: ${tail(claims.stdout, 300)}`); }
+    } catch { lines.push(`claimcheck --claims-only printed no JSON: ${printedTail(tail(claims.stdout, 300))}`); }
     for (const warning of claims.warnings) lines.push(`WARNING from lsc claimcheck: ${warning}`);
   } else lines.push(`PROBLEM ${claims.command} failed: ${claims.why}`);
 

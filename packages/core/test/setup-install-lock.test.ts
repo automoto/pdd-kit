@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { runUnderInstallLock, ToolInstallStop } from "../src/backends/install.ts";
 import { backendSetupKnowledge } from "../src/backends/knowledge.ts";
@@ -135,6 +136,16 @@ test("an install command that removes its tool's lock file while it runs ends in
     const tools = toolsFolder(t);
     const lockFile = join(tools, ".pdd-kit", "widget", "1.2.3.lock");
     await assert.rejects(runUnderInstallLock("widget", "1.2.3", ["sh", "-c", `rm -f ${JSON.stringify(lockFile)}; exit 0`], AbortSignal.timeout(60_000)), ToolInstallStop);
+});
+
+test("an install command's output is passed on with its lines, Windows line breaks included, and each other control it writes as \\u{…}, so it can't drive the terminal", t => {
+    const tools = toolsFolder(t);
+    const writes = "process.stdout.write('Installing\\u001b[2J F*\\r\\ndone\\n'); process.stderr.write('50%\\r100%\\u009b31m\\n')";
+    const script = fileURLToPath(new URL("../scripts/install-lock.mjs", import.meta.url));
+    const ran = spawnSync(process.execPath, [script, "widget", "1.2.3", "--", process.execPath, "-e", writes], { encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: tools, NODE_NO_WARNINGS: "1" } });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.stdout, "Installing\\u{1b}[2J F*\r\ndone\n");
+    assert.equal(ran.stderr, "50%\\u{d}100%\\u{9b}31m\n");
 });
 
 test("an install lock named by a path, an empty name or a dot is refused before any lock file is made", async t => {

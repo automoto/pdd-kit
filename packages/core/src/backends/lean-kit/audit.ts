@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parseLeanAudit, type AuditedConstant } from "./audit-records.ts";
 import { pinnedLeanEnvironment } from "./elan.ts";
 import { processFailure, runProcess, truncationNote, type ProcessResult } from "../../workflows/lib/processes.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 /** A command a gate ran on a Lean project, shaped like the workflows' verification records. */
 export type LeanRun = {
@@ -34,7 +35,7 @@ function runOutput(result: ProcessResult, stdout: string, lead?: string): Pick<L
     ...(truncationNote(result) ? [truncationNote(result)!] : []),
     ...(joined.length > outputKept ? [`only the last ${outputKept} characters of its output are shown`] : []),
   ];
-  const body = [...(lead ? [lead] : []), ...(notes.length ? [`[output cut: ${notes.join("; ")}]`] : []), joined.slice(-outputKept)].join("\n");
+  const body = [...(lead ? [lead] : []), ...(notes.length ? [`[output cut: ${notes.join("; ")}]`] : []), printedTail(joined.slice(-outputKept))].join("\n");
   return { output: body, ...(notes.length ? { output_truncated: true as const } : {}) };
 }
 

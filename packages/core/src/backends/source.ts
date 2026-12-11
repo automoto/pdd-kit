@@ -9,7 +9,7 @@ import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, Command } from "./types.ts";
 import { nullFile } from "../null-file.ts";
 import { isFolderName, isFullCommit, isLinkEntry, isPinnedCheckout } from "./source-rules.ts";
-import { printedPath } from "../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
 
 export { isFolderName };
 
@@ -221,7 +221,7 @@ async function pinnedText(source: ToolSource, home: string, path: string, signal
     const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1" };
     const run = await runProcess(["git", "-C", home, ...args], { cwd: home, signal, env });
     if (run.exit_code === 0) return run.stdout;
-    const said = run.stderr.trim() || run.error;
+    const said = printedTail(run.stderr.trim()) || run.error;
     throw new Error(`${source.title}'s source at ${commit} has no ${printedPath(path)}: git ${args.join(" ")} said ${said}`);
   };
   let read = path;

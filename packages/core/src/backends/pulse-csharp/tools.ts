@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
@@ -61,7 +62,7 @@ const report: BackendTool = {
         // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
         const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
-        if (run.exit_code !== 0) lines.push("--- last output ---", tail(run.stdout, 1_500));
+        if (run.exit_code !== 0) lines.push("--- last output ---", printedTail(tail(run.stdout, 1_500)));
         lines.push(...scanFStarSource(await readFile(join(out, name), "utf8")).map(marker => `generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}`));
       }
       const environment = fstarEnvironmentNotes(process.env);

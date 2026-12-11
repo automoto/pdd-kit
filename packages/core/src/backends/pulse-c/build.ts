@@ -18,6 +18,7 @@ import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
 import { shellQuote } from "../../shell-lines.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 export const palArgvFile = "pal.argv";
@@ -483,8 +484,8 @@ export function buildCommand(database: DatabaseCommand | undefined, includes: re
 /** `argv` as one line to print, each word quoted when it needs it. */
 export const showCommand = (argv: readonly string[]) => argv.map(shellQuote).join(" ");
 
-/** The last lines of a command's error output, on one line. */
-export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/** The last lines of a command's error output, on one line, as printedTail prints them: a message quotes it. */
+export const errorTail = (ran: Ran) => printedTail((ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" "));
 
 /**
  * Why an object's symbols can't be read: the build's compiler couldn't make it (`compiled` false), or it made one whose

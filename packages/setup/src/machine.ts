@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runProgram, type Ran } from "./programs.ts";
-import { printedPath } from "./printed-path.ts";
+import { printedPath, printedTail } from "./printed-path.ts";
 
 /** What `pdd-kit setup` remembers between runs, so it changes or removes only what it made. */
 export interface SetupState {
@@ -133,7 +133,7 @@ export class AgentProgram {
     const ran = runProgram(this.file, args, { cwd: options.cwd, env: this.machine.env, platform: this.machine.platform });
     const output = `${ran.stdout}${ran.stderr}`;
     if (ran.status === 0 || options.nothingThere?.test(output)) return true;
-    for (const line of output.trim().split(/\r?\n/).filter(Boolean)) this.machine.say(`    ${line}`);
+    for (const line of output.trim().split(/\r?\n/).filter(Boolean)) this.machine.say(`    ${printedTail(line)}`);
     return false;
   }
 }
