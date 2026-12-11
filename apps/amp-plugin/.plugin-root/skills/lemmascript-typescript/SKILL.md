@@ -24,6 +24,13 @@ every `WARNING:` it prints, since Lean that builds can still prove what the Type
 published spec to make a proof pass, and never edit a generated file. A unit that a probe shows `lsc` can't translate faithfully is a TLA+
 model if a state machine, else a trusted boundary with tests; the plan says why.
 
+Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
+`node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
+else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. The
+subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
+outside the Basic Multilingual Plane, so a proof says nothing about `node` outside them. A unit whose callers pass numbers from outside
+checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain.
+
 ## Where things go
 
 Everything sits in the user's own package; nothing goes in a folder of its own.
@@ -261,7 +268,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <the unit's files> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <the unit's files> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `UNFAITHFUL`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.

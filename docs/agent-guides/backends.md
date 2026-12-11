@@ -245,7 +245,11 @@ Each backend's own checks, beside routing and the trust gate:
 <details>
 <summary>LemmaScript (<code>lemmascript/</code>, with <code>lean-kit/</code>)</summary>
 
-LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
+LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has four checks:
+
+- **Faithful subset (`faithful.ts`, `faithful.mjs`, `faithful-subset.json`):** Admits a unit only when every node in its files stays in the TypeScript subset where the pinned `lsc` matches Node. Each entry in `faithful-subset.json` names an admitted form, its `faithful.mjs` rule, and its differential test family. Those rules require in-range element reads, non-negative slice bounds, and non-negative length subtractions. `packages/core/test/lemmascript-faithful-differential.test.ts` runs each family through Node and the generated Lean in `proofs-lemmascript`.
+
+  The manifest records the checked `lsc` version and commit, admitting nothing under another pin until the differential test runs again. Its guarantee holds for safe integers and for strings with no character outside the BMP. `report` runs it and prints `UNFAITHFUL` lines. `supports()` refuses with it once every committed unit is inside the subset: `lemmascript-faithful.test.ts` holds the units still outside, a list that only shrinks. `class-guards/lsc-fidelity.test.ts` keeps every door using it.
 
 - **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`). Also refuses anything that could define or redefine a property, which `lsc` reads as plain data (`accessors.ts`). Also refuses importing a function with a `//@ type` line on a parameter or result, because callers assume the TypeScript types.
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.

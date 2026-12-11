@@ -1,0 +1,4 @@
+[
+  {"rule": "LF-1", "file": "packages/core/src/backends/lemmascript/support.ts", "symbol": "lemmascriptSupports", "count": 1, "reason": "supports() refuses with the faithful subset once every committed unit is inside it: until then report prints what is outside, and lemmascript-faithful.test.ts holds the units still outside, a list that only shrinks"},
+  {"rule": "LF-1", "file": "packages/core/src/backends/lemmascript/trust.ts", "symbol": "lemmascriptTrust", "count": 1, "reason": "the trust gate runs none of the soundness checks yet: they move into it together, with the committed gate's bundle, in their own change"}
+]

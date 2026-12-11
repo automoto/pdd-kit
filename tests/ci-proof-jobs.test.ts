@@ -40,6 +40,14 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "node ../../../.github/scripts/mathlib-modules.ts > \"$RUNNER_TEMP/mathlib-modules\" || : > \"$RUNNER_TEMP/mathlib-modules\"\nmapfile -t modules < \"$RUNNER_TEMP/mathlib-modules\"\nfor attempt in 1 2 3; do\n  case \"$attempt\" in 1) set -- get \"${modules[@]}\" ;; 2) set -- get! \"${modules[@]}\" ;; *) set -- get! ;; esac\n  timeout --kill-after=30s 12m lake exe cache \"$@\" && exit 0\n  echo \"::warning::lake exe cache $1 failed or ran past 12 minutes (attempt $attempt of 3)\"\n  sleep $((attempt * 20))\ndone\nexit 1", cwd: ".pdd-kit/vendor/LemmaScript" },
       why: "Mathlib's prebuilt files for the pinned commit, only the modules the units need and what those import, on a runner with a unit to prove, after main's cached Lean builds are restored; a fetch that stalls stops and goes again, the last time for every file: a speed-up, not a check",
+    }, {
+      before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
+      add: { run: "lake exe cache get", cwd: ".pdd-kit/vendor/LemmaScript" },
+      why: "on the first runner only, Mathlib's prebuilt files for the faithful subset's evidence below, when this runner had no unit to prove: a speed-up, not a check",
+    }, {
+      before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
+      add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts" },
+      why: "on the first runner only, the faithful subset's Node-against-Lean evidence, which needs the pinned lsc and the built LemmaScript checkout this job sets up",
     }],
   },
   "proofs-verus": {

@@ -945,6 +945,21 @@ jobs:
           done
           exit "$status"'
 
+      # The faithful subset's evidence: Node and the Lean the pinned lsc generates answer the same calls of every family
+      # the subset's entries stand on, and each known mistranslation does what its row records at the pin. One runner
+      # runs it, with Mathlib's prebuilt files fetched first when that runner had no unit to prove.
+      - name: Fetch Mathlib's prebuilt files for the faithful subset's evidence
+        if: matrix.shard == 1 && steps.touched.outputs.units == '0'
+        working-directory: .pdd-kit/vendor/LemmaScript
+        run: lake exe cache get
+
+      - name: Run Node against the pinned lsc's Lean on the faithful subset
+        if: matrix.shard == 1
+        run: node --test packages/core/test/lemmascript-faithful-differential.test.ts
+        env:
+          PDD_KIT_REAL_LEMMASCRIPT: '1'
+          PDD_KIT_LEMMASCRIPT_CHECKOUT: ${{ github.workspace }}/.pdd-kit/vendor/LemmaScript
+
       # Only a push to main, the nightly run or a run by hand saves what it restored, fetched and built, once for each set
       # of pins; a pull request or a merge group only reads it, so a change under review never writes what main's runs
       # restore.
