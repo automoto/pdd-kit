@@ -16,7 +16,7 @@ export function nextPageSkip(skip: number, shown: number, total: number): number
 }
 
 //@ pure
-function decimal(value: number): string {
+export function decimal(value: number): string {
   return `${value}`;
 }
 

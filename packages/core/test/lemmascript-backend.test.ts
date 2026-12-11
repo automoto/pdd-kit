@@ -5,14 +5,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";

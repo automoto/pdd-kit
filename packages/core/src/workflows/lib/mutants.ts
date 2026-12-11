@@ -236,14 +236,6 @@ function cUnits(text: string): string {
     return bytes.toString("latin1");
 }
 
-/** The offset just past the string or the escaped char literal that opens at `at`; with `lines`, it may run over lines. */
-function quotedEnd(text: string, at: number, lines: boolean): number {
-    const quote = text[at]!;
-    let scan = at + 1;
-    while (scan < text.length && text[scan] !== quote && (lines || text[scan] !== "\n")) scan += text[scan] === "\\" ? 2 : 1;
-    return Math.min(scan + 1, text.length);
-}
-
 /**
  * The kind and the offsets of each token of a Rust or C file, as its own lexer reads them ({@link lexRust}, {@link lexC});
  * undefined for another language.

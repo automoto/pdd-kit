@@ -1,5 +1,5 @@
 import { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } from "./trust-list-rules.ts";
-import { fieldsOf, friendlyName, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { friendlyName, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */

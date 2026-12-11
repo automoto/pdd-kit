@@ -178,9 +178,6 @@ function makeContext(ts, program, source) {
 /** Whether `node` sits at the top of the file. */
 const atModuleScope = (ts, node) => ts.isSourceFile(node.parent);
 
-/** The name a declaration binds, when it is a plain identifier. */
-const plainName = (ts, declaration) => declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : undefined;
-
 /** Every name declared in `fn`, its parameters and its nested functions' parameters included, in order. */
 function declaredNames(ts, fn) {
   const found = [];
@@ -323,17 +320,6 @@ function linear(ts, node) {
     if (sign === 1 && !left.term.startsWith("sum:") && !right.term.startsWith("sum:")) return { term: sumOf(left.term, right.term), constant: left.constant + right.constant };
   }
   return undefined;
-}
-
-/** The names `node` mentions, with each length's array. */
-function mentioned(ts, node) {
-  const found = new Set();
-  const walk = at => {
-    if (ts.isIdentifier(at)) found.add(at.text);
-    ts.forEachChild(at, walk);
-  };
-  walk(node);
-  return found;
 }
 
 /** The facts `left op right` gives when it is `truth`, for two linear forms and op one of <, <=, >, >=, ===, !==. */
@@ -1192,7 +1178,6 @@ const rules = {
   "string-literal": node => literalText(node.text),
   "boolean-literal": () => undefined,
   "template": (node, context) => {
-    const { ts } = context;
     const texts = [node.head.text, ...node.templateSpans.map(span => span.literal.text)];
     for (const text of texts) { const why = literalText(text); if (why) return why; }
     for (const span of node.templateSpans) if (!context.is.string(span.expression) && !context.is.number(span.expression)) return `puts \`${span.expression.getText(context.source)}\` in the text, which isn't a string or a number`;
@@ -1516,7 +1501,6 @@ function localLet(context, target) {
 
 /** The names `node`'s function types as natural numbers: by a `//@ type … nat` line, or as a parameter or a binding of a `//@ type nat` alias. */
 function natNames(context, node) {
-  const { ts, source } = context;
   const fn = context.outermostFunction(node);
   return new Set(fn ? [...typedNat(context, fn), ...aliasNames(context, fn)] : []);
 }

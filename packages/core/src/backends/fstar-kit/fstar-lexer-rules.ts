@@ -1037,7 +1037,7 @@ function step(units: string, t: Tables, at: number, limit: number, pending: bool
 
 
 /** A rule: the marks of `units` from `at` on, as the steps from there read them (see `fstarMarks`). */
-function marksFrom(units: string, t: Tables, at: number, limit: number, pending: boolean): string {
+export function marksFrom(units: string, t: Tables, at: number, limit: number, pending: boolean): string {
   //@ type at nat
   //@ type limit nat
   //@ ensures \result === marksFrom(units, t, at, limit, pending)

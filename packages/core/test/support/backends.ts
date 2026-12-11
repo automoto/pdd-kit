@@ -1,5 +1,5 @@
 import { modelRoot } from "../../src/backends/layout.ts";
-import type { ArtifactRelation, BackendId, ProofBackend, Support, Unit } from "../../src/backends/types.ts";
+import type { ArtifactRelation, BackendId, ProofBackend, Support } from "../../src/backends/types.ts";
 
 const noop = { argv: ["true"] } as const;
 

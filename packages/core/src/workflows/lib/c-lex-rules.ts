@@ -102,7 +102,7 @@ function spaceAt(units: string, at: number): boolean {
 
 /** A rule: the first offset from `at` that isn't white space, or the end. */
 //@ pure
-function skipRule(units: string, at: number): Offset {
+export function skipRule(units: string, at: number): Offset {
   //@ ensures \result === skipRule(units, at)
   //@ type at nat
   //@ decreases units.length - at
@@ -185,7 +185,7 @@ function kindAt(units: string, names: string, at: number): string {
  * the punctuation's length.
  */
 //@ pure
-function endAt(units: string, names: string, wides: string, at: number): Offset {
+export function endAt(units: string, names: string, wides: string, at: number): Offset {
   //@ ensures \result === endAt(units, names, wides, at)
   //@ type at nat
   return pairAt(units, at, "/", "/") ? lineRule(units, at)

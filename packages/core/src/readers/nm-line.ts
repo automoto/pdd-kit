@@ -159,8 +159,8 @@ export function readPosixLine(line: string): PosixLine {
   }
   // Only spaces may follow what was read.
   let blank = true;
-  let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
-  const rest = i;
+  const rest = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+  let i = rest;
   while (i < line.length) {
     //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
     //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")

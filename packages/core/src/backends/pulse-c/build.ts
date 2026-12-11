@@ -9,7 +9,7 @@
  * carries it.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, type BigIntStats } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";

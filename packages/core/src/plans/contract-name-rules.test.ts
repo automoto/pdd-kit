@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   type ClauseRead,
-  type CsharpString,
   boldTexts,
   explained,
   isSpace,

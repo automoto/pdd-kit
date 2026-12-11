@@ -63,7 +63,10 @@ function servedBackends(text: string): Set<GateBackend> {
   return new Set(gateBackends.filter(backend => servesBackend(gate, backend)));
 }
 
-/** A bundled body as its Node imports, by name and as namespaces, each by module, and the code after them. */
+/**
+ * A bundled body as its Node imports, by name and as namespaces, each by module, and the code after them: its export of
+ * its entry's result is left out, as the gate returns that result from the scope the body runs in.
+ */
 function splitBody(body: string): { imports: Map<string, Set<string>>; namespaces: Map<string, Set<string>>; code: string } {
   const imports = new Map<string, Set<string>>();
   const namespaces = new Map<string, Set<string>>();
@@ -73,7 +76,7 @@ function splitBody(body: string): { imports: Map<string, Set<string>>; namespace
     const namespace = /^import \* as ([A-Za-z_$][\w$]*) from "(node:[a-z_/]+)";$/.exec(line);
     if (found) for (const binding of found[1]!.split(", ")) imports.set(found[2]!, (imports.get(found[2]!) ?? new Set()).add(binding));
     else if (namespace) namespaces.set(namespace[2]!, (namespaces.get(namespace[2]!) ?? new Set()).add(namespace[1]!));
-    else code.push(line);
+    else if (!/^export \{ (?:trustGateModule|verusGateModule) \};$/.test(line)) code.push(line);
   }
   return { imports, namespaces, code: code.join("\n").trim() };
 }

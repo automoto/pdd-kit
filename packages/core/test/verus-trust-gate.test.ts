@@ -51,7 +51,7 @@ test("the generator keeps each compiled module in a scope of its own, imports ea
         'import * as node_path from "node:path";', "",
         "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
         "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
-        "const verusGateModule = module_backends_verus_b;", "",
+        "const verusGateModule = module_backends_verus_b;", "export { verusGateModule };", "",
     ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");

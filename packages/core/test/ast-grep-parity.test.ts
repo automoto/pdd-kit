@@ -242,7 +242,7 @@ describe("ast_grep parity contract", () => {
       { path: "test/fixtures/ast-grep/languages/sample.dfy", pattern: "lemma $NAME($$$) ensures $$$ { $$$ }" },
       { path: "test/fixtures/ast-grep/languages/sample.lean", pattern: "theorem $NAME ($$$) : $TYPE := $PROOF" },
     ];
-    for (const [index, item] of cases.entries()) {
+    for (const item of cases) {
       const result = await runAstGrep({ pat: item.pattern, paths: [item.path] }, { cwd });
       assert.equal(result.details.matchCount > 0, true, `${item.path} should be structurally searchable`);
       assert.equal(result.details.parseErrorsTotal, 0, `${item.path} should parse without diagnostics`);

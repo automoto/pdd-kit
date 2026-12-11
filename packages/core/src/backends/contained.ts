@@ -2,7 +2,6 @@ import { lstat, stat } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
 
 /**
  * The repository `path` is in, found from the path as written, never through a link the repository commits. Going up,

@@ -94,7 +94,7 @@ function firstEquals(line: string, p: number): number {
  * reads it: spaces, `//@`, spaces, then a letter and the run of `[\w-]` it starts.
  */
 //@ pure
-function annotationName(line: string, spaces: string): string {
+export function annotationName(line: string, spaces: string): string {
   const lead = runEnd(line, 0, spaces);
   const name = runEnd(line, lead + 3, spaces);
   return line.slice(lead, lead + 3) === "//@" && isLetter(line.slice(name, name + 1))
@@ -152,7 +152,7 @@ function shadowAt(line: string, p: number, keyword: string, spaces: string): boo
 
 /** Whether a declaration that shadows a built-in global starts at `p` in `line`, as {@link shadowAt} says for each keyword. */
 //@ pure
-function shadowingAt(line: string, p: number, spaces: string): boolean {
+export function shadowingAt(line: string, p: number, spaces: string): boolean {
   //@ type p nat
   return shadowAt(line, p, "const", spaces) || shadowAt(line, p, "let", spaces) || shadowAt(line, p, "var", spaces)
     || shadowAt(line, p, "function", spaces) || shadowAt(line, p, "class", spaces);
@@ -214,7 +214,7 @@ function builtinPatchAt(line: string, p: number, builtin: string, spaces: string
 
 /** Whether an assignment to a built-in's member, or to any prototype's, starts at `p` in `line`. */
 //@ pure
-function patchAt(line: string, p: number, spaces: string): boolean {
+export function patchAt(line: string, p: number, spaces: string): boolean {
   //@ type p nat
   return builtinPatchAt(line, p, "Math", spaces) || builtinPatchAt(line, p, "Number", spaces) || builtinPatchAt(line, p, "String", spaces)
     || builtinPatchAt(line, p, "Array", spaces) || builtinPatchAt(line, p, "Object", spaces) || builtinPatchAt(line, p, "JSON", spaces)
@@ -271,7 +271,7 @@ export function patchesBuiltin(line: string, spaces: string): boolean {
 
 /** Whether `line` is an import for side effects only, as `^\s*import\s+["']` reads it: spaces, `import`, spaces, a quote. */
 //@ pure
-function importsForEffect(line: string, spaces: string): boolean {
+export function importsForEffect(line: string, spaces: string): boolean {
   const lead = runEnd(line, 0, spaces);
   const quote = runEnd(line, lead + 6, spaces);
   return line.slice(lead, lead + 6) === "import" && quote > lead + 6 && (line.slice(quote, quote + 1) === "\"" || line.slice(quote, quote + 1) === "'");
@@ -305,7 +305,7 @@ function declaresMutableWith(line: string, keyword: string, spaces: string): boo
 
 /** Whether `line` declares module-level state, as {@link declaresMutableWith} says for `let`, `var` or `const`. */
 //@ pure
-function declaresMutable(line: string, spaces: string): boolean {
+export function declaresMutable(line: string, spaces: string): boolean {
   return declaresMutableWith(line, "let", spaces) || declaresMutableWith(line, "var", spaces) || declaresMutableWith(line, "const", spaces);
 }
 
@@ -349,7 +349,7 @@ function negativeArgumentAt(line: string, q: number, callee: string, spaces: str
 
 /** Whether a negative index starts at `p` in `line`: `[`, spaces and `-`, or `.slice(`, `.splice(` or `.at(`, spaces and `-`. */
 //@ pure
-function negativeIndexAt(line: string, p: number, spaces: string): boolean {
+export function negativeIndexAt(line: string, p: number, spaces: string): boolean {
   //@ type p nat
   const minus = runEnd(line, p + 1, spaces);
   return line.slice(p, p + 1) === "[" && line.slice(minus, minus + 1) === "-"
@@ -395,7 +395,7 @@ export function hasNegativeIndex(line: string, spaces: string): boolean {
 
 /** Whether a Unicode escape starts at `p` in `line`: `\u` and four hexadecimal digits, or `\u{`, hexadecimal digits and `}`. */
 //@ pure
-function unicodeEscapeAt(line: string, p: number): boolean {
+export function unicodeEscapeAt(line: string, p: number): boolean {
   //@ type p nat
   const close = runEnd(line, p + 3, "0123456789ABCDEFabcdef");
   return line.slice(p, p + 2) === "\\u"

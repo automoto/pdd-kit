@@ -418,8 +418,6 @@ test("--purge keeps a toolchain folder another install put in place of the one i
   assert.match(out, new RegExp(`^  ${w.verus.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 });
 
-const pattern = (path: string) => new RegExp(`^  ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m");
-
 test("keeps a recorded file that changed, or one that a link took the folder of, while it asked", { skip }, async () => {
   const w = await installed();
   const elsewhere = join(w.root, "elsewhere-bin");

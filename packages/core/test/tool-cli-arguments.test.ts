@@ -734,14 +734,6 @@ async function withPath<T>(bin: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A folder holding a `pdd-kit` that does nothing, for the trust steps a prove command runs after the translator. */
-async function standInPddKit(dir: string): Promise<string> {
-  const bin = join(dir, "bin");
-  await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "pdd-kit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  return bin;
-}
-
 /**
  * A folder holding a `dotnet` that answers `--version` with `sdk`, in any folder, and `msbuild` with the Compile items
  * `compile` of a project that references pal-csharp's annotations, writing the folder it ran in to `msbuild-folder`

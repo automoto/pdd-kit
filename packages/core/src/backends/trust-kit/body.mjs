@@ -694,7 +694,7 @@ function spotBackslashNameOnPosix() {
 function spotBackslashParentOnWindows() {
     return fromRelative("..\\a.c", false, "\\");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
+return { slashedPrefix, fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // workflows/lib/printed-path.ts
@@ -3002,7 +3002,7 @@ function spotLeanProgram() {
 function spotLeanSysroot() {
     return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
 }
-return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, isReleaseNumber, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
 })();
 
 // backends/lean-kit/elan.ts
@@ -8326,7 +8326,7 @@ function spotUnicodeEscapeChar() {
 function spotBrokenUnicodeEscapeNoChar() {
     return fstarMarks("'\\u12z4'", { identStart: "10100101", identChar: "10111111", ctorStart: "00000000", white: "00000000", lineBreak: "00000000", math: "00000000", quant: "00000000", wide: "00000000" });
 }
-return { fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
+return { marksFrom, fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
 })();
 
 // backends/fstar-kit/fstar-scan-rules.ts
@@ -9880,8 +9880,8 @@ function readPosixLine(line) {
     }
     // Only spaces may follow what was read.
     let blank = true;
-    let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
-    const rest = i;
+    const rest = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+    let i = rest;
     while (i < line.length) {
         //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
         //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")
@@ -15194,6 +15194,7 @@ return { trustGateUsages, trustGate };
 })();
 
 const trustGateModule = module_backends_trust_kit_main;
+export { trustGateModule };
 
 /* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:
 

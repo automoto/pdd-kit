@@ -177,7 +177,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
     };
     walk(top);
 
-    for (const [symbol, binding] of unions) {
+    for (const binding of unions.values()) {
       if ((counts.get(binding.name.text) ?? 0) > 1) report(binding.name, binding.fn, "shadowed", { name: binding.name.text, union: unionName(binding.type) });
     }
 

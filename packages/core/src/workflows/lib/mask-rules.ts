@@ -138,7 +138,7 @@ function quoteAt(units: string[], at: number, language: string): boolean {
 
 /** Whether a comment, a string or a LemmaScript `//@` opens at `at`. */
 //@ pure
-function opensAt(units: string[], at: number, language: string): boolean {
+export function opensAt(units: string[], at: number, language: string): boolean {
   //@ ensures \result === opensAt(units, at, language)
   return specLineAt(units, at, language) || lineCommentAt(units, at, language) || blockOpenAt(units, at, language)
     || tripleAt(units, at, language) || quoteAt(units, at, language);
@@ -165,7 +165,7 @@ function lineEnd(units: string[], at: Offset): Offset {
  * depth 0, or at the end when none does. A comment nests only where `language`'s comments do.
  */
 //@ pure
-function blockRule(units: string[], language: string, scan: number, depth: number): number {
+export function blockRule(units: string[], language: string, scan: number, depth: number): number {
   //@ ensures \result === blockRule(units, language, scan, depth)
   //@ type scan nat
   //@ type depth nat
@@ -228,7 +228,7 @@ function tripleEnd(units: string[], at: Offset): Offset {
 
 /** How many backslashes come just before `at`, no further back than `from`: a unit is escaped when the count is odd. */
 //@ pure
-function backslashesBefore(units: string[], from: number, at: number): number {
+export function backslashesBefore(units: string[], from: number, at: number): number {
   //@ ensures \result === backslashesBefore(units, from, at)
   //@ type from nat
   //@ type at nat
@@ -241,7 +241,7 @@ function backslashesBefore(units: string[], from: number, at: number): number {
  * string may not run over lines.
  */
 //@ pure
-function stopsAt(units: string[], open: Offset, at: Offset): boolean {
+export function stopsAt(units: string[], open: Offset, at: Offset): boolean {
   //@ ensures \result === stopsAt(units, open, at)
   return open < units.length && at < units.length
     && (units[at] === units[open] || (units[open] !== "`" && units[at] === "\n"));

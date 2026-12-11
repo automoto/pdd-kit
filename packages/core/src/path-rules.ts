@@ -1,6 +1,6 @@
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
-function slashedPrefix(text: string, separator: string, n: number): string {
+export function slashedPrefix(text: string, separator: string, n: number): string {
   //@ type n nat
   //@ decreases n
   if (n === 0) return "";

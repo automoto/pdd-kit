@@ -513,7 +513,7 @@ function invariantOf(fold: FoldBlock, contents: readonly Block[], entrypoint: En
   let depth = 0;
   /** The scenario's disclosure the blocks are in, under the tests. */
   let disclosure: Invariant["disclosures"][number] | undefined;
-  for (const [index, block] of items.entries()) {
+  for (const block of items) {
     if (block.kind === "fold") {
       if (depth++ === 0) {
         if (group === "tests") invariant.disclosures.push(disclosure = { title: block.title ?? "", gherkin: [], open: block.open === true });

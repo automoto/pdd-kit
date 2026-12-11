@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
-import { accepts, extraction, fakeBackend, inPlace, model, refuses } from "./support/backends.ts";
+import { accepts, extraction, fakeBackend, model, refuses } from "./support/backends.ts";
 
 const verus = fakeBackend({ id: "verus", languages: ["rust"], supports: refuses(["uses a trait object Verus can't verify"]) });
 const pulseCsharp = fakeBackend({ id: "pulse-csharp", languages: ["csharp"], supports: refuses(["PALCS0594: try/catch is not translated"]) });

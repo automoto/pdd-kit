@@ -9,7 +9,6 @@ import { basename, dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 
 import { containedFolder } from "../src/backends/contained-writes.ts";
-import type { Resolution } from "../src/backends/types.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
 import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 import {

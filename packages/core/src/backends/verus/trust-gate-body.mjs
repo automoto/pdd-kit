@@ -4568,7 +4568,7 @@ return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited
 // trust.ts
 const module_backends_verus_trust = (() => {
 const { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } = module_backends_verus_trust_list_rules;
-const { fieldsOf, friendlyName, parentPath, printNode } = module_backends_verus_vir;
+const { friendlyName, parentPath, printNode } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
 /** What each trust item a `FunctionAttrs` flag adds means, by the item's id ({@link trustFlagId}). */
 const trustDetails = {
@@ -8585,7 +8585,7 @@ function spotBackslashNameOnPosix() {
 function spotBackslashParentOnWindows() {
     return fromRelative("..\\a.c", false, "\\");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
+return { slashedPrefix, fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // repository-paths.ts
@@ -10485,8 +10485,6 @@ const traitKey = (trait) => {
     const path = trait.includes("<") ? trait.slice(0, trait.indexOf("<")) : trait;
     return `${path.split("::").at(-1)}${trait.slice(path.length)}`;
 };
-/** Rust's tokens, whitespace and its spans aside: what two expansions of the same tokens print alike. */
-const tokens = (text) => text.replace(/\s+/g, " ").replace(/ (?=[^A-Za-z0-9_])|(?<=[^A-Za-z0-9_]) /g, "").trim();
 /** The full path a type written in the module `module` (`app::handlers`) names, as far as its words tell. */
 function typePath(written, module, crateName) {
     const path = withoutGenerics(written).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
@@ -12787,3 +12785,4 @@ return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, acc
 })();
 
 const verusGateModule = module_backends_verus_account;
+export { verusGateModule };

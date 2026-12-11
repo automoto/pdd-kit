@@ -55,7 +55,7 @@ export function lineEndingsAside(text: string): string {
 
 /** Whether `file` is in the folder and holds what the command writes, line endings aside. */
 //@ pure
-function holdsWritten(file: CommittedFile): boolean {
+export function holdsWritten(file: CommittedFile): boolean {
   return file.found && crlfAsLf(file.text, 0) === file.written;
 }
 
@@ -239,7 +239,7 @@ function isLineBreak(c: string): boolean {
 
 /** Where the first `i` characters of `t` end once trim takes characters off their end: `t.slice(0, i).trimEnd()` ends there. */
 //@ pure
-function trimmedEndOf(t: string, i: number): number {
+export function trimmedEndOf(t: string, i: number): number {
   //@ type i nat
   //@ decreases i
   if (i === 0) return 0;
@@ -249,7 +249,7 @@ function trimmedEndOf(t: string, i: number): number {
 
 /** Where the line of `t` that ends at index `i` starts: just after the last LF before `i`, or at 0. */
 //@ pure
-function lineStartOf(t: string, i: number): number {
+export function lineStartOf(t: string, i: number): number {
   //@ type i nat
   //@ decreases i
   if (i === 0) return 0;

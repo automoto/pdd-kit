@@ -25,9 +25,9 @@ export const trustGateEntry = "backends/trust-kit/main.js";
 /**
  * One module from the JavaScript the compiler emitted, keyed by path relative to src/ with `/`: the modules `entry`
  * imports, however deep, each wrapped in a function whose result holds its exports, after every module it imports, and
- * the entry's exports bound as `trustGateModule`. It stops on an import that is neither a Node module nor an emitted
- * file, and on a name one scope of the result declares twice (`refuseRedeclared`), and reads `\r\n` as `\n`, as a
- * compiler on Windows writes it.
+ * the entry's exports bound as `trustGateModule`, which the file exports, so it is a module of its own. It stops on an
+ * import that is neither a Node module nor an emitted file, and on a name one scope of the result declares twice
+ * (`refuseRedeclared`), and reads `\r\n` as `\n`, as a compiler on Windows writes it.
  */
 export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: string = trustGateEntry): string {
   const order: string[] = [];
@@ -66,7 +66,7 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
   };
   visit(entry);
   const head = [...nodeImports].sort(([a], [b]) => a.localeCompare(b)).map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`).join("\n");
-  const bundle = `${head}\n\n${order.map(path => bodies.get(path)).join("\n")}\nconst trustGateModule = ${variable(entry)};\n`;
+  const bundle = `${head}\n\n${order.map(path => bodies.get(path)).join("\n")}\nconst trustGateModule = ${variable(entry)};\nexport { trustGateModule };\n`;
   refuseRedeclared(bundle);
   return bundle;
 }

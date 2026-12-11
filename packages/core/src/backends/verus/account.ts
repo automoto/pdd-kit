@@ -1548,9 +1548,6 @@ const traitKey = (trait: string) => {
   return `${path.split("::").at(-1)}${trait.slice(path.length)}`;
 };
 
-/** Rust's tokens, whitespace and its spans aside: what two expansions of the same tokens print alike. */
-const tokens = (text: string) => text.replace(/\s+/g, " ").replace(/ (?=[^A-Za-z0-9_])|(?<=[^A-Za-z0-9_]) /g, "").trim();
-
 /** The full path a type written in the module `module` (`app::handlers`) names, as far as its words tell. */
 function typePath(written: string, module: string, crateName: string): RustName {
   const path = withoutGenerics(written).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");

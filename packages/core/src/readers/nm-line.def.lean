@@ -116,8 +116,8 @@ method readPosixLine (line : String) returns (res : PosixLine)
         sizeHex := sizeEnd < line.length && sizeNext
       size := JSString.slice line (valueEnd + 1) sizeEnd
     let mut blank : Bool := true
-    let mut i : Nat := if value = "" then «end» + 2 else if size = "" then valueEnd else sizeEnd
-    let rest := i
+    let rest := if value = "" then «end» + 2 else if size = "" then valueEnd else sizeEnd
+    let mut i : Nat := rest
     while i < line.length
       invariant invariant_14: (rest ≤ i ∧ i ≤ line.length ∨ rest ≥ line.length ∧ i = rest : Prop)
       invariant invariant_15: (blank ↔ (∀ k : Nat, rest ≤ k → k < i → JSString.slice line k (k + 1) = " ") : Prop)

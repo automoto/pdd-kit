@@ -13,7 +13,8 @@
     "skipLibCheck": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true
+    "noImplicitOverride": true,
+    "noUnusedLocals": true
   },
   "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "apps/*/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["**/node_modules/**", "apps/*/skills/**"]

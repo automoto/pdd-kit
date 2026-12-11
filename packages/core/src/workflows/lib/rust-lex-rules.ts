@@ -144,7 +144,7 @@ function quoteWidth(units: string, at: number): Offset {
 }
 
 /** A rule: the comment that starts at `at`, as {@link rustCommentEnd} reads it. */
-function commentRule(units: string, at: number): Offset {
+export function commentRule(units: string, at: number): Offset {
   //@ type at nat
   if (unitAt(units, at) === "/" && unitAt(units, at + 1) === "/") return lineEndFrom(units, at);
   if (unitAt(units, at) === "/" && unitAt(units, at + 1) === "*") return blockEndFrom(units, at + 2, 1);
@@ -152,7 +152,7 @@ function commentRule(units: string, at: number): Offset {
 }
 
 /** A rule: the literal that starts at `at`, as {@link rustLiteralEnd} reads it. */
-function literalRule(units: string, nameAt: string, wide: string, at: number): Offset {
+export function literalRule(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (nameEndsBefore(nameAt, wide, at)) return at;
   const start = rawHashStart(units, at);
@@ -176,7 +176,7 @@ function charRule(units: string, wide: string, at: number, opener: number): Offs
 }
 
 /** A rule: the lifetime or label that starts at `at`, as {@link rustLifetimeEnd} reads it. */
-function lifetimeRule(units: string, nameAt: string, wide: string, at: number): Offset {
+export function lifetimeRule(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (unitAt(units, at) !== "'") return at;
   const name = unitAt(units, at + 1) === "r" && unitAt(units, at + 2) === "#" && flagAt(nameAt, at + 3) ? at + 3 : at + 1;
@@ -220,7 +220,7 @@ function integerRule(units: string, at: number): Offset {
 }
 
 /** A rule: the number that starts at `at`, as {@link rustNumberEnd} reads it. */
-function numberRule(units: string, nameAt: string, startAt: string, wide: string, at: number): Offset {
+export function numberRule(units: string, nameAt: string, startAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (!isDigit(unitAt(units, at))) return at;
   const stop = fractionRule(units, startAt, integerRule(units, at));
