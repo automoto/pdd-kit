@@ -243,6 +243,11 @@ lean_lib PalcsRangesRules where
   srcDir := "src/readers"
   roots := #[`«palcs-ranges-rules.types», `«palcs-ranges-rules.def», `«palcs-ranges-rules.spec», `«palcs-ranges-rules.proof», `«palcs-ranges-rules.test.def»]
 
+-- src/part-rules.ts and its tests
+lean_lib PartRules where
+  srcDir := "src"
+  roots := #[`«part-rules.types», `«part-rules.def», `«part-rules.spec», `«part-rules.proof», `«part-rules.test.def»]
+
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
   srcDir := "src/backends"

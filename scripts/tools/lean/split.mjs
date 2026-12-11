@@ -1,21 +1,28 @@
 #!/usr/bin/env node
 /**
  * Splits a staged folder into the staged folders of an archive in parts, `<prefix>.part1`, `<prefix>.part2`, …, whose
- * files together are the folder's, each part's files at most `<bytes>` in all, so no part's archive reaches that size
- * even stored. Files are taken in bytewise path order, and a part starts when the next file would pass the budget;
- * each is a hard link where the file system allows, a copy elsewhere. No file is in two parts, and no part holds a
- * link, so each part is checked on its own and their union is the folder. Part 1 holds licenses/, every empty folder
- * (git's `refs/heads`, say) and pdd-kit-build.json with `part: 1` and `parts`; part N after it holds
- * pdd-kit-build.part<N>.json, the same with `part: N`. A file larger than the budget stops the split.
+ * files together are the folder's. Every file but licenses/ and pdd-kit-build.json splits by size: those files of each
+ * part total at most `<bytes>`. Part 1 also holds licenses/ and its own manifest outside that budget, so the budget
+ * must leave room for them under the size an archive part may reach. The files that split by size are taken in
+ * bytewise path order, and a part starts when the next of them would pass the budget; each file is a hard link where
+ * the file system allows, a copy elsewhere. No file is in two parts, and no part holds a link, so each part is checked
+ * on its own and their union is the folder. Part 1 holds licenses/, every empty folder (git's `refs/heads`, say) and
+ * pdd-kit-build.json with `part: 1` and `parts`; part N after it holds pdd-kit-build.part<N>.json, the same with
+ * `part: N`. A file that splits by size and is larger than the budget stops the split before any file is placed. Which
+ * files ride in part 1, which file is too large, and which part each file goes in are
+ * packages/core/src/part-rules.ts's proved rules; the walk, the sort, the sizes and the placing stay here.
  *
  *   node split.mjs <folder> <bytes> <prefix>
  */
 import { copyFileSync, linkSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
+import { firstTooLarge, partsOf, ridesFirst } from "../../../packages/core/src/part-rules.ts";
+
 const [folder, budgetText, prefix] = process.argv.slice(2);
 const budget = Number(budgetText);
-if (!folder || !prefix || !Number.isSafeInteger(budget) || budget <= 0) {
+// At most 2^52 bytes, so the sum of two sizes no larger than the budget is exact, as the rules' proof takes it.
+if (!folder || !prefix || !Number.isSafeInteger(budget) || budget <= 0 || budget > 2 ** 52) {
   process.stderr.write("usage: node split.mjs <folder> <bytes> <prefix>\n");
   process.exit(2);
 }
@@ -35,18 +42,18 @@ const walk = (dir) => {
 walk(folder);
 files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
 
-const first = (file) => file === "pdd-kit-build.json" || file.startsWith("licenses/");
+// Each file's size as the split counts it: a file that rides in part 1, outside the budget, counts none, unread.
+const sizes = files.map(file => (ridesFirst(file) ? 0 : statSync(join(folder, file)).size));
+const tooLarge = firstTooLarge(files, sizes, budget);
+if (tooLarge < files.length) {
+  throw new Error(`${files[tooLarge]} is ${sizes[tooLarge]} bytes, more than a part's ${budget}`);
+}
+// The files that split by size, by the part partsOf gives each; part 1 is there even when none does.
 const parts = [[]];
-let used = 0;
-for (const file of files.filter(file => !first(file))) {
-  const size = statSync(join(folder, file)).size;
-  if (size > budget) throw new Error(`${file} is ${size} bytes, more than a part's ${budget}`);
-  if (used + size > budget && parts.at(-1).length > 0) {
-    parts.push([]);
-    used = 0;
-  }
-  parts.at(-1).push(file);
-  used += size;
+for (const [index, part] of partsOf(files, sizes, budget).entries()) {
+  if (ridesFirst(files[index])) continue;
+  while (parts.length <= part) parts.push([]);
+  parts[part].push(files[index]);
 }
 
 const place = (from, to) => {
