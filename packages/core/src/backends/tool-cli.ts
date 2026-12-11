@@ -1,5 +1,6 @@
 import { backendSetupKnowledge, checkCommand, checkStep, proveCommand, shellLine, sourcesOf } from "./knowledge.ts";
 import { registry } from "./registry.ts";
+import { planCall, toolStep } from "./dispatch-rules.ts";
 import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
@@ -158,65 +159,88 @@ const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help
  * usage instead of running anything. What it printed is for the reader to judge.
  */
 export async function runTool(backendId: string | undefined, name: string | undefined, args: readonly string[], io: Io, signal = new AbortController().signal, backends: readonly ProofBackend[] = registry): Promise<number> {
-  if (backendId === "plan") return await checkPlans(name, args, io, signal);
-  if (backendId === "env") return await printEnvironment(name === undefined ? args : [name, ...args], io);
-  if (backendId === "backend") {
-    const rest = name === undefined ? args : [name, ...args];
-    if (rest.some(asksForHelp)) {
+  const backend = backends.find(entry => entry.id === backendId);
+  const step = toolStep(
+    backendId !== undefined,
+    backendId ?? "",
+    name !== undefined,
+    name ?? "",
+    [...args],
+    backends.map(entry => entry.id),
+    backend === undefined ? [] : Object.keys(backend.tools),
+  );
+  switch (step) {
+    case "env":
+      return await printEnvironment(name === undefined ? args : [name, ...args], io);
+    case "plan-help":
+      io.out(`${planCheckUsage}\n`);
+      return 0;
+    case "plan-unknown":
+      io.err(`pdd-kit tool plan has no command "${name}": its one command is check.\n${planCheckHint}\n`);
+      return 2;
+    case "plan-check":
+      return await checkPlans(args, io, signal);
+    case "which-help":
       io.out(`${formatToolHelp(whichHelp)}\n`);
       return 0;
+    case "which": {
+      const result = await whichBackend(name === undefined ? [...args] : [name, ...args], signal, backends);
+      if (result.out !== undefined) io.out(`${result.out}\n`);
+      if (result.err !== undefined) io.err(`${result.err}\n`);
+      return result.exitCode;
     }
-    const result = await whichBackend(rest, signal, backends);
-    if (result.out !== undefined) io.out(`${result.out}\n`);
-    if (result.err !== undefined) io.err(`${result.err}\n`);
-    return result.exitCode;
-  }
-  if (backendId === undefined || asksForHelp(backendId)) {
-    io.out(toolUsage(backends));
-    return 0;
-  }
-  const backend = backends.find(entry => entry.id === backendId);
-  if (backend === undefined) {
-    io.err(backendId.startsWith("-")
-      ? `pdd-kit tool has no option ${backendId}. Run pdd-kit tool --help for its commands and backends.\n`
-      : `pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check and env. Run pdd-kit tool --help for what each does.\n`);
-    return 2;
-  }
-  if (name === undefined || asksForHelp(name)) {
-    io.out(toolUsage([backend], true));
-    return 0;
-  }
-  if (name === "knowledge") {
-    if (args.some(asksForHelp)) {
-      io.out(`${formatToolHelp(knowledgeHelp(backend.id))}\n`);
+    case "overview":
+      io.out(toolUsage(backends));
       return 0;
-    }
-    const read = readOptions(`pdd-kit tool ${backend.id} knowledge`, args, knowledgeHelp(backend.id));
-    if ("problem" in read) {
-      io.err(`${read.problem}\n`);
+    case "no-option":
+      io.err(`pdd-kit tool has no option ${backendId}. Run pdd-kit tool --help for its commands and backends.\n`);
+      return 2;
+    case "unknown-backend":
+      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check and env. Run pdd-kit tool --help for what each does.\n`);
+      return 2;
+    case "backend-tools":
+      io.out(toolUsage([backend!], true));
+      return 0;
+    case "knowledge-help":
+      io.out(`${formatToolHelp(knowledgeHelp(backend!.id))}\n`);
+      return 0;
+    case "knowledge":
+      return knowledgeOf(backend!, args, io);
+    case "unknown-tool": {
+      const tools = [...Object.keys(backend!.tools), "knowledge"].join(", ");
+      io.err(`${backend!.id} has no tool "${name}". Its tools are ${tools}. Run pdd-kit tool ${backend!.id} --help for what each does.\n`);
       return 2;
     }
-    let knowledge: string;
-    try {
-      knowledge = backendSetupKnowledge(backend, read.args[0]);
-    } catch (error) {
-      io.err(`${backend.id} knowledge couldn't run: ${error instanceof Error ? error.message : String(error)}\n`);
-      return 1;
-    }
-    io.out(`${knowledge}\n`);
-    return 0;
+    case "tool-help":
+      io.out(`${formatToolHelp(resolveToolHelp(backend!.id, name!, backend!.tools[name!]!))}\n`);
+      return 0;
+    case "tool":
+      return await runBackendTool(backend!, name!, args, io, signal);
   }
-  if (!Object.hasOwn(backend.tools, name)) {
-    const tools = [...Object.keys(backend.tools), "knowledge"].join(", ");
-    io.err(`${backend.id} has no tool "${name}". Its tools are ${tools}. Run pdd-kit tool ${backend.id} --help for what each does.\n`);
+}
+
+/** `pdd-kit tool <backend> knowledge [<source file>]`: the backend's setup knowledge, for the source file if one is named. */
+function knowledgeOf(backend: ProofBackend, args: readonly string[], io: Io): number {
+  const read = readOptions(`pdd-kit tool ${backend.id} knowledge`, args, knowledgeHelp(backend.id));
+  if ("problem" in read) {
+    io.err(`${read.problem}\n`);
     return 2;
   }
+  let knowledge: string;
+  try {
+    knowledge = backendSetupKnowledge(backend, read.args[0]);
+  } catch (error) {
+    io.err(`${backend.id} knowledge couldn't run: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+  io.out(`${knowledge}\n`);
+  return 0;
+}
+
+/** `pdd-kit tool <backend> <tool> [args…]`: one tool the backend has, run with its options read, and what it says. */
+async function runBackendTool(backend: ProofBackend, name: string, args: readonly string[], io: Io, signal: AbortSignal): Promise<number> {
   const tool = backend.tools[name]!;
   const help = resolveToolHelp(backend.id, name, tool);
-  if (args.some(asksForHelp)) {
-    io.out(`${formatToolHelp(help)}\n`);
-    return 0;
-  }
   const command = `pdd-kit tool ${backend.id} ${name}`;
   const read = readOptions(command, args, help, "forwardsOptions" in tool && tool.forwardsOptions === true);
   if ("problem" in read) {
@@ -278,6 +302,7 @@ async function printEnvironment(args: readonly string[], io: Io): Promise<number
 }
 
 const planCheckUsage = formatToolHelp(planCheckHelp);
+const planCheckHint = "Run pdd-kit tool plan check --help for its options and an example.";
 
 /** What a plan that passes the check was checked for. */
 const checked = [
@@ -296,41 +321,20 @@ const checked = [
  * `pdd-kit tool plan check [--repo <dir>] <plan.md>…`: create-plan-artifact's shape, a Glossary entry for every name
  * it shows, and every test of its unit as a scenario, read in the repository `--repo` names or the plan's file is in.
  */
-async function checkPlans(
-  name: string | undefined,
-  args: readonly string[],
-  io: Io,
-  signal: AbortSignal,
-): Promise<number> {
-  if (asksForHelp(name) || args.some(asksForHelp)) {
-    io.out(`${planCheckUsage}\n`);
-    return 0;
-  }
-  const read = name === "check" ? readOptions("pdd-kit tool plan check", args, planCheckHelp) : { args: [...args] };
+async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal): Promise<number> {
+  const read = readOptions("pdd-kit tool plan check", args, planCheckHelp);
   if ("problem" in read) {
     io.err(`${read.problem}\n`);
     return 2;
   }
-  args = read.args;
-  const at = args.indexOf("--repo");
-  const repo = at < 0 ? undefined : args[at + 1];
-  const files = at < 0 ? args : args.filter((_, index) => index !== at && index !== at + 1);
-  const unknown = files.some(file => file.startsWith("--")) || (at >= 0 && (repo === undefined || repo.startsWith("--")));
-  if (name === undefined) {
-    io.out(`${planCheckUsage}\n`);
-    return 0;
-  }
-  const hint = "Run pdd-kit tool plan check --help for its options and an example.";
-  if (name !== "check") {
-    io.err(`pdd-kit tool plan has no command "${name}": its one command is check.\n${hint}\n`);
+  const call = planCall(read.args);
+  if (!call.ok) {
+    io.err(`Name the plans to check: pdd-kit tool plan check [--repo <dir>] <plan.md>…\n${planCheckHint}\n`);
     return 2;
   }
-  if (files.length === 0 || unknown) {
-    io.err(`Name the plans to check: pdd-kit tool plan check [--repo <dir>] <plan.md>…\n${hint}\n`);
-    return 2;
-  }
+  const repo = call.hasRepo ? call.repo : undefined;
   let failed = false;
-  for (const file of files) {
+  for (const file of call.files) {
     try {
       const tests = { repo: repo === undefined ? await repositoryRoot(dirname(resolve(file)), signal) : resolve(repo), planDir: dirname(resolve(file)) };
       const check = await checkPlan(await readFile(file, "utf8"), signal, { tests });

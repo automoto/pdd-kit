@@ -82,6 +82,11 @@ lean_lib DeriveRules where
   srcDir := "src/backends/verus"
   roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
 
+-- src/backends/dispatch-rules.ts and its tests
+lean_lib DispatchRules where
+  srcDir := "src/backends"
+  roots := #[`«dispatch-rules.types», `«dispatch-rules.def», `«dispatch-rules.proof», `«dispatch-rules.test.types», `«dispatch-rules.test.def», `«dispatch-rules.test.proof»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
