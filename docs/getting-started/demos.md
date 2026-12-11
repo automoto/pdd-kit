@@ -1,6 +1,6 @@
 # Demos and examples
 
-This guide is for developers who have installed PDD Kit and want example prompts, a step-by-step walkthrough of a proof run, and the `pdd-kit` CLI commands. If you have not installed PDD Kit yet, see [Install PDD Kit](installation.md).
+This guide is for developers who have installed PDD Kit. It gives example prompts, a proof-run walkthrough, and the `pdd-kit` CLI commands. If you have not installed PDD Kit yet, see [Install PDD Kit](installation.md).
 
 ## Example prompts
 
@@ -67,5 +67,5 @@ Replace `LIST` with comma-separated agent names, such as `claude,codex`, and `CO
 
 - To read a generated plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
 - To see how PDD Kit picks a backend and pins each proof tool, see [Proof backends and tool pins](../../packages/core/docs/proof-backends.md).
-- To look up terms from a plan or report, see the [Glossary](../reference/glossary.md).
+- To find terms from a plan or report, see the [Glossary](../reference/glossary.md).
 - If something fails, see [Troubleshooting](troubleshooting.md).

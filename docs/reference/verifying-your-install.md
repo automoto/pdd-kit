@@ -205,7 +205,7 @@ After the service loads the plugin, the list includes `pdd-kit-manual`, `pdd-pla
 After the integration checks pass, start your agent in your project folder, for example with `claude` or `copilot`. Then ask for these two things:
 
 1. **A structural search.** For example: "Use ast_grep to list every function in src/." The answer lists the functions, with their files and line numbers. With Kiro CLI, give the full path of the folder, because Kiro starts the tool in its own folder. If the agent reports that the native module is missing, see [Check the `ast_grep` native module](#check-the-ast_grep-native-module).
-1. **A verification request.** Ask in plain words, for example: "Verify my codebase." The agent loads the `pdd-kit-manual` skill, reads your code and tests, and says which path it takes: a [plan](glossary.md#plan), or inline work for one small function.
+1. **A verification request.** Ask in plain words, for example: "Verify my codebase." The agent loads the `pdd-kit-manual` skill and reads your code and tests. It reports the path: a [plan](glossary.md#plan), or inline work for one small function.
 
 <details>
 <summary>What happens after you ask for a proof</summary>
