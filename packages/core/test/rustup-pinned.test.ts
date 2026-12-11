@@ -12,6 +12,7 @@ import { pinnedRustupInit, requirePinnedRustup, rustupInstall, rustupInstallLine
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
+import { shProgram } from "../src/backends/sh.ts";
 import { buildGuardLine, systemLine, systemProgramLine } from "../src/backends/system.ts";
 import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
@@ -272,6 +273,31 @@ test("Verus's channel step puts a cargo's folder on a CI job's PATH only as one 
     } finally {
       removeTestFolder(root);
     }
+  }
+});
+
+// On a Windows runner, the rustup setup's bootstrap just installed sits in CARGO_HOME's bin, off PATH, with cargo.exe
+// beside it: the channel step finds that cargo.exe, and writes its folder to GITHUB_PATH as Windows names it, which is
+// how GitHub Actions reads that file there.
+test("under Git for Windows, Verus's channel step puts the folder of the rustup's cargo.exe on a CI job's PATH, as Windows names it", { skip: process.platform !== "win32" && "Git for Windows' sh and cygpath" }, () => {
+  const root = temporary("pdd-kit-rustup-windows-");
+  try {
+    const bin = join(root, "cargo", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "rustup"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "cargo.exe"), "");
+    const githubPath = join(root, "github-path");
+    writeFileSync(githubPath, "");
+    // A PATH with no rustup and no cargo of the runner's own, so the step takes the one in CARGO_HOME. Windows reads PATH
+    // in any case, and Node hands a child the spelling first in sort order, PATH.
+    const path = (process.env.PATH ?? "").split(";").filter(folder => !["rustup.exe", "cargo.exe", "rustup", "cargo"].some(program => existsSync(join(folder, program)))).join(";");
+    const channel = verus.setup.install[1]!;
+    const ran = spawnSync(shProgram()!, channel.argv.slice(1), { encoding: "utf8", env: { ...process.env, PATH: path, CARGO_HOME: join(root, "cargo"), GITHUB_PATH: githubPath } });
+    assert.equal(ran.status, 0, ran.stderr);
+    const written = readFileSync(githubPath, "utf8");
+    assert.match(written, /^[A-Za-z]:\\[^\n/]*\\cargo\\bin\r?\n$/, `GITHUB_PATH holds ${JSON.stringify(written)}, not the folder as Windows names it`);
+  } finally {
+    removeTestFolder(root);
   }
 });
 

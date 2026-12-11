@@ -315,7 +315,8 @@ const rustup: Command = rustupInstall("rustup", "none", [systemProgramLine, syst
  * one {@link rustup} just installed, which `--no-modify-path` leaves off PATH. `cargo verus` needs rustup's cargo on PATH
  * too, and a rustup a package manager installed may come without it: Homebrew links only rustup onto PATH and keeps its
  * cargo beside the file the link names. So when no cargo is on PATH, the folder of the rustup it ran, or of the file a link
- * there names, that holds a cargo goes on a CI job's PATH (GITHUB_PATH), or is named to add; with none, it stops. The
+ * there names, that holds a cargo (cargo.exe under Git for Windows) goes on a CI job's PATH (GITHUB_PATH), as Windows
+ * names it on Windows, or is named to add; with none, it stops. The
  * folder is read as the system names it, with every link resolved, as the checks for its cargo read it, and whole, a
  * line break at its end too. It goes on only as one PATH entry: absolute, with no control
  * character, which would end the line GITHUB_PATH reads it from, and no colon, which would split it in PATH.
@@ -325,9 +326,14 @@ const rustChannel: Command = { argv: ["sh", "-c", [
   "command -v cargo >/dev/null 2>&1 && exit 0",
   systemProgramLine,
   'f="$r"; while [ -L "$f" ]; do l="$(system_run readlink "$f")"; case "$l" in /*) f="$l" ;; *) f="${f%/*}/$l" ;; esac; done',
-  'bin=; for folder in "${r%/*}" "${f%/*}"; do if [ -f "$folder/cargo" ] && [ -x "$folder/cargo" ]; then bin="$(CDPATH= cd -P -- "$folder" && pwd -P && echo x)" && bin="${bin%?x}"; break; fi; done',
+  // Under Git for Windows, rustup's cargo is cargo.exe.
+  'case "$(system_run uname -s)" in MINGW* | MSYS*) exe=.exe ;; *) exe= ;; esac',
+  'bin=; for folder in "${r%/*}" "${f%/*}"; do if [ -f "$folder/cargo$exe" ] && [ -x "$folder/cargo$exe" ]; then bin="$(CDPATH= cd -P -- "$folder" && pwd -P && echo x)" && bin="${bin%?x}"; break; fi; done',
   `[ -n "$bin" ] || { echo "cargo isn't on PATH, and the rustup at $r has none beside it, so cargo verus can't run: install Rust with rustup, then run this again" >&2; exit 1; }`,
   `case "$bin" in *[[:cntrl:]]* | *:* | [!/]*) echo "cargo isn't on PATH, and the folder of the cargo beside the rustup at $r can't be one PATH entry: it isn't absolute, or its name holds a control character or a colon, so it wasn't put on PATH" >&2; exit 1 ;; esac`,
+  // A GitHub Actions runner on Windows reads GITHUB_PATH as Windows names folders: the folder goes there as cygpath -w
+  // gives it, every byte kept, and is checked again as Windows reads PATH, where a semicolon parts its entries.
+  `if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin" && echo x)" && bin="\${bin%?x}" || { echo "cygpath can't name $bin as Windows does, so it wasn't put on PATH" >&2; exit 1; }; case "$bin" in *[[:cntrl:]]* | *";"*) echo "cargo isn't on PATH, and the folder of the cargo beside the rustup at $r, $bin as Windows names it, holds a control character or a semicolon, so it wasn't put on PATH" >&2; exit 1 ;; [A-Za-z]:\\\\* | \\\\\\\\*) ;; *) echo "cargo isn't on PATH, and cygpath names the folder of the cargo beside the rustup at $r $bin, which isn't an absolute Windows folder, so it wasn't put on PATH" >&2; exit 1 ;; esac; fi`,
   `if [ -n "\${GITHUB_PATH:-}" ]; then printf '%s\\n' "$bin" >> "$GITHUB_PATH"; else echo "cargo isn't on PATH: add $bin, where the cargo of the rustup at $r is, to PATH" >&2; fi`,
 ].join("\n")], timeoutMs: 30 * 60_000 };
 
