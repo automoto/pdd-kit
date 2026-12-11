@@ -10,7 +10,11 @@ import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer
  * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
  * stop, and muted (not dim, which is too faint to read) for what is still to do. A mark and a word always say the same.
  */
-const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped: "error", muted: "muted" } as const;
+const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped: "error", attention: "warning", muted: "muted" } as const;
+
+/** A tone in the agent's theme: bold for what leads, and bold in the warning colour for what waits on the person. */
+const themePaint = (theme: { fg(color: (typeof toneColours)[keyof typeof toneColours], text: string): string; bold(text: string): string }) =>
+  (tone: keyof typeof toneColours | "strong", text: string) => tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -67,7 +71,7 @@ export default function pddKit(pi: ExtensionAPI): void {
     const environment = await sessionEnvironment({ cwd: ctx.cwd });
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
-    if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
+    if (ctx.hasUI) await progress.start(ctx.cwd, { setStatus: (key, text) => ctx.ui.setStatus(key, text), ...ctx.ui.theme === undefined ? {} : { paint: themePaint(ctx.ui.theme) } });
   });
 
   pi.registerCommand("pdd-status", {
@@ -77,10 +81,10 @@ export default function pddKit(pi: ExtensionAPI): void {
       await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
         requestRender: () => tui.requestRender(),
         close: () => done(),
-        isClose: data => matchesKey(data, Key.escape),
+        isClose: data => matchesKey(data, Key.escape) || data === "q",
         measure: visibleWidth,
         fit: (text, width) => truncateToWidth(text, width),
-        paint: (tone, text) => tone === "strong" ? theme.bold(text) : theme.fg(toneColours[tone], text),
+        paint: themePaint(theme),
       }), { overlay: true });
     },
   });

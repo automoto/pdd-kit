@@ -139,6 +139,32 @@ describe("PDD Kit for Atomic", () => {
     await result;
   });
 
+  test("when the run waits on the person, the footer paints that phrase alone in the theme's warning colour and bold, and q closes the panel", async () => {
+    const project = join(scratch, "progress-project-waiting");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.intent-review", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.intent-review", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    const theme = { fg: (color: string, text: string) => `<${color}>${text}</${color}>`, bold: (text: string) => `<b>${text}</b>` };
+    const status = new Map<string, string | undefined>();
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => status.set(key, text), theme } });
+    });
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓▓▓▓░░░░░░░ 44% · <b><warning>Waiting for you: does the plan say what you meant?</warning></b>");
+    await extension.fire("session_shutdown", {});
+    let rendered: () => void = () => {};
+    const ready = new Promise<void>(done => void (rendered = done));
+    let panel: any;
+    let result: Promise<unknown> | undefined;
+    const ui = { custom: (factory: any) => (result = new Promise(done => { panel = factory({ requestRender: () => rendered() }, theme, {}, done); })) };
+    const opened = extension.commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui });
+    await ready;
+    assert.ok(panel.render(80).some((line: string) => line.includes("<b><warning>Waiting for you: does the plan say what you meant?</warning></b>")));
+    assert.equal(panel.handleInput("x"), false, "only Esc and q close it");
+    assert.equal(panel.handleInput("q"), true);
+    await opened;
+    await result;
+  });
+
   test("the package offers the research-paper server the core names", async () => {
     const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
     assert.deepEqual(manifest.atomic.mcpServers[pldbServer.name], { url: pldbServer.url, description: pldbServer.description });

@@ -10,7 +10,7 @@ export const backendTitles = (backends: readonly ProofBackend[] = registry): Bac
   Object.fromEntries(backends.map(backend => [backend.id, backend.title.split(",")[0]!.trim()]));
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
-export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; next?: string }
+export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -21,16 +21,16 @@ export async function progressView(cwd: string, width?: number): Promise<Progres
 }
 
 /** The same, for a project whose root is already known: it reads one file and starts no program. */
-export async function progressViewAt(root: string, width?: number): Promise<ProgressView | undefined> {
+export async function progressViewAt(root: string, width?: number, style: RenderStyle = {}): Promise<ProgressView | undefined> {
   try {
     const record = await readProgress(root);
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
     const titles = backendTitles();
     const plan = focusPlan(record);
     const title = progressTitle(record);
-    const { now, next } = progressNowNext(record, titles);
+    const { now, next, tone } = progressNowNext(record, titles);
     return {
-      root, line: progressLine(record, titles, width), checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
+      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
       now, ...next === undefined ? {} : { next },
       ...title === undefined ? {} : { title },
       ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step) },
@@ -52,6 +52,8 @@ export function watchProgress(root: string, onChange: () => void, intervalMs = 1
 /** Where an agent's terminal shows PDD Kit's status line: a keyed status, cleared with undefined. */
 export interface ProgressSurface {
   setStatus(key: string, text: string | undefined): void;
+  /** Colours the one phrase of the line that needs the person, with the agent's theme; the line stays plain without it. */
+  paint?(tone: Tone, text: string): string;
 }
 
 /** Keeps one agent session's status line in step with the project's progress record. */
@@ -84,7 +86,7 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
   const draw = async () => {
     const shown = current;
     if (shown === undefined) return;
-    const view = await progressViewAt(shown.root, terminal?.columns || undefined).catch(() => undefined);
+    const view = await progressViewAt(shown.root, terminal?.columns || undefined, shown.surface.paint === undefined ? {} : { paint: (tone, text) => shown.surface.paint!(tone, text) }).catch(() => undefined);
     if (current !== shown || (view?.line === shown.line && "line" in shown)) return;
     shown.line = view?.line;
     shown.surface.setStatus(progressKey, view?.line);
@@ -117,7 +119,7 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
 export interface ProgressPanelHost {
   requestRender(): void;
   close(): void;
-  /** Whether a key the panel received closes it: Esc. */
+  /** Whether a key the panel received closes it: Esc, or q as in most terminal tools. */
   isClose(data: string): boolean;
   /** How many columns `text` takes on screen. */
   measure(text: string): number;
@@ -141,7 +143,7 @@ export interface ProgressPanel {
 export const panelCloseCue = "Esc to close";
 
 /** What a panel shows: its heading (the plan and how far it is), what is happening now and next, and the stages. */
-export interface PanelContent { heading?: string; now?: string; next?: string; groups: readonly ProgressGroup[] }
+export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[] }
 
 /**
  * The progress in a box titled PDD Kit and its heading, with the cue to close it in its bottom edge. It opens on what
@@ -153,7 +155,7 @@ export function panelRows(content: PanelContent, width: number, host: Pick<Progr
   const style: RenderStyle = host.paint === undefined ? {} : { paint: host.paint };
   const rows: ChecklistRow[] = content.groups.length === 0
     ? [{ kind: "heading", left: [{ text: "No verification in progress in this project." }] }]
-    : checklistRows({ now: content.now, next: content.next, groups: content.groups, footnote: true }, style);
+    : checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: content.groups, footnote: true }, style);
   const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
   const title = ` ${host.paint?.("strong", heading) ?? heading} `;
   const cue = ` ${panelCloseCue} `;
@@ -174,7 +176,7 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
   const load = async () => {
     const view = await progressViewAt(await root).catch(() => undefined);
     if (closed) return;
-    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.next === undefined ? {} : { next: view.next } };
+    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next } };
     host.requestRender();
   };
   void root.then(found => {

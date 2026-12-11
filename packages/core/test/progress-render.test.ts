@@ -18,7 +18,7 @@ const planAt = (slug: string, step: NonNullable<ProgressRecord["plans"][number][
 const reviewing = () => applyClaim(applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at), { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 2 }, at);
 const blocked = () => applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec needs a decision" }, at);
 const tags = (tone: Tone, text: string) => `<${tone}>${text}</${tone}>`;
-const untagged = (text: string) => text.replace(/<\/?(?:done|now|to-do|stopped|strong|muted)>/g, "");
+const untagged = (text: string) => text.replace(/<\/?(?:done|now|to-do|stopped|attention|strong|muted)>/g, "");
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
 
 test("the checklist opens on what is happening now and next, then names each step's status in words beside its mark", () => {
@@ -107,6 +107,27 @@ test("colour only repeats what the marks and words say: the current step leads, 
   assert.ok(painted.includes("  <now>●</now> <strong>Reviewers agree with the contracts</strong>       <now>now</now><now>, try 2 of 5</now>"), painted.join("\n"));
   assert.ok(painted.includes("  <to-do>○</to-do> <muted>You approve the plan</muted>                     <to-do>to do</to-do>"), painted.join("\n"));
   assert.ok(painted.includes("  <done>✓</done> Verus                                    <done>done</done>"), painted.join("\n"));
+});
+
+test("what waits on the person stands out: the line paints that phrase alone, and the checklist's Now paints it the same", () => {
+  const style = { paint: tags };
+  const waiting = planAt("refunds", "plan.ready");
+  const line = progressLine(waiting, {}, undefined, style);
+  assert.equal(line, "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>");
+  assert.equal(untagged(line), progressLine(waiting), "the painted line says the same as the plain one");
+  assert.equal(progressLine(blocked(), {}, undefined, style), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · <stopped>Blocked: the spec needs a decision</stopped>");
+  assert.equal(progressLine(planAt("refunds", "plan.spec"), {}, undefined, style), progressLine(planAt("refunds", "plan.spec")), "work under way stays plain");
+  assert.ok(!progressLine(waiting, {}, 40, style).includes("<"), "a line cut to fit stays plain, so no colour ends inside a cut word");
+  assert.equal(progressNowNext(waiting).tone, "attention");
+  assert.ok(progressChecklist(waiting, {}, { style }).includes("<strong>Now:  </strong><attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>"));
+  const panel = panelRows({ heading: "refunds · 56%", now: "Waiting for you: approve the plan", nowTone: "attention", groups: progressGroups(waiting) }, 100, { ...plainHost, paint: tags });
+  assert.ok(panel.some(row => row.includes("<attention>Waiting for you: approve the plan</attention>")), panel.join("\n"));
+});
+
+test("on an ASCII terminal the line's every middle dot becomes a dash, a note's in the now phrase too, painted or not", () => {
+  const note = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec · needs a decision" }, at);
+  assert.equal(progressLine(note, {}, undefined, { ascii: true }), "PDD refunds ##########-- [!] 81% - Blocked: the spec - needs a decision");
+  assert.equal(progressLine(note, {}, undefined, { ascii: true, paint: tags }), "PDD refunds ##########-- [!] 81% - <stopped>Blocked: the spec - needs a decision</stopped>");
 });
 
 test("the terminal decides the style: plain text off a terminal, no colour with NO_COLOR or TERM=dumb, ASCII off UTF-8", () => {

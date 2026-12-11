@@ -11,8 +11,8 @@ const tries = (plan: PlanProgress, kind: "review" | "attack") => `try ${plan.tri
 /** Where a step or a stage stands. Each is drawn as a mark and named in words, so nothing depends on colour alone. */
 export type StepStatus = "done" | "now" | "to-do" | "stopped";
 
-/** What a painter may colour: the four statuses, the text that leads, and the text that recedes. */
-export type Tone = StepStatus | "strong" | "muted";
+/** What a painter may colour: the four statuses, what waits on the person, the text that leads, and the text that recedes. */
+export type Tone = StepStatus | "attention" | "strong" | "muted";
 
 /**
  * How text is drawn. `ascii` swaps every Unicode mark for ASCII, for a terminal that can't show them (TERM=dumb, or a
@@ -33,7 +33,7 @@ export const statusMark = (status: StepStatus, style: RenderStyle = {}): string 
 export const statusWords: Record<StepStatus, string> = { done: "done", now: "now", "to-do": "to do", stopped: "stopped" };
 
 const ansi: Record<Tone, [string, string]> = {
-  done: ["32", "39"], now: ["36", "39"], "to-do": ["2", "22"], stopped: ["31", "39"], strong: ["1", "22"], muted: ["2", "22"],
+  done: ["32", "39"], now: ["36", "39"], "to-do": ["2", "22"], stopped: ["31", "39"], attention: ["1;33", "22;39"], strong: ["1", "22"], muted: ["2", "22"],
 };
 
 /**
@@ -147,16 +147,27 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   if (plan.step === undefined) return fit(`${full} · Not started`, width);
   const words = planWords(plan, plan.step);
   const stopped = plan.step === "blocked" || plan.step === "failed" ? ` ${statusMark("stopped", style)}` : "";
-  const shapes = [
-    `${full} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`,
-    `${full} · ${words.now}`,
-    `${subject}${stopped} ${progressPercent(plan.step)}% · ${words.now}`,
+  const shapes: [string, string][] = [
+    [`${full} · `, words.next === undefined ? "" : ` · Next: ${words.next}`],
+    [`${full} · `, ""],
+    [`${subject}${stopped} ${progressPercent(plan.step)}% · `, ""],
   ];
-  return fit(shapes.find(shape => width === undefined || [...shape].length <= width) ?? shapes.at(-1)!, width);
+  const shape = shapes.find(([before, after]) => width === undefined || [...`${before}${words.now}${after}`].length <= width);
+  if (shape === undefined) return fit(`${shapes.at(-1)![0]}${words.now}`, width);
+  // A line that fits whole paints what needs the person, and only that, so the eye finds it in the footer; a line cut
+  // to fit stays plain, so no colour ends inside a cut word.
+  const [before, after] = shape;
+  return `${plainDots(before, style)}${paintWith(style)(nowTone(plan.step), plainDots(words.now, style))}${plainDots(after, style)}`;
+}
+
+/** How what is happening now is painted: as attention when it waits on the person, as stopped when the run stopped. */
+function nowTone(step: PlanStep | undefined): Tone | undefined {
+  if (step === "blocked" || step === "failed") return "stopped";
+  return step !== undefined && waitingOn(step) === "you" ? "attention" : undefined;
 }
 
 /** What is happening now and what comes next, in plain words, for the top of a checklist. */
-export function progressNowNext(record: ProgressRecord, titles: BackendTitles = {}): { now: string; next?: string } {
+export function progressNowNext(record: ProgressRecord, titles: BackendTitles = {}): { now: string; next?: string; tone?: Tone } {
   const active = record.active;
   if (active?.kind === "quick" && record.quick !== undefined) return { now: `Quick check: ${record.quick.note ?? "checking"}` };
   if (active?.kind === "setup") {
@@ -167,7 +178,8 @@ export function progressNowNext(record: ProgressRecord, titles: BackendTitles = 
   if (plan === undefined) return { now: record.setup.length > 0 ? "No plan started yet" : "No verification in progress" };
   if (plan.step === undefined) return { now: "Not started" };
   const words = planWords(plan, plan.step);
-  return { now: words.now, ...words.next === undefined ? {} : { next: words.next.charAt(0).toUpperCase() + words.next.slice(1) } };
+  const tone = nowTone(plan.step);
+  return { now: words.now, ...words.next === undefined ? {} : { next: words.next.charAt(0).toUpperCase() + words.next.slice(1) }, ...tone === undefined ? {} : { tone } };
 }
 
 export type Mark = "✓" | "●" | "○" | "✗";
@@ -270,7 +282,7 @@ export interface Span { text: string; tone?: Tone }
 export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" }
 
 /** What a checklist shows: its heading, what is happening now and next, and the stages. */
-export interface ChecklistContent { heading?: string; now?: string; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean }
+export interface ChecklistContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean }
 
 /** What a checklist ends with, in every surface: the record is pdd-kit's note of the run on this machine, not a proof of it. */
 const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.";
@@ -292,7 +304,7 @@ export function checklistHeading(record: ProgressRecord): string | undefined {
 export function checklistRows(content: ChecklistContent, style: RenderStyle = {}): ChecklistRow[] {
   const rows: ChecklistRow[] = [];
   if (content.heading !== undefined) rows.push({ kind: "heading", left: [{ text: plainDots(content.heading, style), tone: "strong" }] });
-  if (content.now !== undefined) rows.push({ kind: "now", left: [{ text: "Now:  ", tone: "strong" }, { text: content.now }] });
+  if (content.now !== undefined) rows.push({ kind: "now", left: [{ text: "Now:  ", tone: "strong" }, { text: content.now, ...content.nowTone === undefined ? {} : { tone: content.nowTone } }] });
   if (content.next !== undefined) rows.push({ kind: "next", left: [{ text: "Next: ", tone: "muted" }, { text: content.next }] });
   if (rows.length > 0 && content.groups.length > 0) rows.push({ kind: "gap", left: [] });
   for (const stage of content.groups) {
@@ -366,8 +378,11 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
     if ((row.kind === "now" || row.kind === "next") && columns !== undefined) {
       const [label, ...rest] = row.left;
       const indent = width(label!.text);
-      return wrap(spanText(rest), Math.max(8, columns - indent), style).map((line, index) =>
-        index === 0 ? `${paintSpans([label!], style)}${line}` : `${" ".repeat(indent)}${line}`);
+      const tone = rest[0]?.tone;
+      return wrap(spanText(rest), Math.max(8, columns - indent), style).map((line, index) => {
+        const painted = paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style);
+        return index === 0 ? `${paintSpans([label!], style)}${painted}` : `${" ".repeat(indent)}${painted}`;
+      });
     }
     if (row.right === undefined) return [paintSpans(row.left, style, columns)];
     const plain = spanText(row.left);
@@ -382,6 +397,6 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
 export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle; footnote?: boolean } = {}): string[] {
   const groups = progressGroups(record, titles);
   if (groups.length === 0) return [];
-  const { now, next } = progressNowNext(record, titles);
-  return layoutRows(checklistRows({ heading: checklistHeading(record), now, next, groups, footnote: options.footnote }, options.style), options.style, options.width);
+  const { now, next, tone } = progressNowNext(record, titles);
+  return layoutRows(checklistRows({ heading: checklistHeading(record), now, ...tone === undefined ? {} : { nowTone: tone }, next, groups, footnote: options.footnote }, options.style), options.style, options.width);
 }
