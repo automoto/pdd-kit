@@ -243,7 +243,6 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 
 /** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
 const pendingClauses: Record<string, number> = {
-    "packages/core/src/backends/dispatch-rules.ts": 1,
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
