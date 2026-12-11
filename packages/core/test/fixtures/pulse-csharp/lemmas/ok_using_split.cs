@@ -4,7 +4,7 @@ using D =
 static class S
 {
     [Lemma]
-    [D.Conditional("PAL")]
+    [System.Diagnostics.Conditional("PAL")]
     public static void B() {}
     static async Task F()
     {

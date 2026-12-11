@@ -20,10 +20,12 @@ export const trustMarkers: readonly string[] = [
  * b569258c says to add it), and without it a normal build keeps every call to the lemma. Each line is read as C# reads
  * it, with its comments dropped and its string, verbatim, raw and character literals emptied, so none of them hides or
  * fakes an attribute: a block comment, a verbatim string and a raw string run on over lines, a verbatim string ends
- * only at a quote not doubled, and a literal that is exactly `PAL`, a raw or interpolated one too, stays the
- * conditional's argument; a raw one over several lines by its value, its closing line's indentation taken off. An
- * interpolated string's holes are read as code, the literals in them too, and a format after a hole's own colon as
- * text; one that runs past the line, holds a comment or doesn't close fails, since the check can't follow it. A
+ * only at a quote not doubled, and a literal whose value is `PAL`, a raw or interpolated one too, stays the
+ * conditional's argument, which counts only as an attribute named `Conditional` or `ConditionalAttribute`, unqualified
+ * or qualified by `System.Diagnostics.` (a `Conditional` qualified by anything else, a `using` alias too, fails, since
+ * the check doesn't follow the name); a raw one over several lines by its value, its closing line's indentation taken
+ * off. An interpolated string's holes are read as code, the literals in them too, and a format after a hole's own colon
+ * as text; one that runs past the line, holds a comment or doesn't close fails, since the check can't follow it. A
  * preprocessor line opens no literal or comment: a conditional one (`#if`, `#elif`, `#else`, `#endif`, `#define`,
  * `#undef`) reads as `#` and ends a run of attributes, and any other (`#pragma`, `#region`) reads as a blank line. A
  * conditional one inside a comment or a literal that runs on over lines fails, since the check can't tell that from
@@ -140,7 +142,7 @@ export const lemmaConditionalAwk = [
   "    print FILENAME \":\" FNR \": an attribute, or the gap before its member, holds a character outside ASCII, a form feed or a vertical tab, which C# may read as white space and this check does not; write it with spaces\"; bad = 1",
   "  }",
   "}",
-  "function literal(text) { return text == \"PAL\" ? \"__PAL__\" : \"\\\"\\\"\" }",
+  "function literal(text) { return text == \"PAL\" ? \"\\\"PAL\\\"\" : \"\\\"\\\"\" }",
   "function stringEnd(line, i, n,   j, prefix, d, k, quotes, verbatim, c, r, h) {",
   "  j = i; prefix = \"\"",
   "  while (substr(line, j, 1) == \"@\" || substr(line, j, 1) == \"$\") { prefix = prefix substr(line, j, 1); j++ }",
@@ -318,8 +320,10 @@ export const lemmaConditionalAwk = [
   "{",
   "  if (block != \"\" && checked != FNR) hidden(attributes(line, 0))",
   "  if (checked != FNR) code(line)",
-  "  if (block ~ /[[,][[:space:]]*([A-Za-z_][A-Za-z_0-9]*[[:space:]]*:[[:space:]]*)?(@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*(::|\\.)[[:space:]]*)*@?Lemma(Attribute)?[[:space:]]*[],(]/ && block !~ /Conditional(Attribute)?[[:space:]]*\\([[:space:]]*__PAL__[[:space:]]*\\)/) {",
-  "    print FILENAME \":\" start \": a [Lemma] without [Conditional(\\\"PAL\\\")], so a normal build keeps every call to it\"; bad = 1",
+  "  if (block ~ /[[,][[:space:]]*([A-Za-z_][A-Za-z_0-9]*[[:space:]]*:[[:space:]]*)?(@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*(::|\\.)[[:space:]]*)*@?Lemma(Attribute)?[[:space:]]*[],(]/ && block !~ /[[,][[:space:]]*([A-Za-z_][A-Za-z_0-9]*[[:space:]]*:[[:space:]]*)?((global[[:space:]]*::[[:space:]]*)?@?System[[:space:]]*\\.[[:space:]]*@?Diagnostics[[:space:]]*\\.[[:space:]]*)?@?Conditional(Attribute)?[[:space:]]*\\([[:space:]]*\"PAL\"[[:space:]]*\\)/) {",
+  "    if (block ~ /(\\.|::)[[:space:]]*@?Conditional(Attribute)?[[:space:]]*\\([[:space:]]*\"PAL\"[[:space:]]*\\)/) print FILENAME \":\" start \": a [Lemma] whose [Conditional(\\\"PAL\\\")] is qualified by a name other than System.Diagnostics, such as a using alias, which this check does not follow; write [Conditional(\\\"PAL\\\")] or [System.Diagnostics.Conditional(\\\"PAL\\\")]\"",
+  "    else print FILENAME \":\" start \": a [Lemma] without [Conditional(\\\"PAL\\\")], so a normal build keeps every call to it\"",
+  "    bad = 1",
   "  }",
   "  block = \"\"",
   "}",

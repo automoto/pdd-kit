@@ -183,7 +183,7 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 131);
+    assert.ok(files.length >= 141);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
             .then(() => 0, (error: { code: number }) => error.code);
@@ -326,6 +326,24 @@ test("the [Lemma] check refuses a using alias of a Lemma attribute, which it doe
         assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
     }
     for (const name of ["ok_using_palLang.cs", "ok_using_split.cs", "ok_alias_namespace.cs", "ok_alias_generic.cs", "ok_alias_other_attribute.cs", "ok_using_statement_split_non_ascii.cs", "ok_using_var_declaration_split.cs", "ok_alias_type_argument_named_lemma.cs", "ok_using_declaration_non_ascii.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
+});
+
+test("the [Lemma] check credits only Conditional itself or System.Diagnostics.Conditional, and names one qualified by anything else, a using alias too, naming the file and line", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const qualified = "a [Lemma] whose [Conditional(\"PAL\")] is qualified by a name other than System.Diagnostics, such as a using alias, which this check does not follow; write [Conditional(\"PAL\")] or [System.Diagnostics.Conditional(\"PAL\")]";
+    const lemma = "a [Lemma] without [Conditional(\"PAL\")], so a normal build keeps every call to it";
+    const cases: [string, number, string][] = [
+        ["bad_conditional_through_alias.cs", 4, qualified], ["bad_conditional_alias_scoped.cs", 8, qualified],
+        ["bad_conditional_other_namespace.cs", 4, qualified], ["bad_conditional_alias_other_namespace.cs", 5, qualified],
+        ["bad_conditional_longer_name.cs", 4, lemma],
+    ];
+    for (const [name, line, message] of cases) {
+        const file = join(folder, name);
+        const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+        assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
+    }
+    for (const name of ["ok_conditional_qualified.cs", "ok_using_palLang.cs", "ok_using_split.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
