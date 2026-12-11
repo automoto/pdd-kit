@@ -1,8 +1,8 @@
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,7 +12,7 @@ import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -625,6 +625,40 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     assert.ok(typeof shadowed !== "string", String(shadowed));
     assert.deepEqual(shadowed.filter(marker => marker.kind === "member" && marker.name === "Fake.Fake(int)").map(marker => marker.message), [null]);
     assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
+});
+
+// The trust check's own program is built in a temporary folder of its own, so its .csproj names palcs's assemblies by
+// absolute path: one relative to the folder pdd-kit runs in would be read from the temporary folder instead.
+test("the trust check's own program names palcs's assemblies by absolute path, for a pal-csharp checkout given relative to the folder pdd-kit runs in", { skip: skipOnWindows }, async t => {
+    const root = await realpath(temporary("pdd-kit-markers-relative-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const tools = join(root, "tools");
+    const dotnet = join(tools, "dotnet-sdk", palcsSdkPin.version, "dotnet");
+    const built = join(root, "built.csproj");
+    await mkdir(dirname(dotnet), { recursive: true });
+    // A dotnet with the pinned SDK that keeps the .csproj it is asked to build, and builds nothing.
+    await writeFile(dotnet, [
+        "#!/bin/sh",
+        `[ "$1" = --list-sdks ] && { echo "${palcsSdkPin.version} [${join(dirname(dotnet), "sdk")}]"; exit 0; }`,
+        `[ "$1" = --version ] && { echo "${palcsSdkPin.version}"; exit 0; }`,
+        `[ "$1" = build ] && cp "$2" "${built}"`,
+        "exit 1",
+        "",
+    ].join("\n"));
+    await chmod(dotnet, 0o755);
+    // An install that finished leaves its mark beside the dotnet; pdd-kit takes no SDK folder without it.
+    await writeFile(join(dirname(dotnet), sdkInstalledMark), "");
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    try {
+        const refused = await boundMarkers(relative(process.cwd(), join(root, "pal-csharp")), [join(root, "A.cs")], root);
+        assert.equal(typeof refused, "string", "the stand-in builds nothing");
+    } finally {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+    }
+    const hints = [...(await readFile(built, "utf8")).matchAll(/<HintPath>([^<]*)<\/HintPath>/g)].map(match => match[1]);
+    assert.deepEqual(hints, ["Pal.Compiler", "Pal.Annotations", "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp"].map(name => join(root, "pal-csharp", "src", "Pal.Tool", "bin", "Debug", "net10.0", `${name}.dll`)));
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */

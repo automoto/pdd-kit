@@ -555,10 +555,12 @@ export async function releaseBuild(files: readonly string[], root: string, proje
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
-  const bin = palcsBin(home);
+  const bin = palcsBin(resolve(home));
   const csproj = [
     "<Project Sdk=\"Microsoft.NET.Sdk\">",
     "  <PropertyGroup>",
