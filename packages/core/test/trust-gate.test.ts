@@ -2927,8 +2927,12 @@ test("writing the trust gate for the backends in any order serves exactly those 
       const union = gateBackends.filter(other => other === backend || served.includes(other));
       const written = await filesOf(folder);
       const known = files.get(union.join());
-      if (known) assert.deepEqual(written, known, `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`);
-      else {
+      if (known) {
+        // The names first, then the first file whose text differs, so a failure names it instead of printing every file.
+        const step = `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`;
+        assert.deepEqual(Object.keys(written), Object.keys(known), step);
+        assert.equal(Object.keys(known).find(name => written[name] !== known[name]), undefined, `${step}: the file named differs`);
+      } else {
         folders.set(union.join(), folder);
         files.set(union.join(), written);
         sets.push(union);
