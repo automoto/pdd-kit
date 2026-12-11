@@ -18,6 +18,12 @@ import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/t
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
 
 /**
+ * palcsInstall's lines with macOS's Homebrew step (macos_build_tools) left out: a test of the rest stands in for make,
+ * and runs on a Mac too, whose PATH there names no brew.
+ */
+const palcsInstallLines = () => palcsInstall.argv[2]!.split("\n").map(line => (line.includes("macos_build_tools ;;") ? ":" : line));
+
+/**
  * A folder holding a stand-in `dotnet` whose `--version` prints FAKE_SDK, or fails with FAKE_SDK unset, and writes the
  * global.json it found in its folder to `<folder>/seen`; and a folder of its own to run from.
  */
@@ -105,7 +111,7 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   }
   // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
   // environment puts the checkout first on PATH, as a relative folder.
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
@@ -287,7 +293,7 @@ test("make tools gets Z3 only as pdd-kit pins it: a Z3 file whose SHA-256 isn't 
   await writeFile(join(bin, "make"), `#!/bin/sh\ncd "${root}" && rm -f fetched\nif curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$FETCH" -o fetched; then echo "got $(cat fetched)" >> "${log}"; else echo refused >> "${log}"; fi\n[ ! -e fetched ] || echo kept >> "${log}"\n`);
   for (const program of ["curl", "make"]) await chmod(join(bin, program), 0o755);
   // palcsInstall's lines up to make tools, with git and opam's environment stood in for.
-  const lines = palcsInstall.argv[2]!.split("\n");
+  const lines = palcsInstallLines();
   const upToMake = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
     .map(line => /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   const pinned = palcsFStar.z3Downloads[0]!;
@@ -340,7 +346,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
@@ -371,7 +377,7 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
@@ -446,7 +452,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const build = palcsInstall.argv[2]!.split("\n").map(line =>
+  const build = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
@@ -706,7 +712,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(existsSync(join(root, "planted-cat-ran")), false, "the cat in the folder it runs in never ran");
   await rm(join(project, "cat"));
   // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
-  const lines = palcsInstall.argv[2]!.split("\n");
+  const lines = palcsInstallLines();
   const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere"), CDPATH: "." } });
@@ -724,7 +730,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   await symlink(outsideJson, join(project, palcsCheckout, "global.json"));
   await writeFile(join(bin, "dotnet"), `#!/bin/sh\necho "dotnet $*" >> "${log}"\n`);
   await chmod(join(bin, "dotnet"), 0o755);
-  const whole = Object.values(palcsFStar.z3Builds).reduce((script, build) => script.replaceAll(build.z3, z3Digest), palcsInstall.argv[2]!)
+  const whole = Object.values(palcsFStar.z3Builds).reduce((script, build) => script.replaceAll(build.z3, z3Digest), palcsInstallLines().join("\n"))
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const install = () => spawnSync(posixSh, ["-c", whole], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", PDD_KIT_TOOLS_HOME: join(root, "tools") } });
   const built = install();
@@ -870,4 +876,103 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     await rm(join(fstar, "bin", "fstar.exe"));
     await mkdir(join(fstar, "bin", "fstar.exe"));
   });
+});
+
+// F*'s source build reads `.SHELLSTATUS` (karamel's visitors.mk), which macOS's own make 3.81 never sets, so with it the
+// build stops at "'ocamlfind query' failed, please install OCaml". On macOS, setup builds F* with Homebrew's GNU make
+// and GNU tools first on PATH, as F*'s own macOS build installs them, and installs only the formulae Homebrew lacks.
+test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first on PATH, installing the formulae that are missing", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-gnu-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  const log = join(root, "log");
+  await mkdir(join(root, "project"), { recursive: true });
+  await mkdir(bin);
+  // macOS's own make is first on PATH; each formula's GNU programs are under the prefix brew prints for it.
+  await writeFile(join(bin, "make"), `#!/bin/sh\necho "macOS make $*" >> "${log}"\n`);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) {
+    await mkdir(join(root, "cellar", formula, "libexec", "gnubin"), { recursive: true });
+    await writeFile(join(root, "cellar", formula, "libexec", "gnubin", formula === "make" ? "make" : formula === "gnu-sed" ? "sed" : "date"), `#!/bin/sh\necho "GNU ${formula} $*" >> "${log}"\n`);
+  }
+  for (const formula of ["gnu-getopt", "bash"]) await mkdir(join(root, "cellar", formula, "bin"), { recursive: true });
+  // Homebrew has bash, coreutils and make, and lacks gnu-getopt and gnu-sed. It pours what has a ready-built package
+  // (none in unbottled/) and fails on the rest, which --build-from-source builds.
+  const have = join(root, "have"), unbottled = join(root, "unbottled");
+  await mkdir(have);
+  await mkdir(unbottled);
+  for (const formula of ["bash", "coreutils", "make"]) await writeFile(join(have, formula), "");
+  await writeFile(join(bin, "brew"), [
+    "#!/bin/sh",
+    `case "$1" in`,
+    `  list) [ -e "${have}/$3" ] ;;`,
+    `  install) shift; echo "brew install $* HOMEBREW_NO_AUTO_UPDATE=$HOMEBREW_NO_AUTO_UPDATE" >> "${log}"; source=; if [ "$1" = --build-from-source ]; then source=1; shift; fi; status=0; for formula in "$@"; do if [ -n "$source" ] || [ ! -e "${unbottled}/$formula" ]; then : > "${have}/$formula"; else status=1; fi; done; exit $status ;;`,
+    `  --prefix) echo "${root}/cellar/$2" ;;`,
+    "esac",
+    "",
+  ].join("\n"));
+  for (const program of ["make", "brew"]) await chmod(join(bin, program), 0o755);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) for (const file of await readdir(join(root, "cellar", formula, "libexec", "gnubin"))) await chmod(join(root, "cellar", formula, "libexec", "gnubin", file), 0o755);
+  // palcsInstall's lines up to make tools on a Mac, with git and opam's environment stood in for.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const upToMake = (system: string) => lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
+    .map(line => (line === systemLine ? `system=${system}` : /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line)).join("\n");
+  const run = (script: string, path = `${bin}:/usr/bin:/bin`) => {
+    const ran = spawnSync(posixSh, ["-c", `${script}\necho "sed: $(command -v sed)" >> "${log}"`], { cwd: join(root, "project"), env: { PATH: path, HOME: root }, encoding: "utf8" });
+    return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr, log: existsSync(log) ? readFile(log, "utf8") : Promise.resolve("") };
+  };
+
+  const mac = run(upToMake("Darwin-arm64"));
+  assert.equal(mac.status, 0, mac.stderr);
+  assert.deepEqual((await mac.log).trim().split("\n"), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+    `sed: ${root}/cellar/gnu-sed/libexec/gnubin/sed`,
+  ]);
+  assert.match(mac.stdout, /^F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing: gnu-getopt gnu-sed$/m, "it says which formulae it installs, and why, first");
+
+  // With every formula there, it installs nothing and says nothing of Homebrew, and F* still builds with GNU make.
+  await rm(log, { force: true });
+  const ready = run(upToMake("Darwin-arm64"));
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.deepEqual((await ready.log).trim().split("\n").slice(0, 1), ["GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+  assert.doesNotMatch(ready.stdout, /Homebrew/);
+
+  // Where Homebrew has no ready-built package of a formula, as on Intel macOS 26, it builds that one from source.
+  await rm(log, { force: true });
+  for (const formula of ["gnu-getopt", "gnu-sed"]) await rm(join(have, formula));
+  await writeFile(join(unbottled, "gnu-getopt"), "");
+  const intel = run(upToMake("Darwin-x86_64"));
+  assert.equal(intel.status, 0, intel.stderr);
+  assert.deepEqual((await intel.log).trim().split("\n").slice(0, 3), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "brew install --build-from-source gnu-getopt HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+  ]);
+  assert.match(intel.stdout, /^Homebrew has no ready-built package of gnu-getopt for this Mac, so setup builds them from source, which takes some minutes$/m);
+
+  // A prefix brew can't name, or one that isn't an absolute folder that's there, stops the install before F*'s build.
+  const brewScript = await readFile(join(bin, "brew"), "utf8");
+  for (const [prefix, named] of [[`[ "$2" = gnu-getopt ] && exit 1; echo "${root}/cellar/$2"`, ""], [`[ "$2" = gnu-getopt ] && exit 0; echo "${root}/cellar/$2"`, ""], [`echo "cellar/$2"`, "cellar/make"], [`echo /`, "/"]] as const) {
+    await rm(log, { force: true });
+    await writeFile(join(bin, "brew"), brewScript.replace(`echo "${root}/cellar/$2"`, prefix));
+    const broken = run(upToMake("Darwin-arm64"));
+    assert.equal(broken.status, 1, broken.stderr);
+    assert.match(broken.stderr, new RegExp(`no folder (bin|libexec/gnubin) under the prefix brew names for it \\('${named.replaceAll("/", "\\/")}'\\), so pal-csharp was not installed`));
+    assert.ok(!(await broken.log).includes("make -C"), "F*'s build never ran");
+  }
+  await writeFile(join(bin, "brew"), brewScript);
+
+  // On Linux nothing of Homebrew's is asked for, and F* builds with PATH's make.
+  await rm(log, { force: true });
+  const linux = run(upToMake("Linux-x86_64"));
+  assert.equal(linux.status, 0, linux.stderr);
+  assert.deepEqual((await linux.log).trim().split("\n").slice(0, 1), ["macOS make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+
+  // A Mac with no brew stops before F*'s build, and says what it needs.
+  await rm(log, { force: true });
+  await rm(join(bin, "brew"));
+  const noBrew = run(upToMake("Darwin-x86_64"));
+  assert.equal(noBrew.status, 1);
+  assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed\. Install Homebrew \(brew\.sh\), run: brew install bash gnu-getopt coreutils gnu-sed make, then run setup again\./);
+  assert.ok(!(await noBrew.log).includes("make -C"), "F*'s build never ran");
 });

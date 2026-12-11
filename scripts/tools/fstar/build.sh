@@ -56,7 +56,16 @@ if [ "${FSTAR_PHASE:-fetch}" = fetch ]; then
 			darwin-*)
 				missing=""
 				for formula in bash gnu-getopt coreutils gnu-sed make gmp zstd pkg-config; do brew list --versions "$formula" >/dev/null 2>&1 || missing="$missing $formula"; done
-				if [ -n "$missing" ]; then echo "installing the build environment:$missing"; brew install $missing >/dev/null; fi
+				# Homebrew builds no packages of some formulae's newest versions for Intel macOS 26, which it supports at Tier 3:
+				# what it couldn't pour is built from source.
+				if [ -n "$missing" ]; then
+					echo "installing the build environment:$missing"
+					if ! brew install $missing >/dev/null; then
+						unpoured=""
+						for formula in $missing; do brew list --versions "$formula" >/dev/null 2>&1 || unpoured="$unpoured $formula"; done
+						if [ -n "$unpoured" ]; then echo "building from source what Homebrew has no package of for this Mac:$unpoured"; brew install --build-from-source $unpoured >/dev/null; fi
+					fi
+				fi
 				for formula in make coreutils gnu-sed; do PATH="$(brew --prefix "$formula")/libexec/gnubin:$PATH"; done
 				export PATH="$(brew --prefix gnu-getopt)/bin:$PATH"
 				;;

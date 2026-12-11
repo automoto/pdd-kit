@@ -161,7 +161,9 @@ export const palcsTool: PinnedTool = {
     // The commands run in the install's own folder: the tools folder they install the pinned SDK in is the one pdd-kit
     // reads, made absolute from where pdd-kit runs.
     env: dir => ({ PDD_KIT_PALCS_HOME: dir, PDD_KIT_TOOLS_HOME: resolve(toolsHome()) }),
-    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org"],
+    // On macOS, Homebrew's formulae API and its bottles (ghcr.io, which redirects to pkg-containers.githubusercontent.com)
+    // too: F*'s build installs GNU make and tools there (macosBuildFormulae), and opam the libraries' system packages.
+    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org", "formulae.brew.sh", "ghcr.io", "pkg-containers.githubusercontent.com"],
     relocatable: false,
 };
 
