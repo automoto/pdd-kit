@@ -95,3 +95,19 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(kinds("def g : String := r#\"\\\"#\"x\"\ntheorem bad : False := sorry\n"), [[2, "sorry"]], "a raw string's closing hashes end it, so a string right after it hides nothing");
   assert.deepEqual(kinds("def «.r\"x» : Nat := 0\naxiom h : False\n"), [[2, "axiom"]], "a dot inside a name in guillemets is the name's text, so it gets no mark");
 });
+
+test("a string in an interpolated string's hole hides no code, so the sorry after it is reported", () => {
+  assert.deepEqual(reported("def f : String := s!\"{\"\\\"\"}\"\ntheorem bad : False := sorry\ndef after := \"ok\"\n"), ["2 sorry theorem bad : False := sorry"]);
+  assert.deepEqual(reported("def f : String := s! -- the message\n  \"{\"\\\"\"}\"\ntheorem bad : False := sorry\n"), ["3 sorry theorem bad : False := sorry"]);
+  assert.deepEqual(reported("def f := s!\"{r#\"\\\"#}\"\ntheorem bad : False := sorry\n"), ["2 sorry theorem bad : False := sorry"]);
+});
+
+test("a brace in a plain string is marked, since a syntax around the string may read it as an interpolated string's hole", () => {
+  const kinds = (source: string) => leanMarkers(source).map(marker => [marker.line, marker.marker.split(":")[0]]);
+  assert.deepEqual(kinds("def f : Nat := panic! \"{\"\ntheorem bad : False := sorry\n"), [[1, "a brace in a string"], [2, "sorry"]], "panic! takes a plain string, so the sorry after it is code");
+  assert.deepEqual(kinds("def g : MetaM Unit := throwErrorAt ref \"{\"\\\"\"}\"\naxiom h : False\n"), [[1, "a brace in a string"]], "where a syntax reads the string as interpolated, the line that hides the axiom is marked");
+  assert.deepEqual(kinds("def h : String := s!\"{x}\"\n"), []);
+  assert.deepEqual(kinds("def n := `s! \"{\"\ntheorem bad : False := sorry\n"), [[1, "a brace in a string"], [2, "sorry"]], "a name literal is a name, not the token s!");
+  assert.deepEqual(kinds("def n := \u00aba\u00bb.s! \"{\"\ntheorem bad : False := sorry\n"), [[1, "a brace in a string"], [2, "sorry"]], "a name in guillemets and s! after a dot are one name");
+  assert.deepEqual(kinds("example : True := by\n  dbg_trace \"{\"\n  sorry\n"), [[2, "a brace in a string"], [3, "sorry"]], "the dbg_trace tactic takes a plain string, so the sorry after it is code");
+});

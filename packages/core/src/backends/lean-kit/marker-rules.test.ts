@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   spotCharLiteralHoldsQuote,
+  spotCommentKeepsInterpolation,
   spotDigitStartsNoWord,
   spotDotDotThenRawString,
   spotDotNameThenString,
@@ -10,12 +11,18 @@ import {
   spotDotRawMarked,
   spotEmptyStringThenCode,
   spotEscapeLiteralThenName,
+  spotEscapedBraceIsText,
   spotEscapedQuoteStaysInString,
   spotFieldIndexThenName,
   spotGuillemetNameHoldsQuote,
   spotGuillemetQualifiedThenString,
+  spotGuillemetQualifierIsPlain,
   spotHexEscapeLiteral,
   spotHiddenCharacter,
+  spotHoleRawStringClosesHole,
+  spotInterpolatedBraceUnmarked,
+  spotInterpolatedHoleString,
+  spotInterpolatingNames,
   spotLetterOrDigitBesideIsNone,
   spotLineCommentBlanked,
   spotLocalInstance,
@@ -23,12 +30,14 @@ import {
   spotLocalInstancesIsNone,
   spotLongerNamesNotReported,
   spotMinusIsCode,
+  spotNameLiteralIsPlain,
   spotNameLiteralThenString,
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
   spotNonlocalIsNone,
   spotNumberThenCharLiteral,
   spotOpenThenSlashStaysOpen,
+  spotPlainBraceMarked,
   spotPrimeGoesOnName,
   spotQualifiedNameThenString,
   spotRawStringBackslash,
@@ -181,6 +190,13 @@ export function refuteDotRawAfterNameMarked(): string {
   return spotDotRawAfterNameIsNone();
 }
 
+// pdd_refute: hole_string_closes_outer
+//@ skip
+//@ ensures \result === "s!\"{\" \"\"}\" x"
+export function refuteHoleStringClosesOuter(): string {
+  return spotInterpolatedHoleString();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -226,3 +242,12 @@ test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone()
 test("spotFieldIndexThenName", () => assert.equal(spotFieldIndexThenName(), "s.1.r\"  \" x"));
 test("spotDotDotThenRawString", () => assert.equal(spotDotDotThenRawString(), "..r#\" \"# x"));
 test("spotRawStringThenString", () => assert.equal(spotRawStringThenString(), "r#\" \"#\" \" sorry"));
+test("spotInterpolatedHoleString", () => assert.equal(spotInterpolatedHoleString(), "s!\" \"  \"}\" x"));
+test("spotInterpolatingNames", () => assert.equal(spotInterpolatingNames(), true));
+test("spotEscapedBraceIsText", () => assert.equal(spotEscapedBraceIsText(), "s!\"  \" x"));
+test("spotPlainBraceMarked", () => assert.equal(spotPlainBraceMarked(), "   {   "));
+test("spotInterpolatedBraceUnmarked", () => assert.equal(spotInterpolatedBraceUnmarked(), "       "));
+test("spotCommentKeepsInterpolation", () => assert.equal(spotCommentKeepsInterpolation(), "s!  \n\" \"  \"}\"x"));
+test("spotNameLiteralIsPlain", () => assert.equal(spotNameLiteralIsPlain(), "`s! \" \" x"));
+test("spotGuillemetQualifierIsPlain", () => assert.equal(spotGuillemetQualifierIsPlain(), "« ».s! \" \" x"));
+test("spotHoleRawStringClosesHole", () => assert.equal(spotHoleRawStringClosesHole(), "s!\" r#\" \"#}\" x"));

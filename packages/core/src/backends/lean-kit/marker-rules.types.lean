@@ -10,6 +10,8 @@ structure LexState where
   word : Int
   count : Int
   seen : Int
+  stack : String
+  name : String
 deriving Repr, Inhabited, DecidableEq
 
 namespace Pure
@@ -98,124 +100,149 @@ def numberWord (word : Int) (c : String) (next : String) : Int :=
                     else
                       0
 
+def interpolates (name : String) : Bool :=
+  name = "s!" ∨ name = "f!" ∨ name = "println!"
+
 def codeStep (state : LexState) (c : String) (next : String) : LexState :=
+  let stack := state.stack
   if state.seen = 1 then
-    { depth := state.depth, mode := 0, word := state.word, count := 0, seen := 0 }
+    { depth := state.depth, mode := 0, word := state.word, count := 0, seen := 0, stack := stack, name := state.name ++ c }
   else
     if c = "-" ∧ next = "-" then
-      { depth := state.depth, mode := 1, word := 0, count := 0, seen := 0 }
+      { depth := state.depth, mode := 1, word := 0, count := 0, seen := 0, stack := stack, name := state.name }
     else
       if c = "\"" then
-        { depth := state.depth, mode := 2, word := 0, count := 0, seen := 0 }
+        { depth := state.depth, mode := if interpolates state.name then 14 else 2, word := 0, count := 0, seen := 0, stack := stack, name := "" }
       else
-        if c = "«" then
-          { depth := state.depth, mode := 5, word := 0, count := 0, seen := 0 }
+        if c = "{" ∧ stack ≠ "" then
+          { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := stack ++ "b", name := "" }
         else
-          if c = "'" ∧ state.word = 1 then
-            state
+          if c = "}" ∧ stack.length > 0 ∧ JSString.slice stack (stack.length - 1) (stack.length : Int) = "h" then
+            { depth := state.depth, mode := 14, word := 0, count := 0, seen := 0, stack := JSString.slice stack 0 (stack.length - 1), name := "" }
           else
-            if c = "`" ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
-              { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
+            if c = "}" ∧ stack.length > 0 then
+              { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := JSString.slice stack 0 (stack.length - 1), name := "" }
             else
-              if c = "'" ∧ next ≠ "'" then
-                { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0 }
+              if c = "«" then
+                { depth := state.depth, mode := 5, word := 0, count := 0, seen := 0, stack := stack, name := "" }
               else
-                let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0
-                if number > 0 then
-                  { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
+                if c = "'" ∧ state.word = 1 then
+                  { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0, stack := stack, name := state.name ++ c }
                 else
-                  if isDigit c ∧ (state.word = 12 ∨ state.word = 13) then
-                    { depth := state.depth, mode := 0, word := 12, count := 0, seen := 0 }
+                  if c = "`" ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+                    { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0, stack := stack, name := c }
                   else
-                    if c = "." ∧ next = "." then
-                      { depth := state.depth, mode := 0, word := 11, count := 0, seen := 0 }
+                    if c = "'" ∧ next ≠ "'" then
+                      { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0, stack := stack, name := "" }
                     else
-                      if c = "." ∧ state.word ≠ 11 ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
-                        { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
+                      let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0
+                      if number > 0 then
+                        { depth := state.depth, mode := 0, word := number, count := 0, seen := 0, stack := stack, name := "" }
                       else
-                        if c = "." ∧ state.word ≠ 11 then
-                          { depth := state.depth, mode := 0, word := 13, count := 0, seen := 0 }
+                        if isDigit c ∧ (state.word = 12 ∨ state.word = 13) then
+                          { depth := state.depth, mode := 0, word := 12, count := 0, seen := 0, stack := stack, name := "" }
                         else
-                          let unit := if isHalf c ∧ isHalf next then c ++ next else c
-                          let seen := if isHalf c ∧ isHalf next then 1 else 0
-                          if state.word = 1 ∧ isNameRest unit then
-                            { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
+                          if c = "." ∧ next = "." then
+                            { depth := state.depth, mode := 0, word := 11, count := 0, seen := 0, stack := stack, name := "" }
                           else
-                            if c = "r" ∧ (next = "\"" ∨ next = "#") then
-                              { depth := state.depth, mode := 10, word := 0, count := 0, seen := 0 }
+                            if c = "." ∧ state.word ≠ 11 ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+                              { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0, stack := stack, name := if state.word = 1 ∨ state.word = 10 then state.name ++ c else "" }
                             else
-                              if isNameStart unit then
-                                { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
+                              if c = "." ∧ state.word ≠ 11 then
+                                { depth := state.depth, mode := 0, word := 13, count := 0, seen := 0, stack := stack, name := "" }
                               else
-                                if c = "0" ∧ (next = "x" ∨ next = "X" ∨ next = "o" ∨ next = "O" ∨ next = "b" ∨ next = "B") then
-                                  { depth := state.depth, mode := 0, word := 7, count := 0, seen := 0 }
+                                let unit := if isHalf c ∧ isHalf next then c ++ next else c
+                                let seen := if isHalf c ∧ isHalf next then 1 else 0
+                                if state.word = 1 ∧ isNameRest unit then
+                                  { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen, stack := stack, name := state.name ++ c }
                                 else
-                                  if isDigit c then
-                                    { depth := state.depth, mode := 0, word := 2, count := 0, seen := 0 }
+                                  if c = "r" ∧ (next = "\"" ∨ next = "#") then
+                                    { depth := state.depth, mode := 10, word := 0, count := 0, seen := 0, stack := stack, name := "" }
                                   else
-                                    { depth := state.depth, mode := 0, word := 0, count := 0, seen := seen }
+                                    if isNameStart unit then
+                                      { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen, stack := stack, name := c }
+                                    else
+                                      if c = "0" ∧ (next = "x" ∨ next = "X" ∨ next = "o" ∨ next = "O" ∨ next = "b" ∨ next = "B") then
+                                        { depth := state.depth, mode := 0, word := 7, count := 0, seen := 0, stack := stack, name := "" }
+                                      else
+                                        if isDigit c then
+                                          { depth := state.depth, mode := 0, word := 2, count := 0, seen := 0, stack := stack, name := "" }
+                                        else
+                                          if c = " " ∨ c = "	" ∨ c = "\n" ∨ c = "" then
+                                            { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := stack, name := state.name }
+                                          else
+                                            { depth := state.depth, mode := 0, word := 0, count := 0, seen := seen, stack := stack, name := "" }
 
 def lexStep (state : LexState) (c : String) (next : String) : LexState :=
-  if state.mode = 4 then
-    { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0 }
+  if state.mode = 15 then
+    { depth := state.depth, mode := 14, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
   else
-    if state.mode = 3 then
-      { depth := state.depth, mode := 2, word := 0, count := 0, seen := 0 }
+    if state.mode = 14 ∧ c = "{" then
+      { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := state.stack ++ "h", name := "" }
     else
-      if state.mode = 2 then
-        { depth := state.depth, mode := if c = "\\" then 3 else if c = "\"" then 0 else 2, word := 0, count := 0, seen := 0 }
+      if state.mode = 14 then
+        { depth := state.depth, mode := if c = "\\" then 15 else if c = "\"" then 0 else 14, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
       else
-        if state.mode = 1 then
-          { depth := state.depth, mode := if c = "\n" then 0 else 1, word := 0, count := 0, seen := 0 }
+        if state.mode = 4 then
+          { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := state.stack, name := state.name }
         else
-          if state.mode = 5 then
-            { depth := state.depth, mode := if c = "»" then 0 else 5, word := if c = "»" then 10 else 0, count := 0, seen := 0 }
+          if state.mode = 3 then
+            { depth := state.depth, mode := 2, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
           else
-            if state.mode = 6 then
-              { depth := state.depth, mode := if c = "\\" then 7 else if isHalf c ∧ isHalf next then 13 else 9, word := 0, count := 0, seen := 0 }
+            if state.mode = 2 then
+              { depth := state.depth, mode := if c = "\\" then 3 else if c = "\"" then 0 else 2, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
             else
-              if state.mode = 7 then
-                { depth := state.depth, mode := if c = "x" ∨ c = "u" then 8 else 9, word := 0, count := if c = "x" then 2 else if c = "u" then 4 else 0, seen := 0 }
+              if state.mode = 1 then
+                { depth := state.depth, mode := if c = "\n" then 0 else 1, word := 0, count := 0, seen := 0, stack := state.stack, name := state.name }
               else
-                if state.mode = 8 then
-                  { depth := state.depth, mode := if state.count ≤ 1 then 9 else 8, word := 0, count := state.count - 1, seen := 0 }
+                if state.mode = 5 then
+                  { depth := state.depth, mode := if c = "»" then 0 else 5, word := if c = "»" then 10 else 0, count := 0, seen := 0, stack := state.stack, name := if c = "»" then c else "" }
                 else
-                  if state.mode = 13 then
-                    { depth := state.depth, mode := 9, word := 0, count := 0, seen := 0 }
+                  if state.mode = 6 then
+                    { depth := state.depth, mode := if c = "\\" then 7 else if isHalf c ∧ isHalf next then 13 else 9, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
                   else
-                    if state.mode = 9 ∧ c = "'" then
-                      { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0 }
+                    if state.mode = 7 then
+                      { depth := state.depth, mode := if c = "x" ∨ c = "u" then 8 else 9, word := 0, count := if c = "x" then 2 else if c = "u" then 4 else 0, seen := 0, stack := state.stack, name := "" }
                     else
-                      if state.mode = 10 ∧ c = "#" then
-                        { depth := state.depth, mode := 10, word := 0, count := state.count + 1, seen := 0 }
+                      if state.mode = 8 then
+                        { depth := state.depth, mode := if state.count ≤ 1 then 9 else 8, word := 0, count := state.count - 1, seen := 0, stack := state.stack, name := "" }
                       else
-                        if state.mode = 10 ∧ c = "\"" then
-                          { depth := state.depth, mode := 11, word := 0, count := state.count, seen := 0 }
+                        if state.mode = 13 then
+                          { depth := state.depth, mode := 9, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
                         else
-                          if state.mode = 11 then
-                            { depth := state.depth, mode := if c = "\"" then if state.count = 0 then 0 else 12 else 11, word := 0, count := state.count, seen := 0 }
+                          if state.mode = 9 ∧ c = "'" then
+                            { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
                           else
-                            if state.mode = 12 ∧ c = "#" then
-                              { depth := state.depth, mode := if state.seen + 1 = state.count then 0 else 12, word := 0, count := state.count, seen := if state.seen + 1 = state.count then 0 else state.seen + 1 }
+                            if state.mode = 10 ∧ c = "#" then
+                              { depth := state.depth, mode := 10, word := 0, count := state.count + 1, seen := 0, stack := state.stack, name := "" }
                             else
-                              if state.mode = 12 then
-                                { depth := state.depth, mode := if c = "\"" then 12 else 11, word := 0, count := state.count, seen := 0 }
+                              if state.mode = 10 ∧ c = "\"" then
+                                { depth := state.depth, mode := 11, word := 0, count := state.count, seen := 0, stack := state.stack, name := "" }
                               else
-                                let code := if state.mode = 0 then state else { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0 }
-                                if c = "/" ∧ next = "-" then
-                                  { depth := code.depth + 1, mode := 4, word := 0, count := 0, seen := 0 }
+                                if state.mode = 11 then
+                                  { depth := state.depth, mode := if c = "\"" then if state.count = 0 then 0 else 12 else 11, word := 0, count := state.count, seen := 0, stack := state.stack, name := "" }
                                 else
-                                  if code.depth > 0 ∧ c = "-" ∧ next = "/" then
-                                    { depth := code.depth - 1, mode := 4, word := 0, count := 0, seen := 0 }
+                                  if state.mode = 12 ∧ c = "#" then
+                                    { depth := state.depth, mode := if state.seen + 1 = state.count then 0 else 12, word := 0, count := state.count, seen := if state.seen + 1 = state.count then 0 else state.seen + 1, stack := state.stack, name := "" }
                                   else
-                                    if code.depth > 0 then
-                                      code
+                                    if state.mode = 12 then
+                                      { depth := state.depth, mode := if c = "\"" then 12 else 11, word := 0, count := state.count, seen := 0, stack := state.stack, name := "" }
                                     else
-                                      codeStep code c next
+                                      let code := if state.mode = 0 then state else { depth := state.depth, mode := 0, word := 0, count := 0, seen := 0, stack := state.stack, name := "" }
+                                      if c = "/" ∧ next = "-" then
+                                        { depth := code.depth + 1, mode := 4, word := 0, count := 0, seen := 0, stack := state.stack, name := code.name }
+                                      else
+                                        if code.depth > 0 ∧ c = "-" ∧ next = "/" then
+                                          { depth := code.depth - 1, mode := 4, word := 0, count := 0, seen := 0, stack := state.stack, name := code.name }
+                                        else
+                                          if code.depth > 0 then
+                                            code
+                                          else
+                                            codeStep code c next
 
 def lexStateAt (source : String) (k : Nat) : LexState :=
   if k = 0 then
-    { depth := 0, mode := 0, word := 0, count := 0, seen := 0 }
+    { depth := 0, mode := 0, word := 0, count := 0, seen := 0, stack := "", name := "" }
   else
     lexStep (lexStateAt source (k - 1)) (JSString.slice source (k - 1) k) (JSString.slice source k (k + 1))
 termination_by k
@@ -227,10 +254,19 @@ def blankCharacter (state : LexState) (c : String) (next : String) : String :=
     if state.mode = 0 ∧ state.depth = 0 ∧ ¬(c = "/" ∧ next = "-") ∧ ¬(c = "-" ∧ next = "-") ∧ ¬(c = "'" ∧ state.word ≠ 1 ∧ next ≠ "'" ∧ state.seen ≠ 1) ∨ state.mode = 10 then
       c
     else
-      if state.mode = 2 ∧ c = "\"" ∨ state.mode = 5 ∧ c = "»" ∨ (state.mode = 11 ∨ state.mode = 12) ∧ (c = "\"" ∨ c = "#") then
+      if (state.mode = 2 ∨ state.mode = 14) ∧ c = "\"" ∨ state.mode = 5 ∧ c = "»" ∨ (state.mode = 11 ∨ state.mode = 12) ∧ (c = "\"" ∨ c = "#") then
         c
       else
         " "
+
+def braceCharacter (state : LexState) (c : String) : String :=
+  if c = "\n" then
+    "\n"
+  else
+    if state.mode = 2 ∧ c = "{" then
+      "{"
+    else
+      " "
 
 def nameEnd (line : String) (p : Nat) : Int :=
   if p ≥ line.length ∨ ¬(isNameCharacter (JSString.slice line p (p + 1))) then
@@ -277,5 +313,8 @@ def dotRawCharacter (state : LexState) (c : String) (next : String) (after : Str
         "."
       else
         " "
+
+def spotInterpolatingNames  : Bool :=
+  interpolates "s!" ∧ interpolates "println!" ∧ ¬(interpolates "dbg_trace") ∧ ¬(interpolates "panic!") ∧ ¬(interpolates "throwError")
 
 end Pure
