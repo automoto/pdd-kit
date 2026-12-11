@@ -3,12 +3,22 @@
 /** What a refused construct is. */
 export type AccessorKind = "getter" | "setter" | "auto-accessor" | "global" | "module-this" | "name" | "computed-call" | "dynamic-key" | "key-argument" | "key-function";
 
+/**
+ * Why a node stops `Math`'s results counting as numbers: it takes hold of the global object (`global-hold`), writes a
+ * member of `Math` (`math-write`), uses `Math` other than to read a member by its name (`math-value`), may reach
+ * `Math` as a member of another object (`math-reach`), or hands an object that may hold it to a call that can change
+ * its members (`math-handed`).
+ */
+export type MathLoss = "global-hold" | "math-write" | "math-value" | "math-reach" | "math-handed";
+
 /** One construct in a file that could define or redefine a property on an object. */
 export interface AccessorProblem {
   line: number;
   kind: AccessorKind;
   /** The construct, as written (an accessor as `get name`). */
   text: string;
+  /** For a key that would be a number but for it: the first node of the program that stops `Math`'s results counting as numbers, by file name, line and text, and why. */
+  held?: { file: string; line: number; text: string; reason: MathLoss };
 }
 
 export const pureObjectCalls: readonly string[];

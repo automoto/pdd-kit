@@ -79,7 +79,9 @@ const inType = (ts, node) => {
  *
  * It is the greatest fixpoint: every candidate is a number until one of its bindings isn't, so a loop counter's
  * `i = i + 1` keeps it one. `number(expression)` answers for one expression; `causes(source)` lists the calls and
- * mentions in `source` that keep a parameter some element read is keyed by from being one, each as `{ node, kind }`.
+ * mentions in `source` that keep a parameter some element read is keyed by from being one, each as `{ node, kind }`;
+ * `mathLost` is the first node of the program that stops `Math`'s results counting as numbers, with why, or undefined.
+ * With `trustMath`, they count whatever the program holds: what the keys would be but for `mathLost`.
  */
 /**
  * The program's own files `runtimeNumbers` reads: the unit's files and every file they import, re-export or `require` by
@@ -108,7 +110,7 @@ const unitFiles = (ts, program, unit) => {
   return program.getSourceFiles().filter(file => reached.has(file));
 };
 
-const runtimeNumbers = (ts, program, unit) => {
+const runtimeNumbers = (ts, program, unit, trustMath = false) => {
   const checker = program.getTypeChecker();
   const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
   const files = unitFiles(ts, program, unit);
@@ -307,6 +309,12 @@ const runtimeNumbers = (ts, program, unit) => {
   for (const file of files) declare(file);
   const assignments = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken];
   let mathKept = true;
+  /** The first node that stops Math's results counting as numbers, and why (a `MathLoss`). */
+  let mathLost;
+  const loseMath = (node, reason) => {
+    if (mathKept) mathLost = { node, reason };
+    mathKept = false;
+  };
   const escapeModule = (module, reference, seen) => {
     if (seen.has(module)) return;
     seen.add(module);
@@ -328,7 +336,8 @@ const runtimeNumbers = (ts, program, unit) => {
       const symbol = symbolOf(node);
       if (node.text === "Math" && (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
         const member = node.parent;
-        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node || written(ts, member)) mathKept = false;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node) loseMath(node, "math-value");
+        else if (written(ts, member)) loseMath(member, "math-write");
       }
       const binding = bindings.get(symbol);
       if (binding !== undefined) {
@@ -443,12 +452,15 @@ const runtimeNumbers = (ts, program, unit) => {
       || [...globalNames, ...reflectors, ...inheritedNames, "Math"].includes(member.name.text);
   };
   const mathMention = node => {
-    if (reaches(node, "Math", inUnit) || handsOn(node, "Math") || globalHold(node)) mathKept = false;
+    if (reaches(node, "Math", inUnit)) loseMath(node, "math-reach");
+    else if (handsOn(node, "Math")) loseMath(node, "math-handed");
+    else if (globalHold(node)) loseMath(node, "global-hold");
     if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
       const symbol = symbolOf(node);
       if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
         const member = node.parent;
-        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node || written(ts, member)) mathKept = false;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node) loseMath(node, "math-value");
+        else if (written(ts, member)) loseMath(member, "math-write");
       }
     }
     ts.forEachChild(node, mathMention);
@@ -487,7 +499,7 @@ const runtimeNumbers = (ts, program, unit) => {
     if (ts.isIdentifier(at)) return numbers.has(symbolOf(at));
     if (ts.isCallExpression(at)) {
       const callee = unwrapped(ts, at.expression);
-      if (!mathKept || !callee || !ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== "Math" || !numericMath.includes(callee.name.text)) return false;
+      if (!(mathKept || trustMath) || !callee || !ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== "Math" || !numericMath.includes(callee.name.text)) return false;
       const declarations = symbolOf(callee.expression)?.declarations ?? [];
       return declarations.length > 0 && declarations.every(library);
     }
@@ -540,7 +552,7 @@ const runtimeNumbers = (ts, program, unit) => {
     }
     return found;
   };
-  return { number, causes };
+  return { number, causes, mathLost: mathKept ? undefined : mathLost };
 };
 /** The text a member name or key spells, when it spells one: an identifier, a string or template with no substitution, or a number, in brackets, parentheses or behind a cast or not. */
 const spelled = (ts, name) => {
@@ -577,6 +589,10 @@ const literalKey = (ts, key) => {
  *   number by how it is built, or leaves it out without a default, or spreads over it.
  * - `key-function`: a mention in `source` of a function with such a parameter, or of its module's namespace, other than
  *   a direct call, so its arguments can't be read.
+ *
+ * A `dynamic-key` or `key-argument` problem whose key would be a number but that something in the program stops
+ * `Math`'s results counting as numbers carries `held`: the file, line and text of the first such node, and why
+ * (`MathLoss`), since that node may sit in any file of the whole tsconfig project, a test helper's included.
  */
 export function accessorProblems(ts, program, source, unit) {
   const checker = program.getTypeChecker();
@@ -584,7 +600,7 @@ export function accessorProblems(ts, program, source, unit) {
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const text = node => node.getText(source).replace(/\s+/g, " ");
-  const report = (node, kind, shown = text(node)) => found.push({ line: lineOf(node), kind, text: shown });
+  const report = (node, kind, shown = text(node), held = undefined) => found.push({ line: lineOf(node), kind, text: shown, ...held === undefined ? {} : { held } });
   /** Whether identifier `node` is a member's own name (`x.name`, `{ name: … }`, a member's or an enum member's name, `{ name: local } = …`), not a value. */
   const ownName = node => {
     const parent = node.parent;
@@ -626,11 +642,24 @@ export function accessorProblems(ts, program, source, unit) {
     return false;
   };
   const numbers = runtimeNumbers(ts, program, unit);
+  // The same keys as they would be if Math's results counted as numbers, read only when something stops them counting.
+  const trusted = numbers.mathLost === undefined ? undefined : runtimeNumbers(ts, program, unit, true);
+  const held = (() => {
+    if (numbers.mathLost === undefined) return undefined;
+    const { node, reason } = numbers.mathLost;
+    // A name is shown with the member read or call it is the object of: `(globalThis as T)[key]`, not `globalThis`.
+    const outer = wrapped(ts, node);
+    const use = outer.parent;
+    const shown = use && (ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use) || ts.isCallExpression(use)) && use.expression === outer ? use : outer;
+    const file = shown.getSourceFile();
+    return { file: file.fileName, line: file.getLineAndCharacterOfPosition(shown.getStart(file)).line + 1, text: shown.getText(file).replace(/\s+/g, " "), reason };
+  })();
   /** Whether `access` reads, and doesn't write, an element of a string, a tuple or TypeScript's own array by a key that is a number by how it is built, neither behind a cast, so it reads an element and no other member. */
-  const numericIndex = access => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
+  const numericIndexBy = (keys, access) => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
     && every(checker.getTypeAtLocation(access.expression), indexable)
     && every(checker.getTypeAtLocation(access.argumentExpression), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)
-    && numbers.number(access.argumentExpression);
+    && keys.number(access.argumentExpression);
+  const numericIndex = access => numericIndexBy(numbers, access);
   const visit = node => {
     if ((ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body) {
       report(node.name ?? node, ts.isGetAccessorDeclaration(node) ? "getter" : "setter", `${ts.isGetAccessorDeclaration(node) ? "get" : "set"} ${text(node.name)}`);
@@ -649,13 +678,15 @@ export function accessorProblems(ts, program, source, unit) {
       const callee = unwrapped(ts, ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
       if (callee && ts.isElementAccessExpression(callee) && !literalKey(ts, callee.argumentExpression)) report(node, "computed-call", text(node));
     }
-    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression) && !numericIndex(node)) report(node, "dynamic-key", text(node));
+    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression) && !numericIndex(node)) report(node, "dynamic-key", text(node), trusted && numericIndexBy(trusted, node) ? held : undefined);
     if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && !literalKey(ts, node.propertyName.expression)) report(node, "dynamic-key", text(node));
     if (ts.isComputedPropertyName(node) && node.parent && (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) && !literalKey(ts, node.expression)) report(node, "dynamic-key", text(node));
     ts.forEachChild(node, visit);
   };
   visit(source);
-  for (const cause of numbers.causes(source)) report(cause.node, cause.kind, text(cause.node));
+  const stillCaused = new Set(trusted === undefined ? [] : trusted.causes(source).map(cause => cause.node));
+  const fineIfMath = new Set(trusted === undefined ? [] : numbers.causes(source).map(cause => cause.node).filter(node => !stillCaused.has(node)));
+  for (const cause of numbers.causes(source)) report(cause.node, cause.kind, text(cause.node), fineIfMath.has(cause.node) ? held : undefined);
   const seen = new Set();
   return found.filter(problem => {
     const key = `${problem.line}\0${problem.kind}\0${problem.text}`;

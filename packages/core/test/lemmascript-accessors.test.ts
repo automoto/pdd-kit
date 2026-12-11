@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { Project, ts } from "ts-morph";
 
 import { accessorProblems } from "../src/backends/lemmascript/accessors.mjs";
+import { accessorProblemsIn } from "../src/backends/lemmascript/accessors.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Unit } from "../src/backends/types.ts";
+import { temporary } from "./support/hermetic.ts";
 import { clampDefinition, clampReport, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -350,6 +354,55 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     })) assert.notDeepEqual(problemsIn({ "/unit.ts": [...unit, "declare const module: { require(id: string): unknown };", ...line.split("\n")] }, "/unit.ts", ["/unit.ts"]), [], name);
     // A key of an array or a record of numbers reaches no Math.
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export function count(xs: number[], tally: Record<string, number>, k: string, i: number): number {", "  return xs[i]! + tally[k]!;", "}"] }, "/unit.ts", ["/unit.ts"]), [], "array and number-record keys");
+});
+
+test("a key that counts as a number but for a node elsewhere in the program that can replace a Math member is still refused, and names that node's file, line, text and why", () => {
+    const floor = ["export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"];
+    /** The unit's problems, each as `line kind` and, when it carries one, the node that keeps its key from counting. */
+    const named = (elsewhere: readonly string[], unit = floor) => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+        project.createSourceFile("/src/unit.ts", `${unit.join("\n")}\n`);
+        project.createSourceFile("/test/helper.ts", `${elsewhere.join("\n")}\n`);
+        const program = project.getProgram().compilerObject;
+        return accessorProblems(ts, program, program.getSourceFile("/src/unit.ts"), [program.getSourceFile("/src/unit.ts")])
+            .map(problem => `${problem.line} ${problem.kind}${problem.held ? ` ${problem.held.file}:${problem.held.line} ${problem.held.reason} ${problem.held.text}` : ""}`);
+    };
+    // A test helper's read of the global object by a key the check can't name, and a proxy's Reflect.get by one.
+    assert.deepEqual(named(["const ended = Symbol.for(\"ended\");", "export const done = (globalThis as Record<symbol, unknown>)[ended];"]), ["2 dynamic-key /test/helper.ts:2 global-hold (globalThis as Record<symbol, unknown>)[ended]"]);
+    assert.deepEqual(named(["export const base = new Proxy({}, {", "  get: (target: object, key: string | symbol) => Reflect.get(target, key),", "});"]), ["2 dynamic-key /test/helper.ts:2 math-handed Reflect.get(target, key)"]);
+    // Math written, handed on, or reached as a member of the global object.
+    assert.deepEqual(named(["Math.floor = (() => 0) as (x: number) => number;"]), ["2 dynamic-key /test/helper.ts:1 math-write Math.floor"]);
+    assert.deepEqual(named(["export const m = Math;"]), ["2 dynamic-key /test/helper.ts:1 math-value Math"]);
+    assert.deepEqual(named(["export const m = globalThis.Math;"]), ["2 dynamic-key /test/helper.ts:1 math-reach globalThis.Math"]);
+    // A key that wouldn't count either way is refused as before, naming nothing; and with nothing elsewhere, the read stays.
+    assert.deepEqual(named(["export const m = Math;"], ["export function pick(xs: number[], k: string): number {", "  return (xs as unknown as Record<string, number>)[k]!;", "}"]), ["2 dynamic-key"]);
+    assert.deepEqual(named(["export const n = Math.floor(1);"]), []);
+    // A call that passes a parameter some element read is keyed by a Math result names the node too, at the read and the call.
+    const keyed = ["function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "export function pick(xs: number[], x: number): number {", "  return at(xs, Math.floor(x));", "}"];
+    assert.deepEqual(named(["export const m = Math;"], keyed), ["2 dynamic-key /test/helper.ts:1 math-value Math", "5 key-argument /test/helper.ts:1 math-value Math"]);
+});
+
+test("supports() names the file and line of a read elsewhere in the tsconfig project that keeps a Math call's result from counting as a number, and how to write it", { skip: process.platform === "win32" ? "the fake lsc is a shell script" : false }, async () => {
+    const root = temporary("pdd-kit-accessor-held-");
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "test"), { recursive: true });
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "NodeNext", noEmit: true }, include: ["src/**/*.ts", "test/**/*.ts"] }));
+    await writeFile(join(root, "src/pick.ts"), "export function pick(xs: number[], i: number): number {\n  return xs[Math.floor(i)]!;\n}\n");
+    await writeFile(join(root, "test/helper.ts"), "const ended = Symbol.for(\"ended\");\nexport const done = (globalThis as Record<symbol, unknown>)[ended];\n");
+    const restore = await fakeTools();
+    try {
+        const problems = accessorProblemsIn(join(root, "src/pick.ts"));
+        assert.equal(problems.length, 1, JSON.stringify(problems));
+        assert.equal(problems[0]!.line, 2);
+        assert.match(problems[0]!.detail, /^reads `xs\[Math\.floor\(i\)\]` with a key that counts as a number only while nothing in the program can replace a `Math` member, and `test\/helper\.ts:2` \(`\(globalThis as Record<symbol, unknown>\)\[ended\]`\) takes hold of the global object/);
+        assert.match(problems[0]!.detail, /Read a global by its own name, as `\(globalThis as \{ name\?: T \}\)\.name`/);
+        // Read by its own name, the global holds nothing, and the unit's read stays.
+        await writeFile(join(root, "test/helper.ts"), "export const done = (globalThis as { pddKitEnded?: true }).pddKitEnded;\n");
+        assert.deepEqual(accessorProblemsIn(join(root, "src/pick.ts")), []);
+    } finally {
+        restore();
+        await rm(root, { recursive: true, force: true });
+    }
 });
 
 test("supports() refuses a unit that defines a getter, naming the line, and the report prints it with the plain-data assumption", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
