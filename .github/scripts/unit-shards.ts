@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { lscTypeScript, moduleSpecifiers } from "../../packages/core/src/backends/lemmascript/trust.ts";
+import { committedUnits } from "./unit-backends.ts";
 
 /** The repository as the shards read it: its tracked files, by their paths from its top, and each one's text. */
 export type Repository = { files: readonly string[]; read(path: string): string };
@@ -194,10 +195,24 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
 export type RunnerPart = { units: string[]; generated: string[]; seconds: number };
 
 /**
- * Every runner's part, as `runnerUnits` describes it, and why the runners prove what they do. It throws when the parts
- * don't hold each chosen unit exactly once (see `coverageProblem`).
+ * Each unit's weight for the check that `pdd-kit tool backend` takes every unit (unit-backends.ts): how many files it
+ * reads for the unit, its source, its test and the units they import, as `committedUnits` lists them, since each file
+ * costs about the same. A unit's test weighs nothing of its own, since it is read with its unit, and so does a
+ * generated file with no TypeScript file beside it, which the check reads no unit for.
  */
-export function runnerPlan(repository: Repository, total: number, targets: Targets, changed?: readonly Change[], seconds: (unit: string) => number = () => 1): { generated: string[]; parts: RunnerPart[]; why: string } {
+export function backendWeights(repository: Repository): (unit: string) => number {
+  const weights = new Map(committedUnits(repository).units.map(unit => [unit.files[0]!, unit.files.length]));
+  return unit => weights.get(unit) ?? 0;
+}
+
+/**
+ * Every runner's part, as `runnerUnits` describes it, and why the runners prove what they do, the lightest part first,
+ * or with `heaviestFirst` the heaviest. The Lean steps' parts go lightest first, so runner 1, which also runs the faithful
+ * subset's evidence, has the least Lean work; the backend check's parts go heaviest first, so the runner with the most
+ * Lean work has the least of that check. It throws when the parts don't hold each chosen unit exactly once (see
+ * `coverageProblem`).
+ */
+export function runnerPlan(repository: Repository, total: number, targets: Targets, changed?: readonly Change[], seconds: (unit: string) => number = () => 1, heaviestFirst = false): { generated: string[]; parts: RunnerPart[]; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
@@ -216,7 +231,8 @@ export function runnerPlan(repository: Repository, total: number, targets: Targe
       }
     }
   }
-  const parts = runnerParts(groups, total, seconds);
+  const load = (part: readonly string[]) => part.reduce((sum, unit) => sum + seconds(unit), 0);
+  const parts = runnerParts(groups, total, seconds).map((part, place) => ({ part, place, load: load(part) })).sort((left, right) => (heaviestFirst ? right.load - left.load : left.load - right.load) || left.place - right.place).map(entry => entry.part);
   const problem = coverageProblem(parts, groups.flat());
   if (problem !== undefined) throw new Error(`The runners' parts don't hold each unit to prove exactly once: ${problem}`);
   return {
@@ -489,13 +505,16 @@ function main(argv: readonly string[]): number {
   // With --touched, a pull request proves the units its change touches; anything else, or a change that can't be read,
   // proves them all.
   const changed = touched && process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange(ts) : undefined;
-  const seconds = unitSeconds(readUnitTimes(readFileSync(unitTimesFile, "utf8")));
-  const { generated, parts, why } = runnerPlan(repository, place.total, gateTargets(ts, repository), changed, seconds);
+  // Without --touched the part is the one the backend check takes, shared by what that check reads, heaviest first; with
+  // it, the part the Lean steps prove, shared by the seconds their proofs took, lightest first (see `runnerPlan`).
+  const seconds = touched ? unitSeconds(readUnitTimes(readFileSync(unitTimesFile, "utf8"))) : backendWeights(repository);
+  const { generated, parts, why } = runnerPlan(repository, place.total, gateTargets(ts, repository), changed, seconds, !touched);
   const part = parts[place.shard - 1]!;
   const mine = new Set(part.generated);
   const longest = Math.max(...parts.map(other => other.seconds));
-  console.log(`The runners prove ${why}.`);
-  console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files, measured at ${Math.round(part.seconds)} s; the longest runner's part was measured at ${Math.round(longest)} s:`);
+  console.log(`The runners ${touched ? "prove" : "check"} ${why}.`);
+  if (touched) console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files, measured at ${Math.round(part.seconds)} s; the longest runner's part was measured at ${Math.round(longest)} s:`);
+  else console.log(`Runner ${place.shard} of ${place.total} checks ${mine.size} of the ${generated.length} units' generated files with pdd-kit tool backend, ${part.seconds} files to read; the most any runner reads is ${longest}:`);
   for (const file of mine) console.log(`  ${file}`);
   const others = generated.filter(file => !mine.has(file));
   if (others.length > 0) execFileSync("git", ["--literal-pathspecs", "rm", "--cached", "--quiet", "--", ...others]);

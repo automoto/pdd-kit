@@ -6,7 +6,8 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { committedUnits } from "../.github/scripts/unit-backends.ts";
+import { backendWeights, changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { lemmascriptRunners } from "../.github/scripts/pr-legs.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
@@ -303,4 +304,47 @@ test("a change to a file a unit names only in an import type, in its code or its
   assert.deepEqual([...new Set(targets("packages/core/src/mode-rules.ts"))].sort(), ["packages/core/src/shape-cjs.ts", "packages/core/src/shape-esm.ts"], "a package's #imports lead to the file under each mode, import and require, as a resolution-mode attribute or the file's own format may pick either");
   const proved = (path: string) => Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, targets, [{ path, deleted: false }]).mine]).flat().sort();
   assert.deepEqual(proved("packages/core/src/shape.ts"), ["packages/core/src/area-rules.def.lean"], "a change confined to the imported type's file proves the unit that names it");
+});
+
+test("with either weighting, Lean seconds or the files the backend check reads, every N runners hold each unit once, runner 1 holds the lightest Lean part and the heaviest backend part, and the backend check's runners read every unit with all its files", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
+  const top = join(import.meta.dirname, "..");
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  const repository: Repository = { files, read: (path: string) => readFileSync(join(top, path), "utf8") };
+  const targets = gateTargets(ts!, repository, top);
+  const generated = files.filter(file => file.endsWith(".def.lean")).sort();
+  const whole = committedUnits(repository).units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`).sort();
+  const weightings = { "Lean seconds": unitSeconds(readUnitTimes(readFileSync(join(top, ".github", "scripts", "lemmascript-unit-times.json"), "utf8"))), "backend files": backendWeights(repository) };
+  for (const [weighting, seconds] of Object.entries(weightings)) {
+    for (const total of [...Array.from({ length: 24 }, (_, index) => index + 1), 30]) {
+      const backend = weighting === "backend files";
+      const { parts } = runnerPlan(repository, total, targets, undefined, seconds, backend);
+      const held = parts.flatMap(part => part.generated);
+      assert.deepEqual([...held].sort(), generated, `${weighting}, ${total} runners: each generated file once`);
+      const loads = parts.map(part => part.seconds);
+      assert.deepEqual(loads, [...loads].sort((left, right) => (backend ? right - left : left - right)), `${weighting}, ${total} runners: runner 1 holds the ${backend ? "heaviest" : "lightest"} part, and so on`);
+      if (weighting !== "backend files") continue;
+      // Each runner's backend check reads the units of the generated files its index keeps, as unit-backends.ts does.
+      const read = parts.flatMap(part => {
+        const kept = new Set(part.generated);
+        return committedUnits({ files: files.filter(file => !file.endsWith(".def.lean") || kept.has(file)), read: repository.read }).units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`);
+      });
+      assert.deepEqual(read.sort(), whole, `${total} runners: the backend check reads every unit once, with every file it reads on the whole tree`);
+    }
+  }
+});
+
+test("the backend check's weight of a unit is the number of files it reads for it, its test weighing nothing of its own", () => {
+  const tree: Record<string, string> = {
+    "src/a-rules.ts": "export const a = 1;\n",
+    "src/a-rules.def.lean": "",
+    "src/a-rules.test.ts": "import { a } from \"./a-rules.ts\";\n",
+    "src/a-rules.test.def.lean": "",
+    "src/b-rules.ts": "import { a } from \"./a-rules.ts\";\nexport const b = a;\n",
+    "src/b-rules.def.lean": "",
+  };
+  const weight = backendWeights({ files: Object.keys(tree), read: path => tree[path] ?? "" });
+  assert.equal(weight("src/a-rules.ts"), 2, "its source and its test");
+  assert.equal(weight("src/b-rules.ts"), 2, "its source and the unit it imports");
+  assert.equal(weight("src/a-rules.test.ts"), 0);
 });
