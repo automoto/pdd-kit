@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
 import { pinnedLeanEnvironment, pinnedLeanInstalled } from "../lean-kit/elan.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
+import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { programOnPath } from "../path-program.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
@@ -145,19 +146,19 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   // A call to a function lsc leaves out of a file of the unit is refused.
   for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
 
-  const base = join(dirname(file), basename(file, extname(file)));
-  const proof = await read(`${base}.proof.lean`);
-  for (const part of ["spec", "proof"]) {
-    const text = part === "proof" ? proof : await read(`${base}.${part}.lean`);
-    if (text === undefined) lines.push(`${basename(base)}.${part}.lean: not there`);
-    else for (const marker of leanMarkers(text)) lines.push(`Lean ${basename(base)}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
+  // The Lean files written for the file, named as lsc names its modules (after its //@ lean-module when it has one).
+  const base = leanBase(file, source ?? "");
+  const proof = await read(leanFile(base, "proof"));
+  for (const part of ["spec", "proof"] as const) {
+    const text = part === "proof" ? proof : await read(leanFile(base, part));
+    if (text === undefined) lines.push(`${base.name}.${part}.lean: not there`);
+    else for (const marker of leanMarkers(text)) lines.push(`Lean ${base.name}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
   }
   if (!("problem" in extracted)) {
-    for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${basename(base)}.proof.lean has no prove_correct ${entry.name}`);
+    for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${base.name}.proof.lean has no prove_correct ${entry.name}`);
   }
   if (axioms) {
-    const stem = basename(base);
-    const present = (await Promise.all(["types", "def", "spec", "proof"].map(async part => await read(`${base}.${part}.lean`) === undefined ? undefined : `«${stem}.${part}»`))).filter((module): module is string => module !== undefined);
+    const present = (await Promise.all((["types", "def", "spec", "proof"] as const).map(async part => await read(leanFile(base, part)) === undefined ? undefined : leanModule(base, part)))).filter((module): module is string => module !== undefined);
     lines.push(...pkg === undefined ? [`No Lake package for ${shown}: no lakefile beside its package.json, so no axiom audit.`]
       : !present.length ? [`No Lean modules beside ${shown}, so no axiom audit.`]
       : "problem" in lean ? [`PROBLEM no axiom audit: ${lean.problem}`]

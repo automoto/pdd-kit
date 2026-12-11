@@ -18,7 +18,8 @@ import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
-import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
+import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
 import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
@@ -35,7 +36,7 @@ import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
-import { calls, clampDefinition, clampReport, clampSource, fakeLscPackage, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
+import { calls, clampDefinition, clampReport, clampSource, fakeElanHome, fakeLscPackage, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
 import { unitSource } from "../src/backends/layout.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -883,7 +884,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
         await withTools(() => inProject(cwd, async () => {
             const run = async (mode: "check" | "prove") => {
                 const command = ls.commands[mode](unit());
-                assert.match(command.argv[2]!, mode === "prove" ? /grep -Eq "declaration uses \.\?sorry"[\s\S]*\ncd "\$here"\npdd-kit tool lemmascript trust "\$@"\n/ : /\n\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\n"\$LAKE" build \$mods\n\)$/);
+                assert.match(command.argv[2]!, mode === "prove" ? /grep -Eq "declaration uses \.\?sorry"[\s\S]*\ncd "\$here"\npdd-kit tool lemmascript trust "\$@"\n/ : /\n\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nIFS="\$lean_nl"; set -f; set -- \$mods; IFS="\$lean_ifs"; set \+f\n"\$LAKE" build "\$@"\n\)$/);
                 assert.match(command.argv[2]!, /\npkg="\$\(lake_package src\/clamp\.ts\)"\n/, "the Lake package of the file's own TypeScript package, never a lakefile found elsewhere above it");
                 assert.ok(mode === "prove" || !command.argv[2]!.includes("declaration uses"), "a plain check doesn't read the output for sorry");
                 assert.ok(!command.argv[2]!.includes("--wfail"), "--wfail fails on the warnings a dependency logs");
@@ -930,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\{g%\.def\.lean\}\.ts"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /lean_all="\$\(lean_defs\)"\nset --\nIFS="\$lean_nl"; set -f\nfor g in \$lean_all; do IFS="\$lean_ifs"; set \+f; f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| set -- "\$@" "\$f"; done\nIFS="\$lean_ifs"; set \+f\nlean_pkgs="\$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\)"\nIFS="\$lean_nl"; set -f\nfor pkg in \$lean_pkgs; do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nIFS="\$lean_nl"; set -f; set -- \$mods; IFS="\$lean_ifs"; set \+f\nout="\$\("\$LAKE" build "\$@" 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1486,6 +1487,148 @@ test("LemmaScript's check step checks the refuted SPOTs of the unit's files and 
     const unchecked = await step.run(root, env, AbortSignal.timeout(60_000));
     assert.equal(unchecked.exitCode, 125, unchecked.output);
     assert.match(unchecked.output, /^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m);
+});
+
+test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {
+    const dir = temporary("pdd-kit-lean-names-");
+    try {
+        const cases: [string, string, string][] = [
+            ["plain.ts", "export function f(): number { return 1; }\n", "plain"],
+            ["named.ts", "//@ lean-module renamed\nexport function f(): number { return 1; }\n", "renamed"],
+            ["inside.ts", "export const s = \"//@ lean-module fromstring\";\n//@ lean-module second\n", "fromstring"],
+            ["dots.ts", "//@ lean-module ..\n", ".."],
+            ["module.mts", "export function f(): number { return 1; }\n", "module.mts"],
+            ["bare.ts", "//@ lean-module\n// lean-module other\n", "bare"],
+            ["other.cts", "//@ lean-module ctsnamed\n", "ctsnamed"],
+            ["dupa.ts", "//@ lean-module dup\n", "dup"],
+            ["dupb.ts", "//@ lean-module dup\n", "dup"],
+            [".hidden.ts", "export function f(): number { return 1; }\n", ".hidden"],
+            ["my named.ts", "//@ lean-module spaced\n", "spaced"],
+            // A NUL makes grep call the file binary; lsc reads it as text, and so do both.
+            ["binary.ts", "export const z = \"\\0\";\n// \u0000\n//@ lean-module bin\n", "bin"],
+        ];
+        await mkdir(join(dir, "src"));
+        for (const [name, text] of cases) await writeFile(join(dir, "src", name), text);
+        // Only the line break the function prints goes: JavaScript's trim would take a leading U+FEFF too.
+        const shell = (call: string) => execFileSync("sh", ["-c", [...leanBaseFunctions, call].join("\n")], { cwd: dir, encoding: "utf8" }).replace(/\n$/, "");
+        for (const [name, text, expected] of cases) {
+            const base = leanBase(join(dir, "src", name), text);
+            assert.deepEqual(base, { dir: join(dir, "src"), name: expected }, name);
+            assert.equal(leanFile(base, "proof"), join(dir, "src", `${expected}.proof.lean`), name);
+            assert.equal(leanModule(base, "def"), `«${expected}.def»`, name);
+            assert.equal(shell(`lean_base 'src/${name}'`), `src/${expected}`, `lean_base names ${name}'s files as leanBase does`);
+        }
+        // A folder whose name is a glob is only itself: src/[x] is not src/x.
+        await mkdir(join(dir, "src", "[x]"));
+        await mkdir(join(dir, "src", "x"));
+        await writeFile(join(dir, "src", "[x]", "a.ts"), "export const a = 1;\n");
+        await writeFile(join(dir, "src", "x", "b.ts"), "//@ lean-module a\n");
+        // A tracked source whose name holds a line break can't be read one path a line: the folder can't be listed whole.
+        await mkdir(join(dir, "src", "nl"));
+        await writeFile(join(dir, "src", "nl", "a\nb.ts"), "export const a = 1;\n");
+        const fails = (call: string, why: RegExp, message: string) => assert.throws(() => execFileSync("sh", ["-c", [...leanBaseFunctions, "set -e", `f="$(${call})"`, "echo reached"].join("\n")], { cwd: dir, encoding: "utf8", stdio: "pipe" }), (error: { status: number; stdout: string; stderr: string }) => error.status !== 0 && error.stdout === "" && why.test(error.stderr), message);
+        fails("lean_unit src/plain.def.lean", /git ls-files failed in src/, "outside a git repository the sources can't be listed: a failure, not no unit");
+        // Files of the repository's root: one whose name starts with -, which no command may take for an option, and one
+        // whose name starts with U+FEFF, which is the name's own and is kept.
+        await writeFile(join(dir, "-dash.ts"), "//@ lean-module dashed\n");
+        await writeFile(join(dir, "-x.ts"), "export const x = 1;\n");
+        await writeFile(join(dir, "\uFEFFbom.ts"), "export const b = 1;\n");
+        await mkdir(join(dir, "\uFEFFdir"));
+        await writeFile(join(dir, "\uFEFFdir", "inner.ts"), "export const i = 1;\n");
+        await mkdir(join(dir, "-folder"));
+        await writeFile(join(dir, "-folder", "file.ts"), "//@ lean-module folded\n");
+        await writeFile(join(dir, "-folder", "plainer.ts"), "export const p = 1;\n");
+        // lean_unit reads the sources git tracks: an untracked stand-in named like plain.ts would otherwise make it ambiguous.
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "-A"], { cwd: dir });
+        await writeFile(join(dir, "src", "standin.ts"), "//@ lean-module plain\n");
+        assert.equal(shell("lean_unit src/plain.def.lean"), "src/plain.ts", "an untracked file is no unit's source");
+        assert.equal(shell("lean_unit src/.hidden.def.lean"), "src/.hidden.ts", "a dot-prefixed source");
+        assert.equal(shell("lean_unit src/spaced.def.lean"), "src/my named.ts", "a source whose name holds a space, whole");
+        assert.equal(shell("lean_unit dashed.def.lean"), "./-dash.ts", "a root file whose name starts with -, as ./ so it reads as no option");
+        assert.equal(shell("lean_unit -x.def.lean"), "./-x.ts", "a root .def.lean whose name starts with -");
+        assert.equal(shell("lean_base -x.ts"), "./-x");
+        assert.equal(shell("lean_unit -folder/folded.def.lean"), "./-folder/file.ts", "a source in a folder whose name starts with -");
+        assert.equal(shell("lean_unit -folder/plainer.def.lean"), "./-folder/plainer.ts");
+        assert.equal(shell("lean_unit '\uFEFFbom.def.lean'"), "./\uFEFFbom.ts", "a root name's own leading U+FEFF is kept");
+        assert.equal(shell("lean_unit '\uFEFFdir/inner.def.lean'"), "\uFEFFdir/inner.ts", "and so is a folder's");
+        assert.equal(shell("lean_unit 'src/[x]/a.def.lean'"), "src/[x]/a.ts", "the folder matched literally, not as a glob that src/x matches too");
+        assert.equal(shell("lean_unit src/renamed.def.lean"), "src/named.ts", "the file whose //@ lean-module names the .def.lean");
+        assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
+        assert.equal(shell("lean_unit src/module.mts.def.lean"), "src/module.mts", "an .mts file, named with its extension, as lsc names it");
+        assert.equal(shell("lean_unit src/ctsnamed.def.lean"), "src/other.cts", "a renamed .cts file");
+        assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
+        fails("lean_unit src/dup.def.lean", /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m, "two files named for one .def.lean stop the step");
+        fails("lean_unit src/nl/a.def.lean", /a path git tracks has a line break in it, which the step cannot keep whole/, "a tracked source the step can't keep whole stops it");
+        // A source grep can't read may hold a directive: a failure, never read as a file with none. (Root reads it anyway.)
+        if (process.getuid?.() !== 0) {
+            await chmod(join(dir, "src", "named.ts"), 0o000);
+            fails("lean_base src/named.ts", /^src\/named\.ts can't be read, so the name lsc gives its Lean files is unknown$/m, "a source that can't be read isn't one with no //@ lean-module");
+            fails("lean_unit src/renamed.def.lean", /^src\/named\.ts can't be read/m, "nor is a .def.lean's source then not found");
+            await chmod(join(dir, "src", "named.ts"), 0o644);
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("the build and gate CI steps find every committed unit, in a folder whose name holds a space or a non-ASCII letter, by the name its //@ lean-module gives it, and stop when git can't list the committed .def.lean files", { skip: skipWithoutShell }, async () => {
+    const dir = temporary("pdd-kit-ci-units-");
+    try {
+        const files: Record<string, string> = {
+            "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+            "src/my dir/named.ts": "//@ lean-module renamed\nexport function f(): number { return 1; }\n", "src/my dir/renamed.def.lean": "", "src/my dir/renamed.proof.lean": "",
+            "src/ünï/plain.ts": "export function g(): number { return 2; }\n", "src/ünï/plain.def.lean": "",
+            // A module whose own name holds a space, as lsc names room plan.ts's.
+            "src/ünï/room plan.ts": "export function h(): number { return 3; }\n", "src/ünï/room plan.def.lean": "",
+            // A stand-in gate that names what it was given, one argument a line.
+            ".github/pdd-kit/trust-gate.mjs": "for (const arg of process.argv.slice(2)) console.log(`gate: ${arg}`);\n",
+        };
+        for (const [path, text] of Object.entries(files)) {
+            await mkdir(dirname(join(dir, path)), { recursive: true });
+            await writeFile(join(dir, path), text);
+        }
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "-A"], { cwd: dir });
+        // A stand-in lake that names each argument each build is given, one a line.
+        const elan = await fakeElanHome("#!/bin/sh\nfor arg in \"$@\"; do printf 'lake arg: %s\\n' \"$arg\"; done\n");
+        const step = (name: RegExp) => ls.ci.steps.find(entry => name.test(entry.name))!.run;
+        const run = (command: { argv: readonly string[] }, env: NodeJS.ProcessEnv = {}) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: dir, env: { ...process.env, ELAN_HOME: elan, ...env } }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const built = await run(step(/^Build every committed unit/));
+        assert.equal(built.code, 0, built.out);
+        const args = built.out.split("\n").filter(line => line.startsWith("lake arg: ")).map(line => line.slice("lake arg: ".length)).sort();
+        assert.deepEqual(args, ["+«plain.def»", "+«renamed.def»", "+«renamed.proof»", "+«room plan.def»", "build"], "one build of every unit's modules, each target one argument, under the names lsc gives them");
+        const gated = await run(step(/^Run the committed/));
+        assert.equal(gated.code, 0, gated.out);
+        assert.ok(gated.out.includes("gate: src/my dir/named.ts\n") && gated.out.includes("gate: src/ünï/plain.ts\n") && gated.out.includes("gate: src/ünï/room plan.ts\n"), `the gate is given each unit's TypeScript file whole:\n${gated.out}`);
+        for (const name of [/^Build every committed unit/, /^Run the committed/]) {
+            const blind = await run(step(name), { GIT_DIR: join(dir, "no-such-git") });
+            assert.notEqual(blind.code, 0, blind.out);
+            assert.match(blind.out, /the committed \.def\.lean files can not be listed whole, so which units there are is unknown/, "git failing to list them stops the step, rather than finding no unit");
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("check and prove refuse a unit file whose path holds a line break before lsc generates anything, since lake can't be given its module as one target", { skip: skipWithoutShell }, async () => {
+    for (const name of ["src/a\nb.ts", "src/c\rd.ts"]) {
+        const base = name.slice(0, -".ts".length);
+        const cwd = await lemmascriptProject({ files: { [name]: clampSource, [`${base}.def.lean`]: "" }, units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } }, [name]: { report: clampReport, gen: { [`${base}.def.lean`]: "" } } } });
+        try {
+            await withTools(() => inProject(cwd, async () => {
+                for (const mode of ["check", "prove"] as const) {
+                    // A file before it in the unit is no exception: nothing is generated for any file.
+                    const command = ls.commands[mode](unit({ source: "src/clamp.ts::clamp", files: ["src/clamp.ts", name] }));
+                    const ran = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+                    assert.equal(ran.code, 125, `${mode} of ${JSON.stringify(name)} is no contract checked:\n${ran.out}`);
+                    assert.match(ran.out, /holds a line break/, ran.out);
+                    assert.doesNotMatch(ran.out, /Built /, "lake builds nothing");
+                    assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), [], "lsc generates nothing");
+                }
+            }));
+        } finally { await rm(cwd, { recursive: true, force: true }); }
+    }
 });
 
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
@@ -2438,6 +2581,40 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         assert.match(cheats.out, /^SKIP {7}src\/pddlie\.ts:1 {2}\/\/@ skip leaves skipped out of what lsc verifies/m);
         assert.match(cheats.out, /^LEAN {7}«pddlie\.spec» axiom falsehood: /m);
         assert.match(cheats.out, /^LEAN {7}«pddlie\.proof» theorem lie\.spec: it depends on an axiom lsc didn't write for an extern: falsehood$/m);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: a unit whose files name their Lean modules with //@ lean-module proves, its refuted SPOT is refuted, and the CI steps regenerate, build and gate it, all under the names lsc gives the modules", { skip: real, timeout: 1_800_000 }, async () => {
+    const code = ["//@ lean-module pddrenamed", "//@ ensures \\result === x + 1", "export function inc(x: number): number {", "  return x + 1;", "}", ""].join("\n");
+    const spots = [
+        "import { inc } from \"./pddnamed\";", "//@ lean-module pddnamedspots", "",
+        "// pdd_spot: three comes back as four", "//@ ensures \\result === 4", "export function four(): number {", "  return inc(3);", "}", "",
+        "// pdd_refute: four_is_five", "//@ skip", "//@ ensures \\result === 5", "export function five(): number {", "  return inc(3);", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddrenamed.types", "pddrenamed.def", "pddrenamed.proof", "pddnamedspots.types", "pddnamedspots.def", "pddnamedspots.proof"], {
+        "pddnamed.ts": code,
+        "pddrenamed.proof.lean": "import «pddrenamed.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inc by\n  velvet_vcgen [inc] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inc])\n",
+        "pddnamed.test.ts": spots,
+        "pddnamedspots.proof.lean": "import «pddnamedspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct four by\n  velvet_vcgen [four] with (expose_names; try finish)\n  all_goals (simp only [Pure.four]; have := inc_spec 3; omega)\n",
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const proved = await run(ls.commands.prove(unit({ name: "pddnamed", source: "src/pddnamed.ts::inc", files: ["src/pddnamed.ts"] })));
+        assert.equal(proved.code, 0, proved.out);
+        assert.match(proved.out, /^proved {5}inc {2}src\/pddnamed\.ts {2}«pddrenamed\.proof» proves inc\.spec/m);
+        assert.match(proved.out, /^proved {5}four {2}src\/pddnamed\.test\.ts {2}«pddnamedspots\.proof» proves four\.spec/m);
+        assert.match(proved.out, /^refuted {4}five {2}src\/pddnamed\.test\.ts:13 /m);
+        assert.match(proved.out, /\ntrust account: justified\n/);
+        execFileSync("git", ["add", "-A"], { cwd });
+        for (const step of ls.ci.steps) {
+            const ran = await run(step.run);
+            assert.equal(ran.code, 0, `${step.name}: ${ran.out}`);
+            if (step.run.argv.join(" ").includes("trust-gate.mjs")) assert.match(ran.out, /^proved {5}inc {2}src\/pddnamed\.ts /m, "the CI gate finds the unit by its renamed .def.lean");
+        }
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

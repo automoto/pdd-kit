@@ -41,6 +41,7 @@ import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../p
 import { leavesFolder } from "../../leaves-folder.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { writeNewFile } from "../new-file.ts";
+import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
 
@@ -608,11 +609,14 @@ export async function lakePackage(file: string, root: string): Promise<string | 
 
 const leanParts = ["types", "def", "spec", "proof"] as const;
 
-/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
-async function leanModules(file: string): Promise<string[]> {
-  const base = file.replace(/\.[cm]?ts$/, "");
+/**
+ * The Lean modules beside the TypeScript file `file`, whose text is `text`, by name: each of its `.types`, `.def`, `.spec`
+ * and `.proof` files there is, named as lsc names them (see `leanBase`).
+ */
+async function leanModules(file: string, text: string): Promise<string[]> {
+  const base = leanBase(file, text);
   const modules: string[] = [];
-  for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
+  for (const part of leanParts) if (await readFile(leanFile(base, part)).then(() => true, () => false)) modules.push(leanModule(base, part));
   return modules;
 }
 
@@ -626,7 +630,7 @@ type BuiltProof = { pkg: string; lean: { lake: string; lean: string; env: NodeJS
  * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
  * in that package, with that Lean. The files are taken not to change while the gate runs.
  */
-async function buildProofs(files: readonly string[], root: string, run: Run, env: NodeJS.ProcessEnv, show: (path: string) => string): Promise<Map<string, BuiltProof | { problem: string }>> {
+async function buildProofs(files: readonly string[], texts: ReadonlyMap<string, string>, root: string, run: Run, env: NodeJS.ProcessEnv, show: (path: string) => string): Promise<Map<string, BuiltProof | { problem: string }>> {
   const proofs = new Map<string, BuiltProof | { problem: string }>();
   const packages = new Map<string, { problem: string } | { lean: BuiltProof["lean"]; files: { file: string; modules: string[] }[] }>();
   for (const file of files) {
@@ -638,7 +642,7 @@ async function buildProofs(files: readonly string[], root: string, run: Run, env
     }
     const plan = packages.get(pkg)!;
     if ("problem" in plan) proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
-    else plan.files.push({ file, modules: await leanModules(file) });
+    else plan.files.push({ file, modules: await leanModules(file, texts.get(file) ?? "") });
   }
   for (const [pkg, plan] of packages) {
     if ("problem" in plan) continue;
@@ -1099,7 +1103,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
   // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
   // in the files' order.
-  const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
+  const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
   const accounts = await eachAtMost(files, options.jobs ?? 1, async file => {
     const account = { lines: [] as string[], problems: 0 };
     const failed = (line: string) => { account.problems++; account.lines.push(line); };
@@ -1108,14 +1112,13 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (report === undefined || proof === undefined) return account;
     if ("problem" in proof) { failed(proof.problem); return account; }
     const { pkg, lean, modules } = proof;
-    const base = file.replace(/\.[cm]?ts$/, "");
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
     /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
+    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file)!)), "types")}\0${extern.flat}_spec`));
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
@@ -1569,11 +1572,10 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
   const whole = (why: string) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
   const dir = dirname(file);
-  // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
-  // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-  const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(writtenText(source))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
-  /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
-  const ownFile = (part: "spec" | "proof") => join(dirname(file), `${own}.${part}.lean`);
+  // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
+  const base = leanBase(file, writtenText(source));
+  const own = base.name;
+  const ownFile = (part: "spec" | "proof") => leanFile(base, part);
   // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
   // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
   const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;

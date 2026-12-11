@@ -7,6 +7,7 @@ import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
+import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
@@ -194,13 +195,70 @@ const checkouts: Command = {
 const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number): number {\n  return x + 1;\n}\n";
 
 /**
+ * The script the steps run under Node to list what git tracks, one path a line, each whole: with `defs`, every committed
+ * `.def.lean`; with `sources <folder>`, the folder's own `.ts`, `.mts` and `.cts` files (the folder matched literally,
+ * after any leading `./`, which git's own paths don't have). A file of the repository's root among the sources, and any
+ * path starting with `-`, comes as `./<path>`, so no path reads as an option; a name's own leading U+FEFF is kept. It
+ * reads `git ls-files -z` record by record and exits 2, listing nothing, when git fails, when a record has no NUL, or when
+ * a path it lists isn't UTF-8 or holds a line break, since the steps read one path a line.
+ */
+const listTracked = String.raw`const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));`;
+
+/**
+ * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
+ * `lean_base <file>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
+ * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it), and fails
+ * when it can't read the file, which may hold a directive;
+ * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
+ * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
+ * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
+ * `listTracked`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
+ * `lean_defs` lists every committed `.def.lean` the same way.
+ */
+export const leanBaseFunctions = [
+  "lean_base() {",
+  `  case "$1" in -*) set -- "./$1" ;; esac`,
+  // -a: a file grep would call binary (a NUL, a byte the locale can't read) is still read as text, as lsc reads it. A
+  // file grep can't read (its status 2) may hold a directive, so it fails, never read as one with none (status 1).
+  `  lean_name="$(grep -a -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null)" || [ "$?" -eq 1 ] || { printf '%s\\n' "$1 can't be read, so the name lsc gives its Lean files is unknown" >&2; return 1; }`,
+  `  lean_name="$(printf '%s\\n' "$lean_name" | head -n 1)"`,
+  `  if [ -n "$lean_name" ]; then printf '%s/%s\\n' "$(dirname "$1")" "\${lean_name#//@ lean-module }"; else printf '%s\\n' "\${1%.ts}"; fi`,
+  "}",
+  "lean_unit() {",
+  `  case "$1" in -*) set -- "./$1" ;; esac`,
+  '  lean_want="$(basename "$1" .def.lean)"',
+  sh`  lean_list="$(node -e ${listTracked} sources "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`.text,
+  `  printf '%s\\n' "$lean_list" | {`,
+  "    lean_found=",
+  "    while IFS= read -r lean_ts; do",
+  '      [ -n "$lean_ts" ] && [ -f "$lean_ts" ] || continue',
+  '      lean_b="$(lean_base "$lean_ts")" || exit 1',
+  `      [ "\${lean_b##*/}" = "$lean_want" ] || continue`,
+  `      [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }`,
+  '      lean_found="$lean_ts"',
+  "    done",
+  `    [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
+  "  }",
+  "}",
+  "lean_defs() {",
+  sh`  node -e ${listTracked} defs || { printf '%s\\n' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }`.text,
+  "}",
+  // The steps split a list of paths only at line breaks, with globbing off, so each path stays whole.
+  'lean_ifs="$IFS"',
+  "lean_nl='",
+  "'",
+];
+
+/**
  * Shell lines that add to `$mods` a Lake module target, `+«<name>.<part>»`, for each Lean file lsc and the prover keep
- * beside the TypeScript file `$f`: the generated types and def, and the hand-written spec and proof. lsc's module names
- * are the file names, flat, so the package finds them wherever the TypeScript lives.
+ * beside the TypeScript file `$f`: the generated types and def, and the hand-written spec and proof, named as lsc names
+ * them (see `lean_base`). lsc's module names are the file names, flat, so the package finds them wherever the
+ * TypeScript lives.
  */
 const addModules = [
-  'b="${f%.*}"',
-  'for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done',
+  'b="$(lean_base "$f")"',
+  // One target a line: a module whose name holds a space stays one target (see `buildTargets`).
+  'for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods$lean_nl+«$(basename "$b").${part}»"; done',
 ];
 
 /**
@@ -221,10 +279,13 @@ export const lakePackageFunction = [
   "}",
 ];
 
+/** Shell lines that make `$mods`, one target a line, the positional parameters, so lake is given each target whole. */
+const buildTargets = 'IFS="$lean_nl"; set -f; set -- $mods; IFS="$lean_ifs"; set +f';
+
 /** The pinned lake's `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
 const buildModules = (strict: boolean) => {
-  const build = '"$LAKE" build $mods';
-  return ['cd "$pkg"', ...pinnedLeanPackageLines(), ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
+  const build = '"$LAKE" build "$@"';
+  return ['cd "$pkg"', ...pinnedLeanPackageLines(), buildTargets, ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
 };
 
 /**
@@ -259,7 +320,8 @@ const ready: Command = {
  * lsc over each TypeScript file of a unit, wherever in the project it lives, and over its `<file>.test.ts` when that
  * holds proof-oriented tests (`pdd_spot`), then a build of the Lean modules beside each file in the unit's Lake package
  * (see `lake_package`). lsc failing to generate a file (its own failure, 1 to 125) ends the run with exit status 125, as
- * a check does that can't test what it was given: no contract was checked. Strict also fails on `declaration uses
+ * a check does that can't test what it was given: no contract was checked. So does a file whose path holds a line break,
+ * before anything runs, since its module's Lake target can't be kept whole. Strict also fails on `declaration uses
  * sorry`: lsc and a plain build exit 0 with one in the proof, and `lake build --wfail` fails on a warning a dependency
  * such as LemmaScript itself logs, so the build's output is read instead. Then strict runs the trust gate over the same
  * files (`pdd-kit tool lemmascript trust`, see trust.ts), and under CI (the CI variable set to anything but empty, 0 or
@@ -267,6 +329,7 @@ const ready: Command = {
  */
 function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean): Command {
   const files = unitFiles(unit);
+  const eachFile = `for f in ${files.map(shellQuote).join(" ")}; do`;
   return {
     argv: [posixSh, "-c", [
       "set -eu",
@@ -275,10 +338,17 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
+      ...leanBaseFunctions,
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
       'mods=""',
       "set --",
-      `for f in ${files.map(shellQuote).join(" ")}; do`,
+      'lean_cr="$(printf \'\\r\')"',
+      // A line break in a file's name would split its module's Lake target, and its test file's, in two: no contract is
+      // checked for the unit, so every file is checked before lsc generates anything.
+      eachFile,
+      '  case "$f" in *"$lean_nl"* | *"$lean_cr"*) printf \'%s\\n\' "$f: its path holds a line break, which can\'t be kept whole in the Lake target of its module, so nothing was generated or built: rename it" >&2; exit 125 ;; esac',
+      "done",
+      eachFile,
       '  t="${f%.*}.test.ts"',
       '  for g in "$f" "$t"; do',
       '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q pdd_spot "$g"; } || continue',
@@ -354,7 +424,15 @@ const regenerate: Command = {
     "set -eu",
     ...absolutePathLines,
     ...pinnedLscLines,
-    "git ls-files '*.def.lean' | while read -r generated; do source=\"${generated%.def.lean}.ts\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
+    ...leanBaseFunctions,
+    'lean_all="$(lean_defs)"',
+    'IFS="$lean_nl"; set -f',
+    'for generated in $lean_all; do',
+    '  IFS="$lean_ifs"; set +f',
+    '  source="$(lean_unit "$generated")"',
+    '  [ -z "$source" ] || [ ! -f "$source" ] || lsc gen --backend=lean "$source"',
+    "done",
+    'IFS="$lean_ifs"; set +f',
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
 };
@@ -364,20 +442,31 @@ const buildStrict: Command = {
     ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
+    ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    "for pkg in $(for g in $(git ls-files '*.def.lean'); do lake_package \"${g%.def.lean}.ts\"; done | sort -u); do",
+    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step, and
+    // kept whole as a positional parameter.
+    'lean_all="$(lean_defs)"',
+    "set --",
+    'IFS="$lean_nl"; set -f',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done',
+    'IFS="$lean_ifs"; set +f',
+    'lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"',
+    'IFS="$lean_nl"; set -f',
+    "for pkg in $lean_pkgs; do",
+    '  IFS="$lean_ifs"; set +f',
     '  mods=""',
-    "  for g in $(git ls-files '*.def.lean'); do",
-    '    f="${g%.def.lean}.ts"',
+    '  for f in "$@"; do',
     '    [ "$(lake_package "$f")" = "$pkg" ] || continue',
     ...addModules.map(line => `    ${line}`),
     "  done",
     '  echo "== $pkg"',
-    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry('"$LAKE" build $mods').split("\n")].join("\n")}
+    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), buildTargets, ...lakeBuildWithoutSorry('"$LAKE" build "$@"').split("\n")].join("\n")}
   ) || status=1`,
     '  cd "$top"',
     "done",
+    'IFS="$lean_ifs"; set +f',
     'exit "$status"',
   ].join("\n")],
 };
@@ -389,8 +478,12 @@ const trustGateStep: Command = {
     ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
+    ...leanBaseFunctions,
+    'lean_all="$(lean_defs)"',
     "set --",
-    "for g in $(git ls-files '*.def.lean'); do f=\"${g%.def.lean}.ts\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    'IFS="$lean_nl"; set -f',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || [ ! -f "$f" ] || set -- "$@" "$f"; done',
+    'IFS="$lean_ifs"; set +f',
     `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
   ].join("\n")],

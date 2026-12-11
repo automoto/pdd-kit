@@ -45,7 +45,7 @@ Several `requires`, `ensures` or `contract` lines on one function are read in or
 | `skip` | Leaves a statement or a top-level declaration out of the model entirely. |
 | `verify` | Selective mode: once one function in a file has it, `lsc` reads only the functions that do. |
 | `declare-type N { … }`, `declare-type N = T` | Declares a record type, or an alias, that `lsc` can't resolve from the imports itself. |
-| `lean-module <name>` | Names the file's Lean modules `<name>.types`, `<name>.def`, `<name>.spec` and `<name>.proof` instead of the file's basename, so two files with one basename don't collide in Lake's global module names. |
+| `lean-module <name>` | Names the file's Lean modules `<name>.types`, `<name>.def`, `<name>.spec` and `<name>.proof` instead of the file's basename, so two files with one basename don't collide in Lake's global module names. Their files are `<name>.<part>.lean` beside the TypeScript file, and check, prove, CI and the trust gate read them there. lsc takes the first `//@ lean-module` anywhere in the text, so write it once, on a line of its own. |
 | `backend <name>` | Restricts the file to one backend; a run with the other backend leaves the file out. |
 | `option <key> <value>` | Overrides one `lemmascript.json` setting for this file. |
 
