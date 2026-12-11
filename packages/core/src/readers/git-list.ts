@@ -1,10 +1,12 @@
 import { printedText } from "../workflows/lib/printed-path.ts";
+import { readEntries } from "./git-list-entries.ts";
 
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
  * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
- * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed. The
+ * listing is read by git-list-entries.ts's proved reader; the decoding and the words of each unread part are this file's.
  */
 
 /** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
@@ -18,15 +20,9 @@ export function readNulList(output: string | Uint8Array): { records: string[]; u
       return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
     }
   }
-  if (text === "") return { records: [], unread: [] };
-  const parts = text.split("\0");
-  const last = parts.pop()!;
+  const read = readEntries(text, "\0");
   const unread: string[] = [];
-  if (last !== "") unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
-  const records: string[] = [];
-  for (const [at, part] of parts.entries()) {
-    if (part === "") unread.push(`entry ${at + 1} is empty, which git never lists`);
-    else records.push(part);
-  }
-  return { records, unread };
+  if (read.rest !== "") unread.push(`"${printedText(read.rest)}" ends the listing without a NUL, so it may be cut short`);
+  for (const at of read.empties) unread.push(`entry ${at} is empty, which git never lists`);
+  return { records: read.records, unread };
 }

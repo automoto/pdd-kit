@@ -92,6 +92,11 @@ lean_lib DispatchRules where
   srcDir := "src/backends"
   roots := #[`«dispatch-rules.types», `«dispatch-rules.def», `«dispatch-rules.proof», `«dispatch-rules.test.types», `«dispatch-rules.test.def», `«dispatch-rules.test.proof»]
 
+-- src/readers/dotnet-sdk-lines.ts and its tests
+lean_lib DotnetSdkLines where
+  srcDir := "src/readers"
+  roots := #[`«dotnet-sdk-lines.types», `«dotnet-sdk-lines.def», `«dotnet-sdk-lines.spec», `«dotnet-sdk-lines.proof», `«dotnet-sdk-lines.test.def»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
@@ -126,6 +131,11 @@ lean_lib FstarRules where
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
+
+-- src/readers/git-list-entries.ts and its tests
+lean_lib GitListEntries where
+  srcDir := "src/readers"
+  roots := #[`«git-list-entries.types», `«git-list-entries.def», `«git-list-entries.spec», `«git-list-entries.proof», `«git-list-entries.test.def»]
 
 -- src/glibc-floor-rules.ts and its tests
 lean_lib GlibcFloorRules where

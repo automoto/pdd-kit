@@ -9945,14 +9945,106 @@ function readDepfile(dependencies, cwd) {
 return { readDepfile };
 })();
 
+// readers/git-list-entries.ts
+const module_readers_git_list_entries = (() => {
+/**
+ * The reading of a listing whose every entry ends with one separator, as plain functions of text with no regular
+ * expression and no split, so each is proved as written: readers/git-list.ts reads every NUL-separated listing git prints
+ * with `-z` (`git ls-files -z`, `git diff --name-only -z`) through them, with the NUL as the separator. Each entry ends
+ * with the separator, so it is read exactly as git names it; an empty entry is none git prints, and what follows the
+ * last separator is an entry cut short. The proofs hold for any separator, so the SPOTs below use `|` for git's NUL,
+ * which keeps the Lean lsc writes from them a text file. Lean counts a text in Unicode scalars and Node in UTF-16 code
+ * units; the entries come out the same either way, since a NUL is one code unit and nothing else is looked at.
+ */
+/**
+ * The reading of `text` from its character `i` on, with `entry` read since the last `separator`, `count` entries ended
+ * before it, and `records` and `empties` read so far: the separator ends the entry, which is a record unless it is
+ * empty, and the text's end leaves the entry read since the last separator over. The reader `readEntries` is held to this.
+ */
+//@ pure
+function entriesFrom(text, separator, i, entry, count, records, empties) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return { records, empties, rest: entry };
+    const c = text.slice(i, i + 1);
+    if (c !== separator)
+        return entriesFrom(text, separator, i + 1, entry + c, count, records, empties);
+    if (entry === "")
+        return entriesFrom(text, separator, i + 1, "", count + 1, records, [...empties, count + 1]);
+    return entriesFrom(text, separator, i + 1, "", count + 1, [...records, entry], empties);
+}
+/** A listing read: each entry the separator ended, in order, the empty ones by number, and what follows the last separator. */
+function readEntries(text, separator) {
+    // Any listing reads, in order, as each entry the separator ends, every non-empty one a record and every empty one unread, with an entry no separator ends left over.
+    //@ type i nat
+    //@ ensures \result === entriesFrom(text, separator, 0, "", 0, [], [])
+    //@ ensures \result.rest === "" <==> (text === "" || text.slice(text.length - 1, text.length) === separator)
+    //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
+    const records = [];
+    const empties = [];
+    let entry = "";
+    let count = 0;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant entriesFrom(text, separator, i, entry, count, records, empties) === entriesFrom(text, separator, 0, "", 0, [], [])
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c !== separator)
+            entry = entry + c;
+        else {
+            if (entry === "")
+                empties.push(count + 1);
+            else
+                records.push(entry);
+            count = count + 1;
+            entry = "";
+        }
+        i = i + 1;
+    }
+    return { records, empties, rest: entry };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by git-list-entries.test.ts.
+// They sit here, beside the reader their contracts name.
+// pdd_spot: a listing whose entries each end with the separator reads as those entries, in order, with nothing left over.
+//@ ensures \result === { records: ["a.c", "b c.c"], empties: [], rest: "" }
+function spotTwoEntries() {
+    return readEntries("a.c|b c.c|", "|");
+}
+// pdd_spot: an entry no separator ends is left over, never a record.
+//@ ensures \result === { records: ["a.c"], empties: [], rest: "b" }
+function spotCutShort() {
+    return readEntries("a.c|b", "|");
+}
+// pdd_spot: an empty entry is unread by its number, and the records around it keep their order.
+//@ ensures \result === { records: ["a", "b"], empties: [2], rest: "" }
+function spotEmptyEntry() {
+    return readEntries("a||b|", "|");
+}
+// pdd_spot: a name git prints with a line feed in it is one entry, read as git names it.
+//@ ensures \result === { records: ["a\nb.c"], empties: [], rest: "" }
+function spotLineFeedName() {
+    return readEntries("a\nb.c|", "|");
+}
+// pdd_spot: an empty listing has no entry and nothing left over.
+//@ ensures \result === { records: [], empties: [], rest: "" }
+function spotEmptyListing() {
+    return readEntries("", "|");
+}
+return { entriesFrom, readEntries, spotTwoEntries, spotCutShort, spotEmptyEntry, spotLineFeedName, spotEmptyListing };
+})();
+
 // readers/git-list.ts
 const module_readers_git_list = (() => {
 const { printedText } = module_workflows_lib_printed_path;
+const { readEntries } = module_readers_git_list_entries;
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
  * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
- * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed. The
+ * listing is read by git-list-entries.ts's proved reader; the decoding and the words of each unread part are this file's.
  */
 /** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
 function readNulList(output) {
@@ -9967,21 +10059,13 @@ function readNulList(output) {
             return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
         }
     }
-    if (text === "")
-        return { records: [], unread: [] };
-    const parts = text.split("\0");
-    const last = parts.pop();
+    const read = readEntries(text, "\0");
     const unread = [];
-    if (last !== "")
-        unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
-    const records = [];
-    for (const [at, part] of parts.entries()) {
-        if (part === "")
-            unread.push(`entry ${at + 1} is empty, which git never lists`);
-        else
-            records.push(part);
-    }
-    return { records, unread };
+    if (read.rest !== "")
+        unread.push(`"${printedText(read.rest)}" ends the listing without a NUL, so it may be cut short`);
+    for (const at of read.empties)
+        unread.push(`entry ${at} is empty, which git never lists`);
+    return { records: read.records, unread };
 }
 return { readNulList };
 })();
@@ -14350,24 +14434,276 @@ function readSourceRanges(text) {
 return { readSourceRanges };
 })();
 
+// readers/dotnet-sdk-lines.ts
+const module_readers_dotnet_sdk_lines = (() => {
+/**
+ * The reading of what `dotnet --list-sdks` prints, as plain functions of text with no regular expression, no split and no
+ * trim, so each is proved as written: the listing's lines, each trimmed as JavaScript's trim does and the empty ones
+ * left out, and of each line the SDK's version when it is `<version> [<folder>]`. readers/dotnet-sdks.ts reads every
+ * listing through them. Lean counts a text in Unicode scalars and Node in UTF-16 code units; the lines and versions come
+ * out the same either way, since every character the rules look at (a line feed, JavaScript's white space and line ends,
+ * a space, `[` and `]`) is one code unit, and nothing is compared by case.
+ */
+/**
+ * Whether `c` is one of the characters JavaScript's trim takes off a text's ends, which are also the ones its regular
+ * expressions read as white space (`\s`): its white space and line ends.
+ */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim and \s on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` ends a line for JavaScript's regular expressions, so that `.` doesn't match it. */
+function isLineEnd(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with what `.` matches on every code unit.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ type \result nat
+    //@ ensures \result >= 0
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
+}
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ type \result nat
+    //@ ensures \result >= 0
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    const start = firstKept(text, 0);
+    const stop = lastKept(text, start, text.length);
+    return text.slice(start, stop);
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    // Any text loses exactly the white space and line ends JavaScript's trim takes off its two ends, and keeps everything between.
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (isTrimSpace(text.slice(start, start + 1)) === false)
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (isTrimSpace(text.slice(end - 1, end)) === false)
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** Where `line`'s first trim space from `start` on is, or `line`'s length when there is none. */
+//@ pure
+function firstSpace(line, start) {
+    //@ type start nat
+    //@ type \result nat
+    //@ decreases line.length - start
+    if (start < line.length && !isTrimSpace(line.slice(start, start + 1)))
+        return firstSpace(line, start + 1);
+    return start;
+}
+/** Whether no character of `line` from `start` up to `end` ends a line. */
+//@ pure
+function noLineEnd(line, start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ decreases end - start
+    if (start >= end)
+        return true;
+    if (isLineEnd(line.slice(start, start + 1)))
+        return false;
+    return noLineEnd(line, start + 1, end);
+}
+/**
+ * The version a line names when it is `<version> [<folder>]`, as `/^(\S+) \[.+\]$/` reads it: the line up to its first
+ * white space, which must be a space, then `[`, at least one character that isn't a line end, and `]` at the line's end.
+ * Any other line names none, "". The reader `sdkVersion` is held to this.
+ */
+//@ pure
+function sdkVersionSpec(line) {
+    const w = firstSpace(line, 0);
+    if (w > 0 && w + 3 < line.length && line.slice(w, w + 2) === " [" && line.slice(line.length - 1, line.length) === "]" && noLineEnd(line, w + 2, line.length - 1))
+        return line.slice(0, w);
+    return "";
+}
+/** The version a line of `dotnet --list-sdks` names as `<version> [<folder>]`, or "" when the line isn't one. */
+function sdkVersion(line) {
+    // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
+    //@ type w nat
+    //@ type p nat
+    //@ type last nat
+    //@ ensures \result === sdkVersionSpec(line)
+    let w = 0;
+    while (w < line.length) {
+        //@ invariant w <= line.length
+        //@ invariant firstSpace(line, w) === firstSpace(line, 0)
+        //@ done_with firstSpace(line, 0) === w
+        //@ decreases line.length - w
+        if (isTrimSpace(line.slice(w, w + 1)))
+            break;
+        w = w + 1;
+    }
+    if (!(w > 0 && w + 3 < line.length && line.slice(w, w + 2) === " [" && line.slice(line.length - 1, line.length) === "]"))
+        return "";
+    // Where the folder's last character ends: the line's `]`.
+    const last = line.length - 1;
+    let ok = true;
+    let p = w + 2;
+    while (p < last) {
+        //@ invariant p <= last
+        //@ invariant (ok && noLineEnd(line, p, last)) === noLineEnd(line, w + 2, last)
+        //@ decreases last - p
+        if (isLineEnd(line.slice(p, p + 1)))
+            ok = false;
+        p = p + 1;
+    }
+    return ok ? line.slice(0, w) : "";
+}
+/** `listing` with `line` read after its lines: trimmed, left out when that leaves nothing, else its version or the line itself unread. */
+//@ pure
+function withLine(listing, line) {
+    if (trimSpec(line) === "")
+        return listing;
+    if (sdkVersionSpec(trimSpec(line)) !== "")
+        return { records: [...listing.records, sdkVersionSpec(trimSpec(line))], unread: listing.unread };
+    return { records: listing.records, unread: [...listing.unread, trimSpec(line)] };
+}
+/**
+ * The reading of `text` from its character `i` on, with `line` read since the last line feed and `listing` the lines
+ * before it: a line feed ends a line, and the text's end ends the last one. The reader `readSdkLines` is held to this.
+ */
+//@ pure
+function sdkListingFrom(text, i, line, listing) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return withLine(listing, line);
+    const c = text.slice(i, i + 1);
+    if (c === "\n")
+        return sdkListingFrom(text, i + 1, "", withLine(listing, line));
+    return sdkListingFrom(text, i + 1, line + c, listing);
+}
+/**
+ * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
+ * anything, trimmed, so a listing that can't be read is told from one that lists no SDK.
+ */
+function readSdkLines(text) {
+    // Any listing reads, line by line in order, as the version of each line that is a version and a bracketed folder, and every other line that isn't blank, unread.
+    //@ type i nat
+    //@ ensures \result === sdkListingFrom(text, 0, "", { records: [], unread: [] })
+    //@ ensures forall(k: nat, k < \result.records.length ==> \result.records[k] !== "")
+    const records = [];
+    const unread = [];
+    let line = "";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant sdkListingFrom(text, i, line, { records: records, unread: unread }) === sdkListingFrom(text, 0, "", { records: [], unread: [] })
+        //@ invariant forall(k: nat, k < records.length ==> records[k] !== "")
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "\n") {
+            const kept = trimmed(line);
+            if (kept !== "") {
+                const version = sdkVersion(kept);
+                if (version !== "")
+                    records.push(version);
+                else
+                    unread.push(kept);
+            }
+            line = "";
+        }
+        else
+            line = line + c;
+        i = i + 1;
+    }
+    const lastLine = trimmed(line);
+    if (lastLine !== "") {
+        const lastVersion = sdkVersion(lastLine);
+        if (lastVersion !== "")
+            records.push(lastVersion);
+        else
+            unread.push(lastLine);
+    }
+    return { records, unread };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by dotnet-sdk-lines.test.ts.
+// They sit here, beside the readers their contracts name.
+// pdd_spot: a line `<version> [<folder>]` names its SDK by version.
+//@ ensures \result === { records: ["8.0.100"], unread: [] }
+function spotOneSdk() {
+    return readSdkLines("8.0.100 [/usr/share/dotnet/sdk]\n");
+}
+// pdd_spot: Windows line ends and the spaces around a line are no part of it.
+//@ ensures \result === { records: ["8.0.100", "10.0.100"], unread: [] }
+function spotWindowsLines() {
+    return readSdkLines("  8.0.100 [C:\\Program Files\\dotnet\\sdk]\r\n10.0.100 [C:\\x]  \r\n");
+}
+// pdd_spot: a line that isn't a version and a folder is unread, as trimmed, never read as an SDK.
+//@ ensures \result === { records: [], unread: ["Welcome to .NET!"] }
+function spotNotAnSdk() {
+    return readSdkLines(" Welcome to .NET! \n");
+}
+// pdd_spot: blank lines are neither SDKs nor unread.
+//@ ensures \result === { records: [], unread: [] }
+function spotBlankLines() {
+    return readSdkLines("\n \t\n\n");
+}
+// pdd_spot: the white space after the version must be a space.
+//@ ensures \result === ""
+function spotTabBeforeFolder() {
+    return sdkVersion("8.0.100\t[x]");
+}
+// pdd_spot: the folder holds at least one character.
+//@ ensures \result === ""
+function spotEmptyFolder() {
+    return sdkVersion("8.0.100 []");
+}
+// pdd_spot: the folder may hold spaces and brackets, as long as the line ends with `]`.
+//@ ensures \result === "8.0.100"
+function spotSpacedFolder() {
+    return sdkVersion("8.0.100 [/a b/[c]]");
+}
+return { isTrimSpace, isLineEnd, firstKept, lastKept, trimSpec, trimmed, firstSpace, noLineEnd, sdkVersionSpec, sdkVersion, withLine, sdkListingFrom, readSdkLines, spotOneSdk, spotWindowsLines, spotNotAnSdk, spotBlankLines, spotTabBeforeFolder, spotEmptyFolder, spotSpacedFolder };
+})();
+
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
 const { printedText } = module_workflows_lib_printed_path;
+const { readSdkLines } = module_readers_dotnet_sdk_lines;
 /**
  * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
- * anything, so a listing that can't be read is told from one that lists no SDK.
+ * anything, so a listing that can't be read is told from one that lists no SDK. The lines are read by dotnet-sdk-lines.ts's
+ * proved reader; the words of each unread line are this file's.
  */
 function readDotnetSdks(listing) {
-    const records = [];
-    const unread = [];
-    for (const line of listing.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
-        const listed = /^(\S+) \[.+\]$/.exec(line);
-        if (listed)
-            records.push(listed[1]);
-        else
-            unread.push(`"${printedText(line)}" isn't an SDK's version and folder`);
-    }
-    return { records, unread };
+    const read = readSdkLines(listing);
+    return { records: read.records, unread: read.unread.map(line => `"${printedText(line)}" isn't an SDK's version and folder`) };
 }
 return { readDotnetSdks };
 })();
