@@ -9,13 +9,69 @@
  * which the TLA+ backend's tests run. The lines only join the caller's words with fixed ASCII text, so Lean's characters
  * and JavaScript's UTF-16 give the same text; the committed Node test checks the caller's words on astral characters
  * and lone surrogates.
+ *
+ * scripts/tools/palcs/fetch.mjs downloads with Node rather than sh: it asks `fetchTakesArguments` whether it takes its
+ * arguments and `wrongDigests` which of the download's digests aren't the pinned ones, and removes the download unless
+ * none is. The transfer, the hashing and the disk stay its own. These rules compare whole strings and test only single
+ * ASCII characters and fixed ASCII text, so they answer alike on Lean's characters and JavaScript's UTF-16, which the
+ * committed Node test checks too.
  */
+
+import { isLowerHexDigit, isPinnedSha256 } from "./artifact-rules.ts";
 
 /** Whether a file is the pinned one: its SHA-256 could be read (`read`), and what was read (`found`) is `pinned` exactly. */
 export function matchesPin(read: boolean, found: string, pinned: string): boolean {
   // A pinned file counts as installed only when its SHA-256 could be read and equals the pinned one exactly
   //@ ensures \result <==> (read && found === pinned)
   return read && found === pinned;
+}
+
+/** Whether `s` is a SHA-512 as a pin gives one, 128 lowercase hex digits: what `/^[0-9a-f]{128}$/` matches. */
+export function isPinnedSha512(s: string): boolean {
+  //@ type i nat
+  // Note: the pin's shape, which the fetch's argument rule reads.
+  //@ ensures \result <==> (s.length === 128 && forall(k: nat, k < 128 ==> isLowerHexDigit(s.slice(k, k + 1))))
+  if (s.length !== 128) return false;
+  let ok = true;
+  let i = 0;
+  while (ok && i < 128) {
+    //@ invariant i <= 128
+    //@ invariant ok <==> forall(k: nat, k < i ==> isLowerHexDigit(s.slice(k, k + 1)))
+    //@ decreases 128 - i
+    if (!isLowerHexDigit(s.slice(i, i + 1))) ok = false;
+    i = i + 1;
+  }
+  return ok;
+}
+
+/**
+ * Whether palcs's fetch.mjs takes its arguments: the URL to download, the file to write, the pinned SHA-256 and, when
+ * `sha512Given`, the pinned SHA-512; each "" when missing.
+ */
+export function fetchTakesArguments(url: string, out: string, sha256: string, sha512: string, sha512Given: boolean): boolean {
+  // A palcs download is fetched only from an https URL into a named file, against a SHA-256 of 64 lowercase hex digits and any SHA-512 given of 128
+  //@ ensures \result <==> (url.slice(0, 8) === "https://" && out !== "" && sha256.length === 64 && forall(k: nat, k < 64 ==> isLowerHexDigit(sha256.slice(k, k + 1))) && (!sha512Given || (sha512.length === 128 && forall(k: nat, k < 128 ==> isLowerHexDigit(sha512.slice(k, k + 1))))))
+  return url.slice(0, 8) === "https://" && out !== "" && isPinnedSha256(sha256) && (!sha512Given || isPinnedSha512(sha512));
+}
+
+/**
+ * Which of a download's digests aren't the pinned ones, by name: "sha256" when `found256` isn't `pinned256`, then
+ * "sha512" when a SHA-512 is pinned (`sha512Pinned`) and `found512` isn't `pinned512`.
+ */
+export function wrongDigests(found256: string, pinned256: string, found512: string, pinned512: string, sha512Pinned: boolean): string[] {
+  // A palcs download is kept only when its SHA-256, and its SHA-512 when one is pinned, are the pinned ones
+  //@ ensures \result.length === 0 <==> (found256 === pinned256 && (!sha512Pinned || found512 === pinned512))
+  // Note: each wrong digest is named once, the SHA-256 first.
+  //@ ensures \result.length <= 2
+  //@ ensures \result.length === 2 <==> (found256 !== pinned256 && sha512Pinned && found512 !== pinned512)
+  //@ ensures found256 !== pinned256 ==> \result[0] === "sha256"
+  //@ ensures (sha512Pinned && found512 !== pinned512) ==> (0 < \result.length && \result[\result.length - 1] === "sha512")
+  const wrong256 = !matchesPin(true, found256, pinned256);
+  const wrong512 = sha512Pinned && !matchesPin(true, found512, pinned512);
+  if (wrong256 && wrong512) return ["sha256", "sha512"];
+  if (wrong256) return ["sha256"];
+  if (wrong512) return ["sha512"];
+  return [];
 }
 
 /**

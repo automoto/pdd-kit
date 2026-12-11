@@ -57,3 +57,83 @@ method spotJarInstall  returns (res : Array String)
   ensures ensures_2: (res[4]! = "mv tla2tools.jar.part tla2tools.jar" : Prop)
   do
     return Pure.spotJarInstall
+
+method spotLowerHexDigit  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLowerHexDigit
+
+method spotSha512Pin  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotSha512Pin
+
+method spotSha512Shape  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotSha512Shape
+
+method spotRuntimeFetched  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotRuntimeFetched
+
+method spotNoSha512Fetched  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotNoSha512Fetched
+
+method spotHttpNotFetched  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotHttpNotFetched
+
+method spotNoFileNotFetched  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotNoFileNotFetched
+
+method spotBadSha256NotFetched  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotBadSha256NotFetched
+
+method spotBadSha512NotFetched  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotBadSha512NotFetched
+
+method spotBothDigestsPinned  returns (res : Array String)
+  ensures ensures_1: (res.size = 0 : Prop)
+  do
+    return Pure.spotBothDigestsPinned
+
+method spotWrongSha256  returns (res : Array String)
+  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_2: (res[0]! = "sha256" : Prop)
+  do
+    return Pure.spotWrongSha256
+
+method spotWrongSha512  returns (res : Array String)
+  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_2: (res[0]! = "sha512" : Prop)
+  do
+    return Pure.spotWrongSha512
+
+method spotBothWrong  returns (res : Array String)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = "sha256" : Prop)
+  ensures ensures_3: (res[1]! = "sha512" : Prop)
+  do
+    return Pure.spotBothWrong
+
+method spotUnpinnedSha512  returns (res : Array String)
+  ensures ensures_1: (res.size = 0 : Prop)
+  do
+    return Pure.spotUnpinnedSha512
+
+method spotDigestCaseCounts  returns (res : Array String)
+  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_2: (res[0]! = "sha256" : Prop)
+  do
+    return Pure.spotDigestCaseCounts

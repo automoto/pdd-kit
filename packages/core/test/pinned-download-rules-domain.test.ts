@@ -4,7 +4,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { matchesPin, pinnedInstallLines, verifiedDownloadLines } from "../src/backends/pinned-download-rules.ts";
+import { fetchTakesArguments, isPinnedSha512, matchesPin, pinnedInstallLines, verifiedDownloadLines, wrongDigests } from "../src/backends/pinned-download-rules.ts";
 import { apalachePin, tlaToolsPin, verifiedDownload } from "../src/backends/tla/pins.ts";
 import { shellQuote } from "../src/shell-lines.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -38,6 +38,26 @@ test("the pinned download rules keep their contracts in Node on edge words, lone
   for (const found of words) for (const pinned of words) {
     assert.equal(matchesPin(true, found, pinned), found === pinned);
     assert.equal(matchesPin(false, found, pinned), false);
+  }
+});
+
+test("the fetch's rules keep their contracts in Node on edge words, lone surrogates included", () => {
+  const sha256 = "0".repeat(64);
+  const sha512 = "0".repeat(128);
+  for (const word of words) {
+    // A URL starts with https:// as eight UTF-16 units exactly when it does as eight characters.
+    assert.equal(fetchTakesArguments(`https://${word}`, "out", sha256, "", false), true, JSON.stringify(word));
+    assert.equal(fetchTakesArguments(`${word}https://`, "out", sha256, "", false), word === "", JSON.stringify(word));
+    assert.equal(fetchTakesArguments("https://", word, sha256, "", false), word !== "", JSON.stringify(word));
+    // No edge word is one hex digit, so one in a digest's last place, whatever its length in UTF-16, breaks the digest.
+    assert.equal(fetchTakesArguments("https://", "out", sha256.slice(1) + word, "", false), false, JSON.stringify(word));
+    assert.equal(fetchTakesArguments("https://", "out", sha256, sha512.slice(1) + word, true), false, JSON.stringify(word));
+    assert.equal(isPinnedSha512(sha512.slice(1) + word), false, JSON.stringify(word));
+  }
+  for (const found of words) for (const pinned of words) {
+    const wrong = found === pinned ? [] : ["sha256", "sha512"];
+    assert.deepEqual(wrongDigests(found, pinned, found, pinned, true), wrong, JSON.stringify([found, pinned]));
+    assert.deepEqual(wrongDigests(found, pinned, found, pinned, false), wrong.slice(0, 1), JSON.stringify([found, pinned]));
   }
 });
 

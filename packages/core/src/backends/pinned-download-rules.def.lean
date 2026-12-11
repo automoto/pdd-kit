@@ -3,6 +3,7 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «pinned-download-rules.types»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
@@ -10,6 +11,44 @@ method matchesPin (read : Bool) (found : String) (pinned : String) returns (res 
   ensures ensures_1: (res ↔ read ∧ found = pinned : Prop)
   do
     return Pure.matchesPin read found pinned
+
+method isPinnedSha512 (s : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ s.length = 128 ∧ (∀ k : Nat, k < 128 → isLowerHexDigit (JSString.slice s k (k + 1))) : Prop)
+  do
+    if s.length ≠ 128 then
+      return false
+    let mut ok : Bool := true
+    let mut i : Nat := 0
+    while ok && i < 128
+      invariant invariant_1: (i ≤ 128 : Prop)
+      invariant invariant_2: (ok ↔ (∀ k : Nat, k < i → isLowerHexDigit (JSString.slice s k (k + 1))) : Prop)
+      decreasing 128 - i
+    do
+      if !(isLowerHexDigit (JSString.slice s i (i + 1))) then
+        ok := false
+      i := i + 1
+    return ok
+
+method fetchTakesArguments (url : String) (out : String) (sha256 : String) (sha512 : String) (sha512Given : Bool) returns (res : Bool)
+  ensures ensures_1: (res ↔ JSString.slice url 0 8 = "https://" ∧ out ≠ "" ∧ sha256.length = 64 ∧ (∀ k : Nat, k < 64 → isLowerHexDigit (JSString.slice sha256 k (k + 1))) ∧ (¬(sha512Given) ∨ sha512.length = 128 ∧ (∀ k : Nat, k < 128 → isLowerHexDigit (JSString.slice sha512 k (k + 1)))) : Prop)
+  do
+    let mut _branch1 : Bool := JSString.slice url 0 8 = "https://" && out ≠ "" && isPinnedSha256 sha256
+    if _branch1 then
+      let mut _branch0 : Bool := !(sha512Given)
+      if !(_branch0) then
+        let _t0 ← isPinnedSha512 sha512
+        _branch0 := _t0
+      _branch1 := _branch0
+    return _branch1
+
+method wrongDigests (found256 : String) (pinned256 : String) (found512 : String) (pinned512 : String) (sha512Pinned : Bool) returns (res : Array String)
+  ensures ensures_1: (res.size = 0 ↔ found256 = pinned256 ∧ (¬(sha512Pinned) ∨ found512 = pinned512) : Prop)
+  ensures ensures_2: (res.size ≤ 2 : Prop)
+  ensures ensures_3: (res.size = 2 ↔ found256 ≠ pinned256 ∧ sha512Pinned ∧ found512 ≠ pinned512 : Prop)
+  ensures ensures_4: (found256 ≠ pinned256 → res[0]! = "sha256" : Prop)
+  ensures ensures_5: (sha512Pinned → found512 ≠ pinned512 → 0 < res.size ∧ res[res.size - 1]! = "sha512" : Prop)
+  do
+    return Pure.wrongDigests found256 pinned256 found512 pinned512 sha512Pinned
 
 method verifiedDownloadLines (part : String) (file : String) (url : String) (sha256 : String) returns (res : Array String)
   ensures ensures_1: (res.size = 4 : Prop)

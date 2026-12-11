@@ -75,7 +75,9 @@ The workflow sets these environment variables:
 
 For `palcs/`, `build.sh` downloads Microsoft's archive of the .NET SDK that `palcsSdkPin` names. It checks the archive
 by its SHA-256 and SHA-512 before it unpacks it, builds pal-csharp with that SDK alone, and records the archive as a
-build input.
+build input. It downloads the .NET runtime with `palcs/fetch.mjs`, which keeps a download only from an https URL whose
+SHA-256, and SHA-512 when one is pinned, are the pinned ones. Which arguments it takes and which digests are wrong are
+`packages/core/src/backends/pinned-download-rules.ts`'s proved rules. A run that fails leaves no file where it writes.
 
 The script does these things:
 

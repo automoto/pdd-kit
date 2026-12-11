@@ -27,3 +27,15 @@ prove_correct pinnedInstallLines by
     rw [getElem!_pos _ (k + 5) (by simp [hs]; omega), getElem!_pos _ k hk]
     rw [Array.getElem_append_right (by simp [hs])]
     congr 1
+
+prove_correct isPinnedSha512 by
+  velvet_vcgen [isPinnedSha512] with (expose_names; try finish)
+
+prove_correct fetchTakesArguments by
+  velvet_vcgen [fetchTakesArguments] with (expose_names; try finish)
+
+prove_correct wrongDigests by
+  velvet_vcgen [wrongDigests] with (expose_names; try finish)
+  all_goals
+    simp only [Pure.wrongDigests, Pure.matchesPin]
+    by_cases h1 : found256 = pinned256 <;> by_cases h2 : found512 = pinned512 <;> cases sha512Pinned <;> simp_all
