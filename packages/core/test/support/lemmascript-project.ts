@@ -77,6 +77,10 @@ export type FakeUnit = {
   report: unknown;
   refuse?: string;
   gen?: Record<string, string>;
+  /** One other way gen tries to change the file system or start a program, by name (see the fake lsc's `attempts`). */
+  attempt?: string;
+  /** Paths gen says it wrote without writing them, with a line of a made-up nonce. */
+  say?: string[];
   /** What `lsc info --typed` prints: the unit's Typed IR summary, with its type declarations. */
   info?: unknown;
   claims?: unknown;

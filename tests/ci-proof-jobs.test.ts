@@ -47,8 +47,8 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       why: "on the first runner only, Mathlib's prebuilt files for the faithful subset's evidence below, when this runner had no unit to prove: a speed-up, not a check",
     }, {
       before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
-      add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts" },
-      why: "on the first runner only, the faithful subset's Node-against-Lean evidence, which needs the pinned lsc and the built LemmaScript checkout this job sets up",
+      add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts packages/core/test/lemmascript-gen-capture.test.ts" },
+      why: "on the first runner only, the faithful subset's Node-against-Lean evidence, and the check that the Lean generateLean captures from the pinned lsc gen, which never writes into the project, is byte for byte what lsc gen writes; both need the pinned lsc and the built LemmaScript checkout this job sets up",
     }],
   },
   "proofs-verus": {

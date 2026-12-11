@@ -1058,7 +1058,7 @@ jobs:
 
       - name: Run Node against the pinned lsc's Lean on the faithful subset
         if: matrix.shard == 1
-        run: node --test packages/core/test/lemmascript-faithful-differential.test.ts
+        run: node --test packages/core/test/lemmascript-faithful-differential.test.ts packages/core/test/lemmascript-gen-capture.test.ts
         env:
           PDD_KIT_REAL_LEMMASCRIPT: '1'
           PDD_KIT_LEMMASCRIPT_CHECKOUT: ${{ github.workspace }}/.pdd-kit/vendor/LemmaScript
