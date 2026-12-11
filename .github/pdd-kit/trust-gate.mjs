@@ -12228,8 +12228,9 @@ const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
  * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
  * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
- * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
- * message, so what Lean said can't be read.
+ * information and warnings are left out. `malformed` names the first line that is a message Lean can't have printed
+ * whole: one that starts as a JSON object and isn't JSON, which may be about any file, or one about `path` that doesn't
+ * have the shape Lean gives a message. Either way what Lean said can't be read.
  */
 function leanMessages(stdout, path) {
     const names = new Set([path]);
@@ -12241,8 +12242,10 @@ function leanMessages(stdout, path) {
     }
     const messages = [];
     const elsewhere = [];
-    let malformed = false;
-    for (const line of stdout.split("\n")) {
+    let malformed;
+    /** What line `at` (from 0) is, as the account says it: its number, why, and its first 80 characters, each control written out. */
+    const quoted = (at, why, line) => `line ${at + 1} ${why}: ${printedTail(line.slice(0, 80))}`;
+    for (const [at, line] of stdout.split("\n").entries()) {
         if (!line.startsWith("{"))
             continue;
         let value;
@@ -12250,6 +12253,7 @@ function leanMessages(stdout, path) {
             value = JSON.parse(line);
         }
         catch {
+            malformed ??= quoted(at, "isn't JSON", line);
             continue;
         }
         const message = value;
@@ -12261,7 +12265,7 @@ function leanMessages(stdout, path) {
             continue;
         }
         if (read === undefined)
-            malformed = true;
+            malformed ??= quoted(at, "isn't one of Lean's messages", line);
         else
             messages.push(read);
     }
@@ -12638,8 +12642,8 @@ async function refuteCheck(options) {
             const read = leanMessages(built.stdout, path);
             const error = read.messages.find(message => message.severity === "error");
             const other = read.elsewhere[0];
-            if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
-                return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
+            if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed !== undefined)
+                return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : read.malformed !== undefined ? `a message Lean printed doesn't have the shape of one: ${read.malformed}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
         }
         const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
         /** Where the proof file holds the 1-based `line`. */
@@ -12714,8 +12718,8 @@ async function refuteCheck(options) {
         const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
         const read = leanMessages(ran.stdout, paths.check);
         const errors = read.messages.filter(message => message.severity === "error");
-        if (read.malformed)
-            return whole("a message Lean printed about the check doesn't have the shape of one");
+        if (read.malformed !== undefined)
+            return whole(`a message Lean printed about the check doesn't have the shape of one: ${read.malformed}`);
         if (read.elsewhere.length)
             return whole(`Lean reports an error in ${shown(read.elsewhere[0].file)}, not the check: ${shown(read.elsewhere[0].text)}`);
         if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0))

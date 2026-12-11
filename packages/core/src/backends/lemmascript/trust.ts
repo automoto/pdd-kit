@@ -1407,10 +1407,11 @@ type LeanMessage = { severity: string; line: number; column: number; text: strin
  * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
  * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
  * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
- * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
- * message, so what Lean said can't be read.
+ * information and warnings are left out. `malformed` names the first line that is a message Lean can't have printed
+ * whole: one that starts as a JSON object and isn't JSON, which may be about any file, or one about `path` that doesn't
+ * have the shape Lean gives a message. Either way what Lean said can't be read.
  */
-function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: boolean } {
+function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: string | undefined } {
   const names = new Set([path]);
   try {
     names.add(realPathAsStored(path));
@@ -1419,13 +1420,16 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
   }
   const messages: LeanMessage[] = [];
   const elsewhere: (LeanMessage & { file: string })[] = [];
-  let malformed = false;
-  for (const line of stdout.split("\n")) {
+  let malformed: string | undefined;
+  /** What line `at` (from 0) is, as the account says it: its number, why, and its first 80 characters, each control written out. */
+  const quoted = (at: number, why: string, line: string) => `line ${at + 1} ${why}: ${printedTail(line.slice(0, 80))}`;
+  for (const [at, line] of stdout.split("\n").entries()) {
     if (!line.startsWith("{")) continue;
     let value: unknown;
     try {
       value = JSON.parse(line);
     } catch {
+      malformed ??= quoted(at, "isn't JSON", line);
       continue;
     }
     const message = value as { fileName?: unknown; severity?: unknown; pos?: { line?: unknown; column?: unknown }; data?: unknown };
@@ -1435,7 +1439,7 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
       if (typeof message?.fileName === "string" && message.severity === "error") elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
       continue;
     }
-    if (read === undefined) malformed = true;
+    if (read === undefined) malformed ??= quoted(at, "isn't one of Lean's messages", line);
     else messages.push(read);
   }
   return { messages, elsewhere, malformed };
@@ -1820,7 +1824,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
       const read = leanMessages(built.stdout, path);
       const error = read.messages.find(message => message.severity === "error");
       const other = read.elsewhere[0];
-      if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed) return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
+      if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed !== undefined) return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : read.malformed !== undefined ? `a message Lean printed doesn't have the shape of one: ${read.malformed}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
     }
 
     const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
@@ -1890,7 +1894,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
     const read = leanMessages(ran.stdout, paths.check);
     const errors = read.messages.filter(message => message.severity === "error");
-    if (read.malformed) return whole("a message Lean printed about the check doesn't have the shape of one");
+    if (read.malformed !== undefined) return whole(`a message Lean printed about the check doesn't have the shape of one: ${read.malformed}`);
     if (read.elsewhere.length) return whole(`Lean reports an error in ${shown(read.elsewhere[0]!.file)}, not the check: ${shown(read.elsewhere[0]!.text)}`);
     if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0)) return whole(`lake lean exited ${ran.code ?? "without starting"} with ${errors.length} error(s): ${tail(ran)}`);
     const inside = (message: LeanMessage, at: { start: number; end: number }) => message.line >= at.start && message.line <= at.end;

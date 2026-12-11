@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -1860,6 +1860,170 @@ test("LemmaScript: the account is a ledger's, each function lsc extracts and eac
   assert.equal(unbuilt.ok, false, unbuilt.text);
   assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}audit src\/bump\.ts: the tools' output holds no evidence for it$/m, "a file whose audit never ran has its audit left without evidence");
   assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: /m);
+});
+
+// The evidence-ablation suite for LemmaScript's account. On a unit the account justifies (a file, its test with a SPOT
+// and a refuted SPOT), one run of a tool is changed at a time: its exit status, a line nothing reads added to what it
+// prints, or, for Lean's audit, each line it prints taken away; or one construct the soundness checks refuse is added
+// to the unit. Every variant must leave the account unjustified, print the lines that name why, and count exactly the
+// problems it causes: a verdict that still holds rests on something other than the evidence it names.
+const lemmascriptUnit = {
+  "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+  "src/clamp.ts": "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n",
+  "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+  "src/clamp.test.ts": [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n"),
+  "src/clampspots.spec.lean": "import «clampspots.types»\n",
+  "src/clampspots.def.lean": "",
+  "src/clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+};
+const lemmascriptAnswers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { clampspots: provedAudit("clampspots", "inside"), clamp: provedAudit("clamp", "clamp") }, files: ["src/clamp.ts", "src/clamp.test.ts"] };
+type RunResult = Awaited<ReturnType<Run>>;
+/**
+ * One variant: a change to every run of one tool that `run` names (by `lemmascriptRunKey`), to one source file and what
+ * lsc and Lean report of it (`answers`), or to the account's options; the lines it must cause, and how many problems the
+ * account must count, each line's and no other.
+ */
+type LemmascriptAblation = { name: string; run?: string; change?: (result: RunResult, env: NodeJS.ProcessEnv | undefined) => RunResult; source?: { file: string; change: (text: string) => string }; answers?: Partial<Parameters<typeof fakeRun>[0]>; options?: Partial<Parameters<typeof lemmascriptTrust>[0]>; shows: RegExp[]; problems: number; windows?: true };
+/** Which tool run `argv` is, by what it runs on, the same every account: a refuted SPOT check's scratch copy is `<copy>`. */
+const lemmascriptRunKey = (argv: readonly string[]): string => {
+  const [tool, command] = argv;
+  const name = (path: string) => basename(path).replace(/^pdd-kit-refute-\d+-[0-9a-f]+/, "<copy>");
+  if (tool === "lsc") return `lsc ${command} ${name(argv.at(-1)!)}`;
+  if (tool === pinnedLake() && command === "lean") return `lake lean ${name(argv[2]!)}`;
+  if (tool === pinnedLake() && command === "env") return basename(argv[4]!) === "PddKitAudit.lean" ? `audit ${argv[5]}` : `lake env lean --run ${basename(argv[4]!)}`;
+  if (tool === pinnedLake()) return `lake ${command}`;
+  return `${basename(tool!).replace(/\.exe$/i, "")} ${command}`;
+};
+
+/** Runs each of `ablations` on the unit, in one project, and checks it leaves the project as it found it. */
+async function lemmascriptAblations(t: TestContext, ablations: readonly LemmascriptAblation[]): Promise<void> {
+  // At its real path, as the system names it: the stand-in lake names a file by Node's realpathSync, which on Windows
+  // keeps an 8.3 short name in the temporary folder that the account's own real path writes out in full.
+  const root = realpathSync.native(await project(t, lemmascriptUnit));
+  const account = (run: Run, options: Partial<Parameters<typeof lemmascriptTrust>[0]> = {}) => lemmascriptTrust({ files: lemmascriptAnswers.files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run, ...options });
+  const whole: string[] = [];
+  const justified = await account(async (argv, cwd, env) => {
+    whole.push(lemmascriptRunKey(asLsc(argv)));
+    return fakeRun(lemmascriptAnswers)(argv, cwd, env);
+  });
+  assert.equal(justified.text.split("\n").at(-1), "trust account: justified", justified.text);
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    if (ablation.run !== undefined) assert.ok(whole.includes(ablation.run), `${ablation.name}: the account runs ${ablation.run}; it ran ${whole.join(", ")}`);
+    const path = ablation.source === undefined ? undefined : join(root, ablation.source.file);
+    const text = path === undefined ? undefined : await readFile(path, "utf8");
+    if (path !== undefined) await writeFile(path, ablation.source!.change(text!));
+    let applied = 0;
+    const result = await account(async (argv, cwd, env) => {
+      const answer = await fakeRun({ ...lemmascriptAnswers, ...ablation.answers })(argv, cwd, env);
+      if (ablation.run === undefined || lemmascriptRunKey(asLsc(argv)) !== ablation.run) return answer;
+      applied++;
+      return ablation.change!(answer, env);
+    }, ablation.options);
+    const counted = result.text.split("\n").at(-1) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (ablation.run !== undefined && applied === 0) held.push(`${ablation.name}: the run never came`);
+    else if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    if (path !== undefined) await writeFile(path, text!);
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
+}
+
+const exits = (result: RunResult): RunResult => ({ ...result, code: 1, stderr: `${result.stderr}error: stopped\n` });
+const unreadLine = (result: RunResult): RunResult => ({ ...result, stdout: `${result.stdout}\na line nothing reads\n` });
+/** What a run printed, its line `at` (from 0, among the lines that aren't blank) taken away. */
+const without = (at: number) => (result: RunResult): RunResult => {
+  const lines = result.stdout.split("\n").filter(line => line.trim());
+  return { ...result, stdout: [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n") };
+};
+
+test("LemmaScript, evidence ablation, before Lean: lsc's reports of each file, each soundness check's run of lsc, git's list of files, and each construct the soundness checks refuse, changed or added in turn, leave the account unjustified, naming why", async t => {
+  const nonce = (env: NodeJS.ProcessEnv | undefined) => env!.PDD_KIT_LSC_GEN_NONCE!;
+  /** A third file beside the two lsc gen writes, as the capture would see it: clamp.extra.lean, in their folder. */
+  const beside = (result: RunResult, env: NodeJS.ProcessEnv | undefined) => join(dirname((JSON.parse(result.stdout.split("\n")[0]!.slice(nonce(env).length + 1)) as { path: string }).path), "clamp.extra.lean");
+  const unsound = (file: string, detail: string) => new RegExp(`^UNSOUND {4}${file.replaceAll(".", "\\.")} {2}${detail}`, "m");
+  const refuses = (detail: string) => unsound("src/clamp.ts", `lsc gen: lsc gen --backend=lean refuses it: ${detail}`);
+  const ablations: LemmascriptAblation[] = [
+    // A file lsc can't extract is no source the account checked; its test's import of it is then an assumption.
+    ...[["clamp.ts", 3], ["clamp.test.ts", 2]].flatMap(([file, problems]): LemmascriptAblation[] => {
+      const shown = `src/${file}`.replaceAll(".", "\\.");
+      const skipped = new RegExp(`^SKIPPED {4}${shown}: no obligation was enumerated from it`, "m");
+      const imported = file === "clamp.ts" ? [/^MISSING {4}imported clamp, which no file this gate checks proves .* {2}src\/clamp\.test\.ts:1 /m] : [];
+      return [
+        { name: `lsc extract of ${file} exiting 1`, ...file === "clamp.ts" ? { windows: true as const } : {}, run: `lsc extract ${file}`, change: exits, shows: [new RegExp(`^PROBLEM {4}lsc extract ${shown} failed, so nothing it assumes or proves can be read: it exited 1: error: stopped$`, "m"), skipped, ...imported], problems: problems as number },
+        { name: `a line nothing reads added to lsc extract's report of ${file}`, run: `lsc extract ${file}`, change: unreadLine, shows: [new RegExp(`^PROBLEM {4}lsc extract ${shown} failed, so nothing it assumes or proves can be read: it printed no JSON$`, "m"), skipped, ...imported], problems: problems as number },
+        { name: `lsc gen of ${file}, as the soundness checks run it, exiting 1`, run: `lsc gen ${file}`, change: exits, shows: [unsound(`src/${file}`, "lsc gen: lsc gen --backend=lean refuses it: it exited 1")], problems: 1 },
+      ];
+    }),
+    { name: "a write lsc gen tried, which the capture denied", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} {"denied":"writeFileSync"}\n${result.stdout}` }), shows: [refuses("the pinned lsc \\S+ tried to change the file system or start a program with writeFileSync")], problems: 1 },
+    { name: "a file lsc gen would write besides its two", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} ${JSON.stringify({ path: beside(result, env), bytes: "" })}\n${result.stdout}\nGenerated: ${beside(result, env)}` }), shows: [refuses("lsc gen wrote \\S*clamp\\.extra\\.lean, which aren't the source's \\.types\\.lean or \\.def\\.lean")], problems: 1 },
+    { name: "a file lsc gen says it generated with nothing captured", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${result.stdout}\nGenerated: ${beside(result, env)}` }), shows: [refuses("lsc gen said it wrote \\S*clamp\\.extra\\.lean, which pdd-kit didn't capture")], problems: 1 },
+    { name: "a captured line of lsc gen's that isn't JSON", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} not json\n${result.stdout}` }), shows: [refuses("lsc gen's run printed lines pdd-kit's capture can't read: \"not json\" isn't a file lsc wrote or a change the capture refused")], problems: 1 },
+    { name: "git ls-files exiting 1", run: "git ls-files", change: exits, shows: [/^PROBLEM {4}git ls-files failed, so which files import a refuted SPOT can't be read: error: stopped$/m], problems: 1 },
+    { name: "a default that isn't a literal, as lsc extract reports it", answers: { extract: { ...lemmascriptAnswers.extract, "clamp.test.ts": { ...lemmascriptAnswers.extract["clamp.test.ts"], functions: [{ ...fn("inside"), tsParams: [{ kind: "simple", binds: ["n"], defaults: { n: "Math.max(0, 1)" } }] }] } } }, shows: [unsound("src/clamp.test.ts:1", "default: inside's parameter n defaults to `Math\\.max\\(0, 1\\)`")], problems: 1 },
+    { name: "module-scope state added to clamp.ts", windows: true, source: { file: "src/clamp.ts", change: text => `${text}\nlet total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n` }, shows: [unsound("src/clamp.ts:9", "module state: `add` mentions `total`, a module-scope `let` declared on line 6")], problems: 1 },
+    { name: "an accessor added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\n//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n` }, shows: [unsound("src/clamp.ts:8", "accessor: defines the accessor `get v`")], problems: 1 },
+    { name: "a closure over a local it changes added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function counted(): number {\n  let n = 0;\n  const bump = () => { n = n + 1; };\n  bump();\n  return n;\n}\n` }, shows: [unsound("src/clamp.ts:8", "closure: a closure captures `n`, a `let` variable declared on line 7")], problems: 1 },
+    // A function lsc extracts and Lean proves, which changes the array its caller handed it.
+    { name: "a change to a parameter's array added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function grow(a: number[]): number {\n  a.push(1);\n  return a.length;\n}\n` }, answers: { extract: { ...lemmascriptAnswers.extract, "clamp.ts": { functions: [fn("clamp"), { ...fn("grow"), line: 6 }], externs: [] } }, audit: { ...lemmascriptAnswers.audit, clamp: [...provedAudit("clamp", "clamp"), ...provedAudit("clamp", "grow")] } }, shows: [unsound("src/clamp.ts:7", "change: ")], problems: 1 },
+    { name: "the soundness checks failing to run", options: { soundness: async () => { throw new Error("stopped"); } }, shows: [unsound("src/clamp.ts", "soundness: the checks couldn't run: stopped$")], problems: 1 },
+  ];
+  await lemmascriptAblations(t, ablations);
+});
+
+test("LemmaScript, evidence ablation, Lean: lake build, each line of Lean's audit of each file, and each run that checks the refuted SPOT, changed or taken away in turn, leave the account unjustified, naming why", async t => {
+  const unproved = (file: string, kind: string, name = "") => new RegExp(`^UNPROVED {3}${file.replaceAll(".", "\\.")} {2}${kind} ${name ? `${name} in ` : ""}${file.replaceAll(".", "\\.")}: the tools' output holds no evidence for it$`, "m");
+  const everyUnproved = [unproved("src/clamp.ts", "proof", "clamp"), unproved("src/clamp.ts", "audit"), unproved("src/clamp.test.ts", "proof", "inside"), unproved("src/clamp.test.ts", "audit"), unproved("src/clamp.test.ts", "refuted", "refuted")];
+  const unbuilt = (why: string) => ["src/clamp.ts", "src/clamp.test.ts"].map(file => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")} didn't run: lake build of its Lake package's modules ${why}`, "m"));
+  const refuted = unproved("src/clamp.test.ts", "refuted", "refuted");
+  const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
+  /** A message line Lean printed, cut short before its end, so it isn't JSON. */
+  const garbled = (result: RunResult): RunResult => ({ ...result, stdout: `{"severity":"error","data":"a message cut short\n${result.stdout}` });
+  const cutShort = `line 1 isn't JSON: \\{"severity":"error","data":"a message cut short$`;
+  const ablations: LemmascriptAblation[] = [
+    { name: "lake build exiting 1", run: "lake build", change: exits, shows: [...unbuilt("exited 1: error: stopped"), ...everyUnproved], problems: 7 },
+    { name: "a declaration using sorry in lake build's output", run: "lake build", change: result => ({ ...result, stdout: `${result.stdout}\nwarning: clamp.proof.lean:3:8: declaration uses 'sorry'` }), shows: [...unbuilt("reports a declaration that uses sorry"), ...everyUnproved], problems: 7 },
+    // Each file's audit prints its modules, then each constant and which theorem states which triple, then its count.
+    ...[{ file: "src/clamp.ts", name: "clamp", modules: ["«clamp.def»", "«clamp.proof»"], junk: 7 }, { file: "src/clamp.test.ts", name: "inside", modules: ["«clampspots.def»", "«clampspots.spec»", "«clampspots.proof»"], junk: 8 }].flatMap(({ file, name, modules, junk }): LemmascriptAblation[] => {
+      const run = `audit ${modules[0]}`;
+      const audit = (problem: string) => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")}${problem}`, "m");
+      const [proof, audited] = [unproved(file, "proof", name), unproved(file, "audit")];
+      const counted = audit(": the audit printed 1 constants but counted 2$");
+      const lines: { name: string; shows: RegExp[]; problems: number; windows?: true }[] = [
+        ...modules.map(module => ({ name: `its module ${module}`, shows: [audit(`: ${module} isn't one of this project's built modules, so the audit didn't read it$`), audited], problems: 2 })),
+        { name: `${name}.spec_triple`, shows: [counted, proof, audited], problems: 3 },
+        { name: `${name}.spec`, shows: [counted, audit(`: the audit says ${name}\\.spec states ${name}\\.spec_triple, but didn't print ${name}\\.spec$`), proof, audited], problems: 4 },
+        { name: `that ${name}.spec states ${name}.spec_triple`, ...file === "src/clamp.ts" ? { windows: true as const } : {}, shows: [proof], problems: 1 },
+        { name: "its count", shows: [audit(": the audit didn't finish: its closing count is missing$"), audited], problems: 2 },
+      ];
+      return [
+        { name: `Lean's audit of ${file} exiting 1`, run, change: exits, shows: [audit(" exited 1: error: stopped$"), audited], problems: 2 },
+        { name: `a line nothing reads added to Lean's audit of ${file}`, run, change: unreadLine, shows: [audit(`: line ${junk} isn't JSON: a line nothing reads$`), audited], problems: 2 },
+        ...lines.map((line, at): LemmascriptAblation => ({ ...line, name: `${line.name} taken out of Lean's audit of ${file}`, run, change: without(at) })),
+      ];
+    }),
+    { name: "lsc gen of the refuted SPOT's copy exiting 1", run: "lsc gen <copy>.ts", change: exits, shows: [unchecked("lsc gen exited 1: error: stopped$"), refuted], problems: 2 },
+    ...["types", "spec", "def"].map((part): LemmascriptAblation => ({ name: `lake lean of the copy's ${part} module exiting 1`, run: `lake lean <copy>.${part}.lean`, change: exits, shows: [unchecked(`the scratch copy's ${part} doesn't build: lake lean exited 1: error: stopped$`), refuted], problems: 2 })),
+    { name: "a message cut short in Lean's build of the copy's types module", run: "lake lean <copy>.types.lean", change: garbled, shows: [unchecked(`the scratch copy's types doesn't build: a message Lean printed doesn't have the shape of one: ${cutShort}`), refuted], problems: 2 },
+    { name: "Lean's reading of the proof command by command exiting 1", run: "lake env lean --run PddKitCommands.lean", change: exits, shows: [unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, exited 1: error: stopped$"), refuted], problems: 2 },
+    { name: "a line nothing reads added to Lean's reading of the proof", windows: true, run: "lake env lean --run PddKitCommands.lean", change: unreadLine, shows: [/^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: a line nothing reads$/m, unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, isn't whole: it printed the UNREAD lines above$"), refuted], problems: 3 },
+    { name: "Lean's check of the refuted SPOT exiting 0", run: "lake lean <copy>.check.lean", change: result => ({ ...result, code: 0 }), shows: [unchecked("lake lean exited 0 with 1 error\\(s\\): "), refuted], problems: 2 },
+    { name: "a message cut short in Lean's check of the refuted SPOT", run: "lake lean <copy>.check.lean", change: garbled, shows: [unchecked(`a message Lean printed about the check doesn't have the shape of one: ${cutShort}`), refuted], problems: 2 },
+  ];
+  await lemmascriptAblations(t, ablations);
 });
 
 test("LemmaScript: an extern a test's Lean declares for a function its core imports is read through every import the test reaches, proved only when they all name one checked definition whose contract is the axiom, and carried only by an import in a checked file", async t => {
