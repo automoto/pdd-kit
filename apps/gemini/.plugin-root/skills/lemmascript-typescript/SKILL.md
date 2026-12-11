@@ -27,7 +27,7 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
 else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
-line names the `//@ requires` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
+line names the `//@ requires`, `//@ invariant` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
 unit's proofs show they hold. The
 `//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
 compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 < 0`), since the subset admits neither otherwise. The

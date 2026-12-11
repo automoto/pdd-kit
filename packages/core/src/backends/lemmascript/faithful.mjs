@@ -172,7 +172,7 @@ function makeContext(ts, program, source) {
     return found;
   };
   const spot = /\.test\.[cm]?tsx?$/.test(source.fileName);
-  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
+  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map(), natConsts: new Map() };
 }
 
 /** Whether `node` sits at the top of the file. */
@@ -378,13 +378,48 @@ function annotationLines(ts, fn, source, keyword) {
   return found;
 }
 
-/** The facts a `//@ requires` line states, parsed as TypeScript; one that doesn't parse as an expression states none. */
-function requiresFacts(ts, text) {
+/** Whether a `//@ pure` line marks `fn`, as lsc reads one: a line comment leading the function or its first statement. */
+function pureMarked(ts, fn, source) {
+  const first = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0] : undefined;
+  return (first ? [fn, first] : [fn]).some(node => (ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? [])
+    .some(range => range.kind === ts.SyntaxKind.SingleLineCommentTrivia && /^\/\/@\s*pure\s*$/.test(source.text.slice(range.pos, range.end).trim())));
+}
+
+/** The `//@ invariant` lines of `loop`, as lsc reads them: the line comments leading the first statement of its body. */
+function loopInvariants(ts, loop, source) {
+  const body = loop.statement;
+  const first = ts.isBlock(body) ? body.statements[0] : body;
+  if (!first) return [];
+  const found = [];
+  for (const range of ts.getLeadingCommentRanges(source.text, first.getFullStart()) ?? []) {
+    if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+    const match = /^\/\/@\s*invariant\s+(.*?)\s*$/.exec(source.text.slice(range.pos, range.end).trim());
+    if (match) found.push(match[1]);
+  }
+  return found;
+}
+
+/**
+ * The facts a `//@ requires`, `//@ ensures` or `//@ invariant` line states as the check reads them: its conjuncts that
+ * compare names, lengths and constants with no subtraction, parsed as TypeScript (a line that doesn't parse as an
+ * expression states none). Lean elaborates the line at its own types, where a subtraction of natural numbers stops at 0
+ * and the check's arithmetic doesn't, so a conjunct with a subtraction states nothing here.
+ */
+function annotationFacts(ts, text) {
   if (/\\|==>|<==>|\bforall\b|\bexists\b/.test(text)) return [];
-  const parsed = ts.createSourceFile("requires.ts", `(${text});`, ts.ScriptTarget.ESNext, true);
+  const parsed = ts.createSourceFile("annotation.ts", `(${text});`, ts.ScriptTarget.ESNext, true);
   const statement = parsed.statements[0];
   if (parsed.statements.length !== 1 || !ts.isExpressionStatement(statement)) return [];
-  return conditionFacts(ts, statement.expression, true);
+  const conjuncts = [];
+  const split = node => {
+    node = unwrap(ts, node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { split(node.left); split(node.right); }
+    else conjuncts.push(node);
+  };
+  split(statement.expression);
+  const subtracts = node => (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken)
+    || (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) || ts.forEachChild(node, subtracts) === true;
+  return conjuncts.filter(conjunct => !subtracts(conjunct)).flatMap(conjunct => conditionFacts(ts, conjunct, true));
 }
 
 /** Where each name of `fn` is changed: assignments, `++` and `--`, and calls that change an array in place. */
@@ -519,7 +554,7 @@ function factsAt(context, fn, node, query) {
     for (const fact of list) if (!changedBetween(termsOf(fact), from)) facts.push(fact);
   };
   // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
-  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))).map(fact => ({ ...fact, from: { kind: "requires", text } })));
+  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...annotationFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))).map(fact => ({ ...fact, from: { kind: "requires", text } })));
   for (const name of typedNat(context, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // A name a `//@ type nat` alias types is a Lean Nat too: a parameter of the function as callers give it, and a
   // binding whose every value the natural-number checks show is at least 0. A callback's parameter takes whatever
@@ -553,6 +588,8 @@ function factsAt(context, fn, node, query) {
     // What the callee promises names its arguments as they were at the call: it holds at the read only while nothing
     // it names changes in between.
     if (isConst && ts.isCallExpression(value)) guarded(calleeFacts(context, value, `v:${name}`), declaration);
+    // A const holds what it was given: at least 0 when lsc's Lean holds that as a natural number.
+    if (isConst && natValued(context, value)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
     if (isConst && initial) {
       if (!changedBetween(new Set([initial.term].filter(term => term !== "0")), declaration)) facts.push({ a: `v:${name}`, b: initial.term, c: initial.constant }, { a: initial.term, b: `v:${name}`, c: -initial.constant });
     } else if (isConst) {
@@ -578,9 +615,11 @@ function factsAt(context, fn, node, query) {
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) guarded(conditionFacts(ts, parent.left, true), parent.left);
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) guarded(conditionFacts(ts, parent.left, false), parent.left);
     else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) {
+      // The loop's condition and its `//@ invariant` lines hold at the top of its body, each until something it names is written.
       guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
       const flag = ts.isWhileStatement(parent) ? loopFlag(ts, parent) : undefined;
       if (flag) guarded(conditionFacts(ts, flag, true), parent.expression);
+      for (const text of loopInvariants(ts, parent, source)) guarded(annotationFacts(ts, text).map(fact => ({ ...fact, from: { kind: "invariant", text } })), parent.expression ?? parent.condition);
     }
     else if (ts.isBlock(parent)) {
       for (const statement of parent.statements) {
@@ -678,7 +717,7 @@ function calleeFacts(context, call, result) {
   for (const text of annotationLines(ts, callee, source, "ensures")) {
     if (!text.includes("\\result")) continue;
     const named = text.replace(/\\result\b/g, "__result");
-    for (const fact of requiresFacts(ts, named)) {
+    for (const fact of annotationFacts(ts, named)) {
       const rename = term => {
         if (term === "0") return term;
         if (term === "v:__result") return result;
@@ -745,6 +784,19 @@ function interval(context, fn, node, outer) {
   return {};
 }
 
+/** `node` as terms, each added or taken away, and a constant, or nothing when a part of it isn't a term or a constant. */
+function sum(ts, node, sign = 1, parts = { terms: [], constant: 0 }) {
+  node = unwrap(ts, node);
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.MinusToken)) {
+    return sum(ts, node.left, sign, parts) && sum(ts, node.right, node.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign, parts);
+  }
+  const form = linear(ts, node);
+  if (!form) return undefined;
+  parts.constant += sign * form.constant;
+  if (form.term !== "0") parts.terms.push({ term: form.term, sign });
+  return parts;
+}
+
 /** `node` as `plus - minus + constant` over two terms, or nothing when it isn't one. */
 function difference(ts, node) {
   node = unwrap(ts, node);
@@ -761,9 +813,22 @@ function inRange(context, index, array, least = 0) {
   if (!fn) return false;
   const form = linear(ts, index);
   if (!form) {
+    if (array !== undefined) return false;
     // A bound such as `text.length - suffix.length`: at least 0 when minus - plus <= constant.
-    const split = array === undefined && difference(ts, index);
-    return !!split && factsAt(context, fn, index, [split.plus, split.minus])(split.minus, split.plus) <= split.constant - least;
+    const split = difference(ts, index);
+    if (split && factsAt(context, fn, index, [split.plus, split.minus])(split.minus, split.plus) <= split.constant - least) return true;
+    // A sum such as `at + quote - 1`: at least its constant, each term added at its lowest and each taken away at its
+    // highest, and one term taken from another at the least their difference can be. (Each subtraction inside it is
+    // checked on its own, so Lean computes the same parts.)
+    const parts = sum(ts, index);
+    if (!parts) return false;
+    const bound = factsAt(context, fn, index, parts.terms.map(part => part.term));
+    const plus = parts.terms.filter(part => part.sign > 0);
+    const minus = parts.terms.filter(part => part.sign < 0);
+    let low = parts.constant;
+    if (plus.length === 1 && minus.length === 1) low -= bound(minus[0].term, plus[0].term);
+    else for (const part of parts.terms) low -= part.sign > 0 ? bound("0", part.term) : bound(part.term, "0");
+    return low >= least;
   }
   const arrayPath = array === undefined ? undefined : pathOf(ts, array);
   if (array !== undefined && arrayPath === undefined) return false;
@@ -1017,7 +1082,7 @@ const rules = {
       if (!ts.isIdentifier(declaration.name)) return `destructures \`${declaration.name.getText(context.source)}\``;
       if (!declaration.initializer) return `declares \`${declaration.name.text}\` with no value`;
       if (declaration.exclamationToken) return `declares \`${declaration.name.text}\` with \`!\``;
-      if (natNames(context, node).has(declaration.name.text) && !inRange(context, declaration.initializer, undefined)) return `gives \`${declaration.name.text}\`, a \`//@ type … nat\` name, a value nothing shows is at least 0: lsc's Lean holds it as a natural number, which stops at 0`;
+      if (natNames(context, node).has(declaration.name.text) && !natValued(context, declaration.initializer) && !inRange(context, declaration.initializer, undefined)) return `gives \`${declaration.name.text}\`, a \`//@ type … nat\` name, a value nothing shows is at least 0: lsc's Lean holds it as a natural number, which stops at 0`;
       walk.push(declaration.initializer);
     }
     return { walk };
@@ -1037,7 +1102,7 @@ const rules = {
     if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return "is an expression statement other than `name = value`, `name++` or a call";
     const why = localLet(context, expression.left);
     if (why) return why;
-    if (natNames(context, node).has(unwrap(ts, expression.left).text) && !inRange(context, expression.right, undefined)) return `gives a natural-number name a value nothing shows is at least 0: ${stops}`;
+    if (natNames(context, node).has(unwrap(ts, expression.left).text) && !natValued(context, expression.right) && !inRange(context, expression.right, undefined)) return `gives a natural-number name a value nothing shows is at least 0: ${stops}`;
     return { walk: [expression.right] };
   },
 
@@ -1423,6 +1488,47 @@ function aliasNames(context, fn) {
 }
 
 /**
+ * Whether lsc's Lean holds `node` as a natural number, which is at least 0 there and, since each value given to a
+ * natural-number name, field or result is checked where it is given (the declaration, assignment and arithmetic rules
+ * here; lsc's Lean doesn't build one given an integer), the value JavaScript computes: a `//@ type … nat` name of the
+ * function, a string's or an array's length, a field its record types `//@ type nat`, a call to a function of the file
+ * whose `//@ type \result nat` types its result, a number literal at least 0, and `+` and `*` of these and `?:` between two
+ * of them. Subtraction is never one: it is the arithmetic rule's.
+ */
+function natValued(context, node) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  if (!context.is.number(node)) return false;
+  if (ts.isNumericLiteral(node)) return Number(node.text) >= 0;
+  if (ts.isIdentifier(node)) {
+    if (natNames(context, node).has(node.text)) return true;
+    const declaration = context.declarationOf(node);
+    if (!declaration || !(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration))) return false;
+    // A const of the function holds the value it was given, which lsc's Lean types as that value's type.
+    if (!(ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && declaration.initializer && context.functionOf(declaration) === context.functionOf(node))) return false;
+    // Each const is followed once, however long the chain: one its own value reaches again gives no natural number.
+    if (!context.natConsts.has(declaration)) {
+      context.natConsts.set(declaration, false);
+      context.natConsts.set(declaration, natValued(context, declaration.initializer));
+    }
+    return context.natConsts.get(declaration);
+  }
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
+    if (node.name.text === "length") return context.is.string(node.expression) || context.is.array(node.expression);
+    return natField(context, node);
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+    const callee = context.declarationOf(node.expression);
+    // A callee's result type holds only where its requires did, which nothing here shows: one with requires gives none.
+    if (!callee || !ts.isFunctionDeclaration(callee) || callee.getSourceFile() !== context.source || annotationLines(ts, callee, context.source, "requires").length) return false;
+    return leanType(context, callee, "\\result", callee.type) === "nat";
+  }
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)) return natValued(context, node.left) && natValued(context, node.right);
+  if (ts.isConditionalExpression(node)) return natValued(context, node.whenTrue) && natValued(context, node.whenFalse);
+  return false;
+}
+
+/**
  * The type alias `type` names, through an import of it, when lsc's Lean declares it a Nat (natAliasDeclaration):
  * `//@ type nat` above `type Offset = number` makes `abbrev Offset := Nat`.
  */
@@ -1495,9 +1601,16 @@ const comparisons = ts => new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.Le
 function computedAsInt(context, node) {
   const { ts } = context;
   let root = node;
+  let choice = false;
   for (;;) {
     const parent = root.parent;
-    if (ts.isParenthesizedExpression(parent) || (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken)) { root = parent; continue; }
+    if (ts.isParenthesizedExpression(parent)) { root = parent; continue; }
+    // A branch of `?:` is elaborated at the type the whole `?:` is expected to have. But a `?:` that is an operand of
+    // arithmetic, a comparison or a negation is one of their leaves to Lean, elaborated from its own branches first (a
+    // natural number when one is), so past a `?:` only parentheses and another `?:` carry the expected type to it.
+    if (ts.isConditionalExpression(parent) && root !== parent.condition) { root = parent; choice = true; continue; }
+    if (choice) break;
+    if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken) { root = parent; continue; }
     if (ts.isBinaryExpression(parent) && (arithmetic(ts).has(parent.operatorToken.kind) || comparisons(ts).has(parent.operatorToken.kind)) && context.is.integer(parent.left) && context.is.integer(parent.right)) { root = parent; continue; }
     break;
   }
@@ -1510,6 +1623,18 @@ function computedAsInt(context, node) {
     const fn = context.functionOf(parent);
     return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && leanType(context, fn, "\\result", fn.type) === "int";
   }
+  // A let's value, and a value given to a let: in a method lsc writes each let with its type, `let mut x : Int`, unless
+  // a `//@ type … nat` line types it. A const it writes with none, `let x := …`, and so it writes every binding of a
+  // `//@ pure` function, which it lowers to a definition: neither is one.
+  const letTarget = target => {
+    const declaration = ts.isIdentifier(target) ? context.declarationOf(target) : undefined;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || (declaration.parent.flags & ts.NodeFlags.Let) === 0) return false;
+    const fn = context.functionOf(declaration);
+    if (!fn || !ts.isFunctionDeclaration(fn) || pureMarked(ts, fn, context.source)) return false;
+    return ts.isIdentifier(declaration.name) && context.is.number(declaration.name) && !nat.has(declaration.name.text) && !natAliasOf(context, declaration.type);
+  };
+  if (ts.isVariableDeclaration(parent) && parent.initializer === root) return letTarget(parent.name);
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === root) return letTarget(unwrap(ts, parent.left));
   if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
     // The function called, through an import of it when it is one.
     let symbol = context.checker.getSymbolAtLocation(parent.expression);

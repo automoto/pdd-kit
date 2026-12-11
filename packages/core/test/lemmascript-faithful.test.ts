@@ -109,6 +109,20 @@ test("an admission that rests on //@ requires or a callee's //@ ensures is an as
     assert.deepEqual(problems(oneLine), []);
     assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
     assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
+    // A loop's //@ invariant is an annotation too: an admission that rests only on one names it, and a guard that shows the
+    // same bound leaves none.
+    const viaInvariant = [
+        "export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;",
+        "  while (at < s.length) {", "    //@ invariant depth >= 1", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \"(\") depth = depth + 1;",
+        "    else depth = depth - 1;", "    at = at + 1;", "  }", "  return depth;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaInvariant), []);
+    // The assignment and the subtraction it holds each rest on it, and report prints one line for them.
+    assert.deepEqual(assumptions(viaInvariant), ["10 invariant depth >= 1", "10 invariant depth >= 1"]);
+    assert.deepEqual(assumptionMessages(found(viaInvariant)).map(line => line.line), [10]);
+    const invariantAndGuard = viaInvariant.replace("    else depth = depth - 1;", "    else if (depth > 0) depth = depth - 1;");
+    assert.deepEqual(problems(invariantAndGuard), []);
+    assert.deepEqual(assumptions(invariantAndGuard), []);
     const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
     assert.deepEqual(problems(guardOnly), []);
     assert.deepEqual(assumptions(guardOnly), []);
@@ -159,43 +173,36 @@ test("every differential family is inside the subset, and runs enough calls for 
  * rewrites. (Every refusal pendingClauses counts waits on LF-C9, clause reads.)
  */
 const pending: Record<string, { count: number; rows: readonly string[] }> = {
-    "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 15, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 31, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/backends/option-rules.ts": { count: 3, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/option-rules.ts": { count: 2, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/unit-rules.ts": { count: 11, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/ascii-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/attribute-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/verus/derive-rules.ts": { count: 18, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 20, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/unit-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/ascii-rules.ts": { count: 5, rows: ["LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/attribute-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/derive-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
-    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
-    "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/plans/commit-link-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/contract-name-rules.ts": { count: 8, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/outline-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
     "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/plans/promise-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
-    "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/workflows/lib/mask-rules.ts": { count: 22, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
+    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/workflows/lib/mask-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 5, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 5, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 4, rows: ["LF-C2"] },
 };
 
 test("every pending unit names the open subset rows its refusals wait on", () => {

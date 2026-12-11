@@ -30,7 +30,7 @@ export interface FaithfulProblem {
   readonly detail: string;
 }
 
-/** A `//@` annotation a faithful verdict rests on: `requires`, or `ensures` with the callee whose it is, and its text. */
+/** A `//@` annotation a faithful verdict rests on: `requires`, `invariant`, or `ensures` with the callee whose it is, and its text. */
 export interface FaithfulAnnotation {
   readonly kind: string;
   /** The annotation's text, as written after `//@ <kind>`. */
