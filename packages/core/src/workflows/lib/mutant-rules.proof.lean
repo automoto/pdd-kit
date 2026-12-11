@@ -372,7 +372,7 @@ prove_correct operatorFirsts by
       exact ⟨p, by omega, hpe, fun j hj heq => hfresh _ (by omega) heq⟩
   -- A smaller key of the same operator becomes the best.
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
-    exact if_cond_1.1
+    exact if_cond_1.1.1
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
     obtain ⟨_, hlt⟩ := if_cond_1
     intro q hq1 hq2 he
@@ -391,7 +391,8 @@ prove_correct operatorFirsts by
       have hnot : ¬ (keys[q]! < keys[best]!) := by
         intro hlt
         apply if_cond_1
-        simp [he, hlt]
+        simp only [Bool.and_eq_true, decide_eq_true_eq]
+        exact ⟨⟨he, by omega⟩, hlt⟩
       rcases lt_or_eq_of_le (not_lt.mp hnot) with h | h
       · left; exact h
       · right; exact ⟨h, by omega⟩
@@ -408,7 +409,8 @@ prove_correct operatorFirsts by
       exact ⟨k, hk, hke.trans he'⟩
   -- The search through firsts finds operator i's entry exactly when one of the firsts read so far has it.
   · intro _
-    exact ⟨k, by omega, if_cond⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+    exact ⟨k, by omega, if_cond.2⟩
   · intro hs
     obtain ⟨m, hm, hme⟩ := invariant_9 hs
     exact ⟨m, by omega, hme⟩
@@ -416,7 +418,11 @@ prove_correct operatorFirsts by
     by_cases hmk : m < k
     · exact invariant_10 hs m hmk
     · obtain rfl : m = k := by omega
-      exact if_cond
+      intro heq
+      apply if_cond
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      have hr := invariant_2 m (by omega)
+      exact ⟨⟨hr.1, hr.2⟩, heq⟩
 
 prove_correct sortedByKey by
   velvet_vcgen [sortedByKey] with expose_names
@@ -448,6 +454,7 @@ prove_correct sortedByKey by
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
         first
           | exact adj_of_not if_cond_2
+          | exact adj_of_not if_cond_3
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj
@@ -469,6 +476,7 @@ prove_correct sortedByKey by
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
         first
           | exact adj_of_not if_cond_2
+          | exact adj_of_not if_cond_3
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj

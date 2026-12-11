@@ -131,7 +131,7 @@ prove_correct wholeWordAt by
     unfold Pure.wholeAt
     rw [ho]
     have hw : word.size > 0 := by omega
-    cases same <;> simp [hw]
+    cases same <;> simp [hw, if_cond.2]
   · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt] at if_cond
     rw [invariant_2, occursFrom_step text word p j h_loop]; simp [if_cond_1]
   · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt] at if_cond
@@ -152,7 +152,7 @@ prove_correct replaceWhole by
   · omega
   · unfold Pure.wholeAt at if_cond
     simp only [decide_eq_true_eq] at if_cond
-    exact occursFrom_le text word p 0 if_cond.2.1 if_cond.1
+    exact if_cond.2.1
   · have hw := if_cond
     unfold Pure.wholeAt at hw
     simp only [decide_eq_true_eq] at hw
@@ -210,7 +210,9 @@ prove_correct toStandInPoints by
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     rw [extract_all, ← invariant_2, standInFrom_start _ _ _ _ _ _ _ h_loop (by simpa using if_cond),
       standInFrom_shift text masked startChars partChars names standIns (i + 1), Array.append_assoc]
-    congr 3; unfold Offset at *; omega
+    congr 3
+    · simp
+    · unfold Offset at *; omega
   · have hb := partEnd_bounds text masked partChars (i + 1); unfold Offset at *; omega
   · have hb := partEnd_bounds text masked partChars (i + 1); unfold Offset at *; omega
   · rw [extract_none _ j (by omega)] at invariant_6; simpa using invariant_6

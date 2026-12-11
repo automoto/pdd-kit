@@ -156,9 +156,8 @@ def readOneWord (args : Array String) (i : Nat) (terms : Array String) (forwards
             else
               { ok := false, words := #[], consumesNext := false, problem := "needs-value", name := name }
           else
-            let next := (args.extract (i + 1) (i + 2))[0]!
-            if i + 1 < args.size ∧ isValueWord next then
-              { ok := true, words := #[word, next], consumesNext := true, problem := "", name := "" }
+            if i + 1 < args.size ∧ isValueWord (args.extract (i + 1) (i + 2))[0]! then
+              { ok := true, words := #[word, (args.extract (i + 1) (i + 2))[0]!], consumesNext := true, problem := "", name := "" }
             else
               { ok := false, words := #[], consumesNext := false, problem := "needs-value", name := name }
 

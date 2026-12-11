@@ -332,7 +332,7 @@ method folderSetting (paths : Array String) (keys : Array String) returns (res :
       let _t11 ← isFolderKey key paths
       let mut _branch5 : Bool := _t11
       if _branch5 then
-        let mut _branch4 : Bool := best < 0
+        let mut _branch4 : Bool := best < 0 || best ≥ pos
         if !(_branch4) then
           let _t12 ← keyWidthOf key
           let _t13 ← keyWidthOf keys[best.toNat]!

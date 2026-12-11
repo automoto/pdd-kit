@@ -50,7 +50,8 @@ export function operatorFirsts(operators: string[], keys: number[]): number[] {
       //@ invariant i < operators.length
       //@ invariant forall(m: nat, m < firsts.length ==> 0 <= firsts[m] && firsts[m] < operators.length)
       //@ decreases firsts.length - k
-      if (operators[Math.trunc(firsts[k]!)] === operators[i]) seen = true;
+      const first = Math.trunc(firsts[k]!);
+      if (first >= 0 && first < operators.length && operators[first] === operators[i]) seen = true;
     }
     if (!seen) {
       let best = i;
@@ -60,7 +61,7 @@ export function operatorFirsts(operators: string[], keys: number[]): number[] {
         //@ invariant operators[best] === operators[i]
         //@ invariant forall(q: nat, i <= q && q < j && operators[q] === operators[i] ==> keys[best] < keys[q] || (keys[best] === keys[q] && best <= q))
         //@ decreases operators.length - j
-        if (operators[j] === operators[i] && keys[j]! < keys[best]!) best = j;
+        if (operators[j] === operators[i] && best < j && keys[j]! < keys[best]!) best = j;
       }
       firsts.push(best);
     }
@@ -92,7 +93,8 @@ export function sortedByKey(byKey: number[], keys: number[]): boolean {
       ok = false;
     } else if (ok && k > 0) {
       const before = Math.trunc(byKey[k - 1]!);
-      if (!(keys[before]! < keys[at]! || (keys[before]! === keys[at]! && before < at))) ok = false;
+      if (before < 0 || before >= keys.length) ok = false;
+      else if (!(keys[before]! < keys[at]! || (keys[before]! === keys[at]! && before < at))) ok = false;
     }
   }
   return ok;

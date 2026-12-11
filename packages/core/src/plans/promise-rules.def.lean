@@ -84,7 +84,7 @@ method bestIndex (shared : Array Int) (pool : Array Int) returns (res : Int)
       invariant invariant_6: (∀ j : Nat, j < best → shared[j]! * pool[best.toNat]! < shared[best.toNat]! * pool[j]! : Prop)
       decreasing shared.size - i
     do
-      if shared[i]! * pool[best.toNat]! > shared[best.toNat]! * pool[i]! then
+      if 0 ≤ best && best < i && shared[i]! * pool[best.toNat]! > shared[best.toNat]! * pool[i]! then
         best := i
       i := i + 1
     return best

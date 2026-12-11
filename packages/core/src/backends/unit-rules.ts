@@ -416,7 +416,7 @@ export function folderSetting(paths: string[], keys: string[]): number {
     //@ invariant forall(k: nat, best >= 0 && k < best && folderKey(keys[k], paths) ==> keyWidth(keys[k]) < keyWidth(keys[best]))
     //@ decreases keys.length - pos
     const key = keys[pos]!;
-    if (isFolderKey(key, paths) && (best < 0 || keyWidthOf(key) > keyWidthOf(keys[best]!))) best = pos;
+    if (isFolderKey(key, paths) && (best < 0 || best >= pos || keyWidthOf(key) > keyWidthOf(keys[best]!))) best = pos;
     pos = pos + 1;
   }
   return best;

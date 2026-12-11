@@ -67,7 +67,7 @@ def occursFrom (text : Array String) (word : Array String) (p : Nat) (j : Nat) :
 termination_by word.size - j
 
 def wholeAt (text : Array String) (partChars : Array String) (word : Array String) (p : Nat) : Bool :=
-  word.size > 0 ∧ occursFrom text word p 0 ∧ (p = 0 ∨ ¬(partChars.contains text[p - 1]!)) ∧ (p + word.size ≥ text.size ∨ ¬(partChars.contains (text.extract (p + word.size) (p + word.size + 1))[0]!))
+  word.size > 0 ∧ p + word.size ≤ text.size ∧ occursFrom text word p 0 ∧ (p = 0 ∨ ¬(partChars.contains text[p - 1]!)) ∧ (p + word.size ≥ text.size ∨ ¬(partChars.contains (text.extract (p + word.size) (p + word.size + 1))[0]!))
 
 def replacedFrom (text : Array String) (partChars : Array String) (word : Array String) (name : Array String) (p : Nat) (skip : Nat) : Array String :=
   if p ≥ text.size then

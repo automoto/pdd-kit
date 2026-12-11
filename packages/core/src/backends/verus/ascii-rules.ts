@@ -119,7 +119,7 @@ export function occursFrom(text: string[], word: string[], p: number, j: number)
 /** A rule: whether `word` occurs whole in `text` at `p`: there, and with no identifier code point just before or just after it. */
 export function wholeAt(text: string[], partChars: string[], word: string[], p: number): boolean {
   //@ type p nat
-  return word.length > 0 && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1]!)) &&
+  return word.length > 0 && p + word.length <= text.length && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1]!)) &&
     (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]!));
 }
 
@@ -283,7 +283,7 @@ export function toStandInPoints(text: string[], masked: boolean[], startChars: s
       const e = partEndAt(text, masked, parts, partChars, i + 1);
       const k = entryAt(index, names, text.slice(i, e));
       // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
-      const piece = k < names.length && k < standIns.length ? standIns[k - 0]! : text.slice(i, e);
+      const piece = k >= 0 && k < names.length && k < standIns.length ? standIns[k - 0]! : text.slice(i, e);
       let j = 0;
       while (j < piece.length) {
         //@ invariant j <= piece.length

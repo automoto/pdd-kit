@@ -198,7 +198,7 @@ method toStandInPoints (text : Array String) (masked : Array Bool) (startChars :
         let e := _t4
         let _t5 ← entryAt index names (text.extract i e)
         let k := _t5
-        let mut piece : Array String := if k < names.size && k < standIns.size then standIns[(k - 0).toNat]! else text.extract i e
+        let mut piece : Array String := if k ≥ 0 && k < names.size && k < standIns.size then standIns[(k - 0).toNat]! else text.extract i e
         let mut j : Nat := 0
         while j < piece.size
           invariant invariant_5: (j ≤ piece.size : Prop)

@@ -48,7 +48,8 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
         invariant invariant_12: (∀ m : Nat, m < firsts.size → 0 ≤ firsts[m]! ∧ firsts[m]! < operators.size : Prop)
         decreasing firsts.size - k
       do
-        if operators[(firsts[k]!).toNat]! = operators[i]! then
+        let first := firsts[k]!
+        if first ≥ 0 && first < operators.size && operators[first.toNat]! = operators[i]! then
           seen := true
         k := k + 1
       if !(seen) then
@@ -63,7 +64,7 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
           invariant invariant_18: (∀ q : Nat, i ≤ q → q < j → operators[q]! = operators[i]! → keys[best]! < keys[q]! ∨ keys[best]! = keys[q]! ∧ best ≤ q : Prop)
           decreasing operators.size - j
         do
-          if operators[j]! = operators[i]! && keys[j]! < keys[best]! then
+          if operators[j]! = operators[i]! && best < j && keys[j]! < keys[best]! then
             best := j
           j := j + 1
         firsts := Array.push firsts best
@@ -90,7 +91,9 @@ method sortedByKey (byKey : Array Int) (keys : Array Int) returns (res : Bool)
         ok := false
       else if ok && k > 0 then
         let before := byKey[k - 1]!
-        if !(keys[before.toNat]! < keys[«at».toNat]! || keys[before.toNat]! = keys[«at».toNat]! && before < «at») then
+        if before < 0 || before ≥ keys.size then
+          ok := false
+        else if !(keys[before.toNat]! < keys[«at».toNat]! || keys[before.toNat]! = keys[«at».toNat]! && before < «at») then
           ok := false
       k := k + 1
     return ok

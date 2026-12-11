@@ -79,7 +79,7 @@ export function bestIndex(shared: number[], pool: number[]): number {
     //@ invariant forall(j: nat, j < i ==> shared[j] * pool[best] <= shared[best] * pool[j])
     //@ invariant forall(j: nat, j < best ==> shared[j] * pool[best] < shared[best] * pool[j])
     //@ decreases shared.length - i
-    if (shared[i]! * pool[best]! > shared[best]! * pool[i]!) best = i;
+    if (0 <= best && best < i && shared[i]! * pool[best]! > shared[best]! * pool[i]!) best = i;
     i = i + 1;
   }
   return best;

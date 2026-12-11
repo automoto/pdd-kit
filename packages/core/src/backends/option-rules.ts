@@ -201,8 +201,7 @@ export function readOneWord(args: string[], i: number, terms: string[], forwards
     if (isValueWord(value)) return { ok: true, words: [name, value], consumesNext: false, problem: "", name: "" };
     return { ok: false, words: [], consumesNext: false, problem: "needs-value", name: name };
   }
-  const next = args.slice(i + 1, i + 2)[0]!;
-  if (i + 1 < args.length && isValueWord(next)) return { ok: true, words: [word, next], consumesNext: true, problem: "", name: "" };
+  if (i + 1 < args.length && isValueWord(args.slice(i + 1, i + 2)[0]!)) return { ok: true, words: [word, args.slice(i + 1, i + 2)[0]!], consumesNext: true, problem: "", name: "" };
   return { ok: false, words: [], consumesNext: false, problem: "needs-value", name: name };
 }
 

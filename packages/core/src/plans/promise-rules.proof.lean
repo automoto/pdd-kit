@@ -105,7 +105,8 @@ prove_correct bestIndex by
     · have hP := (require_2 j (by omega)).1
       have hQ := (require_2 best.toNat (by omega)).1
       have hR := (require_2 i (by omega)).1
-      exact Int.le_of_lt (share_step _ _ _ _ _ _ hP hQ hR (invariant_5 j hji) if_cond_1)
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
+      exact Int.le_of_lt (share_step _ _ _ _ _ _ hP hQ hR (invariant_5 j hji) if_cond_1.2)
     · have hj' : j = i := by omega
       rw [hj']
   case invariant_6 =>
@@ -115,13 +116,17 @@ prove_correct bestIndex by
     have hP := (require_2 j (by omega)).1
     have hQ := (require_2 best.toNat (by omega)).1
     have hR := (require_2 i (by omega)).1
-    exact share_step _ _ _ _ _ _ hP hQ hR (invariant_5 j hji) if_cond_1
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
+    exact share_step _ _ _ _ _ _ hP hQ hR (invariant_5 j hji) if_cond_1.2
   case invariant_5 =>
     intro j hj
     by_cases hji : j < i
     · exact invariant_5 j hji
     · have hj' : j = i := by omega
+      have h0 : 0 ≤ best := by omega
+      have h1 : best < (i : Int) := by omega
       rw [hj']
+      simp only [Bool.and_eq_true, decide_eq_true_eq, h0, h1, true_and] at if_cond_1
       exact Int.not_lt.mp if_cond_1
 
 prove_correct isSpaceIn by
