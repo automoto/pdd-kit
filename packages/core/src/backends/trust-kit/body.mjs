@@ -4517,14 +4517,39 @@ function linkBelow(from, path) {
 return { linkBelow };
 })();
 
+// backends/new-file-rules.ts
+const module_backends_new_file_rules = (() => {
+/**
+ * How the error of the hard link that gives a new file its name reads (new-file.ts's writeNewFile): the name already
+ * taken, a volume that can't make hard links, or anything else, which the caller rethrows as it was. Each answer makes
+ * the call fail; none of them writes the file in place instead. `code` is Node's `error.code`, "" when it has none.
+ * scripts/image-unpack.mjs reads an unpacked file's link failure by the same six codes.
+ */
+/**
+ * What a failed hard link's error code says: "taken", "unsupported" or "other". EEXIST is a taken name. Six codes are a
+ * volume without hard links ("unsupported"): EPERM (Linux's FAT, vfat and exFAT), ENOTSUP and EOPNOTSUPP (macOS's FAT
+ * and exFAT, and a Linux filesystem without links), ENOSYS (no link call at all), EXDEV (`path` on another volume than
+ * the folder written in first), and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION on FAT and exFAT.
+ * Every other code is "other": a permission error (EACCES), a full volume (ENOSPC), a read-only one (EROFS), a code no
+ * one knows yet, or none. The caller rethrows those as they were.
+ */
+function linkFailure(code) {
+    // The link rule reads EEXIST as a taken name, six codes as a volume without hard links, and any other code, unknown ones and none included, as an error to rethrow
+    //@ ensures \result === "taken" <==> code === "EEXIST"
+    //@ ensures \result === "unsupported" <==> (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV" || code === "EISDIR")
+    //@ ensures \result === "taken" || \result === "unsupported" || \result === "other"
+    if (code === "EEXIST")
+        return "taken";
+    if (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV" || code === "EISDIR")
+        return "unsupported";
+    return "other";
+}
+return { linkFailure };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
-/**
- * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
- * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
- * them the same way.
- */
-const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+const { linkFailure } = module_backends_new_file_rules;
 /**
  * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
  * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
@@ -4547,10 +4572,12 @@ async function writeNewFile(path, data) {
             await link(staged, path);
         }
         catch (error) {
-            const code = error.code;
-            if (code === "EEXIST")
+            // What the link's error says is new-file-rules.ts's rule; every answer fails the call, and none writes in place.
+            const code = error.code ?? "";
+            const failure = linkFailure(code);
+            if (failure === "taken")
                 throw new Error("something already has its name");
-            if (code !== undefined && noHardLink.has(code))
+            if (failure === "unsupported")
                 throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
             throw error;
         }

@@ -2,12 +2,7 @@ import { randomBytes } from "node:crypto";
 import { link, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-/**
- * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
- * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
- * them the same way.
- */
-const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+import { linkFailure } from "./new-file-rules.ts";
 
 /**
  * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
@@ -30,9 +25,11 @@ export async function writeNewFile(path: string, data: string | Uint8Array): Pro
     try {
       await link(staged, path);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") throw new Error("something already has its name");
-      if (code !== undefined && noHardLink.has(code)) throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
+      // What the link's error says is new-file-rules.ts's rule; every answer fails the call, and none writes in place.
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      const failure = linkFailure(code);
+      if (failure === "taken") throw new Error("something already has its name");
+      if (failure === "unsupported") throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
       throw error;
     }
   } finally {

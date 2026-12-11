@@ -182,6 +182,11 @@ lean_lib MutateJobRules where
   srcDir := "src/backends"
   roots := #[`«mutate-job-rules.types», `«mutate-job-rules.def», `«mutate-job-rules.proof», `«mutate-job-rules.test.types», `«mutate-job-rules.test.def», `«mutate-job-rules.test.proof»]
 
+-- src/backends/new-file-rules.ts and its tests
+lean_lib NewFileRules where
+  srcDir := "src/backends"
+  roots := #[`«new-file-rules.types», `«new-file-rules.def», `«new-file-rules.proof», `«new-file-rules.test.types», `«new-file-rules.test.def», `«new-file-rules.test.proof»]
+
 -- src/readers/nm-line.ts and its tests
 lean_lib NmLine where
   srcDir := "src/readers"
