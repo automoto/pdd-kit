@@ -78,8 +78,8 @@ test("every entry is needed: without it, what it admits is refused", () => {
 
 test("every regression row the subset owns is refused, on its line, by the entry or syntax kind it names", () => {
     for (const [name, row] of Object.entries(regressionRows)) {
-        // A row another soundness check refuses is that check's to test.
-        if (row.refusedBy === "union-fields") continue;
+        // A row another soundness check refuses, or the Lean build of what lsc writes, is that check's to test.
+        if (row.refusedBy === "union-fields" || row.refusedBy === "lean-build") continue;
         const found = problems(row.source);
         assert.ok(found.some(problem => problem.construct === row.refusedBy && problem.line !== undefined), `${name}: refused as ${JSON.stringify(found)}`);
     }

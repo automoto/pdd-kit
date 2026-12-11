@@ -479,6 +479,10 @@ export const regressionRows: Record<string, Row> = {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#461",
     },
+    "a name that is a Lean keyword lsc doesn't escape": {
+        source: lines("export function f(x: number): number {", "  const prefix = x + 1;", "  return prefix;", "}"),
+        call: ["f", [1]], atPin: "fails", failsWith: "unexpected token", refusedBy: "lean-build", upstream: "midspiral/LemmaScript#482",
+    },
 };
 
 // ── Differential families ────────────────────────────────────────────────────────────────────────────────────────
