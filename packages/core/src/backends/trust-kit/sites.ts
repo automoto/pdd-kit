@@ -9,8 +9,9 @@
  * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
-import { blankedText, maskC } from "./c-comments.ts";
-import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
+import { maskC } from "./c-comments.ts";
+import { attributeLineFlags, maskText } from "./trust-mask-rules.ts";
+import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
 export type Language = "typescript" | "c" | "csharp";
 
@@ -29,136 +30,18 @@ export type SourceText = { path: string; language: Language; lines: string[]; en
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 export const writtenText = (source: SourceText) => source.lines.map((line, index) => line + source.ends[index]!).join("");
 
-/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
-const isLineBreak = (char: string | undefined, language: Language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
-
-/** A C# character literal: one character or escape sequence between quotes. */
-const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
-
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
   if (language === "c") return maskC(text);
-  // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
-  // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
-  const blanks = new Uint8Array(text.length);
-  const comments: LineComment[] = [];
-  const blank = (from: number, to: number, comment = false) => {
-    for (let index = from; index < to; index++) if (!isLineBreak(text[index], language)) blanks[index]! |= comment ? 3 : 1;
-  };
-  let line = 1;
-  const count = (from: number, to: number) => {
-    for (let index = from; index < to; index++) if (isLineBreak(text[index], language)) line++;
-  };
-  let at = 0;
-  let lineStart = true;
-  while (at < text.length) {
-    const char = text[at]!;
-    const next = text[at + 1];
-    if (isLineBreak(char, language)) {
-      line++;
-      at++;
-      lineStart = true;
-      continue;
-    }
-    if (lineStart && /[ \t]/.test(char)) { at++; continue; }
-    const startOfLine = lineStart;
-    lineStart = false;
-    let end: number;
-    if (char === "/" && next === "/") {
-      end = at;
-      while (end < text.length && !isLineBreak(text[end], language)) end++;
-      comments.push({ line, text: text.slice(at, end) });
-      blank(at, end, true);
-    } else if (char === "/" && next === "*") {
-      const close = text.indexOf("*/", at + 2);
-      end = close < 0 ? text.length : close + 2;
-      blank(at, end, true);
-    } else if (language === "csharp" && startOfLine && char === "#") {
-      // A preprocessor line, with its backslash continuations: none of it is code the gates read.
-      end = at;
-      while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\"))) end++;
-      blank(at, end);
-    } else if (language === "csharp" && text.startsWith("\"\"\"", at)) {
-      let quotes = 0;
-      while (text[at + quotes] === "\"") quotes++;
-      const close = text.indexOf("\"".repeat(quotes), at + quotes);
-      end = close < 0 ? text.length : close + quotes;
-      blank(at + 1, end - 1);
-    } else if (language === "csharp" && (char === "@" || char === "$") && /^[@$]{1,2}"/.test(text.slice(at, at + 3)) && text.slice(at, at + 3).includes("@")) {
-      const open = text.indexOf("\"", at);
-      end = open + 1;
-      while (end < text.length && !(text[end] === "\"" && text[end + 1] !== "\"")) end += text[end] === "\"" ? 2 : 1;
-      end = Math.min(end + 1, text.length);
-      blank(open + 1, end - 1);
-    } else if (char === "\"" || (language === "typescript" && (char === "'" || char === "`"))) {
-      end = quotedEnd(text, at, char);
-      blank(at + 1, end - 1);
-    } else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-      // In C#, a quote opens a literal only when one closes it a character or an escape later.
-      end = at + charLiteral.exec(text.slice(at, at + 16))![0].length;
-      blank(at + 1, end - 1);
-    } else {
-      at++;
-      continue;
-    }
-    count(at, end);
-    if (text[end - 1] === "\n") lineStart = true;
-    at = end;
-  }
-  return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
+  const masked = maskText(text, language !== "typescript", language === "csharp");
+  const comments = masked.starts.map((start, index) => ({ line: masked.lines[index]!, text: text.slice(start, masked.ends[index]) }));
+  return { code: masked.code, uncommented: masked.uncommented, comments };
 }
 
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code: string): Set<number> {
-  const inside = new Uint8Array(code.length);
-  let index = 0;
-  while (index < code.length) {
-    const lineStart = index;
-    while (index < code.length && (code[index] === " " || code[index] === "\t")) index++;
-    if (code[index] === "[") {
-      let depth = 0;
-      let end = index;
-      for (; end < code.length; end++) {
-        if (code[end] === "[") depth++;
-        else if (code[end] === "]" && --depth === 0) break;
-      }
-      inside.fill(1, index, end + 1);
-      // Further lists on the same line, `[A] [B]`, are attributes too.
-      index = end + 1;
-      while (index < code.length && code[index] !== "\n") {
-        if (code[index] === "[") {
-          let nested = 0;
-          let close = index;
-          for (; close < code.length; close++) {
-            if (code[close] === "[") nested++;
-            else if (code[close] === "]" && --nested === 0) break;
-          }
-          inside.fill(1, index, close + 1);
-          index = close + 1;
-        } else if (/\s/.test(code[index]!)) index++;
-        else break;
-      }
-    }
-    const newline = code.indexOf("\n", index);
-    index = newline < 0 ? code.length : newline + 1;
-    if (index <= lineStart) index = lineStart + 1;
-  }
-  const only = new Set<number>();
-  let line = 1;
-  let sawCode = false;
-  let allInside = true;
-  for (let at = 0; at <= code.length; at++) {
-    if (at === code.length || code[at] === "\n") {
-      if (sawCode && allInside) only.add(line);
-      line++;
-      sawCode = false;
-      allInside = true;
-    } else if (!/\s/.test(code[at]!)) {
-      sawCode = true;
-      if (!inside[at]) allInside = false;
-    }
-  }
-  return only;
+  const only = attributeLineFlags(code);
+  return new Set(only.flatMap((flag, index) => flag ? [index + 1] : []));
 }
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {

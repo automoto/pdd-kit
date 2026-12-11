@@ -370,6 +370,11 @@ lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
 
+-- src/backends/trust-kit/trust-mask-rules.ts and its tests
+lean_lib TrustMaskRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«trust-mask-rules.types», `«trust-mask-rules.def», `«trust-mask-rules.spec», `«trust-mask-rules.proof», `«trust-mask-rules.test.def»]
+
 -- src/backends/lemmascript/ts-marker-rules.ts and its tests
 lean_lib TsMarkerRules where
   srcDir := "src/backends/lemmascript"
