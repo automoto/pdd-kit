@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { endRecordAt, entrySpans, exact, u16, u32, u64, zip64End } from "../src/zip-read-rules.ts";
+import { endRecordAt, entrySpans, exact, hexNumber, hexOf, u16, u32, u64, zip64End } from "../src/zip-read-rules.ts";
 
 // The proofs of zip-read-rules.ts read every number as a whole number, with no bound. zip-read.mjs gives the rules
 // bytes as a Buffer holds them, the integers 0 to 255, and offsets and sizes in the file, which Node gives below 2^53.
@@ -104,3 +104,10 @@ test("entries' bytes are placed in Node as their clause places them on BigInt, o
     }
   }
 });
+
+test("the examples' hex reads every byte, and each number up to 2^53, as Node reads the same hex", () => {
+  const every = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
+  assert.deepEqual(hexOf(every.toString("hex")), [...every]);
+  for (const value of [0, 1, 9, 10, 15, 16, 255, 256, 65535, 4294967295, top]) assert.equal(hexNumber(value.toString(16)), value, value.toString(16));
+});
+

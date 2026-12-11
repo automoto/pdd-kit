@@ -233,6 +233,15 @@ prove_correct hexDigit by
 prove_correct hexBytes by
   velvet_vcgen [hexBytes] with (expose_names; try finish)
 
+prove_correct hexOf by
+  velvet_vcgen [hexOf] with (expose_names; try finish)
+
+prove_correct hexValueFrom by
+  velvet_vcgen [hexValueFrom] with (expose_names; try finish)
+
+prove_correct hexNumber by
+  velvet_vcgen [hexNumber] with (expose_names; try finish)
+
 prove_correct spotEmptyArchive by
   velvet_vcgen [spotEmptyArchive] with (expose_names; try finish)
   all_goals decide +kernel
@@ -311,9 +320,10 @@ prove_correct spotOneHeader by
   velvet_vcgen [spotOneHeader] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
+    subst ensures_1_1
+    have hok : a_2.ok = true := ensures_1_2.mpr (by decide +kernel)
     have hs := ensures_2 hok
-    have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
+    have hv := ensures_3 hok 0 (by rw [hs.1]; decide +kernel) (by rw [hs.2.1]; decide +kernel) (by rw [hs.2.2.1]; decide +kernel) (by rw [hs.2.2.2.1]; decide +kernel) (by rw [hs.2.2.2.2]; decide +kernel)
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
     try decide +kernel
 
@@ -321,30 +331,34 @@ prove_correct spotCountTooSmallRefused by
   velvet_vcgen [spotCountTooSmallRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotCountTooLargeRefused by
   velvet_vcgen [spotCountTooLargeRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotHeaderSignatureRefused by
   velvet_vcgen [spotHeaderSignatureRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotZip64Header by
   velvet_vcgen [spotZip64Header] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
+    subst ensures_1_1
+    have hok : a_2.ok = true := ensures_1_2.mpr (by decide +kernel)
     have hs := ensures_2 hok
-    have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
+    have hv := ensures_3 hok 0 (by rw [hs.1]; decide +kernel) (by rw [hs.2.1]; decide +kernel) (by rw [hs.2.2.1]; decide +kernel) (by rw [hs.2.2.2.1]; decide +kernel) (by rw [hs.2.2.2.2]; decide +kernel)
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
     try decide +kernel
 
@@ -352,49 +366,56 @@ prove_correct spotZip64BlockShortRefused by
   velvet_vcgen [spotZip64BlockShortRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotZip64BlockByteShortRefused by
   velvet_vcgen [spotZip64BlockByteShortRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotZip64BlockMissingRefused by
   velvet_vcgen [spotZip64BlockMissingRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotEntriesBackToBack by
   velvet_vcgen [spotEntriesBackToBack] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
+    subst ensures_1_1
+    have hok : a_2.ok = true := ensures_1_2.mpr (by decide +kernel)
     have hs := ensures_4 hok
-    simp only [hok, hs.1, hs.2 0 (by rw [hs.1]; decide), hs.2 1 (by rw [hs.1]; decide)]
+    simp only [hok, hs.1, hs.2 0 (by rw [hs.1]; decide +kernel), hs.2 1 (by rw [hs.1]; decide +kernel)]
     try decide +kernel
 
 prove_correct spotEntriesOverlapRefused by
   velvet_vcgen [spotEntriesOverlapRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotEntryIntoDirectoryRefused by
   velvet_vcgen [spotEntryIntoDirectoryRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel
 
 prove_correct spotLocalSignatureRefused by
   velvet_vcgen [spotLocalSignatureRefused] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [ensures_1_1]
+    subst ensures_1_1
+    rw [ensures_1_2]
     decide +kernel

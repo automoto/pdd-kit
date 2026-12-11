@@ -284,49 +284,62 @@ def hexBytes (hex : String) (i : Nat) : Array Byte :=
     #[16 * hexDigit (JSString.slice hex i (i + 1)) + hexDigit (JSString.slice hex (i + 1) (i + 2))] ++ hexBytes hex (i + 2)
 termination_by hex.length - i
 
+def hexOf (hex : String) : Array Byte :=
+  hexBytes hex 0
+
+def hexValueFrom (hex : String) (i : Nat) (value : Nat) : Nat :=
+  if i + 1 > hex.length then
+    value
+  else
+    hexValueFrom hex (i + 1) (16 * value + hexDigit (JSString.slice hex i (i + 1)))
+termination_by hex.length - i
+
+def hexNumber (hex : String) : Nat :=
+  hexValueFrom hex 0 0
+
 def spotEmptyArchive  : Place :=
-  endRecordAt (hexBytes "504b0506000000000000000000000000000000000000" 0) 0 0
+  endRecordAt (hexOf "504b0506000000000000000000000000000000000000") (hexNumber "0") (hexNumber "0")
 
 def spotDirectoryRightBefore  : Place :=
-  endRecordAt (hexBytes "00000000000000000000504b050600000000010001000a000000640000000000" 0) 10 100
+  endRecordAt (hexOf "00000000000000000000504b050600000000010001000a000000640000000000") (hexNumber "a") (hexNumber "64")
 
 def spotDirectoryGapRefused  : Place :=
-  endRecordAt (hexBytes "00000000000000000000504b0506000000000100010009000000640000000000" 0) 10 100
+  endRecordAt (hexOf "00000000000000000000504b0506000000000100010009000000640000000000") (hexNumber "a") (hexNumber "64")
 
 def spotCommentEndsFile  : Place :=
-  endRecordAt (hexBytes "504b0506000000000000000000000000000000000300686921" 0) 0 0
+  endRecordAt (hexOf "504b0506000000000000000000000000000000000300686921") (hexNumber "0") (hexNumber "0")
 
 def spotCommentPastFileRefused  : Place :=
-  endRecordAt (hexBytes "504b0506000000000000000000000000000000000400686921" 0) 0 0
+  endRecordAt (hexOf "504b0506000000000000000000000000000000000400686921") (hexNumber "0") (hexNumber "0")
 
 def spotSecondDiskRefused  : Place :=
-  endRecordAt (hexBytes "504b0506010000000000000000000000000000000000" 0) 0 0
+  endRecordAt (hexOf "504b0506010000000000000000000000000000000000") (hexNumber "0") (hexNumber "0")
 
 def spotSaturatedNeedsLocator  : Place :=
-  endRecordAt (hexBytes "504b050600000000ffffffff00000000000000000000" 0) 0 0
+  endRecordAt (hexOf "504b050600000000ffffffff00000000000000000000") (hexNumber "0") (hexNumber "0")
 
 def spotZip64Locator  : Place :=
-  endRecordAt (hexBytes "504b060700000000640000000000000001000000504b050600000000ffffffffffffffffffffffff0000" 0) 20 156
+  endRecordAt (hexOf "504b060700000000640000000000000001000000504b050600000000ffffffffffffffffffffffff0000") (hexNumber "14") (hexNumber "9c")
 
 def spotUnsaturatedLocator  : Place :=
-  endRecordAt (hexBytes "504b060700000000640000000000000001000000504b050600000000020002003c000000280000000000" 0) 20 156
+  endRecordAt (hexOf "504b060700000000640000000000000001000000504b050600000000020002003c000000280000000000") (hexNumber "14") (hexNumber "9c")
 
 def spotLocatorSecondDiskRefused  : Place :=
-  endRecordAt (hexBytes "504b060700000000640000000000000002000000504b050600000000ffffffffffffffffffffffff0000" 0) 20 156
+  endRecordAt (hexOf "504b060700000000640000000000000002000000504b050600000000ffffffffffffffffffffffff0000") (hexNumber "14") (hexNumber "9c")
 
 def spotZip64End  : Place :=
-  zip64End (hexBytes "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000" 0) 100 156 65535 4294967295 4294967295
+  zip64End (hexOf "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000") (hexNumber "64") (hexNumber "9c") (hexNumber "ffff") (hexNumber "ffffffff") (hexNumber "ffffffff")
 
 def spotZip64AgreesWithEnd  : Place :=
-  zip64End (hexBytes "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000" 0) 100 156 2 60 40
+  zip64End (hexOf "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000") (hexNumber "64") (hexNumber "9c") (hexNumber "2") (hexNumber "3c") (hexNumber "28")
 
 def spotZip64DisagreesRefused  : Place :=
-  zip64End (hexBytes "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000" 0) 100 156 3 4294967295 4294967295
+  zip64End (hexOf "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000") (hexNumber "64") (hexNumber "9c") (hexNumber "3") (hexNumber "ffffffff") (hexNumber "ffffffff")
 
 def spotZip64NotAtLocatorRefused  : Place :=
-  zip64End (hexBytes "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000" 0) 100 157 65535 4294967295 4294967295
+  zip64End (hexOf "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000") (hexNumber "64") (hexNumber "9d") (hexNumber "ffff") (hexNumber "ffffffff") (hexNumber "ffffffff")
 
 def spotZip64TooBigRefused  : Place :=
-  zip64End (hexBytes "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000020002800000000000000" 0) 100 156 65535 4294967295 4294967295
+  zip64End (hexOf "504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000020002800000000000000") (hexNumber "64") (hexNumber "9c") (hexNumber "ffff") (hexNumber "ffffffff") (hexNumber "ffffffff")
 
 end Pure
