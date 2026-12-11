@@ -11,3 +11,4 @@ pub mod paging;
 pub mod process_job;
 pub mod scope;
 pub mod sigils;
+pub mod walk;

@@ -4,18 +4,23 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 /**
- * The native module makes the install lock's and the commands' job calls on Windows through the natives kernel's
- * `JobSystem` and `CommandJobSystem` traits, whose method contracts the kernel's proofs rely on. Verus checks the kernel,
+ * The native module makes the install lock's and the commands' job calls on Windows, and a contained walk's file-system
+ * calls, through the natives kernel's `JobSystem`, `CommandJobSystem` and `FolderSystem` traits, whose method contracts
+ * the kernel's proofs rely on. Verus checks the kernel,
  * not the native module's implementations of the traits, so each method of an implementation carries a `// TRUSTED:`
  * reason that names the call it makes and assumes exactly the clauses of the method's contract: the `// Note:` text
  * above each of them, or "Assumes no clause." when it has none. This test holds each pair of files to that.
  */
 
 const root = join(import.meta.dirname, "..");
-/** Each trait the native module implements: its name, the kernel file that declares it, and the native file that implements it. */
+/**
+ * Each trait the native module implements: its name, the kernel file that declares it, the native file that implements
+ * it, and how many exec methods the trait declares, so a reading that misses one is caught.
+ */
 const traits = [
-  { name: "JobSystem", kernel: "packages/natives/kernel/src/install_lock.rs", native: "packages/natives/src/install_lock.rs" },
-  { name: "CommandJobSystem", kernel: "packages/natives/kernel/src/process_job.rs", native: "packages/natives/src/process_job.rs" },
+  { name: "JobSystem", kernel: "packages/natives/kernel/src/install_lock.rs", native: "packages/natives/src/install_lock.rs", methods: 11 },
+  { name: "CommandJobSystem", kernel: "packages/natives/kernel/src/process_job.rs", native: "packages/natives/src/process_job.rs", methods: 10 },
+  { name: "FolderSystem", kernel: "packages/natives/kernel/src/walk.rs", native: "packages/natives/src/contained.rs", methods: 3 },
 ];
 
 /** One exec method of the trait: its name, the call its doc names first, and the text of each of its clauses' notes. */
@@ -44,7 +49,7 @@ export function traitMethods(kernel: string, name = "JobSystem"): TraitMethod[] 
     if (!head) continue;
     let doc = index - 1;
     while (doc >= 0 && /^\s*\/\/\//.test(lines[doc]!)) doc--;
-    const call = /^\s*\/\/\/\s*([A-Za-z]+)/.exec(lines[doc + 1] ?? "")?.[1] ?? "";
+    const call = /^\s*\/\/\/\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(lines[doc + 1] ?? "")?.[1] ?? "";
     const notes: string[] = [];
     let at = index;
     for (; !/;\s*$/.test(lines[at]!); at++) {
@@ -107,7 +112,7 @@ const native = readFileSync(join(root, traits[0]!.native), "utf8");
 for (const trait of traits) {
   test(`each method of the native module's ${trait.name} names its call and assumes exactly its contract's clauses`, () => {
     const methods = traitMethods(readFileSync(join(root, trait.kernel), "utf8"), trait.name);
-    assert.ok(methods.length >= 7, `the trait has ${methods.length} exec methods`);
+    assert.equal(methods.length, trait.methods, `the trait has ${methods.length} exec methods, not ${trait.methods}`);
     assert.deepEqual(problems(readFileSync(join(root, trait.kernel), "utf8"), readFileSync(join(root, trait.native), "utf8"), trait.name), []);
   });
 }

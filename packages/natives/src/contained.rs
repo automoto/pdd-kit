@@ -33,7 +33,8 @@ use cap_std::fs::{Dir, File};
 use napi::bindgen_prelude::{AsyncTask, Buffer, Function, ToNapiValue, TypeName};
 use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
-use pdd_kit_natives_kernel::contained::{first_not_one_name, is_one_name};
+use pdd_kit_natives_kernel::contained::is_one_name;
+use pdd_kit_natives_kernel::walk::{self, Absent, EditFail, FolderSystem, Refusal, WalkFail, WriteError};
 
 #[cfg(windows)]
 use nt as names;
@@ -548,18 +549,6 @@ impl Walk<'_> {
         self.folders.last().unwrap_or(self.root)
     }
 
-    /// Opens the folder `part`, one name, inside the walk's last folder, without following a link there.
-    fn enter(&mut self, part: &Path, create: bool, target: &Path) -> Result<()> {
-        match names::open_folder(self.last(), part, create) {
-            Ok(folder) => {
-                self.folders.push(folder);
-                self.at.push(part);
-                Ok(())
-            }
-            Err(error) => Err(self.refusal(part, target, error)),
-        }
-    }
-
     /// Why `part` in the last folder couldn't be opened: a link on the way to `target`, or the system's own error.
     fn refusal(&self, part: &Path, target: &Path, error: io::Error) -> Error {
         self.refusal_saying(part, target, error, NOT_WRITTEN)
@@ -568,7 +557,7 @@ impl Walk<'_> {
     /// [`Walk::refusal`], with `outcome` saying what didn't happen.
     fn refusal_saying(&self, part: &Path, target: &Path, error: io::Error, outcome: &str) -> Error {
         let at = self.at.join(part);
-        if matches!(names::kind_at(self.last(), part), Ok(Some(Kind::Link))) {
+        if walk::is_link(&Names.kind_at(self.last(), &part.to_string_lossy())) {
             link_refusal(target, &at, outcome)
         } else {
             failure(&at, error)
@@ -579,12 +568,64 @@ impl Walk<'_> {
     /// file where a folder would be, else a link on the way to `target`, refused with `outcome` saying what didn't
     /// happen, or the system's own error.
     fn absent(&self, part: &Path, target: &Path, error: io::Error, outcome: &str) -> Result<()> {
-        match names::kind_at(self.last(), part) {
-            Ok(None) => Ok(()),
-            Ok(Some(Kind::Link)) => Err(link_refusal(target, &self.at.join(part), outcome)),
-            Ok(Some(Kind::File | Kind::Other)) => Ok(()),
-            Ok(Some(Kind::Folder)) | Err(_) => Err(failure(&self.at.join(part), error)),
+        match walk::absent(&Names.kind_at(self.last(), &part.to_string_lossy())) {
+            Absent::Missing => Ok(()),
+            Absent::Link => Err(link_refusal(target, &self.at.join(part), outcome)),
+            Absent::Failure => Err(failure(&self.at.join(part), error)),
         }
+    }
+}
+
+/// The calls a walk makes, as the kernel's `FolderSystem` names them: through `names`, cap-std's on Linux and macOS
+/// and `NtCreateFile`'s on Windows. Verus doesn't check this impl: each method's `// TRUSTED:` reason names the call it
+/// makes and each clause of the trait's contract it assumes (its `Note:` text), and
+/// tests/natives-install-lock-trust.test.ts checks that every method of the trait has one.
+struct Names;
+
+impl FolderSystem for Names {
+    type Dir = Dir;
+    type File = File;
+    type Fail = io::Error;
+
+    // TRUSTED: open_folder through names::open_folder: cap-std's create_dir, when create, then open_dir_nofollow on
+    // Linux and macOS, and NtCreateFile relative to the folder's handle with FILE_OPEN_REPARSE_POINT, refusing a name
+    // surrogate, on Windows. Assumes: A folder opened by its name in a folder is reached by that name, through no link
+    // the folder before it wasn't reached through. Without create, nothing is made. A call touches the system.
+    fn open_folder(&mut self, at: &Dir, part: &str, create: bool) -> std::result::Result<Dir, io::Error> {
+        names::open_folder(at, Path::new(part), create)
+    }
+
+    // TRUSTED: open_file through names::open_file: cap-std's open_with without following a link on Linux and macOS,
+    // and NtCreateFile relative to the folder's handle with FILE_OPEN_REPARSE_POINT on Windows; a failure's io::ErrorKind
+    // read as a read-only volume, a denial or another error, with its raw code. Assumes: A file is opened as it was asked
+    // to be. Opening a file makes no folder. A call touches the system.
+    fn open_file(&mut self, at: &Dir, name: &str, access: walk::Access) -> std::result::Result<File, (io::Error, WriteError, Option<i32>)> {
+        let access = match access {
+            walk::Access::Read => Access::Read,
+            walk::Access::ReadWrite => Access::ReadWrite,
+            walk::Access::CreateNew => Access::CreateNew,
+        };
+        names::open_file(at, Path::new(name), access).map_err(|error| {
+            let kind = match error.kind() {
+                io::ErrorKind::ReadOnlyFilesystem => WriteError::ReadOnly,
+                io::ErrorKind::PermissionDenied => WriteError::Denied,
+                _ => WriteError::Other,
+            };
+            let code = error.raw_os_error();
+            (error, kind, code)
+        })
+    }
+
+    // TRUSTED: kind_at through names::kind_at: cap-std's symlink_metadata on Linux and macOS, and NtCreateFile with
+    // FILE_OPEN_REPARSE_POINT on Windows, the name looked up as itself. Assumes: A lookup makes nothing. A call touches
+    // the system.
+    fn kind_at(&mut self, at: &Dir, part: &str) -> std::result::Result<Option<walk::Kind>, io::Error> {
+        Ok(names::kind_at(at, Path::new(part))?.map(|kind| match kind {
+            Kind::File => walk::Kind::File,
+            Kind::Folder => walk::Kind::Folder,
+            Kind::Link => walk::Kind::Link,
+            Kind::Other => walk::Kind::Other,
+        }))
     }
 }
 
@@ -596,26 +637,21 @@ fn failure(path: &Path, error: io::Error) -> Error {
     Error::from_reason(format!("{}: {error}", path.display()))
 }
 
-/// The system's error code for a file that can't be written, as Node names it, or none for any other error.
-fn write_refused(error: &io::Error) -> Option<&'static str> {
-    match error.kind() {
-        io::ErrorKind::ReadOnlyFilesystem => Some("EROFS"),
-        io::ErrorKind::PermissionDenied if cfg!(windows) || error.raw_os_error() == Some(1) => Some("EPERM"),
-        io::ErrorKind::PermissionDenied => Some("EACCES"),
-        _ => None,
-    }
-}
-
-/// Opens the file to edit it, or only to read it when the system refuses the write, with that refusal.
+/// Opens the file to edit it, or only to read it when the system refuses the write, with that refusal, as the kernel's
+/// `open_to_edit` decides.
 fn open_to_edit(walk: &Walk<'_>, file: &Path, target: &Path) -> Result<(File, Option<WriteRefusal>)> {
-    match names::open_file(walk.last(), file, Access::ReadWrite) {
-        Ok(opened) => Ok((opened, None)),
-        Err(error) => {
-            let Some(code) = write_refused(&error) else { return Err(walk.refusal(file, target, error)) };
-            let refused = WriteRefusal { code: code.to_owned(), message: format!("{}: {error}", target.display()) };
-            let opened = names::open_file(walk.last(), file, Access::Read).map_err(|error| walk.refusal(file, target, error))?;
-            Ok((opened, Some(refused)))
+    match walk::open_to_edit(&mut Names, walk.last(), &file.to_string_lossy(), cfg!(windows)) {
+        Ok((opened, None)) => Ok((opened, None)),
+        Ok((opened, Some((refusal, error)))) => {
+            let code = match refusal {
+                Refusal::Erofs => "EROFS",
+                Refusal::Eperm => "EPERM",
+                Refusal::Eacces => "EACCES",
+            };
+            Ok((opened, Some(WriteRefusal { code: code.to_owned(), message: format!("{}: {error}", target.display()) })))
         }
+        Err(EditFail::Link) => Err(link_refusal(target, &walk.at.join(file), NOT_WRITTEN)),
+        Err(EditFail::Failure(error)) => Err(failure(&walk.at.join(file), error)),
     }
 }
 
@@ -641,16 +677,28 @@ fn bound(folder: u32) -> Result<(Dir, PathBuf)> {
 /// one name in a folder, by [`first_not_one_name`] under the rules of the system this runs on, or the walk is refused
 /// before it makes or opens any part of the path below the folder it already holds.
 fn walk_to<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], create: bool) -> Result<(Walk<'r>, &'p Path, PathBuf)> {
-    let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
-    if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
-        return Err(Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[at])));
-    }
     let target = parts.iter().fold(path.to_path_buf(), |path, part| path.join(part));
-    let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
-    for part in folders {
-        walk.enter(Path::new(part), create, &target)?;
+    let folders = walk::walk_to(&mut Names, root, parts, create, cfg!(windows)).map_err(|fail| walk_failure(path, parts, &target, fail, NOT_WRITTEN))?;
+    walk_of(root, path, parts, folders)
+}
+
+/// The message of a walk that stopped as `fail` says, on the way to `target`, with `outcome` saying what didn't happen.
+fn walk_failure(path: &Path, parts: &[String], target: &Path, fail: WalkFail<io::Error>, outcome: &str) -> Error {
+    let at = |part: usize| parts[..=part].iter().fold(path.to_path_buf(), |path, part| path.join(part));
+    match fail {
+        WalkFail::NoName => Error::from_reason("no file was named"),
+        WalkFail::NotOneName(part) => Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[part])),
+        WalkFail::Link(part) => link_refusal(target, &at(part), outcome),
+        WalkFail::Failure(part, error) => failure(&at(part), error),
     }
-    Ok((walk, Path::new(file), target))
+}
+
+/// The walk the kernel's walk entered, `folders`, below `root` at `path`, and the file's name and full path.
+fn walk_of<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], folders: Vec<Dir>) -> Result<(Walk<'r>, &'p Path, PathBuf)> {
+    let (file, entered) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
+    let at = entered.iter().fold(path.to_path_buf(), |path, part| path.join(part));
+    let target = at.join(file);
+    Ok((Walk { root, folders, at }, Path::new(file), target))
 }
 
 /// What a write says when it doesn't write through a link.
@@ -667,26 +715,11 @@ const NOT_REMOVED: &str = "nothing was removed";
 /// the rules of the system this runs on, or the lookup is refused before it opens anything; a link on the way is refused,
 /// as a write refuses it, with `outcome` saying what didn't happen.
 fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], outcome: &str) -> Result<Option<(Walk<'r>, &'p Path, PathBuf)>> {
-    let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
-    if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
-        return Err(Error::from_reason(format!("\"{}\" isn't one name in a folder", parts[at])));
-    }
     let target = parts.iter().fold(path.to_path_buf(), |path, part| path.join(part));
-    let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
-    for part in folders {
-        let part = Path::new(part);
-        match names::open_folder(walk.last(), part, false) {
-            Ok(folder) => {
-                walk.folders.push(folder);
-                walk.at.push(part);
-            }
-            Err(error) => {
-                walk.absent(part, &target, error, outcome)?;
-                return Ok(None);
-            }
-        }
+    match walk::walk_existing(&mut Names, root, parts, cfg!(windows)).map_err(|fail| walk_failure(path, parts, &target, fail, outcome))? {
+        Some(folders) => Ok(Some(walk_of(root, path, parts, folders)?)),
+        None => Ok(None),
     }
-    Ok(Some((walk, Path::new(file), target)))
 }
 
 /// What is at `parts` below bound folder `folder`, looked up through the same handles a write walks: `missing` when it, or
