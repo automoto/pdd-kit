@@ -96,6 +96,15 @@ test("a link spelled with a backslash, a drive or a leading slash is refused bef
   }
 });
 
+// A part that merely starts with two dots names a file like any other: only a `..` part climbs. pack-zip packs such a
+// link (src/pack-zip-rules.ts's linkKept), so the unpacker unpacks it.
+test("a link to a name that merely starts with two dots is kept", links, async t => {
+  const { folder, run } = unpack(t, [{ name: "..cache", content: "kept\n", mode: 0o100644 }, link("l", "..cache")]);
+  await run();
+  assert.equal(readlinkSync(join(folder, "l")), "..cache");
+  assert.equal(readFileSync(join(folder, "l"), "utf8"), "kept\n");
+});
+
 // Lean's archive holds tens of thousands of files in gigabytes, past what the first zip format counts: a zip tool
 // writes it the ZIP64 way, and each entry may be zstd's, which packs it smaller than deflate.
 test("an archive written the ZIP64 way unpacks, its counts, sizes and offsets read from its ZIP64 records, and each entry may be stored, deflated or zstd's", async t => {

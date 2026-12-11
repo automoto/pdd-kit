@@ -2,10 +2,12 @@
 import { once } from "node:events";
 import { closeSync, createReadStream, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, posix, relative as relativePath, resolve, sep } from "node:path";
+import { isAbsolute, relative as relativePath, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { constants as zlibConstants, crc32, createDeflateRaw } from "node:zlib";
 import * as zlib from "node:zlib";
+
+import { directoryRecord, entryBefore, entryKind, entryMode, entryZip64, externalAttributes, keepsCompressed, knownPlatform, linkKept, linksKept, nameFlags, nameKept, relativeTarget, versionNeeded, zip64End } from "../../packages/core/src/pack-zip-rules.ts";
 
 /**
  * Packs a folder into one zip archive in the form pdd-kit's installer reads (scripts/tools/README.md):
@@ -19,17 +21,18 @@ import * as zlib from "node:zlib";
  * the external attributes: folders 0755, files 0755 when the file has an execute bit and 0644 otherwise, relative
  * symbolic links 0777. Symbolic links are kept only in linux-* and darwin-* archives and only when they point inside the
  * folder; a win32 or `any` archive with one is refused, as are absolute or escaping links, names with a backslash, and
- * anything that is not a folder, file or link. Each file is deflated (or zstd-compressed, zip method 93, with
+ * anything that is not a folder, file or link. A link's target must be a relative POSIX path that, read from the link's
+ * folder, never climbs above the folder packed, as image-unpack.mjs requires of the links it unpacks. Each file is deflated (or zstd-compressed, zip method 93, with
  * PACK_ZIP_METHOD=zstd), or stored when that doesn't make it smaller (an empty file is stored). PACK_ZIP_LEVEL sets the
  * level (deflate 6, zstd 19 by default). Files up to 8 MiB are read whole; larger ones are streamed, never held whole in
  * memory. ZIP64 fields are written only when the archive needs them: 65,535 entries or more, a file of 4 GiB or more,
  * or an offset or directory past 4 GiB; PACK_ZIP_ZIP64=refuse stops with an error instead and leaves no file. The same
- * folder packed with the same Node release gives the same bytes.
+ * folder packed with the same Node release gives the same bytes. Those decisions are packages/core/src/pack-zip-rules.ts's,
+ * proved with LemmaScript; this file reads the folder and writes the archive.
  *
  * It prints one JSON line: { file, platform, sha256, size, entries, zip64 }.
  */
 
-const platforms = new Set(["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64", "any"]);
 const MAX32 = 0xffffffff;
 const MAX16 = 0xffff;
 const methodName = process.env.PACK_ZIP_METHOD ?? "deflate";
@@ -65,48 +68,48 @@ export function dosTime(seconds) {
 
 /** Every entry under `root` as { name, kind, path, mode, size, target }, names relative with `/`, sorted bytewise. */
 export function collect(root, platform) {
-  const symlinksAllowed = platform.startsWith("linux-") || platform.startsWith("darwin-");
+  const symlinksAllowed = linksKept(platform);
   const realRoot = realpathSync.native(root);
   const entries = [];
   const walk = (relative) => {
     const folder = relative === "" ? root : resolve(root, ...relative.split("/"));
     for (const name of readdirSync(folder)) {
-      if (name.includes("\\")) throw new Error(`${relative}${name} has a backslash in its name`);
+      if (!nameKept(name)) throw new Error(`${relative}${name} has a backslash in its name`);
       const entryName = relative + name;
       const path = resolve(folder, name);
       const stat = lstatSync(path);
-      if (stat.isDirectory()) {
-        entries.push({ name: `${entryName}/`, kind: "folder", path, mode: 0o40755, size: 0 });
+      const kind = entryKind(stat.isDirectory(), stat.isFile(), stat.isSymbolicLink());
+      if (kind === "folder") {
+        entries.push({ name: `${entryName}/`, kind, path, mode: entryMode(kind, false), size: 0 });
         walk(`${entryName}/`);
-      } else if (stat.isFile()) {
-        const executable = (stat.mode & 0o111) !== 0;
-        entries.push({ name: entryName, kind: "file", path, mode: 0o100000 | (executable ? 0o755 : 0o644), size: stat.size });
-      } else if (stat.isSymbolicLink()) {
+      } else if (kind === "file") {
+        entries.push({ name: entryName, kind, path, mode: entryMode(kind, (stat.mode & 0o111) !== 0), size: stat.size });
+      } else if (kind === "link") {
         const target = readlinkSync(path);
         if (!symlinksAllowed) throw new Error(`${entryName} is a symbolic link, which a ${platform} archive can't hold`);
-        if (target.includes("\\") || posix.isAbsolute(target)) throw new Error(`${entryName} links to ${target}, which is not a relative path`);
-        // Where the link lands, from the archive's root, both as its target reads and on disk, with every link on the
-        // way followed: inside only when path.relative needs no `..` to reach either. The system's own realpath follows
-        // a link before a `..` after it (Node's JavaScript one reads the `..` first). A dangling link lands nowhere that
-        // can be checked, so it is refused too.
+        if (!relativeTarget(target)) throw new Error(`${entryName} links to ${target}, which is not a relative path`);
+        // As the target reads, from the link's folder, `depth` folders below the root, it never climbs above the root.
+        const depth = relative === "" ? 0 : relative.split("/").length - 1;
+        if (!linkKept(depth, target)) throw new Error(`${entryName} links to ${target}, outside the folder`);
+        // On disk, with every link on the way followed, it lands inside: path.relative needs no `..` to reach it. The
+        // system's own realpath follows a link before a `..` after it (Node's JavaScript one reads the `..` first). A
+        // dangling link lands nowhere that can be checked, so it is refused too.
         const outside = landing => landing === ".." || landing.startsWith(`..${sep}`) || isAbsolute(landing);
-        if (outside(relativePath(root, resolve(dirname(path), target)))) throw new Error(`${entryName} links to ${target}, outside the folder`);
         let real;
         try { real = realpathSync.native(path); } catch { throw new Error(`${entryName} links to ${target}, which isn't there`); }
         if (outside(relativePath(realRoot, real))) throw new Error(`${entryName} links to ${target}, which lands outside the folder through another link`);
-        entries.push({ name: entryName, kind: "link", path, mode: 0o120777, size: Buffer.byteLength(target), target });
+        entries.push({ name: entryName, kind, path, mode: entryMode(kind, false), size: Buffer.byteLength(target), target });
       } else {
         throw new Error(`${entryName} is neither a folder, a file nor a symbolic link`);
       }
     }
   };
   walk("");
-  const rank = entry => (entry.kind === "link" ? 1 : 0);
-  return entries.sort((a, b) => rank(a) - rank(b) || Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+  // Folders and files first, then links, each bytewise by their UTF-8 names (entryBefore).
+  const keyed = entries.map(entry => ({ entry, link: entry.kind === "link", bytes: [...Buffer.from(entry.name)] }));
+  keyed.sort((a, b) => entryBefore(a.link, a.bytes, b.link, b.bytes) ? -1 : entryBefore(b.link, b.bytes, a.link, a.bytes) ? 1 : 0);
+  return keyed.map(({ entry }) => entry);
 }
-
-/** The zip version an entry needs: 6.3 for zstd, 4.5 for ZIP64 fields, 2.0 otherwise. */
-const versionNeeded = (method, zip64) => method === 93 ? 63 : zip64 ? 45 : 20;
 
 function localHeader(entry, stamp, zip64Sizes) {
   const name = Buffer.from(entry.name);
@@ -118,7 +121,7 @@ function localHeader(entry, stamp, zip64Sizes) {
   const header = Buffer.alloc(30);
   header.writeUInt32LE(0x04034b50, 0);
   header.writeUInt16LE(zip64Sizes ? 45 : 20, 4);
-  header.writeUInt16LE(/[^\x00-\x7f]/.test(entry.name) ? 0x0800 : 0, 6);
+  header.writeUInt16LE(nameFlags([...name]), 6);
   header.writeUInt16LE(0, 8);
   header.writeUInt16LE(stamp.time, 10);
   header.writeUInt16LE(stamp.day, 12);
@@ -166,16 +169,16 @@ async function streamFile(path, fd, position, deflater) {
 
 /** Packs `folder` into `out` for `platform`; returns what it printed. */
 export async function pack(folder, out, platform) {
-  if (!platforms.has(platform)) throw new Error(`${platform} is not a platform pdd-kit builds for, or "any"`);
+  if (!knownPlatform(platform)) throw new Error(`${platform} is not a platform pdd-kit builds for, or "any"`);
   const root = resolve(folder);
   const epoch = process.env.SOURCE_DATE_EPOCH === undefined ? 315532800 : Number(process.env.SOURCE_DATE_EPOCH);
   if (!Number.isInteger(epoch) || epoch < 0) throw new Error(`SOURCE_DATE_EPOCH=${process.env.SOURCE_DATE_EPOCH} is not a whole number of seconds`);
   const stamp = dosTime(epoch);
   const entries = collect(root, platform);
   if (refuseZip64) {
-    const big = entries.find(entry => entry.size >= MAX32);
+    const big = entries.find(entry => entryZip64(entry.size));
     if (big !== undefined) throw new Error(`${big.name} is ${big.size} bytes, which needs ZIP64, and PACK_ZIP_ZIP64=refuse`);
-    if (entries.length >= MAX16) throw new Error(`${entries.length} entries need ZIP64, and PACK_ZIP_ZIP64=refuse`);
+    if (zip64End(false, entries.length, 0, 0)) throw new Error(`${entries.length} entries need ZIP64, and PACK_ZIP_ZIP64=refuse`);
   }
   const fd = openSync(out, "w");
   let position = 0;
@@ -183,7 +186,7 @@ export async function pack(folder, out, platform) {
   let finished = false;
   try {
     for (const entry of entries) {
-      const zip64Sizes = entry.size >= MAX32;
+      const zip64Sizes = entryZip64(entry.size);
       const offset = position;
       const header = localHeader(entry, stamp, zip64Sizes);
       writeAt(fd, header.bytes, position);
@@ -194,7 +197,7 @@ export async function pack(folder, out, platform) {
         const bytes = readFileSync(entry.path);
         if (bytes.length !== entry.size) throw new Error(`${entry.name} changed size while it was packed`);
         const compressed = compressWhole(bytes);
-        const smaller = compressed.bytes.length < bytes.length;
+        const smaller = keepsCompressed(compressed.bytes.length, bytes.length);
         const data = smaller ? compressed.bytes : bytes;
         writeAt(fd, data, dataStart);
         method = smaller ? compressed.method : 0;
@@ -203,7 +206,7 @@ export async function pack(folder, out, platform) {
         const compressing = compressor();
         result = await streamFile(entry.path, fd, dataStart, compressing.stream);
         method = compressing.method;
-        if (result.written >= result.size) {
+        if (!keepsCompressed(result.written, result.size)) {
           ftruncateSync(fd, dataStart);
           result = await streamFile(entry.path, fd, dataStart, undefined);
           method = 0;
@@ -239,10 +242,9 @@ export async function pack(folder, out, platform) {
     let anyZip64 = false;
     for (const record of central) {
       const name = Buffer.from(record.entry.name);
-      const big = [];
-      if (record.size >= MAX32) big.push(record.size);
-      if (record.compressed >= MAX32 || record.size >= MAX32) big.push(record.compressed);
-      if (record.offset >= MAX32) big.push(record.offset);
+      // The record's fields, 0xffffffff for each too big for its own, and the ZIP64 field's values for those, in order.
+      const fields = directoryRecord(record.size, record.compressed, record.offset);
+      const big = fields.values;
       const extra = big.length ? Buffer.alloc(4 + 8 * big.length) : Buffer.alloc(0);
       if (big.length) {
         anyZip64 = true;
@@ -254,25 +256,25 @@ export async function pack(folder, out, platform) {
       header.writeUInt32LE(0x02014b50, 0);
       header.writeUInt16LE((3 << 8) | 63, 4);
       header.writeUInt16LE(versionNeeded(record.method, big.length > 0), 6);
-      header.writeUInt16LE(/[^\x00-\x7f]/.test(record.entry.name) ? 0x0800 : 0, 8);
+      header.writeUInt16LE(nameFlags([...name]), 8);
       header.writeUInt16LE(record.method, 10);
       header.writeUInt16LE(stamp.time, 12);
       header.writeUInt16LE(stamp.day, 14);
       header.writeUInt32LE(record.crc, 16);
-      header.writeUInt32LE(record.size >= MAX32 ? MAX32 : record.compressed, 20);
-      header.writeUInt32LE(record.size >= MAX32 ? MAX32 : record.size, 24);
+      header.writeUInt32LE(fields.compressedSize, 20);
+      header.writeUInt32LE(fields.fileSize, 24);
       header.writeUInt16LE(name.length, 28);
       header.writeUInt16LE(extra.length, 30);
-      header.writeUInt32LE(((record.entry.mode << 16) | (record.entry.kind === "folder" ? 0x10 : 0)) >>> 0, 38);
-      header.writeUInt32LE(record.offset >= MAX32 ? MAX32 : record.offset, 42);
+      header.writeUInt32LE(externalAttributes(record.entry.kind, record.entry.mode), 38);
+      header.writeUInt32LE(fields.offset, 42);
       const bytes = Buffer.concat([header, name, extra]);
       writeAt(fd, bytes, position);
       position += bytes.length;
     }
     const directorySize = position - directoryStart;
-    const zip64End = anyZip64 || central.length >= MAX16 || directoryStart >= MAX32 || directorySize >= MAX32;
-    if (zip64End && refuseZip64) throw new Error(`${out} would need ZIP64 (${central.length} entries, directory at ${directoryStart}, ${directorySize} bytes long, or a file or offset of 4 GiB or more), and PACK_ZIP_ZIP64=refuse`);
-    if (zip64End) {
+    const zip64Ending = zip64End(anyZip64, central.length, directoryStart, directorySize);
+    if (zip64Ending && refuseZip64) throw new Error(`${out} would need ZIP64 (${central.length} entries, directory at ${directoryStart}, ${directorySize} bytes long, or a file or offset of 4 GiB or more), and PACK_ZIP_ZIP64=refuse`);
+    if (zip64Ending) {
       const record = Buffer.alloc(56);
       record.writeUInt32LE(0x06064b50, 0);
       record.writeBigUInt64LE(44n, 4);
@@ -302,7 +304,7 @@ export async function pack(folder, out, platform) {
     closeSync(fd);
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(out)) hash.update(chunk);
-    return { file: out, platform, sha256: hash.digest("hex"), size: position, entries: central.length, zip64: zip64End };
+    return { file: out, platform, sha256: hash.digest("hex"), size: position, entries: central.length, zip64: zip64Ending };
   } finally {
     if (!finished) {
       closeSync(fd);

@@ -313,7 +313,8 @@ export async function unzip(archive, folder) {
 				if (content.length !== fileSize || crc32(content) !== crc) throw new Error(`the zip entry ${name} doesn't unpack to what the archive says`);
 				if (link) {
 					const target = content.toString("utf8");
-					if (!posixRelative(target) || posix.normalize(posix.join(posix.dirname(relative), target)).startsWith("..")) throw new Error(`the zip entry ${name} links outside the folder`);
+					const lands = posix.normalize(posix.join(posix.dirname(relative), target));
+					if (!posixRelative(target) || lands === ".." || lands.startsWith("../")) throw new Error(`the zip entry ${name} links outside the folder`);
 					try {
 						symlinkSync(target, path);
 					} catch (error) {
