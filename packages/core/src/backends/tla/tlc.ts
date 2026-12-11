@@ -114,6 +114,7 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
 
 /** The install pdd-setup and CI run without pdd-kit: the pinned jar into pdd-kit's tools folder, kept only with the pinned SHA-256, unless it is there already. */
 export const installTlaTools: Command = {
+  lock: tlaToolsPin,
   argv: ["sh", "-c", [
     "set -eu",
     `dir="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${tlaToolsPin.tool}/${tlaToolsPin.version}"`,

@@ -335,7 +335,7 @@ const rustChannel: Command = { argv: ["sh", "-c", [
   // gives it, every byte kept, and is checked again as Windows reads PATH, where a semicolon parts its entries.
   `if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin" && echo x)" && bin="\${bin%?x}" || { echo "cygpath can't name $bin as Windows does, so it wasn't put on PATH" >&2; exit 1; }; case "$bin" in *[[:cntrl:]]* | *";"*) echo "cargo isn't on PATH, and the folder of the cargo beside the rustup at $r, $bin as Windows names it, holds a control character or a semicolon, so it wasn't put on PATH" >&2; exit 1 ;; [A-Za-z]:\\\\* | \\\\\\\\*) ;; *) echo "cargo isn't on PATH, and cygpath names the folder of the cargo beside the rustup at $r $bin, which isn't an absolute Windows folder, so it wasn't put on PATH" >&2; exit 1 ;; esac; fi`,
   `if [ -n "\${GITHUB_PATH:-}" ]; then printf '%s\\n' "$bin" >> "$GITHUB_PATH"; else echo "cargo isn't on PATH: add $bin, where the cargo of the rustup at $r is, to PATH" >&2; fi`,
-].join("\n")], timeoutMs: 30 * 60_000 };
+].join("\n")], timeoutMs: 30 * 60_000, lock: { tool: "rust", version: verusChannel } };
 
 const pins: readonly ToolPin[] = [
   { tool: "verus", version: verusRelease.version, source: "https://github.com/verus-lang/verus/releases" },

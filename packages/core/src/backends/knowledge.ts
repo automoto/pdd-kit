@@ -1,4 +1,5 @@
 import { shellQuote as quote } from "../shell-lines.ts";
+import { setupCommand } from "./install.ts";
 import { asUnit } from "./resolve.ts";
 import type { Ci, Command, ProofBackend } from "./types.ts";
 
@@ -34,7 +35,7 @@ export const checkStep = (backend: ProofBackend, files: readonly string[], proje
 /** The files the backend compiles as one unit with `files` in the project at `project`, when it tells them (`BackendCommands.sources`). */
 export const sourcesOf = (backend: ProofBackend, files: readonly string[], project: string, signal: AbortSignal) => backend.commands.sources?.(unitOf(backend, files), project, signal);
 
-const list = (commands: readonly Command[]) => commands.map(command => `\`${shellLine(command)}\``).join("; then ");
+const list = (commands: readonly Command[]) => commands.map(command => `\`${shellLine(setupCommand(command))}\``).join("; then ");
 
 /**
  * What `pdd-kit tool <backend> knowledge [<source file>]` prints: everything pdd-setup and pdd-ship need from one backend,

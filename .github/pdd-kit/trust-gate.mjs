@@ -10192,6 +10192,7 @@ const sdkArchive = (platform) => palcsSdkPin.archives[platform];
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
@@ -10281,6 +10282,7 @@ const fstarBuiltLines = [
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 const ocamlInstall = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
             "set -eu",
             sh `d=${palcsCheckout}`.text,
@@ -10327,6 +10329,7 @@ const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
 const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never

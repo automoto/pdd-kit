@@ -2,7 +2,12 @@
 export type BackendId = string;      // "verus" | "lemmascript" | "pulse-c" | "pulse-csharp" | "tla"; unique in the registry
 export type LanguageKey = string;    // normalizeLanguage() output: "rust", "c", "csharp", ...
 
-export interface Command { argv: readonly string[]; cwd?: string; timeoutMs?: number }
+/**
+ * A command a backend runs. `lock` names the pinned tool and version an install command installs: pdd-setup runs it
+ * holding that tool's install lock, the one pdd-kit's own install of the tool takes (src/backends/install.ts), so two
+ * installs of it never run at once.
+ */
+export interface Command { argv: readonly string[]; cwd?: string; timeoutMs?: number; lock?: Pick<ToolPin, "tool" | "version"> }
 export interface ToolPin { tool: string; version: string; source: string; sha256?: string }
 
 import type { Subject } from "./route-rules.ts";

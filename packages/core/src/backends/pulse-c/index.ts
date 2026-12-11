@@ -209,7 +209,7 @@ const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang 
  * anything is downloaded. It picks the archive from pulse-c's builds alone, so a later look at the machine that says
  * otherwise, such as a uname on PATH, finds no archive for it either and stops there.
  */
-const fstarInstall = fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
+const fstarInstall: Command = { ...fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]), lock: { tool: "fstar", version: fstarPin.version } };
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -263,6 +263,7 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
  * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
+    lock: palPin,
     argv: ["sh", "-c", [
         "set -eu",
         `d="${home}"`,

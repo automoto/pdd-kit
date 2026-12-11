@@ -179,10 +179,11 @@ export function lemmascriptCheckoutLines(vendor: string, lemmascript: { reposito
   ];
 }
 
-const lscInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscInstallLines].join("\n")] };
-const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")] };
-const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")] };
+const lscInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscInstallLines].join("\n")], lock: { tool: "lemmascript", version: lscPin.version } };
+const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")], lock: { tool: "elan", version: elanPin.version } };
+const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")], lock: { tool: "lean", version: leanToolchainPin.version } };
 const checkouts: Command = {
+  lock: { tool: "lemmascript-checkouts", version: lscPin.version },
   argv: [posixSh, "-c", [
     "set -eu",
     ...absolutePathLines,

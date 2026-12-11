@@ -76,7 +76,7 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
  * `before` are lines it runs first, such as the guard of the tool rustup is installed for (see system.ts's
  * buildGuardLine), which stops it on a machine that tool has no build for.
  */
-export const rustupInstall = (needs: "rustup" | "cargo", defaultToolchain: string, before: readonly string[] = []): Command => ({ argv: ["sh", "-c", [...before, ...rustupInstallLines(needs, defaultToolchain)].join("\n")] });
+export const rustupInstall = (needs: "rustup" | "cargo", defaultToolchain: string, before: readonly string[] = []): Command => ({ argv: ["sh", "-c", [...before, ...rustupInstallLines(needs, defaultToolchain)].join("\n")], lock: { tool: "rustup", version: rustupPin.version } });
 
 /**
  * Stops `tool`'s install before any of its commands runs where it would need `rustup-init` and pdd-kit pins none for this

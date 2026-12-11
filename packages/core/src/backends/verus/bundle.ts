@@ -22,7 +22,7 @@ export const verusBundle: Command = { argv: ["sh", "-c", verusInstallLines(verus
  * The same install, as setup runs it on the machine pdd-kit runs on: the bundle of Node's own platform, which the ready
  * check and the trust account look for, even where Node runs emulated (x64 on an ARM64 machine) and uname names another.
  */
-export const verusBundleHere: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease, platformOf()).join("\n")] };
+export const verusBundleHere: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease, platformOf()).join("\n")], lock: { tool: "verus", version: verusRelease.version } };
 
 /**
  * The Verus release's bundle for each platform it is pinned on, as pdd-kit installs it for itself (see pinnedToolHome):
