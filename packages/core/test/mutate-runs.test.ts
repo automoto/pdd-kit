@@ -135,6 +135,8 @@ test("an iteration run stops at its first survivor or its budget and says it is 
         [["--budget", "--sample", "3"], "--budget needs a value."],
         [["--max", "0.5"], "--max is a whole number of at least 1, not 0.5."],
         [["--jobs", "0"], "--jobs is a whole number of at least 1, not 0."],
+        // A count past the safe integers isn't a whole number Node holds exactly: the proved job rules hold only on those.
+        [["--jobs", "1e300"], "--jobs is a whole number of at least 1, not 1e300."],
         [["--timeout", "soon"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not soon."],
         // A limit or budget longer than Node's timers keep would fire after 1 ms: refused before anything runs.
         [["--timeout", "2147484"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not 2147484."],

@@ -53,7 +53,7 @@ const optionalText = (value: unknown) => value === undefined || isText(value);
  * it, so a name that could leave the receipts' folder, such as `..` or one with a `/`, makes the record unread.
  */
 const isBackendName = (value: unknown): value is string => isText(value) && isSlug(value);
-const isCount = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {
   return isObject(value) && isText(value.step) && (isPlanStep(value.step) || isSetupStep(value.step) || isQuickStep(value.step)) && isText(value.at)

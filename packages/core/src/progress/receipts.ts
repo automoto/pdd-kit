@@ -135,7 +135,8 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
  * check, when the project keeps a progress record. Returns whether a receipt was written.
  */
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal): Promise<boolean> {
-  if (!await keepsProgress(root)) return false;
+  // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
+  if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
   // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
   const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
   const receipt: Receipt = { backend, tool, exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
@@ -156,7 +157,7 @@ export async function readReceipt(root: string, backend: string, tool: string): 
     const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return undefined;
     const receipt = value as Record<string, unknown>;
-    if (receipt.backend !== backend || receipt.tool !== tool || typeof receipt.exitCode !== "number" || typeof receipt.at !== "string") return undefined;
+    if (receipt.backend !== backend || receipt.tool !== tool || typeof receipt.exitCode !== "number" || !Number.isSafeInteger(receipt.exitCode) || typeof receipt.at !== "string") return undefined;
     if (receipt.worktree !== undefined && receipt.worktree !== null && typeof receipt.worktree !== "string") return undefined;
     // A receipt from before runs named their targets checked none.
     const targets = receipt.targets ?? [];

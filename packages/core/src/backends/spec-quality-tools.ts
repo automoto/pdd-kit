@@ -342,7 +342,7 @@ const kindArgument = (value: string | undefined): MutationKind | undefined =>
 /** A whole number of at least 1, or undefined when it isn't one. */
 const wholeNumber = (value: string | undefined) => {
     const parsed = Number(value);
-    return value !== undefined && Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+    return value !== undefined && Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
 };
 
 /** Every file of `directory` by its path and its text's SHA-256, and every link by its target, in path order: the same tree has the same digest. */

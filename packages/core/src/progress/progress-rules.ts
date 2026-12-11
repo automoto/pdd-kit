@@ -49,8 +49,8 @@ export function transitionRefusal(current: PlanStep | undefined, next: PlanStep)
  * the last one, or be the next one, up to the cap.
  */
 export function tryRefusal(kind: TryKind, previous: number, count: number): string | undefined {
-  // The rule reads whole numbers; a count that isn't one is refused as one below 1 is.
-  if (!Number.isInteger(count)) return `--try takes a whole number from 1, not ${count}`;
+  // The rule reads safe whole numbers; a count that isn't one is refused as one below 1 is.
+  if (!Number.isSafeInteger(count)) return `--try takes a whole number from 1, not ${count}`;
   return rules.tryRefusal(kind, previous, count) || undefined;
 }
 

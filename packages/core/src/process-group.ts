@@ -47,7 +47,8 @@ export function isValidPositivePid(pid: unknown): pid is number {
  * process group ID.
  */
 export function isSafeProcessGroupId(pid: unknown): pid is number {
-  if (typeof pid !== "number" || !Number.isInteger(pid)) return false;
+  // A safe integer, the numbers isSafeGroupId's proof holds for; any other integer is past its 32-bit bound anyway.
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid)) return false;
   if (!isSafeGroupId(pid, process.pid, undefined)) return false;
   return isSafeGroupId(pid, process.pid, currentProcessGroupId());
 }
