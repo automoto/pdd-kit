@@ -130,6 +130,8 @@ Replace the following:
   - C: PAL's annotation macros, such as `_requires`, `_ensures`, `_invariant` and `_ghost_stmt`. `mutate` reads C as GNU C and C23 do, without trigraphs. In strict pre-C23 ISO C (such as `-std=c11`), a trailing `??/` continues a comment for the compiler, but not for `mutate`.
   - Rust: inside `verus!`, Verus's clauses (such as `requires`, `ensures`, `invariant` and `decreases`), spec and proof functions, proof blocks, and ghost `assert`, `assume` and `let`. Anywhere in the file, the `#[verus_spec]` attribute and Verus's proof and state machine macros.
 
+For Verus, `--kind spec` changes only the contract: the clauses that state a promise (such as `requires`, `ensures`, `recommends` and a loop's invariants), spec functions whole, and a proof function's signature. Neither kind changes the proof. That covers proof blocks and the `proof!` macros, a proof function's body, ghost `assert`, `assert forall`, `assume` and `let`, `Ghost(…)` and `Tracked(…)`, and outside a spec function, `decreases` (with its `when` and `via`), a prover such as `by (nonlinear_arith)`, and `with` ghost parameters. A survivor in the proof only shows that a hint wasn't needed, not that a contract is weak.
+
   In any other file, a `//@` line is a comment and a spec-like attribute string is a string, so neither kind changes it.
 - Each backend's own check exits `125` when its tool refuses the mutated files:
   - `pulse-c`: PAL writes a `diagnostics.json` other than `{}`.

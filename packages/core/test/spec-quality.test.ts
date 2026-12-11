@@ -237,15 +237,19 @@ test("in a C file, PAL's annotation macros are its spec: a spec run mutates only
     assert.deepEqual([spec.length, code.length], [30, 7]);
 });
 
-test("in a Rust file, Verus's spec is its clauses, spec and proof functions, proof blocks and ghost code inside verus!", () => {
+// A spec run mutates Verus's contract; a proof's spec (the ghost let, the loop's decreases, the proof block and the
+// ghost assert here) is mutated by neither run, since a survivor there shows only a proof hint the proof didn't need.
+test("in a Rust file, Verus's contract is its clauses, spec functions and proof functions' signatures inside verus!; its proof code is neither kind's", () => {
     const spec = [
         "6:2->3", "6:2->1", "6:*->+",
         "10:>=->>", "10:0->1",
         "11:>=->>",
         "16:<-><=", "16:1000->1001", "16:1000->999",
         "17:==->!=", "17:==->!=", "17:>->>=", "17:0->1", "17:+->-", "17:0->1",
-        "19:2->3", "19:2->1", "19:*->+",
         "23:<=-><", "23:2->3", "23:2->1", "23:==->!=", "23:*->+",
+    ];
+    const proof = [
+        "19:2->3", "19:2->1", "19:*->+",
         "24:2->3", "24:2->1", "24:-->+",
         "29:>=->>", "29:0->1",
         "30:==->!=",
@@ -258,10 +262,90 @@ test("in a Rust file, Verus's spec is its clauses, spec and proof functions, pro
         "37:>->>=", "37:3->4", "37:3->2",
         "38:&&->||", "38:!=->==", "38:7->8", "38:7->6",
     ];
-    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses, the spec fn and the proof fn, the ghost let, the proof block and the ghost assert");
+    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses but the loop's decreases, the spec fn and the proof fn's signature");
     assert.deepEqual(fixtureSites("double.rs", "code"), code, "the exec code in verus!, and the plain Rust outside it, whose requires is a variable");
-    assert.deepEqual([...spec, ...code].sort(), fixtureSites("double.rs").sort(), "together they are every mutant, each once");
-    assert.deepEqual([spec.length, code.length], [29, 17]);
+    assert.deepEqual([...spec, ...code, ...proof].sort(), fixtureSites("double.rs").sort(), "with the proof's, they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length, proof.length], [20, 17, 9]);
+});
+
+// Which of Verus's spec is a proof's follows the pinned Verus's syntax: a function's or a loop's decreases (with its when
+// and via), a prover (by), ghost parameters (with), a proof block or a proof macro, a proof function's body, a ghost
+// assert, assert forall or assume, a ghost or tracked let, and Ghost(…) or Tracked(…). Inside a spec function, the
+// decreases and a choose are its definition's, so its contract's.
+test("in a Rust file, a spec run leaves alone Verus's proof code: decreases, provers, ghost code, proof blocks and proof functions' bodies", () => {
+    const text = [
+        "verus! {",
+        "spec fn pick(s: Seq<int>) -> int decreases s.len() when s.len() >= 0 { if s.len() == 0 { 0 } else { choose|i: int| i < s.len() + 1 } }",
+        "proof fn lemma_pos(x: int)",
+        "    requires x > 0,",
+        "    ensures x + 1 > 1,",
+        "    decreases x + 2,",
+        "{",
+        "    assert(x * 2 > 0) by (nonlinear_arith);",
+        "}",
+        "fn f(x: u32) -> (r: u32) by (nonlinear_arith)",
+        "    requires x < 100,",
+        "    ensures r == x + 1,",
+        "    decreases x - 1 when x > 2,",
+        "{",
+        "    let ghost g: int = x + 3;",
+        "    let mut i: u32 = 0;",
+        "    while i < 4",
+        "        invariant i <= 4,",
+        "        decreases 4 - i,",
+        "    {",
+        "        i = i + 1;",
+        "    }",
+        "    proof { lemma_pos(x as int + 5); }",
+        "    assert forall|j: int| j > 6 implies j >= 6 by {}",
+        "    assume(x < 7);",
+        "    let k = h(Ghost(x * 12));",
+        "    x + 1",
+        "}",
+        "}",
+        "#[verus_spec(r =>",
+        "    requires y > 8,",
+        "    decreases y - 9,",
+        ")]",
+        "fn g(y: u32) -> u32 { proof!{ assert(y * 10 > 0); } y * 11 }",
+        "",
+    ].join("\n");
+    const lines = (kind?: "spec" | "code") => [...new Set(mutantsOf(text, "rust", kind).map(mutant => mutant.line))].sort((a, b) => a - b);
+    assert.deepEqual(lines("spec"), [2, 4, 5, 11, 12, 18, 31], "the spec fn whole, the clauses that state a promise and the loop's invariant");
+    assert.deepEqual(lines("code"), [16, 17, 21, 27, 34], "the exec code");
+    assert.deepEqual(lines(), [2, 4, 5, 6, 8, 11, 12, 13, 15, 16, 17, 18, 19, 21, 23, 24, 25, 26, 27, 31, 32, 34], "a run of every kind still mutates the proof's");
+});
+
+// A function's `with` clause holds ghost parameters' patterns and types, whose `>` ends a type, so the `{` after it is
+// the body, which stays code. A proof block inside a spec function, as a recursive one's termination hint, is a proof's.
+test("in a Rust file, a with clause's types end before the body, and a proof block inside a spec function is a proof's", () => {
+    const text = [
+        "verus! {",
+        "exec fn only_with(x: u32) -> (r: u32)",
+        "    with Tracked(a): Tracked<int>",
+        "{",
+        "    x + 1",
+        "}",
+        "exec fn with_out(x: u32) -> (r: u32)",
+        "    with Ghost(g): Ghost<u8> -> out: Ghost<u8>",
+        "{",
+        "    x + 2",
+        "}",
+        "spec fn rec(x: int, y: int) -> int",
+        "    decreases x,",
+        "{",
+        "    if x < 1 { 0 } else { proof { assert(x - 3 >= 0); } rec(x - 1, y + 1) + 1 }",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    const sites = (kind?: "spec" | "code") => mutantsOf(text, "rust", kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    assert.deepEqual([...new Set(mutantsOf(text, "rust", "code").map(mutant => mutant.line))], [5, 10], "each body after a with clause is code");
+    assert.ok(sites("spec").includes("15:<-><="), "the spec function's definition is its contract");
+    for (const proof of ["15:3->4", "15:3->2", "15:>=->>"]) {
+        assert.ok(!sites("spec").includes(proof) && !sites("code").includes(proof), `${proof}, in the proof block, is neither kind's`);
+        assert.ok(sites().includes(proof), `${proof} is still a mutant of a run of every kind`);
+    }
 });
 
 /** Each reviewer's example of a boundary the split must hold, with its spec run's and its code run's mutants. */

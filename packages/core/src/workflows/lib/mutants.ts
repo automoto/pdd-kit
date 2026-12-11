@@ -60,21 +60,29 @@ export const codeMask = (text: string, language: MutantLanguage): boolean[] => m
  * own lexers ({@link lexRust}, {@link lexC}), and their spec is found among their tokens, so a spec written as an
  * example in a comment or a string is no spec, and a comment between two tokens changes nothing.
  */
-function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
+function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[]; proof?: boolean[] } {
     const spec = new Array<boolean>(text.length).fill(false);
+    // Only Verus has a proof's spec, so the array is made when the first is marked.
+    let proof: boolean[] | undefined;
     const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
     if (language === "rust" || language === "c") {
         const { code, tokens } = language === "rust" ? lexRust(text) : lexC(text);
-        const markTokens: MarkTokens = (from, to) => { if (to > from) mark(tokens[from]!.start, tokens[to - 1]!.end); };
+        const markTokens: MarkTokens = (from, to, proofOnly) => {
+            if (to <= from) return;
+            mark(tokens[from]!.start, tokens[to - 1]!.end);
+            if (!proofOnly) return;
+            proof ??= new Array<boolean>(text.length).fill(false);
+            for (let at = tokens[from]!.start; at < tokens[to - 1]!.end && at < text.length; at++) proof[at] = true;
+        };
         if (language === "rust") markVerus(tokens, markTokens);
         else markPal(tokens, markTokens);
-        return { code, spec };
+        return { code, spec, proof };
     }
     const mask = new Array<boolean>(text.length).fill(true);
     const spans = maskSpans(text.split(""), language);
     for (let k = 0; k < spans.hiddenStarts.length; k++) for (let at = spans.hiddenStarts[k]!; at < spans.hiddenEnds[k]!; at++) mask[at] = false;
     for (let k = 0; k < spans.specStarts.length; k++) mark(spans.specStarts[k]!, spans.specEnds[k]!);
-    return { code: mask, spec };
+    return { code: mask, spec, proof };
 }
 
 /**
@@ -245,8 +253,11 @@ export function sourceTokens(text: string, language: MutantLanguage): { kind: To
     return (language === "rust" ? lexRust(text) : lexC(text)).tokens.map(({ kind, start, end }) => ({ kind, start, end }));
 }
 
-/** Marks the offsets of `tokens` from the one at `from` to the one before `to`. */
-type MarkTokens = (from: number, to: number) => void;
+/**
+ * Marks the offsets of `tokens` from the one at `from` to the one before `to` as spec; `proofOnly` says the spec there is
+ * a proof's and no contract's, so a spec run leaves it alone as a code run does (see {@link markVerusItems}).
+ */
+type MarkTokens = (from: number, to: number, proofOnly?: boolean) => void;
 
 /**
  * PAL's annotation macros that take arguments, as the pinned PAL's `test/pal.h` defines them: each is empty in a plain C
@@ -271,8 +282,20 @@ const signatureClauses = new Set(["by", "atomically", "requires", "recommends", 
 const loopClauses = new Set(["invariant_except_break", "invariant", "invariant_ensures", "ensures", "decreases"]);
 const closureClauses = new Set(["requires", "ensures", "opens_invariants"]);
 
-/** Verus's macros whose whole call is spec: its proof macros and the pinned Verus's state_machines_macros. */
+/**
+ * The clauses that are a proof's and no contract's: a termination measure (`decreases`, with its `when` and `via`), a
+ * prover (`by (nonlinear_arith)`) and ghost parameters (`with`). Any measure, prover or ghost plumbing that lets the
+ * proof go through serves, so a mutant of one that survives shows a proof hint the proof didn't need, not a weak
+ * contract.
+ */
+const proofClauses = new Set(["decreases", "by", "with"]);
+
+/**
+ * Verus's macros whose whole call is spec: its proof macros and the pinned Verus's state_machines_macros. The proof
+ * macros' calls are a proof's ({@link verusProofMacros}); a state machine's are its contract.
+ */
 const verusSpecMacros = new Set(["proof", "proof_decl", "proof_with", "state_machine", "tokenized_state_machine", "tokenized_state_machine_vstd", "case_on_next", "case_on_next_strong", "case_on_init"]);
+const verusProofMacros = new Set(["proof", "proof_decl", "proof_with"]);
 
 const opens = (token: Token | undefined) => token !== undefined && token.kind === "punct" && (token.text === "(" || token.text === "[" || token.text === "{");
 const closes = (token: Token | undefined) => token !== undefined && token.kind === "punct" && (token.text === ")" || token.text === "]" || token.text === "}");
@@ -294,10 +317,13 @@ function markVerus(tokens: readonly Token[], mark: MarkTokens) {
     tokens.forEach((token, at) => {
         if (punct(token, "#")) {
             const open = punct(tokens[at + 1], "!") ? at + 2 : at + 1;
-            if (punct(tokens[open], "[") && word(tokens[open + 1]) && rustName(tokens[open + 1]!) === "verus_spec") mark(at, closeOf(tokens, open));
+            if (punct(tokens[open], "[") && word(tokens[open + 1]) && rustName(tokens[open + 1]!) === "verus_spec") {
+                mark(at, closeOf(tokens, open));
+                if (punct(tokens[open + 2], "(")) markProofClauses(tokens, mark, open + 3, closeOf(tokens, open + 2) - 1, signatureClauses);
+            }
         } else if (word(token) && punct(tokens[at + 1], "!") && opens(tokens[at + 2])) {
             if (rustName(token) === "verus") markVerusItems(tokens, mark, at + 3, closeOf(tokens, at + 2) - 1);
-            else if (verusSpecMacros.has(rustName(token))) mark(at, closeOf(tokens, at + 2));
+            else if (verusSpecMacros.has(rustName(token))) mark(at, closeOf(tokens, at + 2), verusProofMacros.has(rustName(token)));
         }
     });
 }
@@ -309,6 +335,13 @@ function markVerus(tokens: readonly Token[], mark: MarkTokens) {
  * its `by` part; each `let ghost` and `let tracked`; and each `Ghost(…)` and `Tracked(…)`. The pinned Verus's keywords
  * are names too where its syntax takes no keyword, as in `let requires = x > 3;`, `s.invariant` or `s.assert(2)`, and
  * those stay code.
+ *
+ * Of that spec, the contract is what a spec run mutates: the clauses that state a promise (`requires`, `ensures`,
+ * `recommends`, a loop's invariants and the like), spec and axiom functions and constants whole, a proof function's
+ * signature, and `assume_specification`. The rest is a proof's, which a survivor would only show to be a hint the proof
+ * didn't need: each proof block, a proof function's body, a ghost assert or assume, a ghost or tracked `let`, a
+ * `Ghost(…)` or `Tracked(…)`, a proof constant, and the {@link proofClauses} of a function or a loop outside a spec
+ * function, whose measure is part of its definition.
  */
 function markVerusItems(tokens: readonly Token[], mark: MarkTokens, from: number, end: number) {
     let at = from;
@@ -326,7 +359,10 @@ function markVerusItems(tokens: readonly Token[], mark: MarkTokens, from: number
         let stop: number | undefined;
         if (token.text === "fn") {
             const { spec, body } = signatureParts(tokens, at + 1, end);
-            if (spec !== undefined) mark(spec, body);
+            if (spec !== undefined) {
+                mark(spec, body);
+                markProofClauses(tokens, mark, spec, body, signatureClauses);
+            }
             at = Math.max(body, at + 1);
             continue;
         }
@@ -334,19 +370,39 @@ function markVerusItems(tokens: readonly Token[], mark: MarkTokens, from: number
             at = headSpec(tokens, mark, token.text, at + 1, end);
             continue;
         }
-        if (word(token, "proof") && punct(next, "{")) stop = closeOf(tokens, at + 1);
-        else if (word(token, "spec", "proof", "axiom")) {
+        let proofOnly = false;
+        if (word(token, "proof") && punct(next, "{")) {
+            stop = closeOf(tokens, at + 1);
+            proofOnly = true;
+        } else if (word(token, "spec", "proof", "axiom")) {
             const item = word(token, "spec") && punct(next, "(") ? closeOf(tokens, at + 1) : at + 1;
-            if (word(tokens[item], "const")) stop = statementEnd(tokens, item + 1, end);
-            else if (word(tokens[item], "fn")) {
-                const { body } = signatureParts(tokens, item + 1, end);
+            if (word(tokens[item], "const")) {
+                stop = statementEnd(tokens, item + 1, end);
+                proofOnly = word(token, "proof");
+            } else if (word(tokens[item], "fn")) {
+                const { spec, body } = signatureParts(tokens, item + 1, end);
                 stop = punct(tokens[body], "{") ? closeOf(tokens, body) : punct(tokens[body], ";") ? body + 1 : body;
+                // A proof function's signature is its lemma's contract; its body and its proof clauses are its proof.
+                if (word(token, "proof")) {
+                    if (spec !== undefined) markProofClauses(tokens, mark, spec, body, signatureClauses);
+                    if (punct(tokens[body], "{")) mark(body, stop, true);
+                }
+                // A spec function's body is its definition, its contract, save the proof inside it, such as a recursive
+                // one's proof block or ghost assert for its termination.
+                if (word(token, "spec") && punct(tokens[body], "{")) markVerusItems(tokens, mark, body + 1, stop - 1);
             }
         } else if (word(token, "assume_specification") && punct(next, "<", "[")) stop = statementEnd(tokens, at + 1, end);
-        else if (word(token, "assert", "assume") && (punct(next, "(") || (word(token, "assert") && word(next, "forall")))) stop = statementEnd(tokens, at + 1, end);
-        else if (word(token, "let") && word(next, "ghost", "tracked") && !punct(tokens[at + 2], "=", ":")) stop = statementEnd(tokens, at + 1, end);
-        else if (word(token, "Ghost", "Tracked") && punct(next, "(")) stop = closeOf(tokens, at + 1);
-        if (stop !== undefined) mark(at, stop);
+        else if (word(token, "assert", "assume") && (punct(next, "(") || (word(token, "assert") && word(next, "forall")))) {
+            stop = statementEnd(tokens, at + 1, end);
+            proofOnly = true;
+        } else if (word(token, "let") && word(next, "ghost", "tracked") && !punct(tokens[at + 2], "=", ":")) {
+            stop = statementEnd(tokens, at + 1, end);
+            proofOnly = true;
+        } else if (word(token, "Ghost", "Tracked") && punct(next, "(")) {
+            stop = closeOf(tokens, at + 1);
+            proofOnly = true;
+        }
+        if (stop !== undefined) mark(at, stop, proofOnly);
         at = Math.max(stop ?? at + 1, at + 1);
     }
 }
@@ -424,7 +480,30 @@ function headSpec(tokens: readonly Token[], mark: MarkTokens, loop: string, from
     if (!word(tokens[stop]) || !loopClauses.has(tokens[stop]!.text)) return stop;
     const body = clauseEnd(tokens, stop, end);
     mark(stop, body);
+    markProofClauses(tokens, mark, stop, body, loopClauses);
     return body;
+}
+
+/**
+ * Marks as a proof's each of {@link proofClauses} among the clauses from `from` to `to`, a function's or a loop's spec or
+ * a `#[verus_spec]` attribute's: from its word to the next of `clauses` outside brackets, or to `to`. A word one of
+ * `clauses` spells after a `.` or a `::` is a name, as in `s.decreases`, and starts no clause.
+ */
+function markProofClauses(tokens: readonly Token[], mark: MarkTokens, from: number, to: number, clauses: ReadonlySet<string>) {
+    let depth = 0;
+    let clause: string | undefined;
+    let start = from;
+    for (let at = from; at < to; at++) {
+        const token = tokens[at]!;
+        if (depth === 0 && word(token) && clauses.has(token.text) && !(at > from && punct(tokens[at - 1], ".", "::"))) {
+            if (clause !== undefined && proofClauses.has(clause)) mark(start, at, true);
+            clause = token.text;
+            start = at;
+        }
+        if (opens(token)) depth++;
+        else if (closes(token)) depth--;
+    }
+    if (clause !== undefined && proofClauses.has(clause)) mark(start, to, true);
 }
 
 /**
@@ -523,6 +602,10 @@ function scanExpression(tokens: readonly Token[], from: number, end: number, due
     let depth = 0;
     let operand = !due;
     let start = false;
+    // A `with` clause holds ghost parameters' patterns and types, whose `<…>` brackets a type's arguments, and a type
+    // that its `>` ends is a whole operand, as in `with Tracked(a): Tracked<int> { … }`.
+    let types = false;
+    let angles = 0;
     const waiting: string[] = [];
     for (let at = from; at < end; at++) {
         const token = tokens[at]!;
@@ -540,7 +623,21 @@ function scanExpression(tokens: readonly Token[], from: number, end: number, due
             if (operand && waiting.length === 0 && stop?.(token.text)) return at;
             if (blockWords.has(token.text)) waiting.push(token.text);
             start = token.text !== "atomically" && clauses?.has(token.text) === true && waiting.length === 0;
+            if (start) {
+                types = token.text === "with";
+                angles = 0;
+            }
             operand = start || (!blockWords.has(token.text) && !blockPrefixes.has(token.text) && !["else", "in", "as", "move", "return"].includes(token.text));
+            continue;
+        }
+        if (types && punct(token, "<")) {
+            angles++;
+            operand = false;
+            continue;
+        }
+        if (types && punct(token, ">") && angles > 0) {
+            angles--;
+            operand = true;
             continue;
         }
         if (punct(token, "{") && start) {
@@ -738,9 +835,10 @@ function* droppedConjuncts(text: string, mask: readonly boolean[]): Iterable<{ i
  * kind takes all of it, as does a model run or no kind.
  */
 export function mutantsOf(text: string, language: MutantLanguage, kind?: MutationKind): Mutant[] {
-    const { code: mask, spec } = masks(text, language);
+    const { code: mask, spec, proof } = masks(text, language);
     const split = (kind === "spec" || kind === "code") && spec.includes(true);
-    const inKind = (index: number) => !split || spec[index] === (kind === "spec");
+    // A spec run mutates the contract and a code run the code; neither mutates a proof's spec (see markVerusItems).
+    const inKind = (index: number) => !split || (kind === "spec" ? spec[index]! && proof?.[index] !== true : !spec[index]);
     const lineStarts = [0];
     for (let at = 0; at < text.length; at++) if (text[at] === "\n") lineStarts.push(at + 1);
     const lineOf = (offset: number) => {
