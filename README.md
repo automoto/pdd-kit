@@ -63,12 +63,12 @@ Once the proof passes, two adversaries, separate agents on other model families,
 
 ### Ship it, and report honestly
 
-Proofs run in Continuous Integration (CI)
+`pdd-ship` wires the proof into your build and GitHub Actions CI, so a change that breaks a proof fails CI before it merges.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
-    <img src=".github/assets/feature-ci-light.webp" alt="A passing GitHub Actions workflow run for githubnext/pdd-kit test.yml on main at commit c3a2835. Four passing checks are listed with green checkmarks: proofs (Verus) for packages/natives/kernel with trust account: justified in 12m 40s, proofs (LemmaScript) across 24 runners with trust account: justified in 13m 56s, proofs (TLA+) for models/tla with no error has been found in 9m 10s, and test (ubuntu-latest) across 8 runners in 5m 53s. Footer reads GitHub Actions, Verus, LemmaScript and TLA+, All checks passed. Caption: Proofs run in GitHub Actions on every commit. A change that breaks a proof or drops a TRUSTED reason fails CI before it merges." width="600" />
+    <img src=".github/assets/feature-ci-light.webp" alt="A passing GitHub Actions workflow run for githubnext/pdd-kit test.yml on main at commit c3a2835. Four passing checks are listed with green checkmarks: proofs (Verus) for packages/natives/kernel with trust account: justified in 12m 40s, proofs (LemmaScript) across 24 runners with trust account: justified in 13m 56s, proofs (TLA+) for models/tla with no error has been found in 9m 10s, and test (ubuntu-latest) across 8 runners in 5m 53s. Footer reads GitHub Actions, Verus, LemmaScript and TLA+, All checks passed. Caption: Proofs run in Continuous Integration (CI)." width="600" />
   </picture>
 </p>
 
