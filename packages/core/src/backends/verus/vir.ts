@@ -400,9 +400,6 @@ export function readVirLog(text: string): VirLog {
   return log;
 }
 
-/** Whether a path is vstd's, which Verus's own `--no-cheating` exempts and the pinned release provides. */
-export const isVstdPath = (path: string) => path === "vstd" || path.startsWith("vstd::");
-
 /** A trait impl as `--log impl-names` lists it: the trait, the type it is for, and where rustc says the impl is (a derive's or a macro's own place for an impl one wrote). */
 export type ImplName = { trait: RustName; self: RustName; file: string; line: number; macro: boolean };
 

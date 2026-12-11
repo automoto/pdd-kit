@@ -1,4 +1,5 @@
-import { fieldsOf, friendlyName, isVstdPath, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } from "./trust-list-rules.ts";
+import { fieldsOf, friendlyName, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
@@ -36,30 +37,13 @@ export type TrustItem = {
   detail: string;
 };
 
-/**
- * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
- * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
- * which this account lists on its own, and which changes nothing Verus checks without that flag.
- */
-const benignAttributes: ReadonlySet<string> = new Set([
-  "inline", "broadcast_forall", "broadcast_forall_only", "no_auto_trigger", "bit_vector", "atomic", "is_decrease_by", "check_recommends", "nonlinear", "spinoff_prover", "memoize",
-  "print_zero_args", "print_as_method", "prophecy_dependent", "size_of_broadcast_proof", "is_type_invariant_fn", "is_unsafe", "impls_cannot_extend_spec", "is_async", "is_drop", "has_trivial_clone",
-  "no_cheating_trusted",
-]);
-/** The `FunctionAttrs` fields that aren't flags: a function or a set of places, a number, or none. */
-const structuralAttributes: ReadonlySet<string> = new Set(["auto_ext_equal", "autospec", "rlimit"]);
-
-/** The crates whose own items the log holds and nothing here reports: the standard library's and vstd's. */
-const toolchainRoots: ReadonlySet<string> = new Set(["std", "core", "alloc", "vstd", "verus_builtin", "verus_builtin_macros", "verus_state_machines_macros"]);
-const isToolchainPath = (path: string) => toolchainRoots.has(path.split("::")[0]!);
-
-/** The `FunctionAttrs` flags that are trust, by their name, and whether each is an unproved assumption. */
-const trustFlags: Record<string, { id: string; assumption: boolean; detail: string }> = {
-  is_external_body: { id: "external_body", assumption: false, detail: "the body is trusted, not verified" },
-  exec_assume_termination: { id: "assume_termination", assumption: true, detail: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece" },
-  exec_allows_no_decreases_clause: { id: "exec_allows_no_decreases_clause", assumption: false, detail: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it" },
-  integer_ring: { id: "integer_ring", assumption: false, detail: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins" },
-  assume_compatibility_with_trait_spec: { id: "assume_compatibility_with_trait_spec", assumption: false, detail: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it" },
+/** What each trust item a `FunctionAttrs` flag adds means, by the item's id ({@link trustFlagId}). */
+const trustDetails: Record<string, string> = {
+  external_body: "the body is trusted, not verified",
+  assume_termination: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece",
+  exec_allows_no_decreases_clause: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it",
+  integer_ring: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins",
+  assume_compatibility_with_trait_spec: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it",
 };
 
 /**
@@ -78,22 +62,16 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
   const items: TrustItem[] = [];
   const functions = new Set(log.functions.map(entry => entry.path));
   const datatypes = new Set(log.datatypes.map(entry => entry.path));
-  const ours = (path: string) => scope.crate === undefined || path.split("::")[0] === scope.crate;
+  const crate = scope.crate ?? "";
+  const scoped = scope.crate !== undefined;
   for (const fn of log.functions) {
-    if (isVstdPath(fn.owningModule) || !ours(fn.owningModule)) continue;
+    if (!functionAudited(fn.owningModule, crate, scoped)) continue;
     const at = (id: string, assumption: boolean, detail: string, span = fn.span) => items.push({ id, path: fn.path, file: span.file, line: span.line, assumption, ignored: false, detail });
+    const bodyless = bodylessSpec(fn.mode, fn.itemKind);
     for (const [flag, value] of fn.attributes) {
-      if (value !== "true") {
-        if (value !== "false" && !structuralAttributes.has(flag) && !benignAttributes.has(flag) && !(flag in trustFlags)) at("unknown-attribute", false, `Verus prints ${flag} = ${value}, which this audit doesn't know`);
-        continue;
-      }
-      const trust = trustFlags[flag];
-      // A spec function with no body Verus may read (`uninterp spec fn`, or `external_body` on a spec fn) is uninterpreted:
-      // it states nothing, so it assumes nothing; what the proofs assume of it is in the contracts that mention it. A
-      // const or a static is another matter, whatever mode Verus gives it: code that runs reads its value.
-      if (flag === "is_external_body" && fn.mode === "Spec" && /^\(ItemKind Function\b/.test(fn.itemKind)) continue;
-      if (trust) at(trust.id, trust.assumption, trust.detail);
-      else if (!benignAttributes.has(flag)) at("unknown-attribute", false, `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function`);
+      const id = attributeItem(flag, value, bodyless);
+      if (id === "unknown-attribute") at(id, false, value === "true" ? `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function` : `Verus prints ${flag} = ${value}, which this audit doesn't know`);
+      else if (id !== "") at(id, trustFlagAssumes(flag), trustDetails[id]!);
     }
     if (fn.proxy !== undefined) at("assume_specification", false, "the contract of a library function, taken on trust");
     for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproved assumption, never a trusted piece", assumption);
@@ -107,16 +85,16 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
   for (const datatype of log.datatypes) {
     // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
     // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
-    if (isVstdPath(datatype.owningModule) || isToolchainPath(datatype.owningModule) || !ours(datatype.owningModule)) continue;
+    if (!datatypeAudited(datatype.owningModule, crate, scoped)) continue;
     if (!datatype.transparent) items.push({ id: "external_body", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, detail: "the type is opaque to Verus, an external_body, so what its functions say of it is trusted" });
     if (datatype.proxy) items.push({ id: "external_type_specification", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, detail: "an external_type_specification declares a library type on trust" });
     // A type of the crate Verus knows, which verified code can hold, with a Drop impl Verus doesn't check: its drop
     // runs wherever verified code lets such a value go. A spec of one of the crate's own types doesn't cover its drop,
     // which the crate writes too; another crate's type's drop is its spec's trust.
-    if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || datatype.path.split("::")[0] === scope.crate)) items.push({ id: "drop", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, trait: "core::t%ops::t%drop::t%Drop" as VirPathText, detail: "the Drop impl of a type verified code can hold, which Verus ignores: it runs wherever verified code lets such a value go, unchecked" });
+    if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || scoped && crateOf(datatype.path) === crate)) items.push({ id: "drop", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, trait: "core::t%ops::t%drop::t%Drop" as VirPathText, detail: "the Drop impl of a type verified code can hold, which Verus ignores: it runs wherever verified code lets such a value go, unchecked" });
   }
   for (const path of log.externalFns) {
-    if (isToolchainPath(path) || functions.has(path) || !ours(path)) continue;
+    if (!externalAudited(path, functions.has(path), crate, scoped)) continue;
     const owner = parentPath(path);
     const trait = log.traitImpls.get(owner);
     const named = scope.implNames?.get(owner);
@@ -128,7 +106,7 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
     else items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: /::impl&%\d+::drop$/.test(path) ? "the drop of a Drop impl Verus ignores; when the type is one verified code can hold, its own `drop` item needs the TRUSTED comment" : "Verus ignores the function, which is declared outside verus! or marked external, and verified code can't call it without a contract" });
   }
   for (const path of log.externalTypes) {
-    if (isToolchainPath(path) || datatypes.has(path) || !ours(path)) continue;
+    if (!externalAudited(path, datatypes.has(path), crate, scoped)) continue;
     items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: "Verus ignores the type, which is declared outside verus! or marked external" });
   }
   return items;
@@ -157,31 +135,29 @@ export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
 export function compareTrust(items: readonly TrustItem[], expected: string, file: string): { header: string; differences: string[] } {
   const listed = new Map<string, number>();
   for (const line of expected.split("\n")) {
-    const key = line.replace(/#.*/, "").trim().split(/\s+/).join(" ");
+    const key = lineKey(line);
     if (key) listed.set(key, (listed.get(key) ?? 0) + 1);
   }
   const left = new Map(listed);
   const pieces = new Map<string, Set<string>>();
   for (const item of items) {
     if (item.assumption || item.ignored) continue;
-    const key = `${item.id} ${friendlyName(item.path)}`;
+    const key = itemKey(item.id, friendlyName(item.path));
     pieces.set(key, (pieces.get(key) ?? new Set<string>()).add(item.path));
   }
-  // Each piece takes a line that names it: the trusted ones first, then code Verus ignores, which may be listed too.
+  // Each piece takes a line that names it, in the order piecesInOrder gives: the trusted ones, then code Verus ignores.
   const taken = new Map<string, boolean>();
-  for (const item of [...items.filter(entry => !entry.ignored), ...items.filter(entry => entry.ignored)]) {
-    if (item.assumption || taken.has(`${item.id} ${item.path}`)) continue;
-    const key = `${item.id} ${friendlyName(item.path)}`;
-    const count = left.get(key) ?? 0;
-    if (count) left.set(key, count - 1);
-    taken.set(`${item.id} ${item.path}`, count > 0);
+  for (const piece of piecesInOrder(items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, assumption: item.assumption, ignored: item.ignored })))) {
+    const count = left.get(piece.key) ?? 0;
+    if (count) left.set(piece.key, count - 1);
+    taken.set(piece.identity, count > 0);
   }
   const lines: string[] = [];
   for (const item of items) {
-    const key = `${item.id} ${friendlyName(item.path)}`;
+    const key = itemKey(item.id, friendlyName(item.path));
     const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
     if (item.assumption) lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
-    else if (!item.ignored && !taken.get(`${item.id} ${item.path}`)) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);
+    else if (!item.ignored && !taken.get(itemKey(item.id, item.path))) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);
   }
   for (const [key, count] of left) if (count > 0) lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key)! > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key)! - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
   return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };

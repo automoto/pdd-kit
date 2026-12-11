@@ -18,13 +18,13 @@ import { printedPath } from "../src/workflows/lib/printed-path.ts";
  * `pdd-kit tool verus trust` runs: TypeScript's own compiler emits account.ts and the modules it imports as JavaScript,
  * and this joins them, in the order they import each other, into one module that keeps each in a scope of its own.
  *
- *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust,ascii,ascii-rules,rusttext,rust-text-rules,derive-rules,derives,justify,expand,system,platform-rules}.ts,
+ *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust-list-rules,trust,ascii,ascii-rules,rusttext,rust-text-rules,derive-rules,derives,justify,expand,system,platform-rules}.ts,
  *   src/backends/unzip-rules.ts or src/readers/verus-run.ts
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../readers/windows-acl", "../../readers/macos-acl", "account"];
+export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust-list-rules", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../readers/windows-acl", "../../readers/macos-acl", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;

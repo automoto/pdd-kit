@@ -370,6 +370,11 @@ lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
 
+-- src/backends/verus/trust-list-rules.ts and its tests
+lean_lib TrustListRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«trust-list-rules.types», `«trust-list-rules.def», `«trust-list-rules.proof», `«trust-list-rules.test.def»]
+
 -- src/backends/trust-kit/trust-mask-rules.ts and its tests
 lean_lib TrustMaskRules where
   srcDir := "src/backends/trust-kit"
