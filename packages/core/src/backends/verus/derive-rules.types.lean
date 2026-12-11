@@ -184,7 +184,7 @@ def countAtOrBefore (starts : Array Int) (offset : Int) (n : Nat) : Int :=
   if n = 0 then
     0
   else
-    if starts[n - 1]! ≤ offset then
+    if n ≤ starts.size ∧ starts[n - 1]! ≤ offset then
       countAtOrBefore starts offset (n - 1) + 1
     else
       countAtOrBefore starts offset (n - 1)
@@ -194,7 +194,7 @@ def lengthsBefore (lengths : Array Int) (k : Nat) : Int :=
   if k = 0 then
     0
   else
-    lengthsBefore lengths (k - 1) + lengths[k - 1]!
+    lengthsBefore lengths (k - 1) + (if k ≤ lengths.size then lengths[k - 1]! else 0)
 termination_by k
 
 def spotEmptyIsNoDigit  : Int :=

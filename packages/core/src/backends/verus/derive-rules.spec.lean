@@ -180,9 +180,9 @@ theorem countAtOrBefore_eq (starts : Array Int) (offset : Int) (a : Nat)
     rw [Pure.countAtOrBefore]
     simp only [Nat.add_one_ne_zero, ↓reduceIte, Nat.add_sub_cancel]
     by_cases hna : n < a
-    · rw [ite_eq_left (hlow n hna), ih (by omega)]; omega
+    · rw [if_pos ⟨hn, hlow n hna⟩, ih (by omega)]; omega
     · have := hhigh n (by omega) (by omega)
-      rw [ite_eq_right (by omega), ih (by omega)]; omega
+      rw [if_neg (fun h => absurd h.2 (by omega)), ih (by omega)]; omega
 
 /-- The goals the generator writes cast a `Nat` to an `Int` through `NatCast.natCast` itself, and a lemma's statement
 through `Nat.cast`: one value that `omega` reads as two. Rewriting with this makes them one. -/

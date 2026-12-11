@@ -15805,7 +15805,7 @@ function entryAt(text, from, to) {
     }
     let back = to;
     let less = back > from && isSpace(text.slice(back - 1, back));
-    while (less) {
+    while (less && back > from) {
         //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
         //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
         //@ decreases back
@@ -16091,7 +16091,7 @@ function countAtOrBefore(starts, offset, n) {
     //@ decreases n
     if (n === 0)
         return 0;
-    if (starts[n - 1] <= offset)
+    if (n <= starts.length && starts[n - 1] <= offset)
         return countAtOrBefore(starts, offset, n - 1) + 1;
     return countAtOrBefore(starts, offset, n - 1);
 }
@@ -16113,7 +16113,7 @@ function countStartsUpTo(starts, offset) {
         //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
         //@ decreases high - low
         const middle = Math.floor((low + high) / 2);
-        if (starts[middle] <= offset)
+        if (middle < starts.length && starts[middle] <= offset)
             low = middle + 1;
         else
             high = middle;
@@ -16169,11 +16169,11 @@ function aroundOf(starts, ends, differs, furthest, start, end) {
     //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
     //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
     const count = countStartsUpTo(starts, start);
-    if (count === 0)
+    if (count <= 0 || count > furthest.length)
         return 0 - 1;
     const best = furthest[count - 1];
     // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
-    if (best < 0 || ends[best - 0] < end)
+    if (best < 0 || best >= ends.length || ends[best - 0] < end)
         return 0 - 1;
     return best;
 }
@@ -16184,7 +16184,7 @@ function lengthsBefore(lengths, k) {
     //@ decreases k
     if (k === 0)
         return 0;
-    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+    return lengthsBefore(lengths, k - 1) + (k <= lengths.length ? lengths[k - 1] : 0);
 }
 /** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
 function markedStarts(ats, lengths) {
@@ -16219,7 +16219,7 @@ function unmarkedAt(ats, lengths, starts, offset) {
     //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
     //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
     const count = countStartsUpTo(starts, offset);
-    if (count === 0)
+    if (count <= 0 || count > starts.length)
         return { inside: false, offset: offset };
     const last = count - 1;
     if (offset < starts[last] + lengths[last])
@@ -16325,7 +16325,7 @@ function spotPlaceAround() {
 //@ ensures \result === 0
 function spotEarliestOfEqualEnds() {
     const furthest = furthestDiffering([5, 5], [true, true]);
-    return furthest[1];
+    return furthest.length > 1 ? furthest[1] : 1;
 }
 // pdd_spot: a place around the stretch that doesn't differ is never found.
 //@ ensures \result === 0 - 1

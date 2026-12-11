@@ -52,9 +52,16 @@ prove_correct entryAt by
     | (rw [withoutSpaces_same])
     | (rw [invariant_8, lastPieceFrom_eq]; simp [h_done_with_3])
     | (rw [invariant_4, firstNonSpace_eq text start]; simp only [← invariant_5]; simp [h_done_with_1])
-    | (rw [invariant_6, spacesStart_eq text «from» back]; simp only [← invariant_7]; simp [h_done_with_2])
+    | (have hl : less = false := by
+         cases hc : less
+         · rfl
+         · rw [hc] at invariant_7 h_done_with_2
+           have h7 : «from» < back := (cast invariant_7 rfl).1
+           simp [h7] at h_done_with_2
+       rw [invariant_6, spacesStart_eq text «from» back]; simp only [← invariant_7]; simp [hl])
     | (rw [invariant_8, lastPieceFrom_eq path i]; simp only [h_loop, ↓reduceIte]; simp [if_cond_2])
-    | (rw [invariant_6, spacesStart_eq text «from» back]; simp only [← invariant_7]; simp [h_loop])
+    | (have hl : less = true := ((Bool.and_eq_true _ _).mp h_loop).1
+       rw [invariant_6, spacesStart_eq text «from» back]; simp only [← invariant_7]; simp [hl])
     | (rw [invariant_4, firstNonSpace_eq text start]; simp only [← invariant_5]; simp [h_loop])
     | (rw [invariant_3, withoutSpaces_succ _ _ _ invariant_1]; simp_all)
 
@@ -295,11 +302,13 @@ prove_correct countStartsUpTo by
     · exact invariant_3 j hl
     · have h := sorted_le starts require_1 ((low + high) / 2 - j) j (by omega)
       rw [show j + ((low + high) / 2 - j) = (low + high) / 2 by omega] at h
-      exact le_trans h if_cond
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+      exact le_trans h if_cond.2
   · intro j h1 h2
     have h := sorted_le starts require_1 (j - (low + high) / 2) ((low + high) / 2) (by omega)
     rw [show (low + high) / 2 + (j - (low + high) / 2) = j by omega] at h
-    exact lt_of_lt_of_le (not_le.mp if_cond) h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, not_and] at if_cond
+    exact lt_of_lt_of_le (not_le.mp (if_cond (by omega))) h
 
 prove_correct furthestDiffering by
   velvet_vcgen [furthestDiffering] with (expose_names)
@@ -391,7 +400,8 @@ prove_correct aroundOf by
       have := ensures_4 j (by omega) hj
       omega
     have k := require_7 (a - 1).toNat j (by omega) (by omega) hd
-    rcases if_cond_1 with h | h <;> omega
+    have h5 := require_5 (a - 1).toNat (by omega)
+    rcases if_cond_1 with (h | h) | h <;> omega
   · intro hf
     simp only [not_or, not_lt] at if_cond_1
     have h5 := require_5 (a - 1).toNat (by omega)
@@ -404,17 +414,19 @@ prove_correct markedStarts by
   velvet_vcgen [markedStarts] with (expose_names; try finish)
   · rw [Pure.lengthsBefore]; simp
   · rw [invariant_3, Pure.lengthsBefore.eq_def lengths (k + 1)]; simp
+    intro h; omega
 
 prove_correct unmarkedAt by
   velvet_vcgen [unmarkedAt] with (expose_names; try finish)
-  all_goals simp only [natCast_int] at *
+  all_goals simp only [natCast_int, Bool.or_eq_true, decide_eq_true_eq] at *
   all_goals
     have hc : Pure.countAtOrBefore starts offset starts.size = a := by
       rw [countAtOrBefore_eq starts offset a.toNat (fun j hj => ensures_3 j (by omega))
         (fun j h1 h2 => ensures_4 j (by omega) h2) starts.size (le_refl _)]
       omega
     simp only [hc]
-  · simp [if_cond]
+  · have ha : a = 0 := by omega
+    simp [ha]
   · intro _ c hcc
     rw [show c = 0 by omega, Pure.lengthsBefore]; simp
   · simp only [eq_iff_iff, true_iff]; exact ⟨by omega, if_cond_1⟩
@@ -562,6 +574,8 @@ prove_correct spotPlaceAround by
 prove_correct spotEarliestOfEqualEnds by
   velvet_vcgen [spotEarliestOfEqualEnds] with (expose_names)
   all_goals try decide
+  have hsz : a.size = 2 := by rw [ensures_1]; rfl
+  rw [if_pos (by omega)]
   have h2 := ensures_2 1 (by decide)
   simp only [natCast_int] at h2
   have h4 := ensures_4 1 0 (by omega) (by decide) (by decide)
@@ -599,7 +613,7 @@ prove_correct spotOffsetAfterMarks by
     rcases (by omega : k = 0 ∨ k = 1 ∨ k = 2) with rfl | rfl | rfl <;> simp [h0, h1, h2, h3]
   all_goals
     have hc : Pure.countAtOrBefore a 9 a.size = 3 := by
-      rw [hs]; simp (config := { decide := true }) [Pure.countAtOrBefore, h0, h1, h2, h3]
+      rw [hs]; simp (config := { decide := true }) [Pure.countAtOrBefore, h0, h1, h2, h3] <;> simp [hs]
     have hin : ¬a_1.inside = true := by
       rw [ensures_1_1, hc]; simp (config := { decide := true }) [h2]
   · exact hin
@@ -619,5 +633,5 @@ prove_correct spotOffsetInsideMark by
     rw [hs] at hk
     rcases (by omega : k = 0 ∨ k = 1 ∨ k = 2) with rfl | rfl | rfl <;> simp [h0, h1, h2, h3]
   · have hc : Pure.countAtOrBefore a 6 a.size = 2 := by
-      rw [hs]; simp (config := { decide := true }) [Pure.countAtOrBefore, h0, h1, h2, h3]
+      rw [hs]; simp (config := { decide := true }) [Pure.countAtOrBefore, h0, h1, h2, h3] <;> simp [hs]
     rw [ensures_1_1, hc]; simp (config := { decide := true }) [h1]
