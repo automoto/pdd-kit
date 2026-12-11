@@ -384,6 +384,11 @@ lean_lib VerusResultRules where
   srcDir := "src/backends/verus"
   roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
 
+-- src/backends/verus/toolset-rules.ts and its tests
+lean_lib VerusToolsetRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«toolset-rules.types», `«toolset-rules.def», `«toolset-rules.spec», `«toolset-rules.proof», `«toolset-rules.test.def»]
+
 -- src/backends/verus/vir-rules.ts and its tests
 lean_lib VirRules where
   srcDir := "src/backends/verus"
