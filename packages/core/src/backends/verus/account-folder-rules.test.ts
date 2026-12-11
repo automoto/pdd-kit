@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { folderVerdict } from "./account-folder-rules.ts";
+import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 
 // Modes in decimal: 448 is 0o700, 488 0o750, 493 0o755, 495 0o757, 504 0o770, 1023 0o1777, 1472 0o2700.
 
@@ -144,3 +144,83 @@ export function spotWayGroupRead(): number {
   return folderVerdict(true, false, true, 1000, true, 1000, 488, false);
 }
 test("spotWayGroupRead", () => assert.equal(spotWayGroupRead(), 0));
+
+// pdd_spot: every folder on a leaf's path is in the chain, the second leaf's too.
+//@ ensures \result === true
+export function spotChainHoldsEveryFolder(): boolean {
+  return chainOf(["/", "/a", "/", "/b"], [true, false, true, false]).includes("/b");
+}
+test("spotChainHoldsEveryFolder", () => assert.equal(spotChainHoldsEveryFolder(), true));
+
+// pdd_refute: leaf_left_out
+//@ skip
+//@ ensures \result === false
+export function refuteChainHoldsEveryFolder(): boolean {
+  return chainOf(["/", "/a", "/", "/b"], [true, false, true, false]).includes("/b");
+}
+
+// pdd_spot: the chain holds no folder off the leaves' paths.
+//@ ensures \result === false
+export function spotChainNothingElse(): boolean {
+  return chainOf(["/", "/a"], [true, false]).includes("/c");
+}
+test("spotChainNothingElse", () => assert.equal(spotChainNothingElse(), false));
+
+// pdd_refute: folder_off_the_paths_looked_at
+//@ skip
+//@ ensures \result === true
+export function refuteChainNothingElse(): boolean {
+  return chainOf(["/", "/a"], [true, false]).includes("/c");
+}
+
+// pdd_spot: the chain starts at the root, ahead of the folder below it.
+//@ ensures \result === "/"
+export function spotChainRootFirst(): string {
+  const chain = chainOf(["/", "/a"], [true, false]);
+  return chain.length > 0 ? chain[0]! : "";
+}
+test("spotChainRootFirst", () => assert.equal(spotChainRootFirst(), "/"));
+
+// pdd_refute: folder_before_its_parent
+//@ skip
+//@ ensures \result === "/a"
+export function refuteChainRootFirst(): string {
+  const chain = chainOf(["/", "/a"], [true, false]);
+  return chain.length > 0 ? chain[0]! : "";
+}
+
+// pdd_spot: the account's folder is one of its own.
+//@ ensures \result === true
+export function spotMineItself(): boolean {
+  return isMine("/s/targets/abc", "/s/targets/abc", "/");
+}
+test("spotMineItself", () => assert.equal(spotMineItself(), true));
+
+// pdd_spot: a folder below the account's folder is one of its own.
+//@ ensures \result === true
+export function spotMineBelow(): boolean {
+  return isMine("/s/targets/abc/debug", "/s/targets/abc", "/");
+}
+test("spotMineBelow", () => assert.equal(spotMineBelow(), true));
+
+// pdd_spot: a folder beside the account's folder whose name only starts like it isn't one of its own.
+//@ ensures \result === false
+export function spotMineSibling(): boolean {
+  return isMine("/s/targets/abc-plain", "/s/targets/abc", "/");
+}
+test("spotMineSibling", () => assert.equal(spotMineSibling(), false));
+
+// pdd_refute: sibling_taken_for_own
+//@ skip
+//@ ensures \result === true
+export function refuteMineSibling(): boolean {
+  return isMine("/s/targets/abc-plain", "/s/targets/abc", "/");
+}
+
+// pdd_spot: the folder above the account's folder isn't one of its own.
+//@ ensures \result === false
+export function spotMineAbove(): boolean {
+  return isMine("/s/targets", "/s/targets/abc", "/");
+}
+test("spotMineAbove", () => assert.equal(spotMineAbove(), false));
+

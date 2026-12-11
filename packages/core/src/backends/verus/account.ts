@@ -44,7 +44,7 @@ import { itemHeads } from "./expand-rules.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
-import { folderVerdict } from "./account-folder-rules.ts";
+import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
@@ -395,16 +395,23 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
  * windowsAclProblem).
  */
 function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
-  const chain: string[] = [];
+  // Each leaf's folders from the file system's root down to it, one leaf's after another's, and where each leaf's start:
+  // account-folder-rules.ts's chainOf takes each once, where it is first seen, so each comes after the folder above it.
+  const folders: string[] = [];
+  const starts: boolean[] = [];
   for (const leaf of leaves) {
     const path: string[] = [];
     for (let at = resolve(leaf); ; at = dirname(at)) {
       path.unshift(at);
       if (dirname(at) === at) break;
     }
-    for (const folder of path) if (!chain.includes(folder)) chain.push(folder);
+    path.forEach((folder, at) => {
+      folders.push(folder);
+      starts.push(at === 0);
+    });
   }
-  const mine = (folder: string) => folder === own || folder.startsWith(`${own}${sep}`);
+  const chain = chainOf(folders, starts);
+  const mine = (folder: string) => isMine(folder, own, sep);
   const windows = process.platform === "win32";
   // Where Windows' own tools may never be: the checkout and the account's own folders.
   const outside = [...new Set([checkout, realPath(checkout), own])];

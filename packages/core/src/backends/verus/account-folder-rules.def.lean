@@ -3,6 +3,7 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «account-folder-rules.types»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
@@ -18,3 +19,31 @@ method folderVerdict (there : Bool) (isLink : Bool) (isDirectory : Bool) (folder
   ensures ensures_8: (there → ¬(isLink) → isDirectory → hasUid → ¬(own) → folderUid = uid ∨ folderUid = 0 → Int.tmod mode 32 ≥ 16 ∨ Int.tmod mode 4 ≥ 2 → Int.tmod mode 1024 < 512 → res = 5 : Prop)
   do
     return Pure.folderVerdict there isLink isDirectory folderUid hasUid uid mode own
+
+method chainOf (folders : Array String) (starts : Array Bool) returns (res : Array String)
+  requires require_1: (folders.size = starts.size : Prop)
+  requires require_2: (starts.size = 0 ∨ starts[0]! : Prop)
+  ensures ensures_1: (∀ x : Nat, x < folders.size → ∃ k : Nat, k < res.size ∧ res[k]! = folders[x]! : Prop)
+  ensures ensures_2: (∀ k : Nat, k < res.size → ∃ x : Nat, x < folders.size ∧ res[k]! = folders[x]! : Prop)
+  ensures ensures_3: (∀ a : Nat, a < res.size → ∀ b : Nat, a < b → b < res.size → res[a]! ≠ res[b]! : Prop)
+  ensures ensures_4: (∀ k : Nat, k < res.size → ∃ x : Nat, x < folders.size ∧ x < starts.size ∧ res[k]! = folders[x]! ∧ (starts[x]! ∨ (∃ y : Nat, y + 1 = x ∧ (∃ m : Nat, m < k ∧ res[m]! = folders[y]!))) : Prop)
+  do
+    let mut chain : Array String := #[]
+    let mut i : Nat := 0
+    while i < folders.size
+      invariant invariant_1: (i ≤ folders.size : Prop)
+      invariant invariant_2: (∀ x : Nat, x < i → ∃ k : Nat, k < chain.size ∧ chain[k]! = folders[x]! : Prop)
+      invariant invariant_3: (∀ k : Nat, k < chain.size → ∃ x : Nat, x < i ∧ x < starts.size ∧ chain[k]! = folders[x]! ∧ (starts[x]! ∨ (∃ y : Nat, y + 1 = x ∧ (∃ m : Nat, m < k ∧ chain[m]! = folders[y]!))) : Prop)
+      invariant invariant_4: (∀ a : Nat, a < chain.size → ∀ b : Nat, a < b → b < chain.size → chain[a]! ≠ chain[b]! : Prop)
+      decreasing folders.size - i
+    do
+      let folder := folders[i]!
+      if !(chain.contains folder) then
+        chain := Array.push chain folder
+      i := i + 1
+    return chain
+
+method isMine (folder : String) (own : String) (sep : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ folder = own ∨ JSString.slice folder 0 (own.length + sep.length) = own ++ sep : Prop)
+  do
+    return Pure.isMine folder own sep

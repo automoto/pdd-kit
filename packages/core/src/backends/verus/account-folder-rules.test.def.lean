@@ -70,3 +70,38 @@ method spotWayGroupRead  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
     return Pure.spotWayGroupRead
+
+method spotChainHoldsEveryFolder  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotChainHoldsEveryFolder
+
+method spotChainNothingElse  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotChainNothingElse
+
+method spotChainRootFirst  returns (res : String)
+  ensures ensures_1: (res = "/" : Prop)
+  do
+    return Pure.spotChainRootFirst
+
+method spotMineItself  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotMineItself
+
+method spotMineBelow  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotMineBelow
+
+method spotMineSibling  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotMineSibling
+
+method spotMineAbove  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotMineAbove

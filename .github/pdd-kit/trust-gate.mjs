@@ -32555,7 +32555,46 @@ function folderVerdict(there, isLink, isDirectory, folderUid, hasUid, uid, mode,
         return 5;
     return 0;
 }
-return { folderVerdict };
+/**
+ * The folders privateChain looks at, in the order it looks at them, from `folders`, each leaf's folders from the file
+ * system's root down to the leaf (as account.ts reads them with resolve and dirname), one leaf's after another's, and
+ * `starts`, which says where each leaf's folders start, at its root, the first folder's included: every folder, each
+ * once, where it is first seen.
+ */
+function chainOf(folders, starts) {
+    //@ type i nat
+    //@ requires folders.length === starts.length && (starts.length === 0 || starts[0])
+    // The chain holds every folder on the leaves' paths and nothing else, each once
+    //@ ensures forall(x: nat, x < folders.length ==> exists(k: nat, k < \result.length && \result[k] === folders[x]))
+    //@ ensures forall(k: nat, k < \result.length ==> exists(x: nat, x < folders.length && \result[k] === folders[x]))
+    //@ ensures forall(a: nat, a < \result.length ==> forall(b: nat, a < b && b < \result.length ==> \result[a] !== \result[b]))
+    // A folder comes after the folder above it on the path it is first seen on, so every folder above it is looked at first
+    //@ ensures forall(k: nat, k < \result.length ==> exists(x: nat, x < folders.length && x < starts.length && \result[k] === folders[x] && (starts[x] || exists(y: nat, y + 1 === x && exists(m: nat, m < k && \result[m] === folders[y])))))
+    const chain = [];
+    let i = 0;
+    while (i < folders.length) {
+        //@ invariant i <= folders.length
+        //@ invariant forall(x: nat, x < i ==> exists(k: nat, k < chain.length && chain[k] === folders[x]))
+        //@ invariant forall(k: nat, k < chain.length ==> exists(x: nat, x < i && x < starts.length && chain[k] === folders[x] && (starts[x] || exists(y: nat, y + 1 === x && exists(m: nat, m < k && chain[m] === folders[y])))))
+        //@ invariant forall(a: nat, a < chain.length ==> forall(b: nat, a < b && b < chain.length ==> chain[a] !== chain[b]))
+        //@ decreases folders.length - i
+        const folder = folders[i];
+        if (!chain.includes(folder))
+            chain.push(folder);
+        i = i + 1;
+    }
+    return chain;
+}
+/**
+ * Whether `folder` is one of the account's own, `own` or a folder below it, as privateChain reads it: `own` itself, or
+ * `own`, the system's separator `sep`, and more. A folder beside it whose name only starts like it, `own-plain`, isn't.
+ */
+function isMine(folder, own, sep) {
+    // A folder is one of the account's own exactly when it is the account's folder or starts with that folder and the separator
+    //@ ensures \result <==> (folder === own || folder.slice(0, own.length + sep.length) === own + sep)
+    return folder === own || folder.slice(0, own.length + sep.length) === own + sep;
+}
+return { folderVerdict, chainOf, isMine };
 })();
 
 // account.ts
@@ -32583,7 +32622,7 @@ const { itemHeads } = module_backends_verus_expand_rules;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
-const { folderVerdict } = module_backends_verus_account_folder_rules;
+const { chainOf, folderVerdict, isMine } = module_backends_verus_account_folder_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
 const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
@@ -32900,7 +32939,10 @@ function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
  * windowsAclProblem).
  */
 function privateChain(leaves, own, checkout) {
-    const chain = [];
+    // Each leaf's folders from the file system's root down to it, one leaf's after another's, and where each leaf's start:
+    // account-folder-rules.ts's chainOf takes each once, where it is first seen, so each comes after the folder above it.
+    const folders = [];
+    const starts = [];
     for (const leaf of leaves) {
         const path = [];
         for (let at = resolve(leaf);; at = dirname(at)) {
@@ -32908,11 +32950,13 @@ function privateChain(leaves, own, checkout) {
             if (dirname(at) === at)
                 break;
         }
-        for (const folder of path)
-            if (!chain.includes(folder))
-                chain.push(folder);
+        path.forEach((folder, at) => {
+            folders.push(folder);
+            starts.push(at === 0);
+        });
     }
-    const mine = (folder) => folder === own || folder.startsWith(`${own}${sep}`);
+    const chain = chainOf(folders, starts);
+    const mine = (folder) => isMine(folder, own, sep);
     const windows = process.platform === "win32";
     // Where Windows' own tools may never be: the checkout and the account's own folders.
     const outside = [...new Set([checkout, realPath(checkout), own])];
