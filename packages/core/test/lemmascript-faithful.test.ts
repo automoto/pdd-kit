@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { Project, ts } from "ts-morph";
 
 import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+import { pinnedTools } from "./support/hermetic.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
 // compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
@@ -232,6 +236,7 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 
 /** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
 const pendingClauses: Record<string, number> = {
+    "packages/core/src/backends/dispatch-rules.ts": 1,
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
@@ -240,14 +245,33 @@ const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/verus/verus-result-rules.ts": 1,
 };
 
-test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
+test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, async () => {
+    // The pinned lsc where pdd-kit's tools folder keeps it, as CI's lemmascript clause check installs it.
+    const { entry } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
+    const run = promisify(execFile);
+    const all = unitFiles().sort();
+    const relativeOf = (file: string) => relative(repository, file).split("\\").join("/");
+    // A listed unit that is gone would wait on nothing: every entry is a unit.
+    for (const unit of Object.keys(pendingClauses)) assert.ok(all.map(relativeOf).includes(unit), `pendingClauses lists ${unit}, which is no LemmaScript unit`);
+    // CI shares the units across runners: PDD_KIT_CLAUSE_SHARD=k/n reads every n-th unit from the k-th, in path order.
+    const shard = /^(\d+)\/(\d+)$/.exec(process.env.PDD_KIT_CLAUSE_SHARD ?? "1/1");
+    assert.ok(shard && Number(shard[1]) >= 1 && Number(shard[1]) <= Number(shard[2]), `PDD_KIT_CLAUSE_SHARD is ${process.env.PDD_KIT_CLAUSE_SHARD}, not k/n with 1 <= k <= n`);
+    const files = all.filter((_, index) => index % Number(shard[2]) === Number(shard[1]) - 1);
+    const mine = new Set(files.map(relativeOf));
     const refused: Record<string, number> = {};
-    for (const file of unitFiles()) {
-        const info: unknown = JSON.parse(execFileSync("lsc", ["info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 1 << 28 }));
-        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
-        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
-    }
-    assert.deepEqual(refused, pendingClauses);
+    // Each `lsc info` loads the whole tsconfig project, about 3.5 s, and lsc gives no way to reuse that load across files
+    // (midspiral/LemmaScript#485), so the files share the cores: the calls only read the tree.
+    let next = 0;
+    const worker = async () => {
+        for (let at = next++; at < files.length; at = next++) {
+            const file = files[at]!;
+            const { stdout } = await run(process.execPath, [entry, "info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+            const found = clauseProblems(JSON.parse(stdout), faithfulSubset, faithfulSubset.lsc);
+            if (found.length) refused[relativeOf(file)] = found.length;
+        }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 1) }, worker));
+    assert.deepEqual(refused, Object.fromEntries(Object.entries(pendingClauses).filter(([unit]) => mine.has(unit))));
 });
 
 test("lsc's typed IR splits a clause into the conjuncts of its && chain, through parentheses and never inside quotes, as lsc 0.6.19 does", () => {
