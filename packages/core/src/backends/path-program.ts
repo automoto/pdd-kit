@@ -1,15 +1,19 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } from "./path-folders.ts";
+import { pathIndex } from "../program-environment-rules.ts";
 
 export { qualified, windowsPathFolders };
 
 /**
  * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on (program-environment-rules.ts's
+ * `pathIndex`, with each name in upper case).
  */
 export function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+  const names = Object.keys(env);
+  const at = pathIndex(names, names.map(name => platform === "win32" ? name.toUpperCase() : name));
+  return at < 0 ? undefined : names[at];
 }
 
 /**

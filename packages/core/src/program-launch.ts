@@ -2,11 +2,12 @@ import { execFile, execFileSync, spawn, spawnSync, type ChildProcess, type Child
 import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
-import { posixPathText, windowsPathText } from "./backends/path-folders.ts";
+import { absolutePathText } from "./backends/path-folders.ts";
 import { argsAfterScript, scriptViaVariable } from "./launch-args-rules.ts";
-import { absolutePathFolders, pathName, programOnPath, qualified } from "./backends/path-program.ts";
+import { pathName, programOnPath, qualified } from "./backends/path-program.ts";
 import { shProgram } from "./backends/sh.ts";
 import { windowsFolder } from "./backends/windows-folder.ts";
+import { childKeeps, programKeeps } from "./program-environment-rules.ts";
 
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
@@ -40,19 +41,20 @@ export const notOnPath = (program: string) => `${program} isn't in any absolute 
  * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
  * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
- * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
- * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
- * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
- * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
- * none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty or missing PATH
- * names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * name their drive or share, as `resolveProgram` reads it: the variable keeps the search out of the folder only where
+ * PATH doesn't name it, and a relative entry names a folder wherever the program runs. `absolutePathText` writes them,
+ * so the child's PATH reads back as exactly those folders. Each of the two is kept once (program-environment-rules.ts's
+ * `childKeeps`): of PATH's spellings, the one {@link pathName} picks, which Node hands a child on Windows. A PATH with
+ * no such folder, or none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty
+ * or missing PATH names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the
+ * parent's own.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
-  const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
-  const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-  const folders = absolutePathFolders({ [path]: env[path] }, platform);
-  return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
+  const path = pathName(env, platform) ?? "Path";
+  const others = Object.entries(env).filter(([name]) => childKeeps(name.toUpperCase()));
+  const text = absolutePathText(env[path] ?? "", true);
+  return { ...Object.fromEntries(others), [path]: text !== "" ? text : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
 /**
@@ -126,31 +128,23 @@ export function programAt(path: string, platform: NodeJS.Platform = process.plat
 export const thisNode = programAt(process.execPath);
 
 /**
- * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
- * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
- * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
- * functions too.
- */
-const shellState = (name: string) => name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || /^BASH_FUNC_.+(%%|\(\))$/.test(name);
-
-/**
  * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
  * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
- * the folder it runs in either. `windowsPathText` or `posixPathText` writes them, so PATH reads back as exactly those
- * folders; with none, PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one
- * {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
- * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
- * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
+ * the folder it runs in either. `absolutePathText` writes them, so PATH reads back as exactly those folders; with none,
+ * PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one {@link pathName} picks
+ * is read and kept, the one a program is looked up in. A shell's startup state (program-environment-rules.ts's
+ * `shellState`: BASH_ENV, SHELLOPTS, BASHOPTS and each exported function) is left out, so a shell it starts runs what it
+ * is given and nothing else; every other variable is kept as it is (`programKeeps`), its name compared in upper case
+ * on Windows. On Windows it also gets {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current
+ * folder.
  */
 export function programEnvironment(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const spelled = (name: string) => platform === "win32" ? name.toUpperCase() : name;
-  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => spelled(name) !== "PATH" && !shellState(spelled(name))));
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => programKeeps(spelled(name))));
   const path = pathName(env, platform);
   if (path === undefined) return childEnv(kept, platform);
-  const folders = absolutePathFolders({ [path]: env[path] }, platform);
-  if (folders.length > 0) {
-    kept[path] = platform === "win32" ? windowsPathText(folders) : posixPathText(folders);
-  }
+  const text = absolutePathText(env[path] ?? "", platform === "win32");
+  if (text !== "") kept[path] = text;
   return childEnv(kept, platform);
 }
 

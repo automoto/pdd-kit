@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotChildPathNone,
+  spotChildPathPosix,
+  spotChildPathWindows,
   spotDriveRelative,
   spotDriveSlash,
   spotFolderTrimmed,
@@ -93,3 +96,28 @@ test("spotPosixText", () => assert.equal(spotPosixText(), "/a:/b"));
 test("spotPosixRoundTrip", () => assert.deepEqual(spotPosixRoundTrip(), ["/a", "/b c"]));
 test("spotPosixOneFolder", () => assert.deepEqual(spotPosixOneFolder(), ["/a"]));
 test("spotPosixEmpty", () => assert.equal(spotPosixEmpty(), ""));
+
+// pdd_refute: relative_entry_handed_on
+//@ skip
+//@ ensures \result === "C:\\a;tools;\"D:\\x;y\""
+export function refuteChildPathWindows(): string {
+  return spotChildPathWindows();
+}
+
+// pdd_refute: empty_entry_handed_on
+//@ skip
+//@ ensures \result === "/usr/bin::/opt/a"
+export function refuteChildPathPosix(): string {
+  return spotChildPathPosix();
+}
+
+// pdd_refute: relative_path_handed_on
+//@ skip
+//@ ensures \result === "bin::."
+export function refuteChildPathNone(): string {
+  return spotChildPathNone();
+}
+
+test("spotChildPathWindows", () => assert.equal(spotChildPathWindows(), "C:\\a;\"D:\\x;y\""));
+test("spotChildPathPosix", () => assert.equal(spotChildPathPosix(), "/usr/bin:/opt/a"));
+test("spotChildPathNone", () => assert.equal(spotChildPathNone(), ""));

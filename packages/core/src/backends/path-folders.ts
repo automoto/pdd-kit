@@ -267,6 +267,23 @@ export function posixPathText(folders: string[]): string {
   return folders.join(":");
 }
 
+/**
+ * The PATH a program pdd-kit starts gets from `path`, PATH's text, on Windows when `windows` and elsewhere otherwise:
+ * its absolute folders (`windowsAbsoluteFolders`, `posixAbsoluteFolders`), in their order, as the PATH writer writes
+ * them, so the program reads back exactly those folders; "" when there are none, and then programEnvironment in
+ * program-launch.ts leaves PATH out, and childEnv gives Windows' own folder instead.
+ */
+export function absolutePathText(path: string, windows: boolean): string {
+  // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+  return windows ? windowsPathText(windowsAbsoluteFolders(path)) : posixPathText(posixAbsoluteFolders(path));
+}
+
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
 // They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
 // module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
@@ -377,4 +394,22 @@ export function spotPosixOneFolder(): string[] {
 //@ ensures \result === ""
 export function spotPosixEmpty(): string {
   return posixPathText([]);
+}
+
+// pdd_spot: a started program's PATH on Windows keeps the absolute folders, the quoted one quoted again, and nothing else.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+export function spotChildPathWindows(): string {
+  return absolutePathText("C:\\a;tools;\"D:\\x;y\";;", true);
+}
+
+// pdd_spot: a started program's PATH elsewhere keeps the folders that start with /, and nothing else.
+//@ ensures \result === "/usr/bin:/opt/a"
+export function spotChildPathPosix(): string {
+  return absolutePathText("/usr/bin::.:rel:/opt/a", false);
+}
+
+// pdd_spot: a PATH with no absolute folder gives a started program none, on Windows or elsewhere.
+//@ ensures \result === ""
+export function spotChildPathNone(): string {
+  return absolutePathText(".;tools;C:tools", true) + absolutePathText("bin::.", false);
 }

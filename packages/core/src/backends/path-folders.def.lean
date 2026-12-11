@@ -188,41 +188,58 @@ method posixPathText (folders : Array String) returns (res : String)
   do
     return Pure.posixPathText folders
 
+method absolutePathText (path : String) (windows : Bool) returns (res : String)
+  ensures ensures_1: (windows → Pure.readWindowsFrom res 0 false "" #[] = Pure.keptQualified (Pure.readWindowsFrom path 0 false "" #[]) : Prop)
+  ensures ensures_2: (¬(windows) → (Pure.keptRooted (Pure.readPosixFrom path 0 "" #[])).size > 0 → Pure.readPosixFrom res 0 "" #[] = Pure.keptRooted (Pure.readPosixFrom path 0 "" #[]) : Prop)
+  ensures ensures_3: (res = "" ↔ (if windows then (Pure.keptQualified (Pure.readWindowsFrom path 0 false "" #[])).size = 0 else (Pure.keptRooted (Pure.readPosixFrom path 0 "" #[])).size = 0) : Prop)
+  ensures ensures_4: (res = (if windows then Pure.windowsText (Pure.keptQualified (Pure.readWindowsFrom path 0 false "" #[])) else Pure.posixText (Pure.keptRooted (Pure.readPosixFrom path 0 "" #[]))) : Prop)
+  do
+    let mut _branch0 : String := (default : String)
+    if windows then
+      let _t7 ← windowsAbsoluteFolders path
+      let _t6 ← windowsPathText _t7
+      _branch0 := _t6
+    else
+      let _t9 ← posixAbsoluteFolders path
+      let _t8 ← posixPathText _t9
+      _branch0 := _t8
+    return _branch0
+
 method spotWindowsOrder  returns (res : Array String)
   ensures ensures_1: (res = #["C:\\a", "D:\\b"] : Prop)
   do
-    let _t6 ← windowsAbsoluteFolders "C:\\a;D:\\b"
-    return _t6
+    let _t10 ← windowsAbsoluteFolders "C:\\a;D:\\b"
+    return _t10
 
 method spotQuotedSemicolon  returns (res : Array String)
   ensures ensures_1: (res = #["D:\\x;y", "C:\\z"] : Prop)
   do
-    let _t7 ← windowsAbsoluteFolders "\"D:\\x;y\";C:\\z"
-    return _t7
+    let _t11 ← windowsAbsoluteFolders "\"D:\\x;y\";C:\\z"
+    return _t11
 
 method spotRelativeDropped  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t8 ← windowsAbsoluteFolders ".;tools;\\tools;C:tools;;"
-    return _t8
+    let _t12 ← windowsAbsoluteFolders ".;tools;\\tools;C:tools;;"
+    return _t12
 
 method spotShareKept  returns (res : Array String)
   ensures ensures_1: (res = #["\\\\server\\share\\bin"] : Prop)
   do
-    let _t9 ← windowsAbsoluteFolders "\\\\server\\share\\bin"
-    return _t9
+    let _t13 ← windowsAbsoluteFolders "\\\\server\\share\\bin"
+    return _t13
 
 method spotFolderTrimmed  returns (res : Array String)
   ensures ensures_1: (res = #["C:\\a"] : Prop)
   do
-    let _t10 ← windowsPathFolders " C:\\a ;"
-    return _t10
+    let _t14 ← windowsPathFolders " C:\\a ;"
+    return _t14
 
 method spotTrimmed  returns (res : String)
   ensures ensures_1: (res = "a b" : Prop)
   do
-    let _t11 ← trimmed "	 a b \n"
-    return _t11
+    let _t15 ← trimmed "	 a b \n"
+    return _t15
 
 method spotDriveSlash  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -247,14 +264,14 @@ method spotShareEmpty  returns (res : Bool)
 method spotPosixFolders  returns (res : Array String)
   ensures ensures_1: (res = #["/usr/bin", "/opt/a b "] : Prop)
   do
-    let _t12 ← posixAbsoluteFolders "/usr/bin::.:rel:/opt/a b "
-    return _t12
+    let _t16 ← posixAbsoluteFolders "/usr/bin::.:rel:/opt/a b "
+    return _t16
 
 method spotPosixTrailingColon  returns (res : Array String)
   ensures ensures_1: (res = #["a", ""] : Prop)
   do
-    let _t13 ← posixPathFolders "a:"
-    return _t13
+    let _t17 ← posixPathFolders "a:"
+    return _t17
 
 method spotWindowsText  returns (res : String)
   ensures ensures_1: (res = "C:\\a;\"D:\\x;y\"" : Prop)
@@ -264,9 +281,9 @@ method spotWindowsText  returns (res : String)
 method spotWindowsRoundTrip  returns (res : Array String)
   ensures ensures_1: (res = #["C:\\a", "D:\\x;y"] : Prop)
   do
-    let _t15 ← windowsPathText #["C:\\a", "D:\\x;y"]
-    let _t14 ← windowsAbsoluteFolders _t15
-    return _t14
+    let _t19 ← windowsPathText #["C:\\a", "D:\\x;y"]
+    let _t18 ← windowsAbsoluteFolders _t19
+    return _t18
 
 method spotPosixText  returns (res : String)
   ensures ensures_1: (res = "/a:/b" : Prop)
@@ -276,18 +293,37 @@ method spotPosixText  returns (res : String)
 method spotPosixRoundTrip  returns (res : Array String)
   ensures ensures_1: (res = #["/a", "/b c"] : Prop)
   do
-    let _t17 ← posixPathText #["/a", "/b c"]
-    let _t16 ← posixPathFolders _t17
-    return _t16
+    let _t21 ← posixPathText #["/a", "/b c"]
+    let _t20 ← posixPathFolders _t21
+    return _t20
 
 method spotPosixOneFolder  returns (res : Array String)
   ensures ensures_1: (res = #["/a"] : Prop)
   do
-    let _t19 ← posixPathText #["/a"]
-    let _t18 ← posixPathFolders _t19
-    return _t18
+    let _t23 ← posixPathText #["/a"]
+    let _t22 ← posixPathFolders _t23
+    return _t22
 
 method spotPosixEmpty  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
     return Pure.spotPosixEmpty
+
+method spotChildPathWindows  returns (res : String)
+  ensures ensures_1: (res = "C:\\a;\"D:\\x;y\"" : Prop)
+  do
+    let _t24 ← absolutePathText "C:\\a;tools;\"D:\\x;y\";;" true
+    return _t24
+
+method spotChildPathPosix  returns (res : String)
+  ensures ensures_1: (res = "/usr/bin:/opt/a" : Prop)
+  do
+    let _t25 ← absolutePathText "/usr/bin::.:rel:/opt/a" false
+    return _t25
+
+method spotChildPathNone  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    let _t26 ← absolutePathText ".;tools;C:tools" true
+    let _t27 ← absolutePathText "bin::." false
+    return _t26 ++ _t27

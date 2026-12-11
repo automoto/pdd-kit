@@ -138,6 +138,22 @@ prove_correct posixPathText by
   · exact PathFolders.posixPathText_text folders
 
 
+prove_correct absolutePathText by
+  velvet_vcgen [absolutePathText] with (expose_names; try finish)
+  · intro _
+    rw [ensures_1_1 (by rw [ensures_1]; exact PathFolders.keptQualified_plain path), ensures_1]
+  · simp only [if_cond, ↓reduceIte]
+    rw [ensures_2_1, ← ensures_1, PathFolders.windowsText_eq',
+      PathFolders.textWin_eq_empty _ (PathFolders.forall_mem_of_index a _ (fun k hk => PathFolders.qualified_ne _ (ensures_2 k hk)))]
+    simp
+  · intro _ hpos
+    rw [ensures_1_1 (by rw [ensures_1]; exact hpos)
+      (fun k hk => ⟨ensures_2 k hk, by rw [ensures_1] at hk ⊢; exact PathFolders.keptRooted_no_colon path k hk⟩), ensures_1]
+  · simp only [if_cond]
+    rw [ensures_2_1, ← ensures_1, PathFolders.posixText_eq',
+      PathFolders.textPos_eq_empty _ (PathFolders.forall_mem_of_index a _ (fun k hk => PathFolders.rooted_ne _ (ensures_2 k hk)))]
+    simp
+
 /-! The SPOTs follow from the contracts above: the readers are computed, and `qualified` is decided by its contract. -/
 
 /-- A path that starts with a drive letter, `:` and a separator is qualified. -/
@@ -298,3 +314,38 @@ prove_correct spotPosixEmpty by
   unfold Pure.spotPosixEmpty
   rw [PathFolders.posixPathText_text]
   simp [Pure.posixText]
+
+prove_correct spotChildPathWindows by
+  velvet_vcgen [spotChildPathWindows] with (expose_names; try finish)
+  have hr : Pure.readWindowsFrom "C:\\a;tools;\"D:\\x;y\";;" 0 false "" #[] = #["C:\\a", "tools", "D:\\x;y"] := by
+    simp (config := { decide := true }) [Pure.readWindowsFrom, Pure.keptFolder, Pure.trimSpec, Pure.firstKept,
+      Pure.lastKept, JSString.slice]
+  rw [ensures_4]
+  simp only [↓reduceIte]
+  rw [hr, Pure.keptQualified]
+  simp [qualified_drive "C:\\a" (by decide), not_qualified_start "tools" (by decide) (by decide),
+    qualified_drive "D:\\x;y" (by decide)]
+  simp (config := { decide := true }) [Pure.windowsText, Pure.quotedFolder]
+
+prove_correct spotChildPathPosix by
+  velvet_vcgen [spotChildPathPosix] with (expose_names; try finish)
+  have hr : Pure.readPosixFrom "/usr/bin::.:rel:/opt/a" 0 "" #[] = #["/usr/bin", "", ".", "rel", "/opt/a"] := by
+    simp (config := { decide := true }) [Pure.readPosixFrom, JSString.slice]
+  rw [ensures_4]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [hr, Pure.keptRooted]
+  simp (config := { decide := true }) [Pure.posixText]
+
+prove_correct spotChildPathNone by
+  velvet_vcgen [spotChildPathNone] with (expose_names; try finish)
+  have hw : Pure.readWindowsFrom ".;tools;C:tools" 0 false "" #[] = #[".", "tools", "C:tools"] := by
+    simp (config := { decide := true }) [Pure.readWindowsFrom, Pure.keptFolder, Pure.trimSpec, Pure.firstKept,
+      Pure.lastKept, JSString.slice]
+  have hp : Pure.readPosixFrom "bin::." 0 "" #[] = #["bin", "", "."] := by
+    simp (config := { decide := true }) [Pure.readPosixFrom, JSString.slice]
+  rw [ensures_4, ensures_4_1]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [hw, hp, Pure.keptQualified, Pure.keptRooted]
+  simp [not_qualified_start "." (by decide) (by decide), not_qualified_start "tools" (by decide) (by decide),
+    not_qualified_start "C:tools" (by decide) (by decide)]
+  simp (config := { decide := true }) [Pure.windowsText, Pure.posixText]

@@ -753,4 +753,203 @@ theorem qualified_iff (path : String) :
       simp only [this, ↓reduceIte, Bool.false_eq_true, false_iff, not_and]
       intro h0 h1; exact absurd ⟨h0, h1⟩ hs
 
+
+/-! A started program's PATH (absolutePathText): what the readers keep, the writers write so that it reads back. -/
+
+/-- The trim's first loop stops at a character that isn't a trim space, or at the end. -/
+theorem firstKept_spec (text : String) (i : Nat) (hi : i ≤ text.length) :
+    ∃ r : Nat, Pure.firstKept text i = r ∧ i ≤ r ∧ r ≤ text.length ∧
+      ¬(r < text.length ∧ Pure.isTrimSpace (JSString.slice text (↑r) (↑r + 1)) = true) := by
+  induction h : text.length - i generalizing i with
+  | zero => exact ⟨i, firstKept_stop text i (by omega), le_refl _, hi, by omega⟩
+  | succ n ih =>
+    by_cases hs : i < text.length ∧ Pure.isTrimSpace (JSString.slice text (↑i) (↑i + 1)) = true
+    · obtain ⟨r, e, h1, h2, h3⟩ := ih (i + 1) (by omega) (by omega)
+      exact ⟨r, (firstKept_succ text i hs.1 hs.2).trans e, by omega, h2, h3⟩
+    · exact ⟨i, firstKept_stop text i hs, le_refl _, hi, hs⟩
+
+/-- The trim's second loop stops, going down, after a character that isn't a trim space, or at its start. -/
+theorem lastKept_spec (text : String) (start : Int) (e : Nat) :
+    ∃ r : Nat, Pure.lastKept text start e = r ∧ r ≤ e ∧ (start ≤ e → start ≤ r) ∧
+      ¬(r > 0 ∧ (r : Int) > start ∧ Pure.isTrimSpace (JSString.slice text (↑r - 1) ↑r) = true) := by
+  induction e with
+  | zero => exact ⟨0, lastKept_stop text start 0 (by omega), le_refl _, fun h => h, by omega⟩
+  | succ n ih =>
+    by_cases hs : n + 1 > 0 ∧ ((n + 1 : Nat) : Int) > start ∧
+        Pure.isTrimSpace (JSString.slice text (↑(n + 1) - 1) ↑(n + 1)) = true
+    · obtain ⟨r, e, h1, h2, h3⟩ := ih
+      refine ⟨r, (lastKept_succ text start (n + 1) hs.1 hs.2.1 hs.2.2).trans (by simpa using e), by omega, ?_, h3⟩
+      intro _; apply h2; omega
+    · exact ⟨n + 1, lastKept_stop text start (n + 1) hs, le_refl _, fun h => h, hs⟩
+
+/-- Two texts with the same characters are the same text, so a trim-space test of one is a test of the other. -/
+theorem isTrimSpace_congr (a b : String) (h : a.toList = b.toList) : Pure.isTrimSpace a = Pure.isTrimSpace b := by
+  rw [String.ext h]
+
+/-- What the trim keeps of a folder with no double quote, when it keeps something, is a plain folder. -/
+theorem trimSpec_plainFolder (f : String) (hq : '"' ∉ f.toList) (hne : Pure.trimSpec f ≠ "") :
+    Pure.plainFolder (Pure.trimSpec f) = true := by
+  obtain ⟨a, ea, -, ha, hsa⟩ := firstKept_spec f 0 (by omega)
+  obtain ⟨b, eb, hb, hab, hsb⟩ := lastKept_spec f (↑a) f.length
+  have hab' : a ≤ b := by have := hab (by omega); omega
+  have ht : Pure.trimSpec f = JSString.slice f ↑a ↑b := by
+    unfold Pure.trimSpec; rw [ea, eb]
+  have hl : (Pure.trimSpec f).toList = (f.toList.drop a).take (b - a) := by
+    rw [ht, slice_toList f ↑a ↑b (by omega) (by omega)]; simp
+  have hlen : f.toList.length = f.length := String.length_toList
+  have hlt : a < b := by
+    by_contra hc
+    apply hne; apply String.ext; rw [hl]; simp [show b - a = 0 by omega]
+  have htl : (Pure.trimSpec f).length = b - a := by
+    rw [← String.length_toList, hl]; simp [List.length_take, List.length_drop]; omega
+  have hfirst : (JSString.slice (Pure.trimSpec f) 0 1).toList = (JSString.slice f ↑a (↑a + 1)).toList := by
+    rw [slice_toList _ 0 1 (by omega) (by omega), slice_toList f ↑a (↑a + 1) (by omega) (by omega), hl]
+    simp [List.take_take]; omega
+  have hlast : (JSString.slice (Pure.trimSpec f) (↑(Pure.trimSpec f).length - 1) ↑(Pure.trimSpec f).length).toList =
+      (JSString.slice f (↑b - 1) ↑b).toList := by
+    rw [slice_toList _ _ _ (by omega) (by omega), slice_toList f (↑b - 1) ↑b (by omega) (by omega), hl, htl]
+    have e1 : ((↑(b - a) : Int) - 1).toNat = b - a - 1 := by omega
+    have e4 : ((↑b : Int) - 1).toNat = b - 1 := by omega
+    rw [e1, e4]
+    simp only [Int.toNat_natCast]
+    simp only [List.drop_take, List.drop_drop, List.take_take, show b - a - (b - a - 1) = 1 by omega,
+      show b - (b - 1) = 1 by omega, show a + (b - a - 1) = b - 1 by omega,
+      Nat.min_self]
+  unfold Pure.plainFolder
+  simp only [decide_eq_true_eq]
+  refine ⟨by omega, ?_, ?_, ?_⟩
+  · try rw [quote_lit]
+    apply (indexOf_single_neg _ '"').mpr
+    rw [hl]; intro hm; exact hq (List.mem_of_mem_drop (List.mem_of_mem_take hm))
+  · rw [isTrimSpace_congr _ _ hfirst]
+    have := hsa; simp only [not_and] at this
+    have h' := this (by omega); simpa using h'
+  · rw [isTrimSpace_congr _ _ hlast]
+    have := hsb; simp only [not_and] at this
+    have h' := this (by omega) (by omega); simpa using h'
+
+/-- keptFolder adds only plain folders, given a folder with no double quote. -/
+theorem keptFolder_all_plain (acc : Array String) (f : String) (hacc : ∀ g ∈ acc.toList, Pure.plainFolder g = true)
+    (hq : '"' ∉ f.toList) : ∀ g ∈ (Pure.keptFolder acc f).toList, Pure.plainFolder g = true := by
+  unfold Pure.keptFolder
+  split
+  · exact hacc
+  · rename_i hne
+    intro g hg
+    simp only [Array.toList_append, List.mem_append] at hg
+    rcases hg with hg | hg
+    · exact hacc g hg
+    · simp at hg; rw [hg]; exact trimSpec_plainFolder f hq hne
+
+/-- Every folder Windows' reading of a PATH gives is plain. -/
+theorem readWin_all_plain (l : List Char) (q : Bool) (f : String) (acc : Array String)
+    (hacc : ∀ g ∈ acc.toList, Pure.plainFolder g = true) (hq : '"' ∉ f.toList) :
+    ∀ g ∈ (readWin l q f acc).toList, Pure.plainFolder g = true := by
+  induction l generalizing q f acc with
+  | nil => exact keptFolder_all_plain acc f hacc hq
+  | cons c cs ih =>
+    simp only [readWin]
+    split
+    · exact ih _ _ _ hacc hq
+    · rename_i hc
+      split
+      · exact ih _ _ _ (keptFolder_all_plain acc f hacc hq) (by simp)
+      · refine ih _ _ _ hacc ?_
+        simp only [String.toList_append, String.toList_singleton, List.mem_append, List.mem_singleton, not_or]
+        exact ⟨hq, fun e => hc e.symm⟩
+
+/-- A property of every member of an array holds at each of its places. -/
+theorem index_of_forall_mem (fs : Array String) (p : String → Prop) (h : ∀ f ∈ fs.toList, p f) :
+    ∀ k < fs.size, p fs[k]! := by
+  intro k hk
+  rw [getElem!_pos fs k hk]
+  exact h _ (Array.getElem_mem_toList hk)
+
+/-- The Windows folders a program may come from are plain. -/
+theorem keptQualified_plain (path : String) :
+    ∀ k < (Pure.keptQualified (Pure.readWindowsFrom path 0 false "" #[])).size,
+      Pure.plainFolder (Pure.keptQualified (Pure.readWindowsFrom path 0 false "" #[]))[k]! = true := by
+  refine index_of_forall_mem _ (fun g => Pure.plainFolder g = true) ?_
+  intro g hg
+  unfold Pure.keptQualified at hg
+  rw [Array.toList_filter, List.mem_filter] at hg
+  rw [readWindowsFrom_eq] at hg
+  exact readWin_all_plain _ false "" #[] (by simp) (by simp) g hg.1
+
+/-- No folder POSIX's reading of a PATH gives holds a colon. -/
+theorem readPos_no_colon (l : List Char) (f : String) (acc : Array String)
+    (hacc : ∀ g ∈ acc.toList, ':' ∉ g.toList) (hf : ':' ∉ f.toList) :
+    ∀ g ∈ (readPos l f acc).toList, ':' ∉ g.toList := by
+  induction l generalizing f acc with
+  | nil =>
+    intro g hg
+    simp only [readPos, Array.toList_append, List.mem_append] at hg
+    rcases hg with hg | hg
+    · exact hacc g hg
+    · simp at hg; rw [hg]; exact hf
+  | cons c cs ih =>
+    simp only [readPos]
+    split
+    · refine ih _ _ ?_ (by simp)
+      intro g hg
+      simp only [Array.toList_append, List.mem_append] at hg
+      rcases hg with hg | hg
+      · exact hacc g hg
+      · simp at hg; rw [hg]; exact hf
+    · rename_i hc
+      refine ih _ _ hacc ?_
+      simp only [String.toList_append, String.toList_singleton, List.mem_append, List.mem_singleton, not_or]
+      exact ⟨hf, fun e => hc e.symm⟩
+
+/-- The POSIX folders a program may come from hold no colon. -/
+theorem keptRooted_no_colon (path : String) :
+    ∀ k < (Pure.keptRooted (Pure.readPosixFrom path 0 "" #[])).size,
+      JSString.indexOf (Pure.keptRooted (Pure.readPosixFrom path 0 "" #[]))[k]! ":" < 0 := by
+  refine index_of_forall_mem _ (fun g => JSString.indexOf g ":" < 0) ?_
+  intro g hg
+  unfold Pure.keptRooted at hg
+  rw [Array.toList_filter, List.mem_filter] at hg
+  rw [readPosixFrom_eq] at hg
+  rw [colon_lit]
+  exact (indexOf_single_neg g ':').mpr (readPos_no_colon _ "" #[] (by simp) (by simp) g hg.1)
+
+/-- A qualified folder isn't empty. -/
+theorem qualified_ne (f : String) (h : Pure.qualified f = true) : f ≠ "" := by
+  intro e; rw [e] at h; revert h; decide
+
+/-- A rooted folder isn't empty. -/
+theorem rooted_ne (f : String) (h : Pure.rooted f = true) : f ≠ "" := by
+  intro e; rw [e] at h; revert h; decide
+
+/-- The Windows writer writes nothing exactly for no folders, when none of them is empty. -/
+theorem textWin_eq_empty (l : List String) (h : ∀ f ∈ l, f ≠ "") : textWin l = "" ↔ l = [] := by
+  constructor
+  · intro e
+    match l, h with
+    | [], _ => rfl
+    | [f], h =>
+      exfalso; apply h f (by simp)
+      have := congrArg String.toList e
+      simp only [textWin, quoted_toList, String.toList_empty] at this
+      apply String.ext; simp only [String.toList_empty]
+      split at this <;> simp_all
+    | f :: g :: rest, _ =>
+      exfalso
+      have := congrArg String.toList e
+      simp [textWin, String.toList_append, semi_lit] at this
+  · intro e; rw [e]; rfl
+
+/-- The POSIX writer writes nothing exactly for no folders, when none of them is empty. -/
+theorem textPos_eq_empty (l : List String) (h : ∀ f ∈ l, f ≠ "") : textPos l = "" ↔ l = [] := by
+  constructor
+  · intro e
+    match l, h with
+    | [], _ => rfl
+    | [f], h => exfalso; exact h f (by simp) (by simpa [textPos] using e)
+    | f :: g :: rest, _ =>
+      exfalso
+      have := congrArg String.toList e
+      simp [textPos, String.toList_append, colon_lit] at this
+  · intro e; rw [e]; rfl
+
 end PathFolders

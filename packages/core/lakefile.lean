@@ -326,6 +326,12 @@ lean_lib ProcessStatRules where
   srcDir := "src"
   roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
 
+-- src/program-environment-rules.ts and its tests
+lean_lib ProgramEnvironmentRules where
+  srcDir := "src"
+  roots := #[`«program-environment-rules.types», `«program-environment-rules.def», `«program-environment-rules.proof»,
+    `«program-environment-rules.test.types», `«program-environment-rules.test.def», `«program-environment-rules.test.proof»]
+
 -- src/plans/promise-rules.ts and its tests
 lean_lib PromiseRules where
   srcDir := "src/plans"
