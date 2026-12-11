@@ -4,7 +4,7 @@ Date: 2026-12-08
 
 ## Context
 
-PDD Kit's work is done by a few kinds of parts: skills that describe the workflow, a `pdd-kit` command that installs and runs the proof backends, and a structural search tool, `ast_grep`. None of them needs a particular coding agent. An agent that can run a shell, read a skill and call a tool can use all of them.
+PDD Kit has three parts: workflow skills, the `pdd-kit` command that installs and runs the proof backends, and the `ast_grep` structural search tool. None of them needs a particular coding agent. An agent that can run a shell, read a skill and call a tool can use all of them.
 
 Coding agents differ in how they take extensions. Some load native extensions that register custom tools (Atomic, Pi, OpenCode). Some install plugins that bundle skills, hooks and Model Context Protocol (MCP) servers (Claude Code, GitHub Copilot CLI, Droid, Gemini CLI). Others read configuration files and a skills folder (Codex, Kiro, Amp). Writing PDD Kit separately for each agent would multiply every change by the number of agents, and the copies would drift apart.
 
@@ -26,5 +26,5 @@ Coding agents differ in how they take extensions. Some load native extensions th
 ## Consequences
 
 - A change to a tool or a skill is made once and reaches every agent.
-- Agents without an extension API get `ast_grep` through MCP. They get the session setup that an extension does at start (putting `pdd-kit`, the pinned Verus and the pinned `lsc` on `PATH`) through their own session hook, through the installer, or through `pdd-kit tool env`.
+- Agents without an extension API get `ast_grep` through MCP. They get session setup through their own session hook, the installer, or `pdd-kit tool env`. That setup puts `pdd-kit`, the pinned Verus, and the pinned `lsc` on `PATH`, as an extension does at start.
 - A feature that only one agent can provide stays out of the core.

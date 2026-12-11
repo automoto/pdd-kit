@@ -1,6 +1,6 @@
 # Troubleshooting
 
-This guide is for developers who hit an error while installing or setting up PDD Kit. Find the message your terminal printed and follow the matching fix. To check each part of an install step by step, see [Verify your install](../reference/verifying-your-install.md).
+This guide is for developers who hit an error while installing or configuring PDD Kit. Find the message your terminal printed and follow the matching fix. To check each part of an install step by step, see [Verify your install](../reference/verifying-your-install.md).
 
 ## Installer and setup problems
 
@@ -9,7 +9,7 @@ The following table matches each common installer or `pdd-kit setup` message to 
 | The output says | Fix |
 | --- | --- |
 | Node.js is missing or too old. | Install Node.js 24.20 or later. Check it with `node --version`, then run the installer again. |
-| The installer cannot look up or download the release. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](installation.md#install-with-your-github-sign-in). |
+| The installer cannot find or download the release. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](installation.md#install-with-your-github-sign-in). |
 | `PDD Kit can't load its native module for PLATFORM` | The `Load errors` line gives the error codes of the release's [native module](../reference/glossary.md#native-module), which does not load. Run the installer again with the same options as before. If the error stays, [open an issue](https://github.com/githubnext/pdd-kit/issues) with the error and the output of `pdd-kit setup --dry-run`. Remove any private path or secret first. To confirm a fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module) and [Structural source search](../../packages/core/docs/ast-grep.md). |
 | `No release of PDD Kit is built for this machine`, or a release `has no build for this machine` | No release has a build for your machine. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md). That build needs Rust and a C compiler. |
 | A checkout install warns that `ast_grep` is unavailable. | The native module of the checkout did not build. Install Rust and a C compiler, as [Prepare a checkout](../../CONTRIBUTING.md#prepare-a-checkout) describes. Then run the installer again. |
