@@ -36,6 +36,8 @@
     { "id": "array-literal", "kinds": ["ArrayLiteralExpression"], "construct": "an array literal, spreading only arrays", "family": "arrays", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "object-literal", "kinds": ["ObjectLiteralExpression"], "construct": "an object literal of `name: value` and shorthand fields", "family": "records", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "new-collection", "kinds": ["NewExpression"], "construct": "new Map() and new Set(), empty", "family": "collections", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
+    { "id": "clause-element-read", "clause": true, "kinds": ["index"], "construct": "in a //@ clause, an array's element at an index the clause, the requires or the clause's group shows in range, or a boolean element under !, or an element compared with === or !== to a literal other than 0, \"\" and false", "family": "clauses", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
+    { "id": "clause-subtraction", "clause": true, "kinds": ["binop"], "construct": "in a //@ clause, a subtraction of natural numbers only where the clause, the requires or the clause's group shows it is at least 0", "family": "clauses", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
     { "id": "callback", "kinds": ["ArrowFunction"], "construct": "an arrow with one plain parameter and a boolean expression body, as the callback of an array's some or every", "family": "arrays", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" }
   ]
 }

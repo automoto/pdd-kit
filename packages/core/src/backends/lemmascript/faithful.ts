@@ -18,6 +18,10 @@
  * ±(2^53 - 1), and strings with no character outside the BMP (faithful-subset.json's `domain`). A unit's callers keep its
  * values inside it.
  *
+ * The `//@` clauses are checked too, as lsc parsed them (`lsc info --typed --bodies`): a clause is a Lean Prop, so an
+ * out-of-range element read or a natural-number subtraction in one changes what it says, and Node's reading of the clause
+ * is another (faithfulClauseProblemsIn).
+ *
  * `report` runs it. supports() refuses with it once every unit pdd-kit commits is inside the subset; until then
  * lemmascript-faithful.test.ts holds the units still outside, a list that only shrinks.
  *
@@ -29,9 +33,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { faithfulProblems, type FaithfulSubset } from "./faithful.mjs";
+import { clauseEvidenceProblems, clauseProblems, faithfulProblems, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
-import { lscPin } from "./lsc.ts";
+import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
 import { lscMorph, lscProgram } from "./mutations.ts";
 
 /** faithful-subset.json, read once. */
@@ -55,4 +59,40 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
   } catch (error) {
     return [{ detail: `can't be checked against the faithful subset: ${error instanceof Error ? error.message : String(error)}` }];
   }
+}
+
+/**
+ * The reads in `file`'s `//@` clauses outside the faithful subset, each with its line (the clause's, when it can be found
+ * in the function, else the function's) and why; one problem with no line when lsc can't give its typed IR. `file` is a
+ * path from `root`, where lsc runs, and `extracted` what lsc extract read from it, which the caller has already run.
+ */
+export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>>, signal: AbortSignal): Promise<{ line?: number; detail: string }[]> {
+  const run = await runLsc(["info", "--typed", "--bodies", file], root, signal);
+  if (!run.ok) return [{ detail: `can't have its //@ clauses checked against the faithful subset: lsc info failed: ${run.why}` }];
+  let info: unknown;
+  try {
+    info = JSON.parse(run.stdout);
+  } catch {
+    return [{ detail: "can't have its //@ clauses checked against the faithful subset: lsc info printed no JSON" }];
+  }
+  // Every function and clause lsc extract reads must be in its typed IR too, or a clause would go unchecked.
+  if ("problem" in extracted) return [{ detail: `can't have its //@ clauses checked against the faithful subset: ${extracted.problem}` }];
+  const missing = clauseEvidenceProblems(info, extracted.report.functions);
+  if (missing.length) return missing.map(problem => ({ detail: problem.detail }));
+  const text = readFileSync(resolve(root, file), "utf8").split(/\r?\n/);
+  return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => {
+    const line = problem.function === undefined ? undefined : clauseLine(text, problem.function, problem.clause!, problem.read);
+    return { ...line === undefined ? {} : { line }, detail: `${problem.function === undefined ? "" : `\`${problem.function}\`'s ${problem.clause} `}${problem.detail} (faithful subset: ${problem.construct})` };
+  });
+}
+
+/** The line of the first `//@ <clause>` in function `name` that holds `read`, or the function's own line. */
+function clauseLine(lines: readonly string[], name: string, clause: string, read: string | undefined): number | undefined {
+  const start = lines.findIndex(line => new RegExp(`\\bfunction\\s+${name}\\b`).test(line));
+  if (start < 0) return undefined;
+  for (let at = Math.max(0, start - 20); at < lines.length; at++) {
+    if (at > start && /^\s*(?:export\s+)?function\b/.test(lines[at]!)) break;
+    if (new RegExp(`^\\s*//@\\s*${clause}\\b`).test(lines[at]!) && (read === undefined || lines[at]!.includes(read))) return at + 1;
+  }
+  return start + 1;
 }

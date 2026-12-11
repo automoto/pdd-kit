@@ -6,10 +6,11 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { clauseProblems } from "../src/backends/lemmascript/faithful.mjs";
 import { lscHome, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { temporary } from "./support/hermetic.ts";
-import { families, notBuilt, regressionRows, type Call, type Value } from "./support/faithful-cases.ts";
+import { clauseCases, clauseFamily, families, notBuilt, regressionRows, type Call, type Value } from "./support/faithful-cases.ts";
 
 /**
  * Node against Lean: each differential family's programs, and each regression row, run through Node and through the
@@ -25,7 +26,7 @@ import { families, notBuilt, regressionRows, type Call, type Value } from "./sup
  * A tool that can't start, is stopped or times out fails the test: that is the harness failing, never evidence.
  */
 
-const subset = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8")) as { lsc: { version: string; commit: string }; entries: { id: string; family: string }[]; minimumCases: number };
+const subset = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8")) as { lsc: { version: string; commit: string }; entries: { id: string; family: string; clause?: boolean }[]; minimumCases: number };
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 // Asked for and unable to run is a failure, never a skip: a CI job that sets the variable must run the evidence.
 const skip = process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to run Node against the pinned lsc's Lean";
@@ -387,7 +388,8 @@ test("Node and the pinned lsc's Lean answer every call of every differential fam
         unbuilt[name] = { error: errors.every(error => expected !== "" && error.includes(expected)) ? expected : errors.join("; "), calls: failed.map(({ call }) => call) };
     }
     assert.deepEqual(unbuilt, notBuilt);
-    for (const entry of subset.entries) assert.ok(answered(entry.family) >= subset.minimumCases, `${entry.id}'s family ${entry.family} had only ${answered(entry.family)} calls answered by Lean`);
+    // A clause entry stands on the clause family, which the clause test runs.
+    for (const entry of subset.entries.filter(entry => !entry.clause)) assert.ok(answered(entry.family) >= subset.minimumCases, `${entry.id}'s family ${entry.family} had only ${answered(entry.family)} calls answered by Lean`);
 });
 
 test("each regression row's mistranslation is what it records at the pinned lsc", { skip, timeout: 3_600_000 }, async () => {
@@ -408,4 +410,95 @@ test("each regression row's mistranslation is what it records at the pinned lsc"
         return [program.name, { atPin: differences(program, [answer!]).length ? "diverges" : "agrees" }];
     }));
     assert.deepEqual(observed, Object.fromEntries(rows.map(([name, row]) => [name, row.failsWith === undefined ? { atPin: row.atPin } : { atPin: row.atPin, failsWith: row.failsWith }])));
+});
+
+// ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** lsc's typed IR of `source`, as `lsc info --typed --bodies` prints it. */
+async function typedIr(source: string): Promise<unknown> {
+    const root = temporary("pdd-kit-faithful-ir-");
+    try {
+        await writeFile(join(root, "case.ts"), source);
+        const read = lsc(["info", "--typed", "--bodies", "case.ts"], root);
+        assert.equal(read.status, 0, `lsc info failed on\n${source}\n${read.stderr}`);
+        return JSON.parse(read.stdout);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+test("each clause entry admits its clauses and refuses the ones Lean reads otherwise, from lsc's own parse", { skip, timeout: 1_800_000 }, async () => {
+    needTools();
+    const full = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8"));
+    for (const [id, cases] of Object.entries(clauseCases)) {
+        for (const source of cases.admits) assert.deepEqual(clauseProblems(await typedIr(source), full, full.lsc), [], source);
+        for (const source of cases.refuses) {
+            const found = clauseProblems(await typedIr(source), full, full.lsc);
+            assert.ok(found.some(problem => problem.construct === id), `${source}\nwas refused as ${JSON.stringify(found)}`);
+        }
+        // Without its entry, what it refuses is no longer refused by it: the entry is what checks it.
+        const without = { ...full, entries: full.entries.filter((entry: { id: string }) => entry.id !== id) };
+        for (const source of cases.refuses) assert.ok(!clauseProblems(await typedIr(source), without, full.lsc).some(problem => problem.construct === id));
+    }
+});
+
+test("Node's reading and Lean's of every clause the subset admits agree on each input, and the refused one's don't", { skip, timeout: 1_800_000 }, async () => {
+    buildLibrary();
+    const root = temporary("pdd-kit-faithful-clauses-");
+    try {
+        await writeFile(join(root, "case.ts"), clauseFamily.source);
+        const generation = lsc(["gen", "--backend=lean", "case.ts"], root);
+        assert.equal(generation.status, 0, `lsc gen failed on the clause family: ${generation.stderr}`);
+        const generated = `${await readFile(join(root, "case.types.lean"), "utf8")}\n${await readFile(join(root, "case.def.lean"), "utf8")}`;
+        // Each method's parameters and its result, and each ensures clause's Prop, as lsc wrote them.
+        const methods = new Map<string, { params: string; result: string; ensures: string[] }>();
+        let current: { params: string; result: string; ensures: string[] } | undefined;
+        for (const line of generated.split("\n")) {
+            const header = /^method (\w+) (.*?) returns \((\w+ : .*)\)\s*$/.exec(line);
+            if (header) { current = { params: header[2]!, result: header[3]!, ensures: [] }; methods.set(header[1]!, current); continue; }
+            const clause = /^\s+ensures ensures_\d+: \((.*) : Prop\)\s*$/.exec(line);
+            if (clause && current) current.ensures.push(clause[1]!);
+        }
+        const checks = [...clauseFamily.checks, clauseFamily.divergent];
+        const lines: string[] = [];
+        for (const [name, method] of methods) method.ensures.forEach((prop, k) => lines.push(`def check_${name}_${k + 1} ${method.params} (${method.result}) : Bool := decide (${prop})`));
+        checks.forEach((check, index) => {
+            const args = check.args.map(leanTerm).join(" ");
+            lines.push(`#eval IO.println ("@@${index} " ++ (match ${check.fn} ${args} with | some r => toString (check_${check.fn}_${check.ensures} ${args} r) | none => "none"))`);
+        });
+        const kept = generated.split("\n").filter(line => !/^import «/.test(line));
+        const imports = kept.filter(line => /^import /.test(line));
+        const body = kept.filter(line => !/^import /.test(line));
+        await writeFile(join(root, "Clauses.lean"), [...new Set(imports), "", ...body, "", ...lines].join("\n"));
+        const ran = tool("lake", ["env", "lean", join(root, "Clauses.lean")], { cwd: checkout!, timeout: 1_800_000 });
+        // Every check must answer, so Lean must build the whole file.
+        assert.equal(ran.status, 0, `Lean didn't build the clause family's checks:\n${`${ran.stdout}\n${ran.stderr}`.slice(-2000)}`);
+        const output = ran.stdout;
+        const printed = new Map<number, boolean | undefined>();
+        for (const line of output.split("\n")) {
+            const match = /^@@(\d+) (true|false|none)$/.exec(line);
+            // A method that gave none ran no check: that is no answer, never a false clause.
+            if (match) printed.set(Number(match[1]), match[2] === "none" ? undefined : match[2] === "true");
+        }
+        const module = await import(pathToFileURL(join(root, "case.ts")).href) as Record<string, (...args: unknown[]) => unknown>;
+        const differ: string[] = [];
+        let answered = 0;
+        clauseFamily.checks.forEach((check, index) => {
+            const lean = printed.get(index);
+            // Every admitted clause must have a Lean answer: one with none is a failure here, not missing evidence.
+            if (lean === undefined) { differ.push(`${check.fn}(${JSON.stringify(check.args)}) ensures ${check.ensures}: Lean gave ${printed.has(index) ? "none, so ran no check" : "no answer"}`); return; }
+            answered++;
+            const node = check.node(module[check.fn]!(...check.args.map(nodeValue)));
+            if (lean !== node) differ.push(`${check.fn}(${JSON.stringify(check.args)}) ensures ${check.ensures}: Lean ${lean}, Node ${node}`);
+        });
+        assert.deepEqual(differ, []);
+        assert.equal(answered, clauseFamily.checks.length);
+        assert.ok(answered >= subset.minimumCases, `only ${answered} clause checks were answered by Lean`);
+        // The clause outside the subset: Lean reads xs[0] of an empty array as 0, and Node's reading is undefined.
+        const divergent = clauseFamily.divergent;
+        const node = divergent.node(module[divergent.fn]!(...divergent.args.map(nodeValue)));
+        assert.deepEqual([printed.get(checks.length - 1), node], [true, false]);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });

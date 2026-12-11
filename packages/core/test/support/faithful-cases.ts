@@ -654,6 +654,102 @@ export const families: Record<string, Family> = {
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
 export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
 
+// ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** For each clause entry, files whose `//@` clauses it admits, and files with a clause it refuses. */
+export const clauseCases: Record<string, { admits: string[]; refuses: string[] }> = {
+    "clause-element-read": {
+        admits: [
+            lines("export function f(xs: string[]): string {", "  //@ ensures xs.length > 0 ==> \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return \"\";", "}"),
+            lines("export function f(xs: number[]): boolean {", "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)", "  return !xs.includes(3);", "}"),
+            lines("export function f(xs: string[]): boolean {", "  //@ requires xs.length >= 2", "  //@ ensures \\result <==> xs[1] === \"b\"", "  return xs[1] === \"b\";", "}"),
+            lines("export function f(ok: boolean[]): boolean {", "  //@ ensures \\result <==> !ok[0]", "  return !ok[0];", "}"),
+        ],
+        refuses: [
+            // A record's field named length is a number like any other: it bounds no index, and may be negative.
+            lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): boolean {", "  //@ ensures \\result <==> (r.length < xs.length ==> xs[r.length] === 3)", "  return true;", "}"),
+            // Lean's default of a string-literal union is its first member, which a comparison with it doesn't tell apart.
+            lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): boolean {", "  //@ ensures \\result <==> ks[0] === \"a\"", "  return ks.length > 0 && ks[0] === \"a\";", "}"),
+            lines("export function f(xs: number[]): number {", "  //@ ensures \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return 0;", "}"),
+            // A negative index is element 0 in Lean: a literal or a test for truth doesn't tell it from undefined.
+            lines("export function f(xs: string[], i: number): boolean {", "  //@ ensures \\result === (xs[i] === \"tool\")", "  return i >= 0 && i < xs.length && xs[i] === \"tool\";", "}"),
+            lines("export function f(ok: boolean[], i: number): boolean {", "  //@ ensures \\result === !ok[i]", "  return !(i >= 0 && i < ok.length && ok[i]!);", "}"),
+            // A quantifier's name is a new one: a requires about a parameter of the same name says nothing of it.
+            lines("export function f(xs: number[], k: number): boolean {", "  //@ requires 0 <= k && k < xs.length", "  //@ ensures \\result <==> exists(k: int, k < 5 && xs[k] === 3)", "  return xs.includes(3);", "}"),
+            lines("export function f(xs: boolean[]): boolean {", "  //@ ensures \\result === false ==> xs[2] === false", "  return true;", "}"),
+            // A loop in an arm of a match lsc makes is checked too: here the rest of the body, after an early return on
+            // an optional, which lsc reads as the someBody of a someMatch.
+            lines("export function f(x: number | undefined, xs: number[]): number {", "  if (x === undefined) return 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant xs[0] === 0 || i <= xs.length", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  return i + x;", "}"),
+        ],
+    },
+    "clause-subtraction": {
+        admits: [
+            lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.slice(s.length - 1, s.length) === \".\")", "  return s.length > 0 && s.slice(s.length - 1, s.length) === \".\";", "}"),
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length < 3", "  return s.length < 3;", "}"),
+            lines("export function f(x: number): boolean {", "  //@ ensures \\result === (x - 3 < 0)", "  return x - 3 < 0;", "}"),
+        ],
+        refuses: [
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
+            // A const lsc writes with no type takes its value's: a length is a natural number in Lean, whatever lsc's IR says.
+            lines("export function f(s: string): boolean {", "  const n = s.length;", "  //@ assert n - 3 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): number {", "  const n = s.length;", "  //@ type i nat", "  let i = 0;", "  while (i < 3) {", "    //@ invariant n - 3 >= 0 || i <= 3", "    //@ decreases 3 - i", "    i = i + 1;", "  }", "  return i;", "}"),
+            // Two copies of one unfaithful clause can't vouch for each other: each is refused.
+            lines("export function f(s: string): boolean {", "  //@ ensures s.length - 1 >= 0", "  //@ ensures s.length - 1 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): boolean {", "  //@ requires s.length - 1 >= 0", "  //@ requires s.length - 1 >= 0", "  return true;", "}"),
+        ],
+    },
+};
+
+/**
+ * Clauses the subset admits, each with Node's reading of it as a JavaScript predicate: the differential test evaluates
+ * the clause's Lean on the Lean method's result and the predicate on Node's, for each input, and finds them the same. The
+ * last function's clause is outside the subset, and its readings differ.
+ */
+export const clauseFamily = {
+    source: lines(
+        "export function firstOr(xs: string[]): string {",
+        "  //@ ensures xs.length > 0 ==> \\result === xs[0]",
+        "  //@ ensures xs.length === 0 ==> \\result === \"none\"",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return \"none\";",
+        "}",
+        "export function endsWithDot(s: string): boolean {",
+        "  //@ ensures \\result <==> (s !== \"\" && s.slice(s.length - 1, s.length) === \".\")",
+        "  if (s.length < 1) return false;",
+        "  return s.slice(s.length - 1, s.length) === \".\";",
+        "}",
+        "export function noThree(xs: number[]): boolean {",
+        "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)",
+        "  return !xs.includes(3);",
+        "}",
+        "export function bothSet(ok: boolean[]): boolean {",
+        "  //@ ensures \\result <==> (ok.length >= 2 && ok[0] && ok[1])",
+        "  return ok.length >= 2 && ok[0]! && ok[1]!;",
+        "}",
+        "export function signOf(b: boolean): number {",
+        "  //@ ensures \\result === 0 - 1 || \\result === 1",
+        "  return b ? 1 : 0 - 1;",
+        "}",
+        "export function head(xs: number[]): number {",
+        "  //@ ensures \\result === xs[0]",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return 0;",
+        "}",
+    ),
+    checks: [
+        ...[[], ["a"], ["b", "c"], [""], ["x", "y", "z"]].flatMap(xs => [
+            { fn: "firstOr", ensures: 1, args: [xs], node: (r: unknown) => !(xs.length > 0) || r === xs[0] },
+            { fn: "firstOr", ensures: 2, args: [xs], node: (r: unknown) => !(xs.length === 0) || r === "none" },
+        ]),
+        ...["", ".", "a.", "a", "..b", "é."].map(s => ({ fn: "endsWithDot", ensures: 1, args: [s], node: (r: unknown) => r === (s !== "" && s.slice(s.length - 1, s.length) === ".") })),
+        ...[[], [3], [1, 2], [1, 3, 5], [0]].map(xs => ({ fn: "noThree", ensures: 1, args: [xs], node: (r: unknown) => r === xs.every(x => x !== 3) })),
+        ...[[], [true], [true, true], [true, false], [false, true, true]].map(ok => ({ fn: "bothSet", ensures: 1, args: [ok], node: (r: unknown) => r === (ok.length >= 2 && ok[0]! && ok[1]!) })),
+        ...[true, false].map(b => ({ fn: "signOf", ensures: 1, args: [b], node: (r: unknown) => r === 0 - 1 || r === 1 })),
+    ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
+    /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
+    divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
+};
+
 /**
  * The calls of the families whose Lean, as the pinned lsc writes it, doesn't build, each as its function and arguments
  * (JSON), with the error Lean reports in its program. The differential test holds the list exact: a call that stops

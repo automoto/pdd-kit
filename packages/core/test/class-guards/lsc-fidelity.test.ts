@@ -26,17 +26,19 @@ const admitters: { file: string; name: string; find: (file: SourceFile) => Node 
 const everyDoorChecks: GuardRule = {
   id: "LF-1",
   why: "every way pdd-kit admits or vouches for a LemmaScript unit (supports(), report, the trust gate) runs the faithful-subset check, so none can take a unit whose TypeScript lsc mistranslates",
-  fix: "call faithfulProblemsIn (backends/lemmascript/faithful.ts) on each of the unit's files, and refuse on any problem it returns",
+  fix: "call faithfulProblemsIn and faithfulClauseProblemsIn (backends/lemmascript/faithful.ts) on each of the unit's files, and refuse on any problem they return",
   find: project => {
     const found: Hit[] = [];
     for (const admitter of admitters) {
       const file = fileEnding(project, admitter.file);
       const at = file && admitter.find(file);
       if (!at) continue;
-      const checks = at.getDescendants().some(node => Node.isCallExpression(node) && node.getExpression().getText() === "faithfulProblemsIn");
       // The hit is the name, so it sits in the function it names.
       const name = (Node.isFunctionDeclaration(at) || Node.isVariableDeclaration(at)) ? at.getNameNode() : at;
-      if (!checks && name) found.push(hit(name, `${admitter.name} never calls faithfulProblemsIn`));
+      for (const check of ["faithfulProblemsIn", "faithfulClauseProblemsIn"]) {
+        const calls = at.getDescendants().some(node => Node.isCallExpression(node) && node.getExpression().getText() === check);
+        if (!calls && name) found.push(hit(name, `${admitter.name} never calls ${check}`));
+      }
     }
     return found;
   },
@@ -71,10 +73,10 @@ guardRule(oneDoor, new URL("./lsc-fidelity.allow.json", import.meta.url));
 test("LF-1 finds a door to LemmaScript that doesn't run the faithful-subset check", () => {
   plantedViolation(everyDoorChecks, {
     "packages/core/src/backends/lemmascript/support.ts": "export async function lemmascriptSupports(): Promise<boolean> {\n  return true;\n}\n",
-    "packages/core/src/backends/lemmascript/tools.ts": "import { faithfulProblemsIn } from \"./faithful.ts\";\nexport const report = { run: (file: string) => faithfulProblemsIn(file).length === 0 };\n",
+    "packages/core/src/backends/lemmascript/tools.ts": "import { faithfulClauseProblemsIn, faithfulProblemsIn } from \"./faithful.ts\";\nexport const report = { run: async (file: string) => faithfulProblemsIn(file).length === 0 && (await faithfulClauseProblemsIn(file)).length === 0 };\n",
     "packages/core/src/backends/lemmascript/trust.ts": "export async function lemmascriptTrust(): Promise<boolean> {\n  return true;\n}\n",
-    "packages/core/src/backends/lemmascript/faithful.ts": "export function faithfulProblemsIn(file: string): string[] {\n  return [file];\n}\n",
-  }, 2);
+    "packages/core/src/backends/lemmascript/faithful.ts": "export function faithfulProblemsIn(file: string): string[] {\n  return [file];\n}\nexport async function faithfulClauseProblemsIn(file: string): Promise<string[]> {\n  return [file];\n}\n",
+  }, 4);
 });
 
 test("LF-2 finds faithful.mjs imported around faithful.ts, and an import in faithful.mjs", () => {

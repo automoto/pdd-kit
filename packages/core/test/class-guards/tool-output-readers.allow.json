@@ -15,6 +15,13 @@
   },
   {
     "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/faithful.ts",
+    "symbol": "faithfulClauseProblemsIn",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/lsc.ts",
     "symbol": "generateLean",
     "count": 1,

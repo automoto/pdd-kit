@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Project, ts } from "ts-morph";
 
 import { faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
-import { faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
+import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
 // compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
@@ -51,8 +52,9 @@ test("an entry faithful.mjs has no rule for is an error, not an admission", () =
 });
 
 test("every entry of the subset has cases here, and every case names an entry", () => {
-    assert.deepEqual(Object.keys(entryCases).sort(), faithfulSubset.entries.map(entry => entry.id).sort());
-    for (const entry of faithfulSubset.entries) assert.ok(entry.family in families, `${entry.id}'s family ${entry.family} has no programs`);
+    assert.deepEqual(Object.keys(entryCases).sort(), faithfulSubset.entries.filter(entry => !entry.clause).map(entry => entry.id).sort());
+    assert.deepEqual(Object.keys(clauseCases).sort(), faithfulSubset.entries.filter(entry => entry.clause).map(entry => entry.id).sort());
+    for (const entry of faithfulSubset.entries) assert.ok(entry.clause ? entry.family === "clauses" : entry.family in families, `${entry.id}'s family ${entry.family} has no programs`);
 });
 
 for (const [id, cases] of Object.entries(entryCases)) {
@@ -203,7 +205,8 @@ test("every pending unit names the open subset rows its refusals wait on, at the
     }
 });
 
-test("every LemmaScript unit of this repository is inside the faithful subset, or waits on a listed rewrite", () => {
+/** This repository's LemmaScript units: each TypeScript file under a package's src with a `//@` contract. */
+function unitFiles(): string[] {
     const files: string[] = [];
     const walk = (folder: string) => {
         for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -213,6 +216,11 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
         }
     };
     for (const pkg of readdirSync(join(repository, "packages"))) walk(join(repository, "packages", pkg, "src"));
+    return files;
+}
+
+test("every LemmaScript unit of this repository is inside the faithful subset, or waits on a listed rewrite", () => {
+    const files = unitFiles();
     assert.ok(files.length >= 10, `found only ${files.length} units`);
     const project = new Project({ tsConfigFilePath: join(repository, "tsconfig.json"), skipAddingFilesFromTsConfig: true });
     for (const file of files) project.addSourceFileAtPath(file);
@@ -224,4 +232,72 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
         if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
     }
     assert.deepEqual(refused, pending);
+});
+
+/** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
+const pendingClauses: Record<string, number> = {
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
+    "packages/core/src/backends/lemmascript/import-rules.ts": 16,
+    "packages/core/src/backends/registry-check-rules.ts": 43,
+    "packages/core/src/backends/tla/tla-backend-rules.ts": 3,
+    "packages/core/src/backends/tla/tlc-config-rules.ts": 4,
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": 3,
+    "packages/core/src/backends/trust-kit/site-rules.ts": 2,
+    "packages/core/src/backends/verus/ascii-rules.ts": 1,
+    "packages/core/src/backends/verus/derive-rules.ts": 15,
+    "packages/core/src/backends/verus/verus-result-rules.ts": 1,
+    "packages/core/src/backends/verus/vir-rules.ts": 1,
+    "packages/core/src/plans/commit-link-rules.ts": 2,
+    "packages/core/src/plans/contract-name-rules.ts": 1,
+    "packages/core/src/plans/promise-rules.ts": 3,
+    "packages/core/src/unpack-rules.ts": 1,
+    "packages/core/src/workflows/lib/mask-rules.ts": 21,
+    "packages/core/src/workflows/lib/mutant-rules.ts": 47,
+    "packages/setup/src/marketplace-rules.ts": 2,
+};
+
+test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
+    const refused: Record<string, number> = {};
+    for (const file of unitFiles()) {
+        const info: unknown = JSON.parse(execFileSync("lsc", ["info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 1 << 28 }));
+        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
+        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
+    }
+    assert.deepEqual(refused, pendingClauses);
+});
+
+test("lsc's typed IR splits a clause into the conjuncts of its && chain, through parentheses and never inside quotes, as lsc 0.6.19 does", () => {
+    // Each count is what lsc info --typed --bodies gave for a //@ requires, ensures and invariant of that text at the pin.
+    const counted: [string, number][] = [
+        ["a > 0 && (b > 0 || c > 0)", 2], ["a > 0 ==> b > 0 && c > 0", 1], ["forall(k: nat, k < a && k < b) && c > 0", 2],
+        ["a > 0 || b > 0 && c > 0", 1], ["a > 0 && b > 0 && c > 0", 3], ["(a > 0 && b > 0)", 2],
+        ["a > 0 ? b > 0 && c > 0 : c > 0", 1], ["xs[a > 0 && b > 0 ? 0 : 1] === 1 && c > 0", 2],
+        // lsc flattens a conjunction in parentheses into its chain, and quotes are text.
+        ["a > 0 && (b > 0 && c > 0)", 3], ["((a > 0 && b > 0) && (c > 0 && a > 1))", 4], ["(s === \"a)\" && b > 0)", 2],
+        ["!(a > 0 && b > 0) && c > 0", 2], ["(a > 0 && b > 0) || c > 0", 1], ["s === \"x && y\" && a > 0", 2],
+        ["(a > 0) && ((b > 0))", 2], ["a > 0 && (b > 0 || c > 0 && a > 1)", 2],
+    ];
+    assert.deepEqual(counted.map(([text]) => [text, conjunctCount(text)]), counted);
+});
+
+test("every clause lsc extract reads is in lsc's typed IR: a function, its requires and ensures, each loop's invariants and the asserts", () => {
+    const extracted = [{ name: "f", requires: ["0 <= i && i < xs.length"], ensures: ["\\result >= 0"], body: [{ kind: "while", invariants: ["s <= 3 && s >= 0"], body: [{ kind: "assert", expr: "s === 3" }] }] }];
+    const clause = { kind: "bool", value: true };
+    const typed = (change: Record<string, unknown> = {}, loop: Record<string, unknown> = {}) => ({ functions: [{ name: "f", requires: [clause, clause], ensures: [clause], body: [{ kind: "while", invariants: [clause, clause], body: [{ kind: "assert", expr: clause }], ...loop }], ...change }] });
+    assert.deepEqual(clauseEvidenceProblems(typed(), extracted), []);
+    for (const info of [typed({ ensures: [] }), typed({ requires: [clause] }), typed({}, { invariants: [clause] }), typed({}, { body: [] }), typed({ name: "g" })]) {
+        const found = clauseEvidenceProblems(info, extracted);
+        assert.equal(found.length, 1, JSON.stringify(info));
+        assert.equal(found[0]!.construct, "lsc info");
+    }
+});
+
+test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, is refused, not read as no clauses", () => {
+    const loop = (stmt: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [stmt] }] });
+    for (const info of [{}, { functions: "none" }, { functions: [{ name: "f" }] }, { functions: [{ name: "f", requires: [], ensures: [] }] }, null, loop({ kind: "while", body: [] }), loop({ kind: "assert" })]) {
+        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
+        assert.equal(found.length, 1, JSON.stringify(info));
+        assert.equal(found[0]!.construct, "lsc info");
+    }
+    assert.deepEqual(clauseProblems({ functions: [{ name: "f", requires: [], ensures: [], body: [] }] }, faithfulSubset, faithfulSubset.lsc), []);
 });
