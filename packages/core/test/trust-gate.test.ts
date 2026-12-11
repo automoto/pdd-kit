@@ -1,6 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -16,7 +17,7 @@ import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
-import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
+import { palcsIrFile, palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
@@ -1432,6 +1433,131 @@ test("pulse-csharp: a property's getter and setter are each a member to verify, 
   const destructor = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [markers[0]!, { kind: "unclassified" as const, file, line: 7, character: 4, name: "Box.~Box()", role: "", message: "a destructor, a member shape the trust account doesn't classify" }] });
   assert.match(destructor.text, /^UNREAD {5}Box\.cs:7 {2}Box\.~Box\(\): a destructor, a member shape the trust account doesn't classify$/m, destructor.text);
   assert.equal(destructor.ok, false);
+});
+
+// The evidence-ablation suite: on C# the account justifies, each piece of evidence palcs and F* leave is taken away in
+// turn, and their output gets in turn an error, an escape, an error count, and a line or an entry nothing reads. Every
+// variant must leave the account unjustified, for the reason it names: a verdict that still holds rests on something
+// other than the evidence it names.
+test("pulse-csharp, evidence ablation: each piece of evidence palcs and F* leave, taken away in turn, and an error, an escape, an error count or a line nothing reads, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
+  const text = [
+    "using PalLang;",
+    "",
+    "public sealed class Box",
+    "{",
+    "    private int n;",
+    "",
+    "    [Ensures(\"Result == x + 1\")]",
+    "    public static int Up(int x) => x + 1;",
+    "",
+    "    public int N { get => n; set => n = value; }",
+    "",
+    "    // TRUSTED: a precondition in raw Pulse, which pal-csharp takes as written",
+    "    [Requires(\"Pal.InlinePulse(\\\"True\\\")\")]",
+    "    public static int Id(int x) => x;",
+    "",
+    "    [Spec]",
+    "    public static int Twice(int x) => 2 * x;",
+    "}",
+  ].join("\n");
+  const root = await project(t, { "Box.cs": text, "Spec.cs": "using PalLang;\n\npublic static class Specs\n{\n    [Spec]\n    public static int One() => 1;\n}\n" });
+  const file = join(root, "Box.cs");
+  const specs = join(root, "Spec.cs");
+  const markers = [
+    { kind: "member" as const, file, line: 8, character: 22, name: "Box.Up(int)", message: null },
+    { kind: "member" as const, file, line: 10, character: 15, name: "Box.N.get", role: "get", message: null },
+    { kind: "member" as const, file, line: 10, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
+    { kind: "member" as const, file, line: 14, character: 22, name: "Box.Id(int)", message: null },
+    { kind: "member" as const, file, line: 17, character: 22, name: "Box.Twice(int)", message: "ghost: a [Spec], [Lemma] or [Model]" },
+    { kind: "member" as const, file: specs, line: 6, character: 22, name: "Specs.One()", message: "ghost: a [Spec], [Lemma] or [Model]" },
+  ];
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
+  // Each function palcs emits for a member, where palcs records its C# start (0-based), and how the account names the member.
+  const functions = [
+    { name: "Box_Up", line: 7, character: 22, member: /^UNPROVED {3}Box\.cs:8 Box\.Up\(int\) {2}verified /m },
+    { name: "Box_N", line: 9, character: 15, member: /^UNPROVED {3}Box\.cs:10 Box\.N\.get {2}verified /m },
+    { name: "Box_set_N", line: 9, character: 15, member: /^UNPROVED {3}Box\.cs:10 Box\.N\.set {2}verified /m },
+    { name: "Box_Id", line: 13, character: 22, member: /^UNPROVED {3}Box\.cs:14 Box\.Id\(int\) {2}verified /m },
+  ];
+  const constructs = functions.map(entry => ({ module: `Func_${entry.name}`, file: `Func_${entry.name}.fst`, construct: `func_${entry.name}`, source: { file, range: { start: { line: entry.line, character: entry.character }, end: { line: entry.line, character: entry.character + 1 } } } }));
+  const ir = "method Box_Id(Int x) : Int\n  requires IrInlinePulse { Loc = Box.cs(13,16), Type = Bool, Text = True }\n";
+  /** What palcs and F* leave in out/, the whole of it: each file's text by its name. */
+  const whole: Record<string, string> = {
+    "diagnostics.json": "[]",
+    [palcsIrFile]: ir,
+    "source_range_info.json": JSON.stringify(constructs),
+    ...Object.fromEntries(functions.flatMap(entry => [
+      [`Func_${entry.name}.fst`, `module Func_${entry.name}\n`],
+      [`Func_${entry.name}.fst.messages`, `Verified module: Func_${entry.name}\nAll verification conditions discharged successfully\n`],
+    ])),
+  };
+  const out = join(root, "out");
+  await mkdir(out);
+  for (const [name, content] of Object.entries(whole)) await writeFile(join(out, name), content);
+  const account = () => palcsTrust({ files: [file, specs], out, root, palcs: "unused", markers, build });
+  const justified = await account();
+  assert.equal(justified.text.split("\n").at(-1), "trust account: justified", justified.text);
+  assert.equal(justified.ok, true);
+
+  /**
+   * One variant: what it does to one file of out/, its new text or none to take the file away, the lines it must cause,
+   * and how many problems the account must count, each line's and no other.
+   */
+  type Ablation = { name: string; file: string; change: (text: string) => string | undefined; shows: RegExp[]; problems: number; windows?: true };
+  const stray = /^STRAY {6}Box\.cs:12 {2}"\/\/ TRUSTED: a precondition in raw Pulse, which pal-csharp takes as written" sits on nothing/m;
+  const escape = (number: number, text: string) => JSON.stringify({ msg: [text], level: "Warning", range: null, number, ctx: [] });
+  const ablations: Ablation[] = [
+    { name: "diagnostics.json taken away", windows: true, file: "diagnostics.json", change: () => undefined, shows: [/^PALCS {6}out\/diagnostics\.json is missing$/m], problems: 1 },
+    { name: "an error added to diagnostics.json", file: "diagnostics.json", change: () => JSON.stringify([{ severity: "error", code: "PALCS0622", message: "general LINQ", file: "Box.cs", range: { start: { line: 7 } } }]), shows: [/^PALCS {6}PALCS0622 Box\.cs:8 {2}general LINQ$/m], problems: 1 },
+    { name: "source_range_info.json taken away", file: "source_range_info.json", change: () => undefined, shows: [/^PALCS {6}out\/source_range_info\.json is missing: /m, ...functions.map(entry => entry.member)], problems: 5 },
+    { name: "an entry nothing reads added to source_range_info.json", windows: true, file: "source_range_info.json", change: () => JSON.stringify([...constructs, { module: "Func_Box_Up" }]), shows: [/^UNREAD {5}source_range_info\.json: source_range_info\.json's entry 4 isn't a construct and its C# span: /m], problems: 1 },
+    // Without the IR the InlinePulse isn't seen either, so its TRUSTED comment sits on nothing.
+    { name: "palcs.ir taken away", file: palcsIrFile, change: () => undefined, shows: [/^PALCS {6}out\/palcs\.ir is missing: /m, stray], problems: 2 },
+    { name: "the InlinePulse taken out of palcs.ir", file: palcsIrFile, change: () => "method Box_Id(Int x) : Int\n", shows: [stray], problems: 1 },
+    ...functions.flatMap(({ name, member }): Ablation[] => {
+      const module = `Func_${name}`;
+      const messages = `${module}.fst.messages`;
+      const at = new RegExp(`^F\\* {9}ERROR 19 ${module}\\.fst:3: assertion failed$`, "m");
+      return [
+        { name: `${module}'s construct taken out of source_range_info.json`, file: "source_range_info.json", change: () => JSON.stringify(constructs.filter(construct => construct.module !== module)), shows: [member], problems: 1 },
+        { name: `${module}.fst taken away`, file: `${module}.fst`, change: () => undefined, shows: [member], problems: 1 },
+        { name: `its line Verified module: ${module} taken out of ${messages}`, ...name === "Box_set_N" ? { windows: true as const } : {}, file: messages, change: text => text.replace(`Verified module: ${module}\n`, ""), shows: [member], problems: 1 },
+        // Each of these makes F*'s run of the module unclean, so its member is unproved too.
+        { name: `${messages} taken away`, file: messages, change: () => undefined, shows: [new RegExp(`^F\\* {9}${module}\\.fst: F\\* wasn't run on it, or its messages weren't kept in ${module}\\.fst\\.messages$`, "m"), member], problems: 2 },
+        { name: `a line nothing reads added to ${messages}`, file: messages, change: text => `${text}a line nothing reads\n`, shows: [new RegExp(`^UNREAD {5}${module}\\.fst\\.messages: a line nothing reads$`, "m"), member], problems: 2 },
+        { name: `an error added to ${messages}`, ...name === "Box_Up" ? { windows: true as const } : {}, file: messages, change: text => `${message(19, "Error", "assertion failed", `out/${module}.fst`, 3)}\n${text}`, shows: [at, member], problems: 2 },
+        { name: `F*'s count of 1 error added to ${messages}`, file: messages, change: text => `${text}1 error was reported (see above)\n`, shows: [new RegExp(`^F\\* {9}${module}\\.fst: F\\* says it reported 1 error\\(s\\), and none of them is in its messages$`, "m"), member], problems: 2 },
+        { name: `an escape F* reports (335) added to ${messages}`, file: messages, change: text => `${escape(335, "Assumed: x")}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 335, ${module}\\.fst:0: Assumed: x$`, "m"), member], problems: 2 },
+        { name: `a tactic's admit F* reports (296) added to ${messages}`, file: messages, change: text => `${escape(296, "Tactic admitted a goal")}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 296, ${module}\\.fst:0: Tactic admitted a goal$`, "m"), member], problems: 2 },
+        { name: `an admit written into ${module}.fst`, file: `${module}.fst`, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [new RegExp(`^ESCAPE {5}generated ${module}\\.fst:2: admit: `, "m"), member], problems: 2 },
+      ];
+    }),
+  ];
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  // Each account here only reads files, and all 46 take about a tenth of a second on Linux. What they check doesn't
+  // depend on the system, so on Windows, as for Verus's ablations, one of each outcome runs: a read that's incomplete,
+  // an entry nothing reads, a refusal, and a member left unproved.
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    const path = join(out, ablation.file);
+    const changed = ablation.change(whole[ablation.file]!);
+    if (changed === undefined) await rm(path);
+    else await writeFile(path, changed);
+    const result = await account();
+    const counted = result.text.split("\n").at(-1) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    await writeFile(path, whole[ablation.file]!);
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
 });
 
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
