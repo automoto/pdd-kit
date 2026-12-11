@@ -34,9 +34,10 @@ method keptVariables (uppers : Array String) returns (res : Array Bool)
     return kept
 
 method pathIndex (uppers : Array String) returns (res : Int)
-  ensures ensures_1: (res ≤ uppers.size : Prop)
-  ensures ensures_2: (res < uppers.size → uppers[res.toNat]! = "PATH" : Prop)
-  ensures ensures_3: (∀ k : Nat, k < res → uppers[k]! ≠ "PATH" : Prop)
+  ensures ensures_1: (0 ≤ res : Prop)
+  ensures ensures_2: (res ≤ uppers.size : Prop)
+  ensures ensures_3: (res < uppers.size → uppers[res.toNat]! = "PATH" : Prop)
+  ensures ensures_4: (∀ k : Nat, k < res → uppers[k]! ≠ "PATH" : Prop)
   do
     let mut «at» : Nat := 0
     while «at» < uppers.size

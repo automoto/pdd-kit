@@ -51,7 +51,7 @@ export function keptVariables(uppers: string[]): boolean[] {
  */
 export function pathIndex(uppers: string[]): number {
   // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
-  //@ ensures \result <= uppers.length
+  //@ ensures 0 <= \result && \result <= uppers.length
   //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
   //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
   //@ type at nat
