@@ -294,6 +294,8 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     const installed = run(verusInstallLines(release).join("\n"));
     assert.equal(installed.code, 0, installed.err);
     assert.ok(statSync(join(tools, "verus", version, ".verus", here, "verus")).isFile());
+    if (process.platform !== "win32") assert.equal(statSync(join(tools, "verus", version, ".verus", here, "verus")).mode & 0o777, 0o755, "the bundle's programs keep the modes the zip gives them");
+    assert.deepEqual(readdirSync(join(tools, "verus", version)).sort(), [".pdd-kit-tool.json", ".verus"], "the folder holds the bundle and the mark, and nothing of the download");
     // The mark `pdd-kit uninstall --purge` removes a tool's folder by, as every install of PDD Kit's leaves one, with an
     // id of its own.
     const mark = JSON.parse(readFileSync(join(tools, "verus", version, ".pdd-kit-tool.json"), "utf8")) as { id: string };

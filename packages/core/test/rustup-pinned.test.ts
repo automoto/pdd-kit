@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -28,7 +28,8 @@ const standIn = '#!/bin/sh\nprintf "%s " "$@" > "$MARK"\n';
 
 /**
  * Runs the install lines for `pin` with a mirror holding the stand-in as `pin`'s rustup-init for this machine, and a PATH
- * without rustup: what they exit with and print, and the words the stand-in ran with, when it ran.
+ * without rustup: what they exit with and print, the words the stand-in ran with, when it ran, what is left in the
+ * temporary folder they make their own folder in (TMPDIR), and whether a cargo home was made.
  */
 function install(pin: RustupInitPin, extra: Record<string, string> = {}) {
   const root = temporary("pdd-kit-rustup-");
@@ -39,11 +40,16 @@ function install(pin: RustupInitPin, extra: Record<string, string> = {}) {
     chmodSync(join(folder, "rustup-init"), 0o644);
     const mark = join(root, "ran");
     const githubPath = join(root, "github-path");
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
     const run = spawnSync("sh", ["-c", rustupInstallLines("rustup", "none", pin).join("\n")], {
       encoding: "utf8",
-      env: { PATH: join(root, "no-such-folder") + ":/usr/bin:/bin", HOME: root, MARK: mark, RUSTUP_UPDATE_ROOT: pathToFileURL(root).href, GITHUB_PATH: githubPath, ...extra },
+      env: { PATH: join(root, "no-such-folder") + ":/usr/bin:/bin", HOME: root, MARK: mark, RUSTUP_UPDATE_ROOT: pathToFileURL(root).href, GITHUB_PATH: githubPath, TMPDIR: tmp, ...extra },
     });
-    return { code: run.status, stderr: run.stderr, ran: existsSync(mark) ? readFileSync(mark, "utf8").trim() : undefined, githubPath: existsSync(githubPath) ? readFileSync(githubPath, "utf8") : undefined, home: root };
+    return {
+      code: run.status, stderr: run.stderr, ran: existsSync(mark) ? readFileSync(mark, "utf8").trim() : undefined, githubPath: existsSync(githubPath) ? readFileSync(githubPath, "utf8") : undefined, home: root,
+      left: readdirSync(tmp), cargoHome: existsSync(join(root, ".cargo")),
+    };
   } finally {
     removeTestFolder(root);
   }
@@ -86,6 +92,23 @@ test("a rustup-init with the pinned SHA-256 runs with the flags rustup's own ins
   assert.equal(code, 0, stderr);
   assert.equal(ran, "-y --no-modify-path --default-toolchain none");
   assert.equal(githubPath, `${home}/.cargo/bin\n`, "a GitHub Actions job's later steps find what rustup installed");
+});
+
+test("a rustup-init whose SHA-256 isn't the pinned one leaves nothing behind: the folder it was downloaded into is gone, and nothing is in the cargo home or on a CI job's PATH", { skip: skipInstall }, () => {
+  const { code, ran, left, cargoHome, githubPath } = install(onlyHere("0".repeat(64)));
+  assert.equal(code, 1);
+  assert.equal(ran, undefined);
+  assert.deepEqual(left, [], "the folder mktemp made for the download is removed with it");
+  assert.equal(cargoHome, false);
+  assert.equal(githubPath, undefined);
+});
+
+test("a rustup-init with the pinned SHA-256 runs as before, from the folder it was downloaded into, and that folder is gone once it has run", { skip: skipInstall }, () => {
+  const { code, stderr, ran, left, githubPath, home } = install(onlyHere(standInSha256));
+  assert.equal(code, 0, stderr);
+  assert.equal(ran, "-y --no-modify-path --default-toolchain none", "the download is made executable and run");
+  assert.deepEqual(left, [], "the folder mktemp made for the download is removed once it has run");
+  assert.equal(githubPath, `${home}/.cargo/bin\n`);
 });
 
 test("a machine the pin has no rustup-init for stops the install before anything is downloaded", { skip: !(posix && noRustupHere) && "needs a Linux or macOS machine with no rustup in /usr/bin or /bin" }, () => {
