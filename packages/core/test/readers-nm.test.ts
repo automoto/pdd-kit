@@ -17,12 +17,17 @@ const corpus = fileURLToPath(new URL("./fixtures/readers/nm/", import.meta.url))
 /**
  * What each fixture's C says the link makes of each of its symbols, which no nm is asked: a name the fixture declares
  * with a class from the C itself. `hidden` marks a symbol whose nm letter can't tell it (an indirect function, a unique
- * global): a reader may read it as that class or as `unknown`, never as another class.
+ * global): a reader may read it as that class or as `unknown`, never as another class. `record` marks a static function:
+ * in a COFF object gcc writes a function record, an auxiliary symbol, after its symbol, and LLVM reads a static symbol
+ * with an auxiliary symbol as a section's (`isSectionDefinition` in llvm/include/llvm/Object/COFF.h, and
+ * `getSymbolFlags` in llvm/lib/Object/COFFObjectFile.cpp, at llvmorg-21.1.8), which llvm-nm lists only with `-a`. So
+ * llvm-nm's listing of gcc's COFF may leave it out, and nothing else. The trust account binds no local definition, so
+ * that changes nothing it decides.
  */
-const truth: Record<string, Record<string, { class: SymbolClass; hidden?: true }>> = {
+const truth: Record<string, Record<string, { class: SymbolClass; hidden?: true; record?: true }>> = {
   "symbols.c": {
     strong_fn: { class: "strong" },
-    local_fn: { class: "local" },
+    local_fn: { class: "local", record: true },
     weak_fn: { class: "weak" },
     undef_fn: { class: "undefined" },
     weak_ref: { class: "undefined" },
@@ -52,12 +57,16 @@ const prefixOf = (target: string | undefined) => target !== undefined && (/apple
 /** The reader the trust account uses for an object of `format`. */
 const readerOf = (format: string) => format === "macho" ? machOSymbols : format === "coff" ? coffSymbols : posixSymbols;
 
-/** Every disagreement between what a reader read of `source`'s object and what the C says: a symbol of another class, a symbol it lost, a line it couldn't read. */
-function disagreements(read: SymbolListing, source: string): string[] {
+/**
+ * Every disagreement between what a reader read of `source`'s object and what the C says: a symbol of another class, a
+ * symbol it lost, a line it couldn't read. With `skipsRecords` (llvm-nm's listing of gcc's COFF), a static function with
+ * a function record may be missing, since llvm-nm doesn't list it.
+ */
+function disagreements(read: SymbolListing, source: string, skipsRecords = false): string[] {
   const found: string[] = read.unread.map(line => `unread: ${line}`);
   for (const [name, expected] of Object.entries(truth[source]!)) {
     const records = read.records.filter(record => record.name === name);
-    if (!records.length) found.push(`${name}: not read, where the C makes it ${expected.class}`);
+    if (!records.length && !(expected.record && skipsRecords)) found.push(`${name}: not read, where the C makes it ${expected.class}`);
     for (const { type } of records) {
       const read = symbolClass(type);
       if (read !== expected.class && !(expected.hidden && read === "unknown")) found.push(`${name}: ${type} read as ${read}, where the C makes it ${expected.class}`);
@@ -74,12 +83,13 @@ test("readers: every letter GNU and LLVM nm document has a class, and anything e
 
 // Each listing the corpus holds is what that nm printed of that object, unedited: the readers read every line of it, and
 // every symbol's class agrees with the C.
-const manifest = JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
+const manifest = JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; compiler: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
 for (const listing of manifest.listings) {
-  test(`readers: ${listing.nm} ${listing.flag} of ${listing.source} for ${listing.target ?? `the host's ${listing.format}`} reads whole and agrees with the C`, async () => {
+  test(`readers: ${listing.nm} ${listing.flag} of ${listing.source} as ${listing.compiler} compiles it for ${listing.target ?? `the host's ${listing.format}`} reads whole and agrees with the C`, async () => {
     const text = await readFile(join(corpus, listing.file), "utf8");
     assert.equal(createHash("sha256").update(text).digest("hex"), listing.sha256, `${listing.file} is what ${listing.nm} printed`);
-    assert.deepEqual(disagreements(readerOf(listing.format)(text, prefixOf(listing.target)), listing.source), []);
+    const skipsRecords = listing.nm === "llvm-nm" && listing.format === "coff" && listing.compiler === "gcc";
+    assert.deepEqual(disagreements(readerOf(listing.format)(text, prefixOf(listing.target)), listing.source, skipsRecords), []);
   });
 }
 
@@ -106,7 +116,16 @@ for (const { compiler, source, target, only } of compilers) {
       const listed = spawnSync(nm, [format.machO ? "-m" : "-P", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });
       if (listed.error || listed.status !== 0) return t.skip(`${nm} can't list this object on this host: ${(listed.error?.message ?? listed.stderr).trim().split("\n")[0]}`);
       const read = (format.machO ? machOSymbols : format.coff ? coffSymbols : posixSymbols)(listed.stdout, probePrefixOf(listed.stdout));
-      assert.deepEqual(disagreements(read, source), []);
+      const skipsRecords = nm === "llvm-nm" && format.coff && compiler === "gcc";
+      assert.deepEqual(disagreements(read, source, skipsRecords), []);
+      if (!skipsRecords) return;
+      // What llvm-nm leaves out of gcc's COFF is only what LLVM reads as a section's: with -a it lists each, as local.
+      const all = spawnSync(nm, ["-P", "-a", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });
+      const shown = posixSymbols(all.stdout, probePrefixOf(all.stdout)).records;
+      for (const [name, expected] of Object.entries(truth[source]!)) {
+        if (!expected.record || read.records.some(record => record.name === name)) continue;
+        assert.ok(shown.some(record => record.name === name && symbolClass(record.type) === "local"), `${nm} -a lists ${name} as local:\n${all.stdout}`);
+      }
     });
   }
 }

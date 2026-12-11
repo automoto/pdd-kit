@@ -1,6 +1,7 @@
 {
   "tools": {
     "gcc": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "x86_64-w64-mingw32-gcc": "x86_64-w64-mingw32-gcc-13-posix (GCC) 13-posix",
     "g++": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
     "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
     "nm": "GNU nm (GNU Binutils for Ubuntu) 2.46",
@@ -140,6 +141,26 @@
       "nm": "llvm-nm",
       "flag": "-P",
       "sha256": "050e21f964eb405aa1f0d4ef7373a4654a3c9fec65b03785c38ee5dad34ab4db"
+    },
+    {
+      "file": "symbols.gcc.x86_64-w64-mingw32.nm.txt",
+      "source": "symbols.c",
+      "compiler": "gcc",
+      "target": "x86_64-w64-mingw32",
+      "format": "coff",
+      "nm": "nm",
+      "flag": "-P",
+      "sha256": "e1f8e312f6584f66db9ddc675e4c771d5076b8c6d350813f7ef7f0f51269070d"
+    },
+    {
+      "file": "symbols.gcc.x86_64-w64-mingw32.llvm-nm.txt",
+      "source": "symbols.c",
+      "compiler": "gcc",
+      "target": "x86_64-w64-mingw32",
+      "format": "coff",
+      "nm": "llvm-nm",
+      "flag": "-P",
+      "sha256": "c4456b3c344502deb100efafb9aca00cadf300f9a7a089e8f7b83d1e5c46ef95"
     },
     {
       "file": "symbols.clang.i686-w64-mingw32.nm.txt",
