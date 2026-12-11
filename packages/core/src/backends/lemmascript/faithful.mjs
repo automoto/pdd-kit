@@ -219,12 +219,23 @@ function pathOf(ts, node) {
 /** The name a term's path starts from: `url` for `len:url.pathname`. */
 const rootOf = term => term.slice(term.indexOf(":") + 1).split(".")[0];
 
+/**
+ * A number literal's value, when lsc reads it as Node does, or nothing. TypeScript's `text` is the value Node gives the
+ * literal. The pinned lsc reads the literal's spelling without its `_`s, `Number(node.getText().replace(/_/g, ""))`
+ * (tools/src/extract.ts:473-475 at b360450d), and writes that value in decimal (ir.ts:229, decimalNumberLiteral). The
+ * two differ for a legacy octal literal: Node reads `010` as 8, and lsc as 10.
+ */
+function literalValue(node) {
+  const value = Number(node.text);
+  return Number(node.getText().replace(/_/g, "")) === value ? value : undefined;
+}
+
 /** `node` as `term + constant`, or nothing when it isn't one. */
 function linear(ts, node) {
   node = unwrap(ts, node);
   if (ts.isNonNullExpression(node)) return undefined;
-  if (ts.isNumericLiteral(node)) return { term: "0", constant: Number(node.text) };
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return { term: "0", constant: -Number(unwrap(ts, node.operand).text) };
+  if (ts.isNumericLiteral(node)) return literalValue(node) === undefined ? undefined : { term: "0", constant: literalValue(node) };
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return literalValue(unwrap(ts, node.operand)) === undefined ? undefined : { term: "0", constant: -literalValue(unwrap(ts, node.operand)) };
   if (ts.isIdentifier(node)) return { term: `v:${node.text}`, constant: 0 };
   if (ts.isPropertyAccessExpression(node) && node.name.text === "length" && pathOf(ts, node.expression) !== undefined) return { term: `len:${pathOf(ts, node.expression)}`, constant: 0 };
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.MinusToken)) {
@@ -777,7 +788,8 @@ const rules = {
     return "names a class, an enum, a namespace or another binding lsc doesn't translate as a value";
   },
   "number-literal": (node, { ts }) => {
-    const value = Number(node.text);
+    const value = literalValue(node);
+    if (value === undefined) return "is spelled so that lsc reads it as another number than Node does: a legacy octal literal, which Node reads as octal (010 is 8) and lsc as decimal (10)";
     return Number.isInteger(value) && Math.abs(value) <= maxSafe ? undefined : "isn't an integer within ±(2^53 - 1): lsc translates a number as a Lean integer";
   },
   "string-literal": node => literalText(node.text),

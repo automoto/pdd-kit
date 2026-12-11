@@ -123,10 +123,16 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         ],
     },
     "number-literal": {
-        admits: [lines("export function f(x: number): number {", "  return x + 9007199254740991;", "}")],
+        admits: [
+            lines("export function f(x: number): number {", "  return x + 9007199254740991;", "}"),
+            // lsc reads each of these spellings as Node does, and writes its value in decimal: 1000, 1, 16, 1000 and 0.
+            lines("export function f(x: number): number {", "  return x + 1e3 + 1.0 + 0x10 + 1_000 + 0.0;", "}"),
+        ],
         refuses: [
             [lines("export function f(x: number): number {", "  return x + 1.5;", "}"), "number-literal"],
             [lines("export function f(x: number): number {", "  return x + 9007199254740992;", "}"), "number-literal"],
+            // A legacy octal literal: Node reads 010 as 8, and lsc reads its spelling as 10.
+            [lines("export function f(x: number): number {", "  return x + 010;", "}"), "number-literal"],
         ],
     },
     "string-literal": {
@@ -156,6 +162,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: readonly Offset[]): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("import type { Offset } from \"./offset.ts\";", "export function f(xs: Array<Offset>): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  return n - 1 < 0;", "}"), "arithmetic"],
+            // lsc reads a requires' 010 as 10, so n may be 10 there and 9 - n stops at 0, where Node's -1 is below it.
+            [lines("export function f(n: number): boolean {", "  //@ type n nat", "  //@ requires n <= 010", "  return 9 - n < 0;", "}"), "arithmetic"],
             // A name bound to a length, a literal or a natural number is one in Lean too.
             [lines("export function f(s: string): boolean {", "  const n = s.length;", "  return n - 3 < 0;", "}"), "arithmetic"],
             [lines("export function f(s: string): boolean {", "  const n = 1 + s.length;", "  return n - 5 < 0;", "}"), "arithmetic"],
@@ -671,6 +679,15 @@ export const families: Record<string, Family> = {
         source: lines("const LIMIT = 10;", "const NAME = \"pdd\";", "const NEGATIVE = -3;", "const ON = true;", "export function f(x: number, s: string): string {", "  if (ON && x < LIMIT) return NAME + s + (x + NEGATIVE);", "  return s;", "}"),
         calls: [[0, "a"], [9, ""], [10, "b"], [11, "c"], [-5, "é"], [3, "x\\y"], [100, ".."], [9, "--"], [-40, "ab"], [2, "a\"b"]].flatMap(([x, s]) => [["f", [x!, s!]]] as Call[]).concat([[0, "z"], [5, "y"], [6, "w"], [7, "v"], [8, "u"], [12, "t"], [-1, "s"], [1, "r"], [4, "q"], [13, "p"]].map(([x, s]) => ["f", [x!, s!]] as Call)),
     },
+    // Each spelling lsc reads as Node does: an exponent, a fraction of 0, hexadecimal, `_`s, and 0.0, in code and in a bound.
+    "literal-spellings": {
+        source: lines(
+            "export function spelled(x: number): number {", "  return x + 1e3 + 1.0 + 0x10 + 1_000 + 0.0;", "}",
+            "export function scaled(x: number): number {", "  return x * 0x10 - 1_000;", "}",
+            "export function under(x: number): boolean {", "  return x < 1e3 && x >= 0.0;", "}",
+        ),
+        calls: [-1000, -17, -1, 0, 1, 16, 999, 1000, 1001, 123456].flatMap(x => [["spelled", [x]], ["scaled", [x]], ["under", [x]]] as Call[]),
+    },
     "records": {
         source: lines(
             "export type Kind = \"file\" | \"link\";",
@@ -765,7 +782,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
