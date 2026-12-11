@@ -118,7 +118,8 @@ The archives also hold these components:
 
 | Component | Archive | Project | License |
 | --- | --- | --- | --- |
-| LLVM and Clang 23 libraries that `pal` loads, Clang's builtin headers, and the libraries they load from the build machine's distribution (Linux), Homebrew (macOS) or MSYS2 (Windows), each listed in `licenses/` | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) and each library's own project | Apache-2.0 WITH LLVM-exception; each other library's own license, kept in `licenses/` |
+| LLVM and Clang 23 libraries that `pal` loads, Clang's builtin headers, and the libraries they load from the build machine's distribution (Linux), Homebrew (Apple silicon macOS), [conda-forge](https://conda-forge.org) (Intel macOS, listed in `licenses/conda.txt`) or MSYS2 (Windows), each listed in `licenses/` | `pal` | [llvm/llvm-project](https://github.com/llvm/llvm-project) and each library's own project | Apache-2.0 WITH LLVM-exception; each other library's own license, kept in `licenses/` |
+| GNU libiconv 1.18, which `pal` loads on Intel macOS, as conda-forge built it | `pal` | [GNU libiconv](https://www.gnu.org/software/libiconv/), [conda-forge/libiconv-feedstock](https://github.com/conda-forge/libiconv-feedstock) | LGPL-2.1-only. The release also carries its source archive and conda-forge's recipe, unchanged, and `licenses/libiconv/SOURCE.txt` names them |
 | F\* and z3, inside `pal` as PAL's package bundles them | `pal` | [FStarLang/FStar](https://github.com/FStarLang/FStar), [Z3Prover/z3](https://github.com/Z3Prover/z3) | Apache-2.0; MIT |
 | The Rust crates compiled into `pal`, listed in its `licenses/crates.txt` | `pal` | [crates.io](https://crates.io) | MIT, Apache-2.0, or both |
 | Rust 1.100.0 and rustup | `rust` | [rust-lang/rust](https://github.com/rust-lang/rust), [rust-lang/rustup](https://github.com/rust-lang/rustup) | MIT OR Apache-2.0 |

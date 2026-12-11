@@ -7,9 +7,14 @@
 #
 # LLVM, of the major version the code pins (palLlvmMajor), comes on Linux from the pulse-c backend's own install
 # (llvmInstall): the distribution's packages when it has them, else apt.llvm.org's archive, whose signing key must have
-# the pinned SHA-256 (palLlvmAptKey) and is trusted for that archive alone. macOS takes Homebrew's llvm, and Windows
-# MSYS2 UCRT64's clang, llvm and rust. None of those keeps an older build to pin, so the build checks the major version
-# and records the exact versions it installed in pdd-kit-build.json (builtWith). Rust is the tool set's own (the verus family's rust
+# the pinned SHA-256 (palLlvmAptKey) and is trusted for that archive alone. darwin-arm64 takes Homebrew's llvm, and
+# Windows MSYS2 UCRT64's clang, llvm and rust. None of those keeps an older build to pin, so the build checks the major
+# version and records the exact versions it installed in pdd-kit-build.json (builtWith). Homebrew builds no LLVM for Intel
+# macOS, so darwin-x64 installs conda-forge's packages of it with micromamba, from the files the code pins
+# (palLlvmDarwinX64): each one, micromamba too, must have its pinned SHA-256, and micromamba installs them from those
+# files with no network, so nothing resolves a version. Each conda package under the LGPL that the package bundles a
+# file of has its exact source pinned there too: the "any" runner downloads it into the release, and the package's
+# licenses/ names it. Rust is the tool set's own (the verus family's rust
 # archive) on Linux and macOS, and MSYS2's on Windows, where PAL builds with the GNU toolchain. F* is the pinned F*
 # release (the fstar family's archive).
 #
@@ -20,7 +25,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${PLATFORM:?}" "${OUT:?}" "${ZIPS:?}"
 # Under Git Bash the workflow's folders arrive as Windows paths (D:\a\_temp/out), which tar reads as a remote host.
 if command -v cygpath >/dev/null; then OUT="$(cygpath -u "$OUT")"; ZIPS="$(cygpath -u "$ZIPS")"; fi
-[ "$PLATFORM" != any ] || exit 0
 eval "$(node "$here/pins.mjs" "$(cd "$here/../../.." && pwd)" "$PLATFORM")"
 base="pal-$PAL_COMMIT-$PLATFORM"
 work="${WORK:-$(mktemp -d)}"
@@ -28,6 +32,20 @@ src="$work/pal"
 tools="$work/tools"
 fail() { echo "build.sh ($PLATFORM): $*" >&2; exit 1; }
 need() { [ -e "$1" ] || fail "PAL's build needs $1, $2"; }
+# Downloads $2 to $1 and keeps it only when its SHA-256 is $3.
+fetch_pinned() {
+  curl -sSfL --retry 3 --proto '=https' --tlsv1.2 -o "$1.part" "$2"
+  local found
+  found="$(shasum -a 256 "$1.part" | cut -d' ' -f1)"
+  [ "$found" = "$3" ] || { rm -f "$1.part"; fail "$2 has SHA-256 $found, not the pinned $3"; }
+  mv "$1.part" "$1"
+}
+# The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library darwin-x64's package
+# bundles (palLlvmDarwinX64.sources), which the release carries unchanged beside the tool set.
+if [ "$PLATFORM" = any ]; then
+  while read -r file url sha256; do fetch_pinned "$OUT/$file" "$url" "$sha256"; done <<<"$LLVM_CONDA_SOURCES"
+  exit 0
+fi
 # Windows: a command in MSYS2's UCRT64 shell, which reads Windows paths (C:/…) as Git Bash's own folders aren't its own.
 msys() { MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc "$1"; }
 mixed() { cygpath -m "$1"; }
@@ -48,7 +66,6 @@ fetch() {
     darwin-*)
       need "$ZIPS/rust-$RUST_VERSION-$PLATFORM.zip" "the Rust toolchain it builds with"
       bash "$here/../unzip.sh" "$ZIPS/rust-$RUST_VERSION-$PLATFORM.zip" "$tools/rust"
-      HOMEBREW_NO_AUTO_UPDATE=1 brew install llvm
       # package.sh bundles the dylibs fstar.exe and z3 link from where their install names say, as with F*'s nightly and
       # Homebrew's libraries. The pinned F* release keeps them in its lib/, named from the program (@loader_path/../lib):
       # name them by their path here, so package.sh finds and bundles them.
@@ -65,8 +82,23 @@ fetch() {
         done
         [ "$changed" = no ] || codesign -f -s - "$program"
       done
-      llvm_config="$(brew --prefix llvm)/bin/llvm-config"
-      llvm_packages="$(brew info --json=v2 --installed llvm | node -e 'let s = ""; process.stdin.on("data", d => s += d).on("end", () => { for (const f of JSON.parse(s).formulae) for (const i of f.installed) process.stdout.write(`${f.name}=${i.version}\n`); })')" ;;
+      if [ "$PLATFORM" = darwin-x64 ]; then
+        mkdir -p "$work/conda/pkgs"
+        fetch_pinned "$work/conda/micromamba" "$MICROMAMBA_URL" "$MICROMAMBA_SHA256"
+        chmod +x "$work/conda/micromamba"
+        echo @EXPLICIT > "$work/conda/explicit.txt"
+        while read -r url sha256; do
+          fetch_pinned "$work/conda/pkgs/${url##*/}" "$url" "$sha256"
+          echo "file://$work/conda/pkgs/${url##*/}#$sha256" >> "$work/conda/explicit.txt"
+        done <<<"$LLVM_CONDA"
+        "$work/conda/micromamba" create --no-rc -r "$work/conda/root" -y --offline -p "$tools/llvm" --file "$work/conda/explicit.txt"
+        llvm_config="$tools/llvm/bin/llvm-config"
+        llvm_packages="$(node -e 'const fs = require("node:fs"); const meta = `${process.argv[1]}/conda-meta`; for (const f of fs.readdirSync(meta).filter(f => f.endsWith(".json")).sort()) { const p = JSON.parse(fs.readFileSync(`${meta}/${f}`, "utf8")); process.stdout.write(`${p.name}=${p.version}=${p.build}\n`); }' "$tools/llvm")"
+      else
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install llvm
+        llvm_config="$(brew --prefix llvm)/bin/llvm-config"
+        llvm_packages="$(brew info --json=v2 --installed llvm | node -e 'let s = ""; process.stdin.on("data", d => s += d).on("end", () => { for (const f of JSON.parse(s).formulae) for (const i of f.installed) process.stdout.write(`${f.name}=${i.version}\n`); })')"
+      fi ;;
     win32-x64)
       # An update of MSYS2's core ends every MSYS2 process, its own shell too, so it runs alone, and once more after.
       msys "pacman -Syuu --noconfirm" || true
@@ -107,11 +139,12 @@ build() {
 }
 
 # The license of each library the package bundles, from the package that installed it on the build machine: Debian's
-# copyright file on Linux, the formula's license files on macOS, MSYS2's licenses folder on Windows. A bundled library
-# whose license can't be found stops the build.
+# copyright file on Linux, the formula's license files on darwin-arm64, the conda package's on darwin-x64 (Clang's
+# builtin headers too), MSYS2's licenses folder on Windows. A bundled library whose license can't be found stops the build.
 bundled_licenses() { # <stage>
   local stage="$1" lib name path pkg found missing=""
   case "$PLATFORM" in
+    darwin-x64) node "$here/conda-licenses.mjs" "$tools/llvm" "$stage" "$LLVM_CONDA_SOURCES_JSON" || fail "a file the package bundles has no license, or no pinned source the license asks for" ;;
     linux-*)
       for lib in "$stage"/lib/*.so*; do
         [ -f "$lib" ] || continue
@@ -184,16 +217,21 @@ stage() {
     (cd "$src" && PATH="$tools/rust/bin:$PATH" RUSTUP_HOME="$tools/rust/rustup" cargo metadata --offline --locked --format-version 1) | node "$here/crate-licenses.mjs" "$stage/licenses"
   fi
   node -e '
-    const [stage, out, base, commit, source, platform, fstar, llvmMajor, scriptUrl, scriptSha, packages, rust] = process.argv.slice(1);
+    const [stage, out, base, commit, source, platform, fstar, llvmMajor, scriptUrl, scriptSha, packages, rust, conda] = process.argv.slice(1);
     const fs = require("node:fs");
     const inputs = [{ name: "FStarLang/pal", url: source, commit }];
     if (scriptUrl) inputs.push({ name: "apt.llvm.org signing key", url: scriptUrl, sha256: scriptSha });
+    for (const line of conda.split("\n").filter(Boolean)) {
+      const [url, sha256] = line.split(" ");
+      inputs.push({ name: url.slice(url.lastIndexOf("/") + 1), url, sha256 });
+    }
     const record = { tool: "pal", version: commit, platform, inputs, uses: [{ tool: "fstar", version: fstar }],
       builtWith: { recipe: "FStarLang/pal opt/package.sh (make package)", llvm: { major: Number(llvmMajor), installed: packages.split("\n").filter(Boolean) }, rust } };
     fs.writeFileSync(`${stage}/pdd-kit-build.json`, `${JSON.stringify(record, null, 2)}\n`);
     fs.writeFileSync(`${out}/${base}.inputs.json`, `${JSON.stringify({ inputs: record.inputs, uses: record.uses }, null, 2)}\n`);
   ' "$stage" "$OUT" "$base" "$PAL_COMMIT" "$PAL_SOURCE" "$PLATFORM" "$FSTAR_VERSION" "$LLVM_MAJOR" \
-    "$( [ "${PLATFORM%%-*}" = linux ] && printf '%s' "$LLVM_KEY_URL" )" "$LLVM_KEY_SHA256" "$(cat "$work/llvm-packages")" "$rust"
+    "$( [ "${PLATFORM%%-*}" = linux ] && printf '%s' "$LLVM_KEY_URL" )" "$LLVM_KEY_SHA256" "$(cat "$work/llvm-packages")" "$rust" \
+    "$( [ "$PLATFORM" = darwin-x64 ] && printf '%s %s\n%s' "$MICROMAMBA_URL" "$MICROMAMBA_SHA256" "$LLVM_CONDA" )"
   echo "staged $stage"
 }
 
