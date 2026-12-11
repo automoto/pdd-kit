@@ -23,7 +23,7 @@
  * platform accepts it as a file name, and where the folder it names is on disk, are the filesystem's.
  */
 export function isOneFolder(name: string): boolean {
-  // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so joining them to the tools home names <tools home>/<tool>/<version>
+  // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so each names one folder under the tools home
   //@ ensures \result <==> (name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0)
   return name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
 }
