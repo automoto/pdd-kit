@@ -29,6 +29,7 @@ import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
 
+import { containedWrites, type ContainedWrites } from "../backends/contained-writes.ts";
 import { execProgram, notOnPath, resolveProgram } from "../program-launch.ts";
 import { nodesOfKinds } from "../tools/ast-grep.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
@@ -71,25 +72,28 @@ const skipped = new Set(["node_modules", "target", "dist", "build", "out"]);
 /** A file larger than this is generated or data, never a file of tests. */
 const largest = 4 * 1024 * 1024;
 
-/** The repository's files, relative to its root with `/`: the ones git tracks or would, else every file in it. */
-async function repositoryFiles(repo: string, signal: AbortSignal): Promise<string[]> {
+/**
+ * The repository's files, relative to its root with `/`: the ones git tracks or would, else every file in it, listed
+ * through `files`, the repository's folder handles, and never through a link.
+ */
+async function repositoryFiles(repo: string, files: ContainedWrites, signal: AbortSignal): Promise<string[]> {
   try {
     const stdout = await git(["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 1 << 28, signal });
     return stdout.split("\0").filter(Boolean);
   } catch (error) {
     if (signal.aborted) throw error;
   }
-  const files: string[] = [];
+  const found: string[] = [];
   const walk = async (dir: string): Promise<void> => {
-    for (const entry of await readdir(join(repo, dir), { withFileTypes: true })) {
+    for (const entry of await files.list(join(repo, dir)) ?? []) {
       if (entry.name.startsWith(".") || skipped.has(entry.name)) continue;
       const path = dir ? `${dir}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) files.push(path);
+      if (entry.kind === "folder") await walk(path);
+      else if (entry.kind === "file") found.push(path);
     }
   };
   await walk("");
-  return files;
+  return found;
 }
 
 /** Whether the comment and attribute lines right above a declaration carry a test's marker. */
@@ -226,9 +230,28 @@ export async function planTestProblems(
     return { problems: [], unread: "the plan's file isn't in a git repository, and no repository was named: name it with --repo <dir>" };
   }
   const repo = place.repo;
+  // The repository's files are read through folder handles bound at its top (or, outside git, at the folder above it,
+  // so its own folder can be listed), so a file it commits as a link, or one swapped in while the check reads, is never
+  // read as one of its own.
+  let files: ContainedWrites;
+  try {
+    files = await containedWrites(repo);
+  } catch (error) {
+    return { problems: [], unread: `its repository ${repo} couldn't be read (${error instanceof Error ? error.message : String(error)})` };
+  }
+  try {
+    return await testProblemsIn(repo, files, { scenarios, links, bare }, place, signal);
+  } finally {
+    files.close();
+  }
+}
+
+/** {@link planTestProblems} on the repository `repo`, whose files are read through `files`. */
+async function testProblemsIn(repo: string, files: ContainedWrites, tests: ReturnType<typeof planTests>, place: TestsPlace, signal: AbortSignal): Promise<TestsCheck> {
+  const { scenarios, links, bare } = tests;
   let all: string[];
   try {
-    all = await repositoryFiles(repo, signal);
+    all = await repositoryFiles(repo, files, signal);
   } catch (error) {
     if (signal.aborted) throw error;
     return { problems: [], unread: `its repository ${repo} couldn't be read (${error instanceof Error ? error.message : String(error)})` };
@@ -242,7 +265,8 @@ export async function planTestProblems(
   const texts = new Map<string, string>();
   for (const file of all) {
     if (!languages[extname(file)]) continue;
-    const text = await readFile(join(repo, file), "utf8").catch(() => undefined);
+    // A file it can't read through the handles, a link included, is none of the repository's tests.
+    const text = await files.read(join(repo, file)).then(found => found?.text, () => undefined);
     if (text === undefined || text.length > largest) continue;
     texts.set(file, text);
     if (linked.has(file) || [...named, ...entrypoints].some(name => text.includes(name))) read.set(file, text);

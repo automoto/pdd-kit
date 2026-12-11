@@ -1,7 +1,9 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { devNull } from "node:os";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 
@@ -943,6 +945,20 @@ test("each @test scenario names its test with one tag beside @test and its statu
   ]);
   assert.deepEqual(await problems(plan({ unit: parts.unit.replace("@integration @planned", "@integration @planned @renewal_email_once") })), [],
     "an empirical test's name is its own business");
+});
+
+test("a tests file the repository commits as a link to a file outside it isn't read, so the tests it declares count for nothing", { skip: needsNativeAddon || (process.platform === "win32" && "a link to a file needs the right to make one") }, async t => {
+  const dir = await loanRepository();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outside = join(temporary("plan-tests-outside-"), "loans.rs");
+  await writeFile(outside, await readFile(join(dir, "tests", "loans.rs"), "utf8"));
+  await rm(join(dir, "tests", "loans.rs"));
+  await symlink(outside, join(dir, "tests", "loans.rs"));
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "ignore", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull } });
+  git("init", "-q");
+  git("add", "-A");
+  const { problems: found } = await planTestProblems(plan(), { repo: dir, planDir: dir });
+  assert.deepEqual(found.filter(problem => problem.problem === "test-unknown").map(problem => problem.found).sort(), ["spot_overdue_refused", "spot_renew_on_day_3"]);
 });
 
 test("in the repository, a scenario names a test some file declares, and every test of the unit's tests files has a scenario", { skip: needsNativeAddon }, async () => {
