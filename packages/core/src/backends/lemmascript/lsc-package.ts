@@ -79,9 +79,12 @@ function inside(folder: string, path: string): boolean {
  * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
  * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
  * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
- * installs the package's own dependencies; and the folder's package-lock.json the lockfile pdd-kit pins (`lscLock`), so
- * every package lsc loads is the reviewed one. Anything else throws, saying what is wrong where; a folder that is there
- * but isn't the pinned package is never passed over for another lsc.
+ * installs the package's own dependencies; and the folder's package-lock.json the lockfile pdd-kit pins (`lscLock`).
+ * pdd-kit installs from that lockfile with `npm ci`, which checks each package's integrity as it installs it. This check
+ * compares only the lockfile: it doesn't rehash the installed files, so the tools folder is trusted to stay as that
+ * install left it.
+ * Anything else throws, saying what is wrong where; a folder that is there but isn't the pinned package is never passed
+ * over for another lsc.
  */
 export function lscPackage(version: string, given: string): { entry: string; dist: string; morph: string } {
   // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
