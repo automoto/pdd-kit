@@ -72696,7 +72696,7 @@ export function tryRefusal(kind: string, previous: number, count: number): strin
   // A try is refused unless it is from 1 up to its cap, 5 reviews and 10 attacks, and starts over at 1, repeats the last try or is the next one
   //@ ensures \result === "" <==> (1 <= count && count <= tryCap(kind) && (count === 1 || count === previous || count === previous + 1))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers" : "attempts to break the proof") + " get at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
+  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers get" : "security testing gets") + " at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
 ```
 
 [`step-rules.ts:135-137`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L137)
@@ -73096,7 +73096,7 @@ export function tryRefusal(kind: string, previous: number, count: number): strin
   // A try is refused unless it is from 1 up to its cap, 5 reviews and 10 attacks, and starts over at 1, repeats the last try or is the next one
   //@ ensures \result === "" <==> (1 <= count && count <= tryCap(kind) && (count === 1 || count === previous || count === previous + 1))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers" : "attempts to break the proof") + " get at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
+  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers get" : "security testing gets") + " at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
 ```
 
 **Tests**
@@ -73135,7 +73135,7 @@ Scenario: a tenth attack try follows the ninth.
 Scenario: an eleventh attack try is refused.
   Given tryRefusal("attack", 10, 11)
   When  the rule decides
-  Then  it gives "attempts to break the proof get at most 10 tries, and this is try 11: stop and ask the person how to go on"
+  Then  it gives "security testing gets at most 10 tries, and this is try 11: stop and ask the person how to go on"
 ```
 
 </details>
@@ -73300,11 +73300,11 @@ Scenario: reviews wait on the reviewers.
 </details>
 
 <details>
-<summary>Scenario: attempts to break the proof wait on the attackers.</summary>
+<summary>Scenario: security testing waits on the attackers.</summary>
 
 ```gherkin
 @test @proved @spotWaitingOnAttackers
-Scenario: attempts to break the proof wait on the attackers.
+Scenario: security testing waits on the attackers.
   Given waitingOn("prove.attack")
   When  the rule decides
   Then  it gives "attackers"
@@ -73381,11 +73381,11 @@ export function milestoneOf(step: string): number {
 **Tests**
 
 <details>
-<summary>Scenario: a blocked proof sits under the attempts to break it.</summary>
+<summary>Scenario: a blocked proof sits under security testing.</summary>
 
 ```gherkin
 @test @proved @spotMilestoneResult
-Scenario: a blocked proof sits under the attempts to break it.
+Scenario: a blocked proof sits under security testing.
   Given milestoneOf("blocked")
   When  the rule decides
   Then  it gives 6

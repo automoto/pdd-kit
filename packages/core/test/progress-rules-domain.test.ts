@@ -58,7 +58,7 @@ function earlierTransition(current: string | undefined, next: string): string | 
 function earlierTry(kind: "review" | "attack", previous: number, count: number): string | undefined {
   const cap = tryCaps[kind];
   if (!Number.isInteger(count) || count < 1) return `--try takes a whole number from 1, not ${count}`;
-  if (count > cap) return `${kind === "review" ? "reviewers" : "attempts to break the proof"} get at most ${cap} tries, and this is try ${count}: stop and ask the person how to go on`;
+  if (count > cap) return `${kind === "review" ? "reviewers get" : "security testing gets"} at most ${cap} tries, and this is try ${count}: stop and ask the person how to go on`;
   if (count !== 1 && count !== previous && count !== previous + 1) return `try ${count} doesn't follow try ${previous}: the next try is ${previous + 1}`;
   return undefined;
 }

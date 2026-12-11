@@ -124,9 +124,9 @@ export function tryRefusal(kind: string, previous: number, count: number): strin
   // A try is refused unless it is from 1 up to its cap, 5 reviews and 10 attacks, and starts over at 1, repeats the last try or is the next one
   //@ ensures \result === "" <==> (1 <= count && count <= tryCap(kind) && (count === 1 || count === previous || count === previous + 1))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers" : "attempts to break the proof") + " get at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
+  //@ ensures \result === (count < 1 ? "--try takes a whole number from 1, not " + count : count > tryCap(kind) ? (kind === "review" ? "reviewers get" : "security testing gets") + " at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on" : count !== 1 && count !== previous && count !== previous + 1 ? "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1) : "")
   if (count < 1) return "--try takes a whole number from 1, not " + count;
-  if (count > tryCap(kind)) return (kind === "review" ? "reviewers" : "attempts to break the proof") + " get at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on";
+  if (count > tryCap(kind)) return (kind === "review" ? "reviewers get" : "security testing gets") + " at most " + tryCap(kind) + " tries, and this is try " + count + ": stop and ask the person how to go on";
   if (count !== 1 && count !== previous && count !== previous + 1) return "try " + count + " doesn't follow try " + previous + ": the next try is " + (previous + 1);
   return "";
 }
@@ -345,7 +345,7 @@ export function spotAttackTenth(): string {
 }
 
 // pdd_spot: an eleventh attack try is refused.
-//@ ensures \result === "attempts to break the proof get at most 10 tries, and this is try 11: stop and ask the person how to go on"
+//@ ensures \result === "security testing gets at most 10 tries, and this is try 11: stop and ask the person how to go on"
 export function spotAttackCap(): string {
   return tryRefusal("attack", 10, 11);
 }
@@ -392,7 +392,7 @@ export function spotWaitingOnAgent(): string {
   return waitingOn("prove.implement");
 }
 
-// pdd_spot: attempts to break the proof wait on the attackers.
+// pdd_spot: security testing waits on the attackers.
 //@ ensures \result === "attackers"
 export function spotWaitingOnAttackers(): string {
   return waitingOn("prove.attack");
@@ -422,7 +422,7 @@ export function spotBlockedFinishesNothing(): boolean {
   return finishesMilestone("blocked");
 }
 
-// pdd_spot: a blocked proof sits under the attempts to break it.
+// pdd_spot: a blocked proof sits under security testing.
 //@ ensures \result === 6
 export function spotMilestoneResult(): number {
   return milestoneOf("blocked");

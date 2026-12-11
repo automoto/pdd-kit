@@ -67,9 +67,9 @@ function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: st
     case "plan.intent-review": return { now: "Waiting for you: does the plan say what you meant?" };
     case "plan.ready": return { now: `Waiting for you: approve the plan to start proving (.pdd-kit/plans/${plan.slug}/plan.md)` };
     case "approved": return { now: "You approved the plan", next: "write the code and its proof" };
-    case "prove.implement": return { now: "Writing the code and its proof", next: "try to break the proof" };
-    case "prove.attack": return { now: `Trying to break the proof (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };
-    case "prove.repair": return { now: "Fixing what the last try found", next: "try to break it again" };
+    case "prove.implement": return { now: "Writing the code and its proof", next: "security testing" };
+    case "prove.attack": return { now: `Security testing (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };
+    case "prove.repair": return { now: "Fixing what the last try found", next: "security testing again" };
     case "proved": return { now: "Proved", next: "make the build and CI check the proof" };
     case "blocked": return { now: `Blocked: ${plan.note ?? "see the chat"}` };
     case "failed": return { now: `Couldn't prove it: ${plan.note ?? "see the chat"}` };

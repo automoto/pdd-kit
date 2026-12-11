@@ -65,7 +65,7 @@ method tryCap (kind : String) returns (res : Int)
 
 method tryRefusal (kind : String) (previous : Int) (count : Int) returns (res : String)
   ensures ensures_1: (res = "" ↔ 1 ≤ count ∧ count ≤ Pure.tryCap kind ∧ (count = 1 ∨ count = previous ∨ count = previous + 1) : Prop)
-  ensures ensures_2: (res = (if count < 1 then "--try takes a whole number from 1, not " ++ toString count else if count > Pure.tryCap kind then (if kind = "review" then "reviewers" else "attempts to break the proof") ++ " get at most " ++ toString (Pure.tryCap kind) ++ " tries, and this is try " ++ toString count ++ ": stop and ask the person how to go on" else if count ≠ 1 ∧ count ≠ previous ∧ count ≠ previous + 1 then "try " ++ toString count ++ " doesn't follow try " ++ toString previous ++ ": the next try is " ++ toString (previous + 1) else "") : Prop)
+  ensures ensures_2: (res = (if count < 1 then "--try takes a whole number from 1, not " ++ toString count else if count > Pure.tryCap kind then (if kind = "review" then "reviewers get" else "security testing gets") ++ " at most " ++ toString (Pure.tryCap kind) ++ " tries, and this is try " ++ toString count ++ ": stop and ask the person how to go on" else if count ≠ 1 ∧ count ≠ previous ∧ count ≠ previous + 1 then "try " ++ toString count ++ " doesn't follow try " ++ toString previous ++ ": the next try is " ++ toString (previous + 1) else "") : Prop)
   do
     return Pure.tryRefusal kind previous count
 
@@ -176,7 +176,7 @@ method spotAttackTenth  returns (res : String)
     return Pure.spotAttackTenth
 
 method spotAttackCap  returns (res : String)
-  ensures ensures_1: (res = "attempts to break the proof get at most 10 tries, and this is try 11: stop and ask the person how to go on" : Prop)
+  ensures ensures_1: (res = "security testing gets at most 10 tries, and this is try 11: stop and ask the person how to go on" : Prop)
   do
     return Pure.spotAttackCap
 

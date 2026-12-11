@@ -37,7 +37,7 @@ test("the checklist opens on what is happening now and next, then names each ste
     "  ○ You approve the plan                     to do",
     "○ Prove                                      0 of 2 done",
     "  ○ Code and its proof                       to do",
-    "  ○ Proof survives attempts to break it      to do",
+    "  ○ Proof passes security testing            to do",
     "○ Ship                                       0 of 1 done",
     "  ○ Build and CI check the proof             to do",
   ]);
@@ -47,7 +47,7 @@ test("a stopped run says so in words, and the status line keeps its stop mark an
   const lines = progressChecklist(blocked());
   assert.equal(lines[1], "Now:  Blocked: the spec needs a decision");
   assert.ok(lines.includes("✗ Prove                                      1 of 2 done"), lines.join("\n"));
-  assert.ok(lines.includes("  ✗ Proof survives attempts to break it      stopped"), lines.join("\n"));
+  assert.ok(lines.includes("  ✗ Proof passes security testing            stopped"), lines.join("\n"));
   assert.equal(progressLine(blocked()), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision");
 });
 
@@ -80,7 +80,7 @@ test("in a narrow terminal the checklist keeps every status word whole, moves a 
     "  ○ You approve the plan     to do",
     "○ Prove                      0 of 2 done",
     "  ○ Code and its proof       to do",
-    "  ○ Proof survives attempt…  to do",
+    "  ○ Proof passes security …  to do",
     "○ Ship                       0 of 1 done",
     "  ○ Build and CI check the…  to do",
   ]);
@@ -91,7 +91,7 @@ test("a terminal that can't show the marks gets ASCII ones, in the checklist, th
   const ascii = { ascii: true };
   const lines = progressChecklist(blocked(), {}, { style: ascii });
   assert.ok(lines.includes("[x] Plan                                       5 of 5 done"), lines.join("\n"));
-  assert.ok(lines.includes("  [!] Proof survives attempts to break it      stopped"), lines.join("\n"));
+  assert.ok(lines.includes("  [!] Proof passes security testing            stopped"), lines.join("\n"));
   assert.ok(lines.includes("  [ ] Build and CI check the proof             to do"), lines.join("\n"));
   assert.equal(lines[0], "refunds - 81% done");
   assert.ok([...lines, ...progressChecklist(reviewing(), {}, { width: 40, style: ascii })].every(line => /^[\x20-\x7e]*$/.test(line)), "nothing but printable ASCII, even cut to fit");
@@ -150,7 +150,7 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
   const content = { heading: progressTitle(record), ...progressNowNext(record, { verus: "Verus" }), groups: progressGroups(record, { verus: "Verus" }) };
   assert.deepEqual(panelRows(content, 100, plainHost), [
     "╭─ PDD Kit · refundable · 81% ──────────────────────────────────╮",
-    "│ Now:  Trying to break the proof (try 1 of 10)                 │",
+    "│ Now:  Security testing (try 1 of 10)                          │",
     "│ Next: Fix what it finds, or finish                            │",
     "│                                                               │",
     "│ ✓ Set up                                     done             │",
@@ -163,7 +163,7 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
     "│   ✓ You approve the plan                     done             │",
     "│ ● Prove                                      1 of 2 done      │",
     "│   ✓ Code and its proof                       done             │",
-    "│   ● Proof survives attempts to break it      now, try 1 of 10 │",
+    "│   ● Proof passes security testing            now, try 1 of 10 │",
     "│ ○ Ship                                       0 of 1 done      │",
     "│   ○ Build and CI check the proof             to do            │",
     "│                                                               │",
@@ -173,7 +173,7 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
   ]);
   const narrow = panelRows(content, 44, plainHost);
   assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
-  assert.ok(narrow.includes("│   ● Proof survives attempt…  now         │"), narrow.join("\n"));
+  assert.ok(narrow.includes("│   ● Proof passes security …  now         │"), narrow.join("\n"));
   assert.ok(narrow.includes("│       try 1 of 10                        │"), "a try that doesn't fit beside its step goes on a line of its own");
   assert.deepEqual(narrow.slice(-3, -1), ["│ Recorded by pdd-kit on this machine.     │", "│ CI's trust gate decides what's proved.   │"], "the footnote wraps to the panel; it never widens it");
   assert.equal(panelRows({ groups: [] }, 80, plainHost)[1], "│ No verification in progress in this project. │");

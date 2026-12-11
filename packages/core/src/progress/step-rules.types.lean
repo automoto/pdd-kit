@@ -85,7 +85,7 @@ def tryRefusal (kind : String) (previous : Int) (count : Int) : String :=
     "--try takes a whole number from 1, not " ++ toString count
   else
     if count > tryCap kind then
-      (if kind = "review" then "reviewers" else "attempts to break the proof") ++ " get at most " ++ toString (tryCap kind) ++ " tries, and this is try " ++ toString count ++ ": stop and ask the person how to go on"
+      (if kind = "review" then "reviewers get" else "security testing gets") ++ " at most " ++ toString (tryCap kind) ++ " tries, and this is try " ++ toString count ++ ": stop and ask the person how to go on"
     else
       if count ≠ 1 ∧ count ≠ previous ∧ count ≠ previous + 1 then
         "try " ++ toString count ++ " doesn't follow try " ++ toString previous ++ ": the next try is " ++ toString (previous + 1)

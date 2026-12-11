@@ -62,7 +62,7 @@ export const milestones: readonly { label: string; stage: Stage; steps: readonly
   { label: "Plan written for you to read", stage: "Plan", steps: ["plan.write", "plan.intent-review"] },
   { label: "You approve the plan", stage: "Plan", steps: ["plan.ready", "approved"] },
   { label: "Code and its proof", stage: "Prove", steps: ["prove.implement"] },
-  { label: "Proof survives attempts to break it", stage: "Prove", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
+  { label: "Proof passes security testing", stage: "Prove", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
   { label: "Build and CI check the proof", stage: "Ship", steps: ["ship.build", "ship.ci", "ship.done"] },
 ];
 

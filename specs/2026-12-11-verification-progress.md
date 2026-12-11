@@ -268,7 +268,7 @@ checklist:  refunds, plan 1 of 3 · 31% done
               ○ You approve the plan                     to do
             ○ Prove                                      0 of 2 done
               ○ Code and its proof                       to do
-              ○ Proof survives attempts to break it      to do
+              ○ Proof passes security testing            to do
             ○ Ship                                       0 of 1 done
               ○ Build and CI check the proof             to do
 ```
