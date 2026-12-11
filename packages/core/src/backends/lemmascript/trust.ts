@@ -46,6 +46,7 @@ import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../p
 import { leavesFolder } from "../../leaves-folder.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
+import { linkBelow } from "../link-walk.ts";
 import { writeNewFile } from "../new-file.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
@@ -1001,7 +1002,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
       // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
+      const unwritten = scratchLink(root, copy, show) ?? await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
       if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
       else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
@@ -1672,6 +1673,21 @@ type RefuteCheckOptions = {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
+/**
+ * Why the gate can't write a scratch file at `path`, beside a file of the project at `root`: a symbolic link on the way
+ * to it below `root`, the name itself included, which would put the write where the link leads, or a part of the way
+ * that can't be read. The scratch files are written by path, by the gate and by lsc, so this is a check before that use:
+ * a link put there in between needs write access to the project's own folder.
+ */
+function scratchLink(root: string, path: string, show: (path: string) => string): string | undefined {
+  try {
+    const link = linkBelow(root, path);
+    return link === undefined ? undefined : `${show(path)} is reached through the symbolic link ${show(link)}`;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string; verified?: true; name?: string }[]> {
   const { file, source, root, pkg, lean, lsc, run, env, show } = options;
   /** One block per refuted SPOT, however many //@ skip lines it carries. */
@@ -1695,6 +1711,11 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   /** An import line with the test file's own modules named as the scratch copy's. */
   const mapped = (line: string) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
   try {
+    // lsc gen writes the .types.lean and .def.lean beside the copy by path itself, as the check writes the rest.
+    for (const path of Object.values(paths)) {
+      const linked = scratchLink(root, path, show);
+      if (linked !== undefined) return whole(`its scratch files can't be written beside it: ${linked}`);
+    }
     if (Object.values(paths).some(path => existsSync(path))) return whole(`${show(paths.ts)} or a file named after it is already there`);
     const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
     if ("problem" in copy) return whole(copy.problem);

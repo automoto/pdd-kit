@@ -18,7 +18,7 @@
 // pdd-kit trust gate for: lemmascript, verus
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -4423,6 +4423,48 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
+// backends/link-walk.ts
+const module_backends_link_walk = (() => {
+/**
+ * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
+ * imports only Node's own modules, since the committed trust gates carry it.
+ */
+/**
+ * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
+ * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
+ * path, for a folder a tool writes by path itself (Cargo's target, git's own folder, a TMPDIR), where folder handles
+ * would contain pdd-kit's writes and none of the tool's; changing the folder between the check and the use needs the
+ * right to write in it, which the person's own folder only they have.
+ */
+function linkBelow(from, path) {
+    // Each folder from `from` down to `path`, found by walking up from `path`: no part of the path is cut out by hand.
+    const chain = [];
+    for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
+        if (dirname(at) === at) {
+            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+        }
+        chain.unshift(at);
+    }
+    for (const at of chain) {
+        let found;
+        try {
+            found = lstatSync(at);
+        }
+        catch (error) {
+            // Only a part that isn't there ends the walk: nothing below it is there either. Any other failure, such as a
+            // folder that can't be read, rules nothing out, and stops the caller.
+            if (error.code === "ENOENT")
+                return undefined;
+            throw error;
+        }
+        if (found.isSymbolicLink())
+            return at;
+    }
+    return undefined;
+}
+return { linkBelow };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
 /**
@@ -4681,6 +4723,7 @@ const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_progr
 const { leavesFolder } = module_leaves_folder;
 const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { linkBelow } = module_backends_link_walk;
 const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
@@ -5694,7 +5737,7 @@ async function lemmascriptTrust(options) {
             // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
             // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
+            const unwritten = scratchLink(root, copy, show) ?? await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
             if (unwritten !== undefined)
                 fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
             else
@@ -6402,6 +6445,21 @@ function refuteCopy(source, skips, typescript) {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
+/**
+ * Why the gate can't write a scratch file at `path`, beside a file of the project at `root`: a symbolic link on the way
+ * to it below `root`, the name itself included, which would put the write where the link leads, or a part of the way
+ * that can't be read. The scratch files are written by path, by the gate and by lsc, so this is a check before that use:
+ * a link put there in between needs write access to the project's own folder.
+ */
+function scratchLink(root, path, show) {
+    try {
+        const link = linkBelow(root, path);
+        return link === undefined ? undefined : `${show(path)} is reached through the symbolic link ${show(link)}`;
+    }
+    catch (error) {
+        return error.message;
+    }
+}
 async function refuteCheck(options) {
     const { file, source, root, pkg, lean, lsc, run, env, show } = options;
     /** One block per refuted SPOT, however many //@ skip lines it carries. */
@@ -6425,6 +6483,12 @@ async function refuteCheck(options) {
     /** An import line with the test file's own modules named as the scratch copy's. */
     const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
     try {
+        // lsc gen writes the .types.lean and .def.lean beside the copy by path itself, as the check writes the rest.
+        for (const path of Object.values(paths)) {
+            const linked = scratchLink(root, path, show);
+            if (linked !== undefined)
+                return whole(`its scratch files can't be written beside it: ${linked}`);
+        }
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
         const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
