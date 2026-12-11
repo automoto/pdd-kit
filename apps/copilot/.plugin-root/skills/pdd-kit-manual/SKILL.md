@@ -55,6 +55,20 @@ a request that needs formal verification already authorizes the setup it needs. 
 the backend's real check exits 0 on real code. Writing a plan, or explaining existing guarantees, needs
 no setup.
 
+## Show the person where the run is
+
+The person follows a run through one status line, which their agent shows from `pdd-kit tool progress`.
+Record each step when you reach it; each workflow skill names its own steps.
+
+- `pdd-kit tool progress record <slug> <step>` records a plan's step and prints the new status line. Show
+  that line to the person when the step changes, since some agents have no status line of their own.
+- A refused step names the evidence it needs, such as a plan check that fails. Fix that and record the
+  step again; never record a different step to get past a refusal.
+- A request that needs several plans: `pdd-kit tool progress plans <slug>…`, in the order you'll plan them.
+- Inline work: `pdd-kit tool progress record --quick quick.checking --note "<what you're checking>"`, then
+  `--quick quick.done` when you report.
+- `pdd-kit tool progress show --format checklist` prints the whole checklist when the person asks.
+
 ## Scope and approvals
 
 - Don't silently reduce a codebase-wide request to one convenient function. Explain staged coverage or

@@ -378,6 +378,11 @@ lean_lib SourceRules where
   roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
     `«source-rules.test.proof»]
 
+-- src/progress/step-rules.ts and its tests
+lean_lib StepRules where
+  srcDir := "src/progress"
+  roots := #[`«step-rules.types», `«step-rules.def», `«step-rules.proof», `«step-rules.test.def»]
+
 -- src/plans/subsection-rules.ts and its tests
 lean_lib SubsectionRules where
   srcDir := "src/plans"

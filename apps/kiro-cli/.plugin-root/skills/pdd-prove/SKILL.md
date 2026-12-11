@@ -12,6 +12,18 @@ license: MIT
 A proof counts only when the spec it proves is the approved one, the checker really ran on it, and the
 code people run is the code that was proved. Each step below protects one of those.
 
+Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
+(`pdd-kit-manual`, Show the person where the run is):
+
+| When | Step |
+| --- | --- |
+| The person approved a plan its record doesn't show as approved | `plan.ready`, then `approved` |
+| Step 2 starts | `prove.implement` |
+| Each round of step 3 | `prove.attack --try <round>` |
+| Step 4 fixes what a round found | `prove.repair` |
+| The proof passes | `proved`, after one run of `pdd-kit tool <backend> trust` (`tlc` for TLA+) passes on the code as it is, given every file the plan's formal specs link (for Verus, their crate). A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts". A plan checked with TLA+ can't be recorded `proved` yet, since TLC runs aren't recorded with their result: say so in the report |
+| The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
+
 ## 1. Start from the approved spec
 
 Read the plan and its formal files, and prove those. For a plan in `.pdd-kit/plans/<slug>/`, read `plan.md`

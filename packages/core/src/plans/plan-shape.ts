@@ -735,6 +735,16 @@ export function planTests(markdown: string): { scenarios: TestScenario[]; links:
   return { scenarios, links: [...new Set(links)], bare };
 }
 
+/**
+ * The links of the plan's invariants' formal groups, its specs' and its models': the files its proofs are of, read as
+ * {@link planTests} reads every link, but leaving out the entrypoints' own folds and the tests.
+ */
+export function planFormalLinks(markdown: string): string[] {
+  const outline = outlineOf(captioned(planBlocks(markdown)).blocks);
+  const contents = outline.invariants.flatMap(({ groups }) => groups.flatMap(group => group.contents));
+  return [...new Set(contents.flatMap(block => block.kind === "text" ? linkTargetsOf(block.text) : []))];
+}
+
 /** A bullet's label: its bold opening words, the colon inside the bold or after it, any apostrophe. */
 const bulletLabel = (text: string) => /^\*\*([^*]+?):?\*\*:?/.exec(text)?.[1]?.replace(/[’‘]/g, "'").trim();
 

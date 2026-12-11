@@ -38,6 +38,11 @@ layout, and what its CI installs and runs. Load those skills, run the ready chec
 run the install commands in order and the ready check again. Use the versions pdd-kit installs, never
 ones from a guide or memory.
 
+Record setup for the person (`pdd-kit-manual`, Show the person where the run is): before the installs,
+`pdd-kit tool progress record --setup <backend> setup.install`; while you connect the code in steps 2 and 3,
+`setup.connect`. Run the ready check as `pdd-kit tool <backend> ready`, which records its result, and once it
+passes, record `setup.ready`.
+
 | Backend | Checks | Where the proof lives | How the host uses the verified code |
 | --- | --- | --- | --- |
 | `verus` | Rust, in place | On the functions in the crate, the crate's spec module, a `// TRUSTED:` comment above each assumption, and SPOTs in the crate's own tests | The host builds its own crate; plain `cargo build` erases the ghost code ([references/verus.md](references/verus.md)) |

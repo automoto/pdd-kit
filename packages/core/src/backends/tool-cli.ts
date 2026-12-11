@@ -5,11 +5,17 @@ import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp }
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
 import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
+import { fromRelative } from "../path-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
+import { runProgress, progressSummary } from "../progress/progress-cli.ts";
+import { progressRoot } from "../progress/progress-record.ts";
+import { issueReceipt, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
+import { backendTitles } from "../progress/view.ts";
+import { runProcess } from "../workflows/lib/processes.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -73,6 +79,91 @@ const knowledgeHelp = (backendId: string): ToolHelp => ({
   expectedOutput: `<backend id="${backendId}" title="...">\nLanguages: ...\nSkills to load: ...\n</backend>`,
 });
 
+const readySummary = "Runs the backend's ready check and records whether it passed, for the progress record.";
+
+const readyHelp = (backend: ProofBackend): ToolHelp => ({
+  summary: readySummary,
+  usage: `pdd-kit tool ${backend.id} ready`,
+  details: [
+    `It runs the ready check pdd-kit tool ${backend.id} knowledge prints, in the project, and prints what the check printed. When the project keeps a progress record (.pdd-kit/state), it leaves a receipt there, which pdd-kit tool progress record --setup ${backend.id} setup.ready needs.`,
+  ],
+  options: [],
+  exitCodes: [
+    { term: "0", description: "The ready check passed." },
+    { term: "1", description: "The ready check failed or couldn't start: install with the steps knowledge prints, then run it again." },
+    { term: "2", description: "An argument or option wasn't recognized." },
+  ],
+  example: `pdd-kit tool ${backend.id} ready`,
+  expectedOutput: "(prints what the ready check printed)",
+});
+
+/**
+ * The words of `args` that are no option and no option's value, as `help` lists its options: the files a tool was
+ * given.
+ */
+function operands(args: readonly string[], help: ToolHelp): string[] {
+  const valued = new Set(help.options.filter(entry => /<[^>]*>/.test(entry.term)).flatMap(entry => entry.term.split(/[\s,]+/).filter(word => word.startsWith("-"))));
+  const found: string[] = [];
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at]!;
+    if (!word.startsWith("-")) found.push(word);
+    else if (valued.has(word)) at++;
+  }
+  return found;
+}
+
+/**
+ * What a gate tool's run was given to check, from the project's top at `root`: Verus's crate folder (`--crate`, else
+ * the folder it ran in), the folder of TLC's spec (whose modules TLC reads from there), and for any other the files
+ * it was given. A path outside the project is none of its targets.
+ */
+export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
+  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
+  const named = tool === "tlc" ? args.filter(word => !word.startsWith("-") && word.endsWith(".tla")).slice(0, 1).map(word => ({ word: dirname(word), folder: true }))
+    : backend === "verus" ? [{ word: crate ?? ".", folder: true }]
+    : operands(args, help).map(word => ({ word, folder: false }));
+  return named.flatMap(({ word, folder }) => {
+    const from = relative(root, resolve(cwd, word));
+    const path = fromRelative(from, isAbsolute(from), sep);
+    if (path === undefined || (path === "." && !folder)) return [];
+    return [{ path: path === "." ? "" : path, folder }];
+  });
+}
+
+/** Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't. */
+async function leaveReceipt(backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp }): Promise<void> {
+  try {
+    const root = await progressRoot(process.cwd(), signal);
+    const targets = check === undefined ? [] : checkedTargets(backend, tool, check.args, check.help, process.cwd(), root);
+    await issueReceipt(root, backend, tool, exitCode, targets, signal);
+  } catch (error) {
+    io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+}
+
+/** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
+async function runReadyCheck(backend: ProofBackend, args: readonly string[], io: Io, signal: AbortSignal): Promise<number> {
+  const read = readOptions(`pdd-kit tool ${backend.id} ready`, args, readyHelp(backend));
+  if ("problem" in read) {
+    io.err(`${read.problem}\n`);
+    return 2;
+  }
+  if (read.args.length > 0) {
+    io.err(`pdd-kit tool ${backend.id} ready takes no arguments.\nRun pdd-kit tool ${backend.id} ready --help for what it does.\n`);
+    return 2;
+  }
+  const root = await progressRoot(process.cwd(), signal);
+  const check = backend.setup.ready;
+  const run = await runProcess(check.argv, { cwd: check.cwd === undefined ? root : resolve(root, check.cwd), signal, timeoutMs: check.timeoutMs ?? 600_000 });
+  if (run.stdout) io.out(run.stdout);
+  if (run.stderr) io.err(run.stderr);
+  const exitCode = run.exit_code === 0 ? 0 : 1;
+  if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
+  else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
+  await leaveReceipt(backend.id, "ready", exitCode, io, signal);
+  return exitCode;
+}
+
 const resolveToolHelp = (backendId: string, name: string, tool: BackendTool | BackendGate): ToolHelp => {
   if (tool.help !== undefined) return typeof tool.help === "function" ? tool.help(backendId) : tool.help;
   return {
@@ -96,6 +187,7 @@ export function toolUsage(backends: readonly ProofBackend[] = registry, singleBa
     const entries = [
       ...Object.entries(backend.tools).map(([name, tool]) => ({ term: name, description: tool.describe })),
       { term: "knowledge [<source file>]", description: knowledgeSummary },
+      { term: "ready", description: readySummary },
     ];
     const first = Object.keys(backend.tools)[0] ?? "knowledge";
     const firstSummary = backend.tools[first]?.describe ?? knowledgeSummary;
@@ -120,6 +212,7 @@ export function toolUsage(backends: readonly ProofBackend[] = registry, singleBa
     { term: "backend <file>…", description: whichSummary },
     { term: "plan check <plan.md>…", description: planCheckHelp.summary },
     { term: "env [--shell sh|powershell]", description: envHelp.summary },
+    { term: "progress {record|plans|show}", description: progressSummary },
   ];
 
   const backendLines: string[] = [];
@@ -159,6 +252,7 @@ const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help
  * usage instead of running anything. What it printed is for the reader to judge.
  */
 export async function runTool(backendId: string | undefined, name: string | undefined, args: readonly string[], io: Io, signal = new AbortController().signal, backends: readonly ProofBackend[] = registry): Promise<number> {
+  if (backendId === "progress") return await runProgress(name, args, io, backendTitles(backends), signal);
   const backend = backends.find(entry => entry.id === backendId);
   const step = toolStep(
     backendId !== undefined,
@@ -167,7 +261,7 @@ export async function runTool(backendId: string | undefined, name: string | unde
     name ?? "",
     [...args],
     backends.map(entry => entry.id),
-    backend === undefined ? [] : Object.keys(backend.tools),
+    backend === undefined ? [] : [...Object.keys(backend.tools), "ready"],
   );
   switch (step) {
     case "env":
@@ -196,7 +290,7 @@ export async function runTool(backendId: string | undefined, name: string | unde
       io.err(`pdd-kit tool has no option ${backendId}. Run pdd-kit tool --help for its commands and backends.\n`);
       return 2;
     case "unknown-backend":
-      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check and env. Run pdd-kit tool --help for what each does.\n`);
+      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check, env and progress. Run pdd-kit tool --help for what each does.\n`);
       return 2;
     case "backend-tools":
       io.out(toolUsage([backend!], true));
@@ -207,15 +301,15 @@ export async function runTool(backendId: string | undefined, name: string | unde
     case "knowledge":
       return knowledgeOf(backend!, args, io);
     case "unknown-tool": {
-      const tools = [...Object.keys(backend!.tools), "knowledge"].join(", ");
+      const tools = [...Object.keys(backend!.tools), "knowledge", "ready"].join(", ");
       io.err(`${backend!.id} has no tool "${name}". Its tools are ${tools}. Run pdd-kit tool ${backend!.id} --help for what each does.\n`);
       return 2;
     }
     case "tool-help":
-      io.out(`${formatToolHelp(resolveToolHelp(backend!.id, name!, backend!.tools[name!]!))}\n`);
+      io.out(`${formatToolHelp(name === "ready" ? readyHelp(backend!) : resolveToolHelp(backend!.id, name!, backend!.tools[name!]!))}\n`);
       return 0;
     case "tool":
-      return await runBackendTool(backend!, name!, args, io, signal);
+      return name === "ready" ? await runReadyCheck(backend!, args, io, signal) : await runBackendTool(backend!, name!, args, io, signal);
   }
 }
 
@@ -258,7 +352,9 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
       ...backend.commands.sources === undefined ? {} : { sources: async (files, project, signal) => (await sourcesOf(backend, files, project, signal))! },
     });
     io.out(`${typeof result === "string" ? result : result.text}\n`);
-    return typeof result === "string" ? 0 : result.exitCode;
+    const exitCode = typeof result === "string" ? 0 : result.exitCode;
+    if (receiptTools.has(name)) await leaveReceipt(backend.id, name, exitCode, io, signal, { args: read.args, help });
+    return exitCode;
   } catch (error) {
     if (error instanceof UsageError) {
       io.err(`${error.message}\nRun ${command} --help for its options and an example.\n`);

@@ -16,6 +16,7 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 | [`src/session.ts`](../../packages/core/src/session.ts) | `sessionEnvironment` and `pldbServer` |
 | [`src/backends/`](../../packages/core/src/backends/) | The five proof backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`). See [Proof backends](backends.md). |
 | [`src/plans/`](../../packages/core/src/plans/) | `pdd-kit tool plan check`: the plan's shape, Glossary, and scenarios against the unit's tests |
+| [`src/progress/`](../../packages/core/src/progress/) | `pdd-kit tool progress`: the progress record, the evidence each step needs, receipts of gate runs, and the status line and checklist that integrations draw. See [The progress record](#the-progress-record). |
 | [`src/workflows/lib/`](../../packages/core/src/workflows/lib/) | Mutation testing, differential probes, verdicts and the spec-quality gate |
 | [`src/tools/`](../../packages/core/src/tools/), [`src/mcp/`](../../packages/core/src/mcp/) | `ast_grep` and `pdd-kit mcp` ([ast-grep.md](ast-grep.md)) |
 | [`docs/`](../../packages/core/docs/) | The installed user guides that help text points to: `readable-plan.md`, `proof-backends.md`, `spec-quality.md`, `ast-grep.md` |
@@ -40,6 +41,9 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
 - `astGrepTool`, `astGrepParams`, `runAstGrep`, `astGrepSummary`, `astGrepDoc` and `ToolError`: `ast_grep` for the native integrations.
+- `progressDisplay(terminal?)` and `progressKey`: keep one session's status line in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)`. Given `process.stdout` as `terminal`, the display fits the line to the terminal's width, dropping what's next and then the bar before it cuts any words, and fits it again on resize.
+- `progressPanel(cwd, host)`, `panelRows` and `panelCloseCue`: the whole checklist in a box titled PDD Kit with the plan and its percentage, with "Esc to close" in its bottom edge, as a component an overlay can mount. It opens on what's happening now and what's next, then each stage (`progressGroups`: Set up, Plan, Prove, Ship) with how many of its steps are done, and each step with its mark and its status in words (done, now, to do, stopped). It follows the record while open. `host` gives it the agent's redraw, close, Esc test, text width and cut, and `paint(tone, text)`, which colours a span with the agent's theme, so the core imports no agent's terminal library. Colour only repeats what the marks and words say.
+- `progressView`, `watchProgress`, `readProgress`, `progressRoot`, `progressLine`, `progressBar`, `progressPercent`, `progressTitle`, `progressStrip`, `progressChecklist` and `backendTitles`: the same, a piece at a time, for an integration that draws progress its own way.
 
 </details>
 
@@ -50,13 +54,32 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
 <details>
 <summary>Each command, and the file that holds it</summary>
 
-- `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check` and `env`. `pdd-kit tool --help` lists them.
+- `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check`, `env` and `progress`, and each backend's `ready`, which runs its ready check and leaves a receipt for the progress record. `pdd-kit tool --help` lists them.
 - `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr. When the tools folder holds a lemmascript that `pinnedLsc` doesn't take, it prints the lines without `lsc` and the note on stderr.
 - `pdd-kit mcp` (`src/mcp/server.ts`): serves `ast_grep` over MCP.
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
 - `pdd-kit help [COMMAND]`, `--help` and `--version` (`src/cli.ts`).
 
 </details>
+
+## The progress record
+
+`pdd-kit tool progress` keeps one record per project of where its verification stands, so every agent integration can show the person a status line and a checklist. The skills record each step; people only read it.
+
+- **Where it lives:** `.pdd-kit/state/progress.json`, in the top folder of the project's git repository. `.pdd-kit/state/` holds a `.gitignore` of `*`, so nothing in it is committed. The record describes one person's work on one machine; PDD Kit doesn't share it between people.
+- **Who writes it:** only `changeProgress` in `progress-record.ts`, under a lock, through the contained folder handles, replacing the file whole.
+- **Refusals:** `progress-rules.ts` decides which step may follow which, and the try caps (5 review rounds, 10 attack rounds). `evidence.ts` checks a step against the project's own files:
+
+  | Step | Evidence |
+  | --- | --- |
+  | `plan.ready` | The plan passes `plan check`, and `decisions.md` starts with `Status: ready to prove` |
+  | `approved` | The plan is at `plan.ready` |
+  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now, and the passing runs were given every file the plan's formal specs link: the file itself, a folder holding it (Verus's crate, the folder of TLC's spec), or a file named like it up to a dot beside it, as `src/a.ts` covers `src/a.spec.lean`. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs". A plan checked with TLA+ can't be recorded `proved` yet: TLC runs aren't recorded with their result |
+  | `ship.done` | Each gate backend's trust gate is `current` |
+  | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
+
+- **How it's drawn:** `render.ts` draws the line and the checklist for every integration. Each step has a mark and its status in words, so nothing depends on colour. `pdd-kit tool progress show` colours a terminal's output unless `NO_COLOR` is set, uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a locale that isn't UTF-8, prints plain text when its output isn't a terminal, and fits the line and the checklist to the terminal's width or to `--width`. Its checklist, like the `/pdd-status` panel, ends with one line saying that the record is what pdd-kit noted on this machine, and that CI's trust gate decides what's proved.
+- **Receipts:** after `trust`, `tlc` or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`, with the exit code, what the run was given to check (its files, Verus's crate folder, or the folder of TLC's spec), and a SHA-256 of the project's files that git doesn't ignore, outside `.pdd-kit`. A failed run's receipt has no SHA-256, so it matches no files. It writes one only in a project that already has `.pdd-kit/state/`, so running a tool elsewhere changes nothing.
 
 ## Pins live in code only
 

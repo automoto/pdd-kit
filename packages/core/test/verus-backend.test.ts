@@ -1625,7 +1625,7 @@ test("pdd-kit tool lists each backend's tools, runs one, and never turns a findi
     assert.equal(await runTool("nowhere", "say", [], io, signal(), [fake]), 2);
     assert.match(err.splice(0).join(""), /no backend or command "nowhere"\. Its backends are fake,/);
     assert.equal(await runTool("fake", "constructor", [], io, signal(), [fake]), 2, "a tool name is looked up, never inherited");
-    assert.match(err.splice(0).join(""), /fake has no tool "constructor"\. Its tools are say, break, knowledge\./);
+    assert.match(err.splice(0).join(""), /fake has no tool "constructor"\. Its tools are say, break, knowledge, ready\./);
     assert.equal(await runTool(undefined, undefined, [], io, signal(), [fake]), 0);
 });
 

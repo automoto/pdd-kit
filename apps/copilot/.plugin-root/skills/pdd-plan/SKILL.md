@@ -14,6 +14,21 @@ mean, and says it tightly enough that a wrong implementation can't pass, before 
 a proof. Planning writes the plan, the specs, SPOTs, models and other formal files, never product
 code, and never claims the code is correct: that is `pdd-prove`'s job.
 
+Record each step for the person as you reach it, with
+`pdd-kit tool progress record <slug> <step>` (`pdd-kit-manual`, Show the person where the run is):
+
+| When | Step |
+| --- | --- |
+| Step 1 starts | `plan.intent` |
+| Step 2 chooses a unit's backend | `plan.backend --backend <backend>`, once for each backend |
+| Step 3 starts writing | `plan.spec` |
+| Step 4 runs the checks | `plan.check` |
+| Each round of step 5 | `plan.review --try <round>` |
+| Step 6 writes the plan | `plan.write` |
+| You put the intent review to the engineer | `plan.intent-review` |
+| You set the status to `ready to prove` | `plan.ready` |
+| The person says to prove the plan | `approved` |
+
 ## 1. Settle what the code must do
 
 Most intent is already written down. Read the code, its tests, docs, issues, commit history and earlier

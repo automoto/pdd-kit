@@ -224,6 +224,29 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
 }
 
 /**
+ * The repository's files that `links` name, each resolved as plan check resolves a plan's links: from the plan's folder
+ * or the repository's top, or by a hosted link's path, as a file the repository has. Undefined when the repository's
+ * files can't be listed.
+ */
+export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<string[] | undefined> {
+  let files: ContainedWrites;
+  try {
+    files = await containedWrites(place.repo);
+  } catch {
+    return undefined;
+  }
+  try {
+    const known = new Set(await repositoryFiles(place.repo, files, signal));
+    return [...new Set(links.flatMap(target => linkedFile(target, place, known) ?? []))];
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return undefined;
+  } finally {
+    files.close();
+  }
+}
+
+/**
  * Where the plan's tests break the rule: a scenario whose check ran naming a test no file declares, and a test of the
  * unit's tests files that no scenario names. Without a repository, a plan that names tests or links code is unread.
  */

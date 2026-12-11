@@ -104,6 +104,12 @@ test("every pdd-kit tool command and every backend tool renders the uniform A6 h
     ["plan", "check", ["--help", "--unknown"], "pdd-kit tool plan check "],
     ["env", "--help", [], "pdd-kit tool env "],
     ["env", undefined, ["--shell", "--help"], "pdd-kit tool env "],
+    ["progress", "--help", [], "pdd-kit tool progress "],
+    ["progress", undefined, [], "pdd-kit tool progress "],
+    ["progress", "record", ["--help"], "pdd-kit tool progress record "],
+    ["progress", "record", ["--try", "--help"], "pdd-kit tool progress record "],
+    ["progress", "plans", ["-h"], "pdd-kit tool progress plans "],
+    ["progress", "show", ["--help"], "pdd-kit tool progress show "],
   ];
   for (const [cmd, name, args, prefix] of topLevel) {
     const result = await helpFor(cmd, name, args);
@@ -123,6 +129,11 @@ test("every pdd-kit tool command and every backend tool renders the uniform A6 h
     assert.equal(knowledgeHelp.err, "");
     assertA6Layout(`pdd-kit tool ${backend.id} knowledge --help`, knowledgeHelp.out, `pdd-kit tool ${backend.id} knowledge `);
 
+    const readyHelp = await helpFor(backend.id, "ready", ["--help"]);
+    assert.equal(readyHelp.code, 0);
+    assert.equal(readyHelp.err, "");
+    assertA6Layout(`pdd-kit tool ${backend.id} ready --help`, readyHelp.out, `pdd-kit tool ${backend.id} ready`);
+
     for (const [toolName, tool] of Object.entries(backend.tools)) {
       assert.ok(tool.help !== undefined, `${backend.id} ${toolName} must define structured ToolHelp`);
       assert.ok(!tool.describe.includes("\n") && tool.describe.length <= 100, `${backend.id} ${toolName} describe must be one line <= 100 chars`);
@@ -140,6 +151,9 @@ test("every tool's --help Options column lists every option term parsed by its i
   const expectedFlags: [string, string | undefined, readonly string[], readonly string[]][] = [
     ["backend", "--help", [], ["--name", "--language", "--subject", "--backend", "--root"]],
     ["plan", "check", ["--help"], ["--repo"]],
+    ["progress", "record", ["--help"], ["--setup", "--quick", "--try", "--backend", "--note", "--project"]],
+    ["progress", "plans", ["--help"], ["--project"]],
+    ["progress", "show", ["--help"], ["--format", "--width", "--project"]],
     ["verus", "report", ["--help"], ["--crate"]],
     ["verus", "trust", ["--help"], ["--crate", "--files", "--expect"]],
     ["verus", "build", ["--help"], ["--crate"]],

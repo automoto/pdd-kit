@@ -48,6 +48,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `package.json` declares the extension (`index.ts`) and the `pldb` MCP server in its `atomic` field.
 - `index.ts` registers the `ast_grep` tool. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
+- `index.ts` shows the project's verification progress in the footer with the core's `progressDisplay()` (`ctx.ui.setStatus`), redrawn after each tool runs and whenever the progress record changes. It adds nothing above the editor. Its `/pdd-status` command opens the core's `progressPanel()` as an overlay (`ctx.ui.custom` with `overlay: true`): the whole checklist, which follows the record while open and closes on Esc.
 - The package mirrors the Pi package on Atomic's API.
 
 ## Pi
@@ -55,6 +56,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `package.json` declares the extension (`index.ts`) in its `pi` field.
 - `index.ts` registers the `ast_grep` tool, with its terminal rendering, and the `pldb` MCP server. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
+- `index.ts` shows the project's verification progress as the Atomic package does: `progressDisplay()` in the footer, and `/pdd-status` for the `progressPanel()` overlay.
 
 ## Claude Code
 

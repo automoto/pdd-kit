@@ -16,14 +16,16 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 function loadExtension() {
   const tools = new Map<string, any>();
   const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, any>();
   pddKit({
+    registerCommand: (name: string, command: any) => commands.set(name, command),
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
   } as any);
   const fire = async (event: string, ctx: unknown) => {
     for (const handler of handlers.get(event) ?? []) await handler({ type: event }, ctx);
   };
-  return { tools, handlers, fire };
+  return { tools, handlers, commands, fire };
 }
 
 const coreSkills = fileURLToPath(new URL("../../skills/core", import.meta.url));
@@ -61,6 +63,80 @@ describe("PDD Kit for Atomic", () => {
       assert.ok(found, `no folder on PATH holds ${command}: ${process.env.PATH}`);
       assert.ok(entries.indexOf(found) < entries.indexOf("/usr/bin"), "the pdd-kit folder comes after the shell's own PATH");
     });
+  });
+
+  test("a session with no terminal UI, as in print mode, draws no progress", async () => {
+    const project = join(scratch, "progress-project-print");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    const drawn: string[] = [];
+    const ui = { setStatus: (key: string) => drawn.push(key), setWidget: (key: string) => drawn.push(key) };
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: false, ui });
+    });
+    await extension.fire("tool_execution_end", {});
+    assert.deepEqual(drawn, []);
+  });
+
+  test("the footer shows the project's verification progress, follows its record, and clears at shutdown", async () => {
+    const project = join(scratch, "progress-project");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    const record = (step: string) => JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at: "2026-12-11T10:00:00.000Z" }] }] });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.spec"));
+    const status = new Map<string, string | undefined>();
+    const widgets: string[] = [];
+    const ui = { setStatus: (key: string, text: string | undefined) => status.set(key, text), setWidget: (key: string) => widgets.push(key) };
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: true, ui });
+    });
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them");
+    assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
+    await extension.fire("tool_execution_end", {});
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
+    await extension.fire("session_shutdown", {});
+    assert.equal(status.get("pdd-kit"), undefined);
+  });
+
+  test("/pdd-status opens the checklist over the chat in the theme's colours, each status also named in words, and Esc closes it", async () => {
+    const project = join(scratch, "progress-project-panel");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    let rendered: () => void = () => {};
+    const ready = new Promise<void>(done => void (rendered = done));
+    let options: any;
+    let panel: any;
+    let result: Promise<unknown> | undefined;
+    const ui = {
+      custom: (factory: any, given: any) => {
+        options = given;
+        result = new Promise(done => {
+          panel = factory({ requestRender: () => rendered() }, { fg: (color: string, text: string) => `<${color}>${text}</${color}>`, bold: (text: string) => `<b>${text}</b>` }, {}, done);
+        });
+        return result;
+      },
+    };
+    const opened = loadExtension().commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui });
+    await ready;
+    assert.equal(options.overlay, true);
+    const lines: string[] = panel.render(80);
+    const plain = lines.map(line => line.replace(/<\/?(?:b|success|accent|muted|error)>/g, ""));
+    assert.match(plain[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
+    assert.match(plain[1]!, /^│ Now:  Writing the contracts +│$/);
+    assert.match(plain[2]!, /^│ Next: Check them +│$/);
+    assert.ok(plain.some(line => /^│ {3}● Contracts written and checked +now +│$/.test(line)), plain.join("\n"));
+    assert.ok(plain.some(line => /^│ {3}○ You approve the plan +to do +│$/.test(line)), plain.join("\n"));
+    assert.match(plain.at(-1)!, /^╰─ Esc to close ─+╯$/);
+    assert.equal(plain.slice(-3, -1).map(line => line.replace(/^│ | *│$/g, "")).join(" "), "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.", "the panel ends with the same footnote as pdd-kit tool progress show");
+    assert.ok(lines.at(-2)!.includes("<muted>") && lines.at(-3)!.includes("<muted>"), "in the muted colour");
+    assert.ok(lines.some(line => line.includes("<accent>●</accent> <b>Contracts written and checked</b>") && line.includes("<accent>now</accent>")), "the step under way leads in the accent colour and bold");
+    assert.ok(lines.some(line => line.includes("<muted>○</muted> <muted>You approve the plan</muted>")), "a step still to do recedes in the muted colour, never the fainter dim");
+    assert.ok(lines.every(line => !line.includes("<dim>")));
+    assert.equal(panel.handleInput("\x1b"), true);
+    await opened;
+    await result;
   });
 
   test("the package offers the research-paper server the core names", async () => {

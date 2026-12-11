@@ -53,7 +53,7 @@ export function backendSetupKnowledge(backend: ProofBackend, file = "<source fil
         `Languages: ${backend.languages.join(", ") || "the default for none; a unit reaches it by its subject, a project setting or the plan's choice"}.`,
         `Skills to load: ${[...new Set(backend.skills)].join(", ") || "(none)"}.`,
         `Pinned tools: ${backend.setup.pins.map(pin => `${pin.tool} ${pin.version} (${pin.source})`).join("; ") || "(none)"}.`,
-        `Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\``,
+        `Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\`. \`pdd-kit tool ${backend.id} ready\` runs it in the project and records the result for the progress record.`,
         `When it fails, install, in order: ${list(backend.setup.install) || "(nothing to install)"}; then run the ready check again. Never use sudo: name a command that needs it as a blocker.`,
         `Runner commands for ${file}: check \`${shellLine(checkCommand(backend, [file]))}\`; prove \`${shellLine(proveCommand(backend, [file]))}\`${extract === undefined ? "" : `; extract \`${shellLine(extract)}\``}.`,
         `Project layout (<Pkg>, <Unit>, <crate>, <package> and the like are placeholders): root ${layout.root}${layout.model === undefined ? "" : `; model ${layout.model}`}${layout.env === undefined ? "" : `; environment ${layout.env}`}; spec ${layout.spec}${layout.specModule === undefined ? "" : `; spec module, one per crate or package, for outside specs and shared lemmas, ${layout.specModule}`}${layout.trust === undefined ? "" : `; each assumption's reason ${layout.trust}`}; SPOTs ${layout.spots}; clients ${layout.clients}; crosscheck ${layout.crosscheck}.`,

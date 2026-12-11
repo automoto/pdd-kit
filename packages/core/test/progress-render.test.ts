@@ -1,0 +1,228 @@
+import { temporary } from "./support/hermetic.ts";
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { applyClaim, emptyRecord, progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, type Tone } from "../src/progress/render.ts";
+import { panelRows, progressDisplay } from "../src/progress/view.ts";
+
+const at = "2026-12-11T10:00:00.000Z";
+const planAt = (slug: string, step: NonNullable<ProgressRecord["plans"][number]["step"]>, extra: Partial<ProgressRecord["plans"][number]> = {}): ProgressRecord => ({
+  version: 1, setup: [], active: { kind: "plan", slug },
+  plans: [{ slug, step, tries: { review: 0, attack: 0 }, backends: ["verus"], history: [{ step, at }], ...extra }],
+});
+const reviewing = () => applyClaim(applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at), { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 2 }, at);
+const blocked = () => applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec needs a decision" }, at);
+const tags = (tone: Tone, text: string) => `<${tone}>${text}</${tone}>`;
+const untagged = (text: string) => text.replace(/<\/?(?:done|now|to-do|stopped|strong|muted)>/g, "");
+const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
+
+test("the checklist opens on what is happening now and next, then names each step's status in words beside its mark", () => {
+  assert.deepEqual(progressChecklist(reviewing(), { verus: "Verus" }), [
+    "refunds · 31% done",
+    "Now:  Reviewers are checking the contracts (try 2 of 5)",
+    "Next: Write the plan",
+    "",
+    "✓ Set up                                     done",
+    "  ✓ Verus                                    done",
+    "● Plan                                       2 of 5 done",
+    "  ✓ What it should do, and how to check it   done",
+    "  ✓ Contracts written and checked            done",
+    "  ● Reviewers agree with the contracts       now, try 2 of 5",
+    "  ○ Plan written for you to read             to do",
+    "  ○ You approve the plan                     to do",
+    "○ Prove                                      0 of 2 done",
+    "  ○ Code and its proof                       to do",
+    "  ○ Proof survives attempts to break it      to do",
+    "○ Ship                                       0 of 1 done",
+    "  ○ Build and CI check the proof             to do",
+  ]);
+});
+
+test("a stopped run says so in words, and the status line keeps its stop mark and percentage", () => {
+  const lines = progressChecklist(blocked());
+  assert.equal(lines[1], "Now:  Blocked: the spec needs a decision");
+  assert.ok(lines.includes("✗ Prove                                      1 of 2 done"), lines.join("\n"));
+  assert.ok(lines.includes("  ✗ Proof survives attempts to break it      stopped"), lines.join("\n"));
+  assert.equal(progressLine(blocked()), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision");
+});
+
+test("a status line too wide for its width drops what comes next, then the bar, and only then cuts its words", () => {
+  const record = reviewing();
+  assert.equal(progressLine(record), "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan");
+  assert.equal(progressLine(record, {}, 82), "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5)");
+  assert.equal(progressLine(record, {}, 80), "⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5)");
+  assert.equal(progressLine(record, {}, 30), "⊢ PDD refunds 31% · Reviewers…");
+  assert.equal(progressLine(blocked(), {}, 40), "⊢ PDD refunds ✗ 81% · Blocked: the spec…", "the stop mark outlasts the bar");
+  assert.equal(progressLine(planAt("refunds", "plan.ready"), {}, 20), "⊢ PDD refunds 56% ·…");
+});
+
+test("in a narrow terminal the checklist keeps every status word whole, moves a step's tries below it, and shortens labels", () => {
+  const lines = progressChecklist(reviewing(), { verus: "Verus" }, { width: 40 });
+  assert.deepEqual(lines, [
+    "refunds · 31% done",
+    "Now:  Reviewers are checking the",
+    "      contracts (try 2 of 5)",
+    "Next: Write the plan",
+    "",
+    "✓ Set up                     done",
+    "  ✓ Verus                    done",
+    "● Plan                       2 of 5 done",
+    "  ✓ What it should do, and…  done",
+    "  ✓ Contracts written and …  done",
+    "  ● Reviewers agree with t…  now",
+    "      try 2 of 5",
+    "  ○ Plan written for you t…  to do",
+    "  ○ You approve the plan     to do",
+    "○ Prove                      0 of 2 done",
+    "  ○ Code and its proof       to do",
+    "  ○ Proof survives attempt…  to do",
+    "○ Ship                       0 of 1 done",
+    "  ○ Build and CI check the…  to do",
+  ]);
+  assert.ok(progressChecklist(reviewing(), {}, { width: 80 }).every(line => [...line].length <= 80));
+});
+
+test("a terminal that can't show the marks gets ASCII ones, in the checklist, the bar and the line's prefix", () => {
+  const ascii = { ascii: true };
+  const lines = progressChecklist(blocked(), {}, { style: ascii });
+  assert.ok(lines.includes("[x] Plan                                       5 of 5 done"), lines.join("\n"));
+  assert.ok(lines.includes("  [!] Proof survives attempts to break it      stopped"), lines.join("\n"));
+  assert.ok(lines.includes("  [ ] Build and CI check the proof             to do"), lines.join("\n"));
+  assert.equal(lines[0], "refunds - 81% done");
+  assert.ok([...lines, ...progressChecklist(reviewing(), {}, { width: 40, style: ascii })].every(line => /^[\x20-\x7e]*$/.test(line)), "nothing but printable ASCII, even cut to fit");
+  assert.equal(progressLine(blocked(), {}, undefined, ascii), "PDD refunds ##########-- [!] 81% - Blocked: the spec needs a decision");
+  assert.equal(progressLine(blocked(), {}, 30, ascii), "PDD refunds [!] 81% - Block...");
+  assert.equal(progressBar("plan.review", ascii), "####-------- 31%");
+});
+
+test("colour only repeats what the marks and words say: the current step leads, what's to do recedes, and without colour the text is the same", () => {
+  const plain = progressChecklist(reviewing(), { verus: "Verus" });
+  const painted = progressChecklist(reviewing(), { verus: "Verus" }, { style: { paint: tags } });
+  assert.deepEqual(painted.map(untagged), plain);
+  assert.ok(painted.includes("  <now>●</now> <strong>Reviewers agree with the contracts</strong>       <now>now</now><now>, try 2 of 5</now>"), painted.join("\n"));
+  assert.ok(painted.includes("  <to-do>○</to-do> <muted>You approve the plan</muted>                     <to-do>to do</to-do>"), painted.join("\n"));
+  assert.ok(painted.includes("  <done>✓</done> Verus                                    <done>done</done>"), painted.join("\n"));
+});
+
+test("the terminal decides the style: plain text off a terminal, no colour with NO_COLOR or TERM=dumb, ASCII off UTF-8", () => {
+  const utf8 = { TERM: "xterm-256color", LANG: "en_US.UTF-8" };
+  assert.deepEqual(terminalStyle(utf8, false), {});
+  const coloured = terminalStyle(utf8, true);
+  assert.equal(coloured.ascii, undefined);
+  assert.equal(coloured.paint?.("done", "done"), "\x1b[32mdone\x1b[39m");
+  assert.deepEqual(terminalStyle({ ...utf8, NO_COLOR: "1" }, true), {});
+  assert.deepEqual(terminalStyle({ TERM: "dumb", LANG: "en_US.UTF-8" }, true), { ascii: true });
+  const latin = terminalStyle({ TERM: "xterm", LANG: "C" }, true);
+  assert.equal(latin.ascii, true);
+  assert.ok(latin.paint !== undefined, "an ASCII terminal still gets colour");
+  assert.equal(terminalStyle({ TERM: "xterm", LANG: "C", LC_ALL: "C.UTF-8" }, true).ascii, undefined, "LC_ALL wins over LANG");
+});
+
+test("the panel boxes now, next, the stages and the footnote under a title with the plan and how far it is, and the cue to close it in its bottom edge", () => {
+  let record = applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at);
+  record = { ...record, plans: [{ slug: "refundable", step: "prove.attack", tries: { review: 0, attack: 1 }, backends: ["verus"], history: [{ step: "prove.attack", at }] }], active: { kind: "plan", slug: "refundable" } };
+  const content = { heading: progressTitle(record), ...progressNowNext(record, { verus: "Verus" }), groups: progressGroups(record, { verus: "Verus" }) };
+  assert.deepEqual(panelRows(content, 100, plainHost), [
+    "╭─ PDD Kit · refundable · 81% ──────────────────────────────────╮",
+    "│ Now:  Trying to break the proof (try 1 of 10)                 │",
+    "│ Next: Fix what it finds, or finish                            │",
+    "│                                                               │",
+    "│ ✓ Set up                                     done             │",
+    "│   ✓ Verus                                    done             │",
+    "│ ✓ Plan                                       5 of 5 done      │",
+    "│   ✓ What it should do, and how to check it   done             │",
+    "│   ✓ Contracts written and checked            done             │",
+    "│   ✓ Reviewers agree with the contracts       done             │",
+    "│   ✓ Plan written for you to read             done             │",
+    "│   ✓ You approve the plan                     done             │",
+    "│ ● Prove                                      1 of 2 done      │",
+    "│   ✓ Code and its proof                       done             │",
+    "│   ● Proof survives attempts to break it      now, try 1 of 10 │",
+    "│ ○ Ship                                       0 of 1 done      │",
+    "│   ○ Build and CI check the proof             to do            │",
+    "│                                                               │",
+    "│ Recorded by pdd-kit on this machine. CI's trust gate decides  │",
+    "│ what's proved.                                                │",
+    "╰─ Esc to close ────────────────────────────────────────────────╯",
+  ]);
+  const narrow = panelRows(content, 44, plainHost);
+  assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
+  assert.ok(narrow.includes("│   ● Proof survives attempt…  now         │"), narrow.join("\n"));
+  assert.ok(narrow.includes("│       try 1 of 10                        │"), "a try that doesn't fit beside its step goes on a line of its own");
+  assert.deepEqual(narrow.slice(-3, -1), ["│ Recorded by pdd-kit on this machine.     │", "│ CI's trust gate decides what's proved.   │"], "the footnote wraps to the panel; it never widens it");
+  assert.equal(panelRows({ groups: [] }, 80, plainHost)[1], "│ No verification in progress in this project. │");
+  const painted = panelRows(content, 100, { ...plainHost, measure: text => [...untagged(text)].length, paint: tags });
+  assert.equal(painted[0], "╭─ <strong>PDD Kit · refundable · 81%</strong> ──────────────────────────────────╮");
+  assert.equal(painted.at(-1), "╰─<muted> Esc to close </muted>────────────────────────────────────────────────╯");
+});
+
+test("a plan's percentage counts each of its eight milestones the same, the current one half, and tries not at all", () => {
+  assert.equal(progressPercent(undefined), 0);
+  assert.equal(progressPercent("plan.intent"), 6);
+  assert.equal(progressPercent("plan.review"), 31);
+  assert.equal(progressPercent("approved"), 63);
+  assert.equal(progressPercent("prove.attack"), 81);
+  assert.equal(progressPercent("proved"), 88);
+  assert.equal(progressPercent("ship.done"), 100);
+  assert.equal(progressBar("ship.done"), "▓▓▓▓▓▓▓▓▓▓▓▓ 100%");
+  assert.equal(progressBar("failed"), "▓▓▓▓▓▓▓▓▓▓░░ ✗ 81%");
+  const record = applyClaim(planAt("refunds", "plan.review"), { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 4 }, at);
+  assert.equal(progressTitle(record), "refunds · 31%");
+});
+
+test("a display fits the status line to its terminal's width, and fits it again when the terminal is resized", async t => {
+  const root = temporary("pdd-kit-progress-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(progressFile(root), JSON.stringify(reviewing()));
+  const terminal = Object.assign(new EventEmitter(), { columns: 120 });
+  const status: (string | undefined)[] = [];
+  let drawn: () => void = () => {};
+  const display = progressDisplay(terminal);
+  t.after(() => display.stop());
+  await display.start(root, { setStatus: (_key, text) => { status.push(text); drawn(); } });
+  assert.equal(status.at(-1), "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan");
+  const redrawn = new Promise<void>(done => void (drawn = done));
+  terminal.columns = 80;
+  terminal.emit("resize");
+  await redrawn;
+  assert.equal(status.at(-1), "⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5)");
+  display.stop();
+  assert.equal(terminal.listenerCount("resize"), 0, "a stopped display stops listening");
+});
+
+test("a display stopped, or started again, while it is still finding the project starts nothing for the first start", async t => {
+  const seeded = async () => {
+    const root = temporary("pdd-kit-progress-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(progressFile(root), JSON.stringify(reviewing()));
+    return root;
+  };
+  const [first, second] = [await seeded(), await seeded()];
+  const terminal = Object.assign(new EventEmitter(), { columns: 120 });
+  const display = progressDisplay(terminal);
+  t.after(() => display.stop());
+
+  const stopped: (string | undefined)[] = [];
+  const starting = display.start(first, { setStatus: (_key, text) => void stopped.push(text) });
+  display.stop();
+  await starting;
+  assert.deepEqual(stopped, [], "a display stopped before it found the project draws nothing");
+  assert.equal(terminal.listenerCount("resize"), 0, "and listens for nothing");
+
+  const replaced: (string | undefined)[] = [];
+  const shown: (string | undefined)[] = [];
+  await Promise.all([
+    display.start(first, { setStatus: (_key, text) => void replaced.push(text) }),
+    display.start(second, { setStatus: (_key, text) => void shown.push(text) }),
+  ]);
+  assert.deepEqual(replaced, [], "a start that a later start replaced draws nothing");
+  assert.equal(shown.at(-1), "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan");
+  assert.equal(terminal.listenerCount("resize"), 1, "only the start that stands listens for a resize");
+});

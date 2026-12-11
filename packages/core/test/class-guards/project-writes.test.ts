@@ -272,8 +272,8 @@ const sharedTemporaryNames: GuardRule = {
 /** The file system calls that read what a file holds, or a folder's names, by the path they are given first. */
 const readNames = ["readFile", "readdir", "opendir", "createReadStream", "open"].flatMap(name => [name, `${name}Sync`]);
 
-/** The shipped code whose reads PW-5 holds: the backends, the images and the plans, in either repository's layout. */
-const readArea = /^(packages\/core\/)?src\/(backends|images|plans)\//;
+/** The shipped code whose reads PW-5 holds: the backends, the images, the plans and progress, in either repository's layout. */
+const readArea = /^(packages\/core\/)?src\/(backends|images|plans|progress)\//;
 
 /** PW-5: a read whose content pdd-kit trusts goes through a folder handle, unless it is in a private temporary folder. */
 const trustedReads: GuardRule = {

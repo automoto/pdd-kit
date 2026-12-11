@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  spotApprovalElsewhere,
+  spotApprovalFinishes,
+  spotApprovalFromReady,
+  spotAttackCap,
+  spotAttackTenth,
+  spotBlockedFinishesNothing,
+  spotClaimBadSlug,
+  spotClaimFits,
+  spotClaimNeedsTry,
+  spotClaimNoteForBlocked,
+  spotEvidenceForApproved,
+  spotEvidenceForProved,
+  spotEvidenceForSetupReady,
+  spotFailedRunNoFingerprint,
+  spotFileCoversItsSpec,
+  spotFileCoversItself,
+  spotFileMissesFolderLikeIt,
+  spotFileMissesOther,
+  spotFolderCoversFileIn,
+  spotFolderMissesSibling,
+  spotIsStep,
+  spotMilestoneNotAStep,
+  spotMilestoneResult,
+  spotNotAStep,
+  spotPassingRunFingerprint,
+  spotPlanningAnytime,
+  spotProvingBeforeApproval,
+  spotQuickClaim,
+  spotReceiptFailed,
+  spotReceiptPasses,
+  spotReceiptStale,
+  spotReceiptUncovered,
+  spotResultAfterProving,
+  spotReviewCap,
+  spotSetupClaimTry,
+  spotShipAfterProved,
+  spotShipBeforeProved,
+  spotTopCoversAll,
+  spotTriesResetOnApproval,
+  spotTriesResetOnResult,
+  spotTriesTakeTheTry,
+  spotTryRepeats,
+  spotTrySkips,
+  spotTryStartsOver,
+  spotTryZero,
+  spotWaitingOnAgent,
+  spotWaitingOnAttackers,
+  spotWaitingOnNobody,
+  spotWaitingOnReviewers,
+  spotWaitingOnTools,
+  spotWaitingOnYou,
+} from "./step-rules.ts";
+
+// The spot functions sit in step-rules.ts, beside the helpers the contracts name: lsc writes an imported function's
+// contract into this module without those helpers, so it can't build here. This module imports nothing else from it,
+// so the only contracts lsc carries here are the spots', which take no parameters. Each refuted spot below claims a
+// wrong answer from a spot function's proved contract, and must not prove. The Node test of the value domain is in
+// test/progress-rules-domain.test.ts.
+
+// pdd_refute: proving_before_approval
+//@ skip
+//@ ensures \result === ""
+export function refuteProvingBeforeApproval(): string {
+  return spotProvingBeforeApproval();
+}
+
+// pdd_refute: approval_without_ready
+//@ skip
+//@ ensures \result === ""
+export function refuteApprovalWithoutReady(): string {
+  return spotApprovalElsewhere();
+}
+
+// pdd_refute: ship_before_proved
+//@ skip
+//@ ensures \result === ""
+export function refuteShipBeforeProved(): string {
+  return spotShipBeforeProved();
+}
+
+// pdd_refute: sixth_review
+//@ skip
+//@ ensures \result === ""
+export function refuteSixthReview(): string {
+  return spotReviewCap();
+}
+
+// pdd_refute: eleventh_attack
+//@ skip
+//@ ensures \result === ""
+export function refuteEleventhAttack(): string {
+  return spotAttackCap();
+}
+
+// pdd_refute: try_skips
+//@ skip
+//@ ensures \result === ""
+export function refuteTrySkips(): string {
+  return spotTrySkips();
+}
+
+// pdd_refute: claim_without_try
+//@ skip
+//@ ensures \result === ""
+export function refuteClaimWithoutTry(): string {
+  return spotClaimNeedsTry();
+}
+
+// pdd_refute: stale_receipt_passes
+//@ skip
+//@ ensures \result === ""
+export function refuteStaleReceiptPasses(): string {
+  return spotReceiptStale();
+}
+
+// pdd_refute: tries_kept_on_approval
+//@ skip
+//@ ensures \result === 3
+export function refuteTriesKeptOnApproval(): number {
+  return spotTriesResetOnApproval();
+}
+
+// pdd_refute: not_a_step_counts
+//@ skip
+//@ ensures \result === true
+export function refuteNotAStepCounts(): boolean {
+  return spotNotAStep();
+}
+
+// pdd_refute: blocked_finishes
+//@ skip
+//@ ensures \result === true
+export function refuteBlockedFinishes(): boolean {
+  return spotBlockedFinishesNothing();
+}
+
+// pdd_refute: failed_run_fingerprinted
+//@ skip
+//@ ensures \result === "f00d"
+export function refuteFailedRunFingerprinted(): string {
+  return spotFailedRunNoFingerprint();
+}
+
+// pdd_refute: other_file_covered
+//@ skip
+//@ ensures \result === true
+export function refuteOtherFileCovered(): boolean {
+  return spotFileMissesOther();
+}
+
+// pdd_refute: uncovered_run_passes
+//@ skip
+//@ ensures \result === ""
+export function refuteUncoveredRunPasses(): string {
+  return spotReceiptUncovered();
+}
+
+test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
+test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
+test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
+test("spotPlanningAnytime", () => assert.equal(spotPlanningAnytime(), ""));
+test("spotResultAfterProving", () => assert.equal(spotResultAfterProving(), ""));
+test("spotShipBeforeProved", () => assert.equal(spotShipBeforeProved(), "shipping follows a passing proof: record proved first"));
+test("spotShipAfterProved", () => assert.equal(spotShipAfterProved(), ""));
+test("spotReviewCap", () => assert.equal(spotReviewCap(), "reviewers get at most 5 tries, and this is try 6: stop and ask the person how to go on"));
+test("spotAttackTenth", () => assert.equal(spotAttackTenth(), ""));
+test("spotAttackCap", () => assert.equal(spotAttackCap(), "attempts to break the proof get at most 10 tries, and this is try 11: stop and ask the person how to go on"));
+test("spotTrySkips", () => assert.equal(spotTrySkips(), "try 3 doesn't follow try 1: the next try is 2"));
+test("spotTryRepeats", () => assert.equal(spotTryRepeats(), ""));
+test("spotTryStartsOver", () => assert.equal(spotTryStartsOver(), ""));
+test("spotTryZero", () => assert.equal(spotTryZero(), "--try takes a whole number from 1, not 0"));
+test("spotWaitingOnYou", () => assert.equal(spotWaitingOnYou(), "you"));
+test("spotWaitingOnReviewers", () => assert.equal(spotWaitingOnReviewers(), "reviewers"));
+test("spotWaitingOnAgent", () => assert.equal(spotWaitingOnAgent(), "agent"));
+test("spotMilestoneResult", () => assert.equal(spotMilestoneResult(), 6));
+test("spotMilestoneNotAStep", () => assert.equal(spotMilestoneNotAStep(), -1));
+test("spotClaimNeedsTry", () => assert.equal(spotClaimNeedsTry(), "plan.review counts tries: give the try with --try N"));
+test("spotClaimNoteForBlocked", () => assert.equal(spotClaimNoteForBlocked(), "blocked says why: give the reason with --note TEXT"));
+test("spotClaimBadSlug", () => assert.equal(spotClaimBadSlug(), "\"Refunds\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes"));
+test("spotClaimFits", () => assert.equal(spotClaimFits(), ""));
+test("spotSetupClaimTry", () => assert.equal(spotSetupClaimTry(), "setup.ready counts no tries, so it takes no --try"));
+test("spotQuickClaim", () => assert.equal(spotQuickClaim(), ""));
+test("spotEvidenceForProved", () => assert.equal(spotEvidenceForProved(), "proved"));
+test("spotEvidenceForApproved", () => assert.equal(spotEvidenceForApproved(), ""));
+test("spotEvidenceForSetupReady", () => assert.equal(spotEvidenceForSetupReady(), "setup-ready"));
+test("spotReceiptStale", () => assert.equal(spotReceiptStale(), "stale"));
+test("spotReceiptFailed", () => assert.equal(spotReceiptFailed(), "failed"));
+test("spotReceiptPasses", () => assert.equal(spotReceiptPasses(), ""));
+test("spotIsStep", () => assert.equal(spotIsStep(), true));
+test("spotNotAStep", () => assert.equal(spotNotAStep(), false));
+test("spotTriesResetOnApproval", () => assert.equal(spotTriesResetOnApproval(), 0));
+test("spotTriesTakeTheTry", () => assert.equal(spotTriesTakeTheTry(), 4));
+test("spotTriesResetOnResult", () => assert.equal(spotTriesResetOnResult(), 0));
+test("spotWaitingOnAttackers", () => assert.equal(spotWaitingOnAttackers(), "attackers"));
+test("spotWaitingOnTools", () => assert.equal(spotWaitingOnTools(), "tools"));
+test("spotWaitingOnNobody", () => assert.equal(spotWaitingOnNobody(), "nobody"));
+test("spotApprovalFinishes", () => assert.equal(spotApprovalFinishes(), true));
+test("spotBlockedFinishesNothing", () => assert.equal(spotBlockedFinishesNothing(), false));
+test("spotReceiptUncovered", () => assert.equal(spotReceiptUncovered(), "uncovered"));
+test("spotFailedRunNoFingerprint", () => assert.equal(spotFailedRunNoFingerprint(), ""));
+test("spotPassingRunFingerprint", () => assert.equal(spotPassingRunFingerprint(), "f00d"));
+test("spotFileCoversItself", () => assert.equal(spotFileCoversItself(), true));
+test("spotFileCoversItsSpec", () => assert.equal(spotFileCoversItsSpec(), true));
+test("spotFileMissesOther", () => assert.equal(spotFileMissesOther(), false));
+test("spotFileMissesFolderLikeIt", () => assert.equal(spotFileMissesFolderLikeIt(), false));
+test("spotFolderCoversFileIn", () => assert.equal(spotFolderCoversFileIn(), true));
+test("spotFolderMissesSibling", () => assert.equal(spotFolderMissesSibling(), false));
+test("spotTopCoversAll", () => assert.equal(spotTopCoversAll(), true));
