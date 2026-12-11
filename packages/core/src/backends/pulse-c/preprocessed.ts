@@ -4,9 +4,11 @@
  * one as PAL reads it (clang with C2PULSE and PAL's own flags, the spec headers preincluded) and one as the build
  * compiles it, and compares what PAL proved in them; it finds `_pal_admit` and every other annotation in the first,
  * however a macro spelled it. Declarations are matched by the names they declare, never by the files the line markers
- * name, since a `#line` directive can rename those. It imports only Node's own modules, since the committed trust gate
- * carries it.
+ * name, since a `#line` directive can rename those. It imports only Node's own modules and the repository's own files,
+ * since the committed trust gate carries it.
  */
+
+import { palAnnotationAt, palAssertAt, statementEndAt, strippedPlan } from "./pal-annotation-rules.ts";
 
 /**
  * One token: its text, its kind, the file and line the line markers give it, the files it was included through (the
@@ -271,11 +273,19 @@ export function matching(tokens: readonly CToken[], at: number): number {
   return -1;
 }
 
-/** Whether `tokens` from `at` is `annotate (` or `__annotate__ (` and a string, and the string's value. */
-function annotationAt(tokens: readonly CToken[], at: number): string | undefined {
-  const name = tokens[at]?.text;
-  if ((name !== "annotate" && name !== "__annotate__") || tokens[at + 1]?.text !== "(") return undefined;
-  return stringAt(tokens, at + 2)?.value;
+/**
+ * The value of each string literal pal-annotation-rules.ts reads, at its index: the literals in the run right after
+ * each `annotate (` or `__annotate__ (`, the only ones the rules read and the ones read before, decoded as before;
+ * "" at every other index, so no other literal is decoded.
+ */
+function literalValues(tokens: readonly CToken[]): string[] {
+  const values = tokens.map(() => "");
+  for (let at = 0; at + 1 < tokens.length; at++) {
+    const name = tokens[at]!.text;
+    if ((name !== "annotate" && name !== "__annotate__") || tokens[at + 1]!.text !== "(") continue;
+    for (let k = at + 2; tokens[k]?.kind === "string"; k++) values[k] = literalValue(tokens[k]!.text);
+  }
+  return values;
 }
 
 export type PalAnnotation = { value: string; token: CToken };
@@ -284,39 +294,15 @@ export type PalAnnotation = { value: string; token: CToken };
 export function palAnnotations(tokens: readonly CToken[]): PalAnnotation[] {
   const found: PalAnnotation[] = [];
   const scan = (list: readonly CToken[]) => {
+    const values = literalValues(list);
     for (const [index, token] of list.entries()) {
       if (token.kind === "pragma") scan(token.pragma ?? []);
-      const value = annotationAt(list, index);
-      if (value?.startsWith("pal-")) found.push({ value, token });
+      const value = palAnnotationAt(list, values, index);
+      if (value !== "") found.push({ value, token });
     }
   };
   scan(tokens);
   return found;
-}
-
-/**
- * Whether the attribute list between `from` and `to` (exclusive, inside the attribute's brackets) holds only `annotate`
- * attributes whose strings start with `pal-`: pal.h's annotations, which carry the contract and expand to nothing in a
- * build. `scoped` reads C23's `clang::annotate`.
- */
-function onlyPalAnnotations(tokens: readonly CToken[], from: number, to: number, scoped: boolean): boolean {
-  let index = from;
-  let items = 0;
-  while (index < to) {
-    let at = index;
-    if (scoped) {
-      if (!["clang", "__clang__"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "::") return false;
-      at += 2;
-    }
-    if (!annotationAt(tokens, at)?.startsWith("pal-")) return false;
-    const close = matching(tokens, at + 1);
-    if (close < 0 || close >= to) return false;
-    items++;
-    index = close + 1;
-    if (index < to && tokens[index]?.text !== ",") return false;
-    if (index < to) index++;
-  }
-  return items > 0;
 }
 
 const synthetic = (texts: readonly string[], at: CToken): CToken[] => texts.map(text => ({ text, kind: /^\d/.test(text) ? "number" : "punctuator", file: at.file, line: at.line }) as CToken);
@@ -325,51 +311,22 @@ const synthetic = (texts: readonly string[], at: CToken): CToken[] => texts.map(
  * `tokens` as PAL reads them with pal.h's annotations taken out, so they read as the build reads them: each
  * `__attribute__((annotate("pal-…")))` and `[[clang::annotate("pal-…")]]` goes, with the anchor function pal.h puts after
  * the second (`_include_pulse`, `_let`, `_type`), and the statement `_assert` and `_ghost_stmt` make becomes the
- * `((void)0)` they are in a build. An attribute list that mixes a `pal-` annotation with anything else stays.
+ * `((void)0)` they are in a build, at that statement's file and line. An attribute list that mixes a `pal-` annotation
+ * with anything else stays. Which tokens stay is pal-annotation-rules.ts's plan, and each token kept is the one given.
  */
 export function withoutPalAnnotations(tokens: readonly CToken[]): CToken[] {
   const kept: CToken[] = [];
-  const gnuGroup = (at: number) => {
-    if (!["__attribute__", "__attribute"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "(" || tokens[at + 2]?.text !== "(") return -1;
-    const inner = matching(tokens, at + 2);
-    const outer = matching(tokens, at + 1);
-    return inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, at + 3, inner, false) ? outer : -1;
-  };
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index]!;
-    // ({ __attribute__((annotate("pal-assert", n))) {} }), a statement in PAL's reading and ((void)0) in the build's.
-    if (token.text === "(" && tokens[index + 1]?.text === "{") {
-      const group = gnuGroup(index + 2);
-      const value = group > 0 ? annotationAt(tokens, index + 5) : undefined;
-      if (group > 0 && (value === "pal-assert" || value === "pal-ghost-stmt") && tokens.slice(group + 1, group + 5).map(next => next.text).join(" ") === "{ } } )") {
-        kept.push(...synthetic(["(", "(", "void", ")", "0", ")"], token));
-        index = group + 4;
-        continue;
-      }
-    }
-    const group = gnuGroup(index);
-    if (group > 0) {
-      index = group;
-      continue;
-    }
-    if (token.text === "[" && tokens[index + 1]?.text === "[") {
-      const inner = matching(tokens, index + 1);
-      const outer = matching(tokens, index);
-      if (inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, index + 2, inner, true)) {
-        index = outer;
-        const anchor = tokens.slice(index + 1, index + 8).map(next => next.text);
-        if (anchor[0] === "void" && /^__pal_\w+_anchor_\d+$/.test(anchor[1] ?? "") && anchor.slice(2).join(" ") === "( void ) { }") index += 7;
-        continue;
-      }
-    }
-    kept.push(token);
+  const values = literalValues(tokens);
+  for (const at of strippedPlan(tokens, values)) {
+    if (statementEndAt(tokens, values, at) > at) kept.push(...synthetic(["(", "(", "void", ")", "0", ")"], tokens[at]!));
+    else kept.push(tokens[at]!);
   }
   return kept;
 }
 
 /** The tokens with each `__pal_c_assert (x)`, the assert pal.h gives PAL, read as `assert (x)`. */
 export function withPalAssert(tokens: readonly CToken[]): CToken[] {
-  return tokens.map((token, index) => token.text === "__pal_c_assert" && tokens[index + 1]?.text === "(" ? { ...token, text: "assert" } : token);
+  return tokens.map((token, index) => palAssertAt(tokens, index) ? { ...token, text: "assert" } : token);
 }
 
 /** One token of an assert's expansion, or a hole: the asserted expression, any string (its text, the file), or the line number. */

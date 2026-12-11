@@ -203,6 +203,11 @@ lean_lib PackZipRules where
   roots := #[`«pack-zip-rules.types», `«pack-zip-rules.def», `«pack-zip-rules.spec», `«pack-zip-rules.proof», `«pack-zip-rules.test.types»,
     `«pack-zip-rules.test.def», `«pack-zip-rules.test.proof»]
 
+-- src/backends/pulse-c/pal-annotation-rules.ts and its tests
+lean_lib PalAnnotationRules where
+  srcDir := "src/backends/pulse-c"
+  roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
+
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
   srcDir := "src/backends"

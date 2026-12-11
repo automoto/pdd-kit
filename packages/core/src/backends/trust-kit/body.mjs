@@ -8904,6 +8904,732 @@ async function preprocessProbe(source, command) {
 return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseLimit, databaseBytes, databaseText, databaseIn, databaseScript, databaseCopyScript, databaseSameScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
+// backends/pulse-c/pal-annotation-rules.ts
+const module_backends_pulse_c_pal_annotation_rules = (() => {
+/**
+ * How pulse-c's trust gate reads pal.h's annotations in the tokens of a preprocessed C file: which tokens start a PAL
+ * annotation, which tokens are left when those annotations are taken out, and where PAL's assert reads as C's. Each
+ * token arrives as its text and kind, and `values` holds, at a string literal's index, the value that literal holds, its
+ * escapes read; the rules read it there and nowhere else. The caller keeps each token's file and line, and puts back the
+ * tokens a plan names.
+ *
+ * `stringsFrom`, `palValue`, `closeFrom`, `palListFrom`, `gnuGroupEnd`, `digitsStartFrom`, `wordCharsFrom`,
+ * `isAnchorName`, `anchorFollows`, `c23GroupEnd`, `statementEnd` and `strippedFrom` are the specification. Those that
+ * recurse do so over the tokens or a name, so they run only in this file's proofs and tests; the loops below them
+ * compute the same.
+ */
+/** The text of the token at `i`, or "" past the last token. */
+//@ pure
+function textAt(tokens, i) {
+    //@ type i nat
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === textAt(tokens, i)
+    const one = tokens.slice(i, i + 1);
+    return one.length > 0 ? one[0].text : "";
+}
+/** The kind of the token at `i`, or "" past the last token. */
+//@ pure
+function kindAt(tokens, i) {
+    //@ type i nat
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === kindAt(tokens, i)
+    const one = tokens.slice(i, i + 1);
+    return one.length > 0 ? one[0].kind : "";
+}
+/** The value at `i` of `values`, or "" past its end. */
+//@ pure
+function valueAt(values, i) {
+    //@ type i nat
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === valueAt(values, i)
+    const one = values.slice(i, i + 1);
+    return one.length > 0 ? one[0] : "";
+}
+/** The texts of the tokens from `from` up to `to`, joined by single spaces. The callers join at most five. */
+//@ pure
+function joinedTexts(tokens, from, to) {
+    //@ type from nat
+    //@ type to nat
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === joinedTexts(tokens, from, to)
+    //@ decreases to - from
+    if (from >= to || from >= tokens.length)
+        return "";
+    if (from + 1 >= to || from + 1 >= tokens.length)
+        return textAt(tokens, from);
+    return textAt(tokens, from) + " " + joinedTexts(tokens, from + 1, to);
+}
+/** The values of the string literals from `i` on, adjacent ones joined as the compiler joins them, or "" when none is there. */
+//@ pure
+function stringsFrom(tokens, values, i) {
+    //@ type i nat
+    //@ decreases tokens.length - i
+    if (i < tokens.length && i < values.length && kindAt(tokens, i) === "string")
+        return valueAt(values, i) + stringsFrom(tokens, values, i + 1);
+    return "";
+}
+/** Whether an annotation's string is one PAL reads: it starts with `pal-`. */
+//@ pure
+function isPalValue(value) {
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === isPalValue(value)
+    return value.slice(0, 4) === "pal-";
+}
+/** The string of the PAL annotation at `at`, `annotate (` or `__annotate__ (` and string literals starting with `pal-`, or "" when none is there. */
+//@ pure
+function palValue(tokens, values, at) {
+    //@ type at nat
+    if (textAt(tokens, at) !== "annotate" && textAt(tokens, at) !== "__annotate__")
+        return "";
+    if (textAt(tokens, at + 1) !== "(")
+        return "";
+    return isPalValue(stringsFrom(tokens, values, at + 2)) ? stringsFrom(tokens, values, at + 2) : "";
+}
+/**
+ * The index of the bracket that closes the brackets open at `i`, `depth` of them, counting every kind of bracket alike,
+ * or 0 when none does. Read from a bracket with `depth` 0, a closing bracket is never at 0.
+ */
+//@ pure
+function closeFrom(tokens, i, depth) {
+    //@ type i nat
+    //@ type \result nat
+    //@ decreases tokens.length - i
+    if (i >= tokens.length)
+        return 0;
+    const text = textAt(tokens, i);
+    if (text === "(" || text === "[" || text === "{")
+        return closeFrom(tokens, i + 1, depth + 1);
+    if (text === ")" || text === "]" || text === "}") {
+        if (depth === 1)
+            return i;
+        return closeFrom(tokens, i + 1, depth - 1);
+    }
+    return closeFrom(tokens, i + 1, depth);
+}
+/** Where the annotation of the attribute at `index` starts: after `clang ::` in C23's attribute, at `index` in GNU's. */
+//@ pure
+function itemStart(index, isC23) {
+    //@ type index nat
+    //@ type \result nat
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === itemStart(index, isC23)
+    return isC23 ? index + 2 : index;
+}
+/**
+ * Whether the attribute list from `index` up to `to` holds only PAL annotations, each with its arguments and a comma
+ * between two of them: pal.h's annotations, which carry the contract and are nothing in a build. `isC23` reads C23's
+ * `clang::annotate` or `__clang__::annotate`.
+ */
+//@ pure
+function palListFrom(tokens, values, index, to, isC23) {
+    //@ type index nat
+    //@ type to nat
+    //@ decreases to - index
+    if (index >= to)
+        return true;
+    if (isC23 && textAt(tokens, index) !== "clang" && textAt(tokens, index) !== "__clang__")
+        return false;
+    if (isC23 && textAt(tokens, index + 1) !== "::")
+        return false;
+    if (palValue(tokens, values, itemStart(index, isC23)) === "")
+        return false;
+    const close = closeFrom(tokens, itemStart(index, isC23) + 1, 0);
+    // A close at or before the item's start is none: its brackets don't close.
+    if (close <= index || close >= to)
+        return false;
+    if (close + 1 >= to)
+        return palListFrom(tokens, values, close + 1, to, isC23);
+    if (textAt(tokens, close + 1) !== ",")
+        return false;
+    return palListFrom(tokens, values, close + 2, to, isC23);
+}
+/** Where the GNU attribute `__attribute__((…))` or `__attribute((…))` at `at` ends when it holds only PAL annotations: its last `)`, or 0. */
+//@ pure
+function gnuGroupEnd(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    if (textAt(tokens, at) !== "__attribute__" && textAt(tokens, at) !== "__attribute")
+        return 0;
+    if (textAt(tokens, at + 1) !== "(" || textAt(tokens, at + 2) !== "(")
+        return 0;
+    const inner = closeFrom(tokens, at + 2, 0);
+    const outer = closeFrom(tokens, at + 1, 0);
+    return outer === inner + 1 && at + 3 < inner && palListFrom(tokens, values, at + 3, inner, false) ? outer : 0;
+}
+/** Whether `c` is one character of a word as `\w` reads it: an ASCII letter, a digit or `_`. */
+//@ pure
+function isAnchorWordChar(c) {
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === isAnchorWordChar(c)
+    return c.length === 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** Whether `c` is one ASCII digit, as `\d` reads it. */
+//@ pure
+function isAnchorDigit(c) {
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === isAnchorDigit(c)
+    return c.length === 1 && "0123456789".indexOf(c) >= 0;
+}
+/** Where the run of digits that ends at `e` starts: `e` when the character before `e` is no digit. */
+//@ pure
+function digitsStartFrom(s, e) {
+    //@ type e nat
+    //@ type \result nat
+    //@ decreases e
+    if (e > 0 && isAnchorDigit(s.slice(e - 1, e)))
+        return digitsStartFrom(s, e - 1);
+    return e;
+}
+/** Whether every character of `s` from `k` up to `end` is a word character. */
+//@ pure
+function wordCharsFrom(s, k, end) {
+    //@ type k nat
+    //@ type end nat
+    //@ decreases end - k
+    if (k >= end)
+        return true;
+    if (!isAnchorWordChar(s.slice(k, k + 1)))
+        return false;
+    return wordCharsFrom(s, k + 1, end);
+}
+/** Whether `s` names one of pal.h's anchor functions, as `/^__pal_\w+_anchor_\d+$/` reads it. */
+//@ pure
+function isAnchorName(s) {
+    // The anchor name rule accepts a name exactly when it is the anchor prefix, then one or more word characters, then the anchor infix, then one or more digits
+    //@ ensures \result <==> exists(w: string, exists(d: string, s === "__pal_" + w + "_anchor_" + d && w.length >= 1 && forall(k: nat, k < w.length ==> isAnchorWordChar(w.slice(k, k + 1))) && d.length >= 1 && forall(k: nat, k < d.length ==> isAnchorDigit(d.slice(k, k + 1)))))
+    const d = digitsStartFrom(s, s.length);
+    if (d >= s.length || d < 15)
+        return false;
+    if (s.slice(0, 6) !== "__pal_" || s.slice(d - 8, d) !== "_anchor_")
+        return false;
+    return wordCharsFrom(s, 6, d - 8);
+}
+/** Whether the tokens after `at` are the anchor function pal.h puts after a C23 annotation: `void __pal_…_anchor_N ( void ) { }`. */
+//@ pure
+function anchorFollows(tokens, at) {
+    //@ type at nat
+    return textAt(tokens, at + 1) === "void" && isAnchorName(textAt(tokens, at + 2)) && joinedTexts(tokens, at + 3, at + 8) === "( void ) { }";
+}
+/**
+ * Where the C23 attribute `[[…]]` at `at` ends when it holds only PAL annotations: its last `]`, or the anchor function's
+ * last `}` when one follows it; 0 when it holds anything else.
+ */
+//@ pure
+function c23GroupEnd(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    if (textAt(tokens, at) !== "[" || textAt(tokens, at + 1) !== "[")
+        return 0;
+    const inner = closeFrom(tokens, at + 1, 0);
+    const outer = closeFrom(tokens, at, 0);
+    if (outer !== inner + 1 || at + 2 >= inner || !palListFrom(tokens, values, at + 2, inner, true))
+        return 0;
+    return anchorFollows(tokens, outer) ? outer + 7 : outer;
+}
+/**
+ * Where the statement pal.h's `_assert` or `_ghost_stmt` makes at `at` ends, `( { __attribute__((annotate("pal-assert",
+ * …))) { } } )` or the same with `pal-ghost-stmt`: its last `)`, or 0 when none is there.
+ */
+//@ pure
+function statementEnd(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    if (textAt(tokens, at) !== "(" || textAt(tokens, at + 1) !== "{")
+        return 0;
+    const group = gnuGroupEnd(tokens, values, at + 2);
+    if (group === 0)
+        return 0;
+    if (palValue(tokens, values, at + 5) !== "pal-assert" && palValue(tokens, values, at + 5) !== "pal-ghost-stmt")
+        return 0;
+    return joinedTexts(tokens, group + 1, group + 5) === "{ } } )" ? group + 4 : 0;
+}
+/** The plan's entry naming the token at `i`: its index. */
+//@ pure
+function entryOf(i) {
+    // Note: a call is the function itself, which the proofs of the functions that call it rely on.
+    //@ ensures \result === entryOf(i)
+    return i;
+}
+/**
+ * The plan for the tokens from `i` on, read left to right: a PAL statement is named by its first token's index alone, a
+ * GNU or C23 attribute that holds only PAL annotations is left out (with the anchor function after a C23 one), and
+ * every other token is named by its index.
+ */
+//@ pure
+function strippedFrom(tokens, values, i) {
+    //@ type i nat
+    //@ decreases tokens.length - i
+    if (i >= tokens.length)
+        return [];
+    const statement = statementEnd(tokens, values, i);
+    if (statement > i)
+        return [entryOf(i)].concat(strippedFrom(tokens, values, statement + 1));
+    const gnu = gnuGroupEnd(tokens, values, i);
+    if (gnu > i)
+        return strippedFrom(tokens, values, gnu + 1);
+    const c23 = c23GroupEnd(tokens, values, i);
+    if (c23 > i)
+        return strippedFrom(tokens, values, c23 + 1);
+    return [entryOf(i)].concat(strippedFrom(tokens, values, i + 1));
+}
+/** The values of the string literals from `at` on, joined: `stringsFrom`, as a loop. */
+function stringsAt(tokens, values, at) {
+    //@ type at nat
+    //@ type i nat
+    //@ ensures \result === stringsFrom(tokens, values, at)
+    let value = "";
+    let i = at;
+    let more = true;
+    while (more && i < tokens.length) {
+        //@ invariant more ==> value + stringsFrom(tokens, values, i) === stringsFrom(tokens, values, at)
+        //@ invariant !more ==> value === stringsFrom(tokens, values, at)
+        //@ decreases tokens.length - i + (more ? 1 : 0)
+        const kind = kindAt(tokens, i);
+        if (i < values.length && kind === "string") {
+            value = value + valueAt(values, i);
+            i = i + 1;
+        }
+        else
+            more = false;
+    }
+    return value;
+}
+/** The string of the PAL annotation at `at`, or "" when none is there. */
+function palAnnotationAt(tokens, values, at) {
+    //@ type at nat
+    // A token starts a PAL annotation exactly when it is an annotate keyword, an opening parenthesis follows, and the string literals after that join to a value that starts with pal-
+    //@ ensures \result === ((textAt(tokens, at) === "annotate" || textAt(tokens, at) === "__annotate__") && textAt(tokens, at + 1) === "(" && isPalValue(stringsFrom(tokens, values, at + 2)) ? stringsFrom(tokens, values, at + 2) : "")
+    //@ ensures \result === palValue(tokens, values, at)
+    if (textAt(tokens, at) !== "annotate" && textAt(tokens, at) !== "__annotate__")
+        return "";
+    if (textAt(tokens, at + 1) !== "(")
+        return "";
+    const value = stringsAt(tokens, values, at + 2);
+    return isPalValue(value) ? value : "";
+}
+/** The index of the bracket that closes the one at `at`, or 0 when none does: `closeFrom` from `at`, as a loop. */
+function closingAt(tokens, at) {
+    //@ type at nat
+    //@ type i nat
+    //@ type close nat
+    //@ type \result nat
+    //@ ensures \result === closeFrom(tokens, at, 0)
+    //@ ensures \result >= 0
+    let found = false;
+    let close = 0;
+    // The brackets opened and closed since `at`: the ones still open are the first less the second.
+    let opened = 0;
+    let closed = 0;
+    let i = at;
+    while (!found && i < tokens.length) {
+        //@ invariant !found ==> close === 0 && closeFrom(tokens, i, opened - closed) === closeFrom(tokens, at, 0)
+        //@ invariant found ==> close === closeFrom(tokens, at, 0)
+        //@ decreases tokens.length - i
+        const text = textAt(tokens, i);
+        if (text === "(" || text === "[" || text === "{")
+            opened = opened + 1;
+        else if (text === ")" || text === "]" || text === "}") {
+            if (opened === closed + 1) {
+                found = true;
+                close = i;
+            }
+            closed = closed + 1;
+        }
+        i = i + 1;
+    }
+    return close;
+}
+/** Whether the attribute list from `from` up to `to` holds only PAL annotations: `palListFrom`, as a loop. */
+function palListAt(tokens, values, from, to, isC23) {
+    //@ type from nat
+    //@ type to nat
+    //@ type index nat
+    //@ type next nat
+    //@ ensures \result === palListFrom(tokens, values, from, to, isC23)
+    let listed = true;
+    let index = from;
+    let more = index < to;
+    while (more) {
+        //@ invariant more === (listed && index < to)
+        //@ invariant (listed && palListFrom(tokens, values, index, to, isC23)) === palListFrom(tokens, values, from, to, isC23)
+        //@ decreases to - index
+        let next = index;
+        if (!isC23 || (textAt(tokens, index) === "clang" || textAt(tokens, index) === "__clang__") && textAt(tokens, index + 1) === "::") {
+            const item = itemStart(index, isC23);
+            const value = palAnnotationAt(tokens, values, item);
+            if (value !== "") {
+                const close = closingAt(tokens, item + 1);
+                if (close > index && close < to && (close + 1 >= to || textAt(tokens, close + 1) === ",")) {
+                    if (close + 1 < to)
+                        next = close + 2;
+                    else
+                        next = close + 1;
+                }
+            }
+        }
+        if (next === index) {
+            listed = false;
+            index = to;
+        }
+        else
+            index = next;
+        more = listed && index < to;
+    }
+    return listed;
+}
+/** Where the GNU attribute at `at` ends when it holds only PAL annotations, or 0: `gnuGroupEnd`, with its scans as loops. */
+function gnuGroupEndAt(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    //@ ensures \result === gnuGroupEnd(tokens, values, at)
+    if (textAt(tokens, at) !== "__attribute__" && textAt(tokens, at) !== "__attribute")
+        return 0;
+    if (textAt(tokens, at + 1) !== "(" || textAt(tokens, at + 2) !== "(")
+        return 0;
+    const inner = closingAt(tokens, at + 2);
+    const outer = closingAt(tokens, at + 1);
+    if (outer !== inner + 1 || at + 3 >= inner)
+        return 0;
+    const listed = palListAt(tokens, values, at + 3, inner, false);
+    return listed ? outer : 0;
+}
+/** Where the run of digits that ends `s` starts: `digitsStartFrom` from the end, as a loop. */
+function digitsStart(s) {
+    //@ type e nat
+    //@ type \result nat
+    //@ ensures \result === digitsStartFrom(s, s.length)
+    //@ ensures \result >= 0
+    let e = s.length;
+    let digit = e > 0 && isAnchorDigit(s.slice(e - 1, e));
+    while (e > 0 && digit) {
+        //@ invariant digit === (e > 0 && isAnchorDigit(s.slice(e - 1, e)))
+        //@ invariant digitsStartFrom(s, e) === digitsStartFrom(s, s.length)
+        //@ decreases e
+        e = e - 1;
+        digit = e > 0 && isAnchorDigit(s.slice(e - 1, e));
+    }
+    return e;
+}
+/** Whether every character of `s` from `k` up to `end` is a word character: `wordCharsFrom`, as a loop. */
+function allWordChars(s, k, end) {
+    //@ type k nat
+    //@ type end nat
+    //@ type j nat
+    //@ ensures \result === wordCharsFrom(s, k, end)
+    let all = true;
+    let j = k;
+    while (all && j < end) {
+        //@ invariant (all && wordCharsFrom(s, j, end)) === wordCharsFrom(s, k, end)
+        //@ decreases end - j
+        if (!isAnchorWordChar(s.slice(j, j + 1)))
+            all = false;
+        j = j + 1;
+    }
+    return all;
+}
+/** Whether `s` names one of pal.h's anchor functions: `isAnchorName`, with its scans as loops. */
+function anchorNameAt(s) {
+    //@ ensures \result === isAnchorName(s)
+    const d = digitsStart(s);
+    if (d >= s.length || d < 15)
+        return false;
+    if (s.slice(0, 6) !== "__pal_" || s.slice(d - 8, d) !== "_anchor_")
+        return false;
+    return allWordChars(s, 6, d - 8);
+}
+/** Whether pal.h's anchor function follows `at`: `anchorFollows`, with its scans as loops. */
+function anchorFollowsAt(tokens, at) {
+    //@ type at nat
+    //@ ensures \result === anchorFollows(tokens, at)
+    if (textAt(tokens, at + 1) !== "void")
+        return false;
+    const named = anchorNameAt(textAt(tokens, at + 2));
+    return named && joinedTexts(tokens, at + 3, at + 8) === "( void ) { }";
+}
+/** Where the C23 attribute at `at` ends when it holds only PAL annotations, or 0: `c23GroupEnd`, with its scans as loops. */
+function c23GroupEndAt(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    //@ ensures \result === c23GroupEnd(tokens, values, at)
+    if (textAt(tokens, at) !== "[" || textAt(tokens, at + 1) !== "[")
+        return 0;
+    const inner = closingAt(tokens, at + 1);
+    const outer = closingAt(tokens, at);
+    if (outer !== inner + 1 || at + 2 >= inner)
+        return 0;
+    const listed = palListAt(tokens, values, at + 2, inner, true);
+    if (!listed)
+        return 0;
+    const anchored = anchorFollowsAt(tokens, outer);
+    return anchored ? outer + 7 : outer;
+}
+/** Where the PAL statement at `at` ends, or 0: `statementEnd`, with its scans as loops. */
+function statementEndAt(tokens, values, at) {
+    //@ type at nat
+    //@ type \result nat
+    //@ ensures \result === statementEnd(tokens, values, at)
+    if (textAt(tokens, at) !== "(" || textAt(tokens, at + 1) !== "{")
+        return 0;
+    const group = gnuGroupEndAt(tokens, values, at + 2);
+    if (group === 0)
+        return 0;
+    const value = palAnnotationAt(tokens, values, at + 5);
+    if (value !== "pal-assert" && value !== "pal-ghost-stmt")
+        return 0;
+    return joinedTexts(tokens, group + 1, group + 5) === "{ } } )" ? group + 4 : 0;
+}
+/**
+ * The plan that takes pal.h's annotations out of `tokens`, so they read as a build reads them: the indexes of the tokens
+ * that stay, in order. Each GNU or C23 attribute that holds only PAL annotations is left out, with the anchor function
+ * pal.h puts after a C23 one, and the statement `_assert` or `_ghost_stmt` makes is named by its first token's index
+ * alone, where the caller puts the `((void)0)` it is in a build: the one index in the plan whose `statementEndAt` is
+ * past it.
+ */
+function strippedPlan(tokens, values) {
+    //@ type i nat
+    // The stripping plan lists, in increasing order, the index of each token outside every PAL annotation group and PAL statement, and the first index of each PAL statement
+    //@ ensures \result === strippedFrom(tokens, values, 0)
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k] >= 0 && \result[k] < tokens.length)
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k] < \result[k + 1])
+    const kept = [];
+    let i = 0;
+    while (i < tokens.length) {
+        //@ invariant kept.concat(strippedFrom(tokens, values, i)) === strippedFrom(tokens, values, 0)
+        //@ decreases tokens.length - i
+        const statement = statementEndAt(tokens, values, i);
+        if (statement > i) {
+            kept.push(i);
+            i = statement + 1;
+        }
+        else {
+            const gnu = gnuGroupEndAt(tokens, values, i);
+            if (gnu > i)
+                i = gnu + 1;
+            else {
+                const c23 = c23GroupEndAt(tokens, values, i);
+                if (c23 > i)
+                    i = c23 + 1;
+                else {
+                    kept.push(i);
+                    i = i + 1;
+                }
+            }
+        }
+    }
+    return kept;
+}
+/** Whether the token at `i` is the `__pal_c_assert` pal.h gives PAL, called: the trust gate reads it as `assert`. */
+//@ pure
+function palAssertAt(tokens, i) {
+    //@ type i nat
+    // PAL's assert reads as C's assert exactly at a PAL assert token that an opening parenthesis follows
+    //@ ensures \result <==> (textAt(tokens, i) === "__pal_c_assert" && textAt(tokens, i + 1) === "(")
+    return textAt(tokens, i) === "__pal_c_assert" && textAt(tokens, i + 1) === "(";
+}
+// The spot functions: exact answers on small token lists, each proved from the contracts above alone. They live here
+// because lsc writes a contract that names a helper of this file into an importing module with those helpers
+// unqualified and without their module, so a spot in pal-annotation-rules.test.ts can't build. The refuted spots there
+// claim wrong answers from these.
+/** A token that isn't a string literal. */
+//@ pure
+function word(text) {
+    // Note: a call is the function itself, which the spots' proofs rely on.
+    //@ ensures \result === word(text)
+    return { text: text, kind: "identifier" };
+}
+/** A string literal that holds `value`, written with no escape. */
+//@ pure
+function literal(value) {
+    // Note: a call is the function itself, which the spots' proofs rely on.
+    //@ ensures \result === literal(value)
+    return { text: "\"" + value + "\"", kind: "string" };
+}
+/** The values of `tokens`' string literals from `i` on, written with no escape, and "" for every other token. */
+//@ pure
+function quotedValuesFrom(tokens, i) {
+    //@ type i nat
+    //@ decreases tokens.length - i
+    if (i >= tokens.length)
+        return [];
+    const text = tokens[i].text;
+    const value = tokens[i].kind === "string" && text.length >= 2 ? text.slice(1, text.length - 1) : "";
+    return [value].concat(quotedValuesFrom(tokens, i + 1));
+}
+/** The values of `tokens`' string literals, written with no escape, at their indexes, and "" at every other token's. */
+//@ pure
+function quotedValues(tokens) {
+    // Note: a call is the function itself, which the spots' proofs rely on.
+    //@ ensures \result === quotedValues(tokens)
+    return quotedValuesFrom(tokens, 0);
+}
+// pdd_spot: annotate, a parenthesis and a string starting with pal- read as that annotation.
+//@ ensures \result === "pal-requires"
+function spotAnnotation() {
+    const tokens = [word("annotate"), word("("), literal("pal-requires"), word(")")];
+    return palAnnotationAt(tokens, quotedValues(tokens), 0);
+}
+// pdd_spot: __annotate__ reads the same, its adjacent strings joined.
+//@ ensures \result === "pal-ensures"
+function spotJoinedStrings() {
+    const tokens = [word("__annotate__"), word("("), literal("pal-"), literal("ensures"), word(","), word("1"), word(")")];
+    return palAnnotationAt(tokens, quotedValues(tokens), 0);
+}
+// pdd_spot: an empty stretch of tokens joins to no text.
+//@ ensures \result === ""
+function spotJoinedTextsEmpty() {
+    return joinedTexts([word("a")], 0, 0);
+}
+// pdd_spot: an annotation whose string doesn't start with pal- is none of PAL's.
+//@ ensures \result === ""
+function spotOtherAnnotation() {
+    const tokens = [word("annotate"), word("("), literal("hot"), word(")")];
+    return palAnnotationAt(tokens, quotedValues(tokens), 0);
+}
+// pdd_spot: annotate without its parenthesis is no annotation.
+//@ ensures \result === ""
+function spotAnnotateWithoutParenthesis() {
+    const tokens = [word("annotate"), literal("pal-requires")];
+    return palAnnotationAt(tokens, quotedValues(tokens), 0);
+}
+// pdd_spot: pal.h's anchor name reads as one.
+//@ ensures \result === true
+function spotAnchorName() {
+    return anchorNameAt("__pal_requires_anchor_12");
+}
+// pdd_spot: an anchor name whose word holds A, Z, a, z, 0, 9 and _ and whose counter holds 0 and 9 reads as one.
+//@ ensures \result === true
+function spotAnchorNameEdgeCharacters() {
+    return anchorNameAt("__pal_AZaz09__anchor_09");
+}
+// pdd_spot: an anchor name with no word between __pal_ and _anchor_ doesn't.
+//@ ensures \result === false
+function spotAnchorNameWithoutWord() {
+    return anchorNameAt("__pal__anchor_1");
+}
+// pdd_spot: an anchor name that ends in a letter doesn't.
+//@ ensures \result === false
+function spotAnchorNameEndingInLetter() {
+    return anchorNameAt("__pal_x_anchor_1a");
+}
+// pdd_spot: a name that starts _pal_ rather than __pal_ is no anchor name.
+//@ ensures \result === false
+function spotAnchorNameWithoutPrefix() {
+    return anchorNameAt("_pal__x_anchor_1");
+}
+// pdd_spot: a name with no _anchor_ before its digits is no anchor name.
+//@ ensures \result === false
+function spotAnchorNameWithoutInfix() {
+    return anchorNameAt("__pal_x_other__1");
+}
+// pdd_spot: a name whose word holds a dash is no anchor name.
+//@ ensures \result === false
+function spotAnchorNameWithDash() {
+    return anchorNameAt("__pal_x-y_anchor_1");
+}
+// pdd_spot: a name with no digits after _anchor_ is no anchor name.
+//@ ensures \result === false
+function spotAnchorNameWithoutDigits() {
+    return anchorNameAt("__pal_x_anchor_");
+}
+// pdd_spot: a GNU attribute holding only a PAL annotation goes, and the declaration around it stays.
+//@ ensures \result === [0, 10, 11]
+function spotGnuAttributeGoes() {
+    const tokens = [word("int"), word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(")"), word(")"), word("f"), word(";")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a GNU attribute holding two PAL annotations goes whole.
+//@ ensures \result === [14]
+function spotTwoAnnotationsGo() {
+    const tokens = [word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(","), word("annotate"), word("("), literal("pal-ensures"), word(")"), word(")"), word(")"), word("x")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a GNU attribute mixing a PAL annotation with another attribute stays whole.
+//@ ensures \result === [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+function spotMixedAttributeStays() {
+    const tokens = [word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(","), word("noinline"), word(")"), word(")")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a GNU attribute whose brackets never close stays whole.
+//@ ensures \result === [0, 1, 2, 3, 4, 5, 6, 7]
+function spotUnclosedAttributeStays() {
+    const tokens = [word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(")")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a C23 attribute holding a PAL annotation goes with the anchor function after it.
+//@ ensures \result === [17]
+function spotC23AttributeAndAnchorGo() {
+    const tokens = [word("["), word("["), word("clang"), word("::"), word("annotate"), word("("), literal("pal-type"), word(")"), word("]"), word("]"), word("void"), word("__pal_type_anchor_7"), word("("), word("void"), word(")"), word("{"), word("}"), word("int")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a C23 attribute holding a PAL annotation goes, and a function after it that isn't an anchor stays.
+//@ ensures \result === [10, 11, 12, 13, 14, 15, 16]
+function spotC23AttributeBeforeFunction() {
+    const tokens = [word("["), word("["), word("clang"), word("::"), word("annotate"), word("("), literal("pal-type"), word(")"), word("]"), word("]"), word("void"), word("g"), word("("), word("void"), word(")"), word("{"), word("}")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: the statement pal.h's _assert makes becomes ((void)0) at its first token, and the semicolon after it stays.
+//@ ensures \result === [0, 17]
+function spotAssertStatementPlaces() {
+    const tokens = [word("("), word("{"), word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-assert"), word(","), word("1"), word(")"), word(")"), word(")"), word("{"), word("}"), word("}"), word(")"), word(";")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: of those two entries, the statement's ends at its last ), where the caller puts ((void)0), and the semicolon's ends nowhere.
+//@ ensures \result === [16, 0]
+function spotAssertStatementEnds() {
+    const tokens = [word("("), word("{"), word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-assert"), word(","), word("1"), word(")"), word(")"), word(")"), word("{"), word("}"), word("}"), word(")"), word(";")];
+    const values = quotedValues(tokens);
+    return [statementEndAt(tokens, values, 0), statementEndAt(tokens, values, 17)];
+}
+// pdd_spot: the statement pal.h's _ghost_stmt makes ends at its last ), as _assert's does.
+//@ ensures \result === [16, 0]
+function spotGhostStatementEnds() {
+    const tokens = [word("("), word("{"), word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-ghost-stmt"), word(","), word("1"), word(")"), word(")"), word(")"), word("{"), word("}"), word("}"), word(")"), word(";")];
+    const values = quotedValues(tokens);
+    return [statementEndAt(tokens, values, 0), statementEndAt(tokens, values, 17)];
+}
+// pdd_spot: a statement-shaped block whose attribute holds another PAL annotation is no PAL statement: its attribute goes and the rest stays.
+//@ ensures \result === [0, 1, 11, 12, 13, 14, 15]
+function spotStatementShapedOtherAnnotation() {
+    const tokens = [word("("), word("{"), word("__attribute__"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(")"), word(")"), word("{"), word("}"), word("}"), word(")"), word(";")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: the __attribute spelling of a GNU attribute holding only a PAL annotation goes too.
+//@ ensures \result === [9]
+function spotShortAttributeSpellingGoes() {
+    const tokens = [word("__attribute"), word("("), word("("), word("annotate"), word("("), literal("pal-requires"), word(")"), word(")"), word(")"), word("x")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a C23 attribute naming __clang__::annotate goes as clang::annotate does.
+//@ ensures \result === [10]
+function spotUnderscoredClangGoes() {
+    const tokens = [word("["), word("["), word("__clang__"), word("::"), word("annotate"), word("("), literal("pal-type"), word(")"), word("]"), word("]"), word("int")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a C23 attribute mixing a PAL annotation with another attribute stays whole.
+//@ ensures \result === [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+function spotC23MixedAttributeStays() {
+    const tokens = [word("["), word("["), word("clang"), word("::"), word("annotate"), word("("), literal("pal-type"), word(")"), word(","), word("nodiscard"), word("]"), word("]"), word("int")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: a GNU attribute with an empty list holds no PAL annotation and stays.
+//@ ensures \result === [0, 1, 2, 3, 4, 5]
+function spotEmptyAttributeStays() {
+    const tokens = [word("__attribute__"), word("("), word("("), word(")"), word(")"), word("x")];
+    return strippedPlan(tokens, quotedValues(tokens));
+}
+// pdd_spot: __pal_c_assert called reads as assert.
+//@ ensures \result === true
+function spotPalAssert() {
+    return palAssertAt([word("__pal_c_assert"), word("("), word("x"), word(")")], 0);
+}
+// pdd_spot: __pal_c_assert as the last token, never called, doesn't.
+//@ ensures \result === false
+function spotPalAssertNotCalled() {
+    return palAssertAt([word("x"), word("__pal_c_assert")], 1);
+}
+return { textAt, kindAt, valueAt, joinedTexts, stringsFrom, isPalValue, palValue, closeFrom, itemStart, palListFrom, gnuGroupEnd, isAnchorWordChar, isAnchorDigit, digitsStartFrom, wordCharsFrom, isAnchorName, anchorFollows, c23GroupEnd, statementEnd, entryOf, strippedFrom, stringsAt, palAnnotationAt, closingAt, palListAt, gnuGroupEndAt, digitsStart, allWordChars, anchorNameAt, anchorFollowsAt, c23GroupEndAt, statementEndAt, strippedPlan, palAssertAt, spotAnnotation, spotJoinedStrings, spotJoinedTextsEmpty, spotOtherAnnotation, spotAnnotateWithoutParenthesis, spotAnchorName, spotAnchorNameEdgeCharacters, spotAnchorNameWithoutWord, spotAnchorNameEndingInLetter, spotAnchorNameWithoutPrefix, spotAnchorNameWithoutInfix, spotAnchorNameWithDash, spotAnchorNameWithoutDigits, spotGnuAttributeGoes, spotTwoAnnotationsGo, spotMixedAttributeStays, spotUnclosedAttributeStays, spotC23AttributeAndAnchorGo, spotC23AttributeBeforeFunction, spotAssertStatementPlaces, spotAssertStatementEnds, spotGhostStatementEnds, spotStatementShapedOtherAnnotation, spotShortAttributeSpellingGoes, spotUnderscoredClangGoes, spotC23MixedAttributeStays, spotEmptyAttributeStays, spotPalAssert, spotPalAssertNotCalled };
+})();
+
 // backends/pulse-c/preprocessed.ts
 const module_backends_pulse_c_preprocessed = (() => {
 /**
@@ -8912,9 +9638,10 @@ const module_backends_pulse_c_preprocessed = (() => {
  * one as PAL reads it (clang with C2PULSE and PAL's own flags, the spec headers preincluded) and one as the build
  * compiles it, and compares what PAL proved in them; it finds `_pal_admit` and every other annotation in the first,
  * however a macro spelled it. Declarations are matched by the names they declare, never by the files the line markers
- * name, since a `#line` directive can rename those. It imports only Node's own modules, since the committed trust gate
- * carries it.
+ * name, since a `#line` directive can rename those. It imports only Node's own modules and the repository's own files,
+ * since the committed trust gate carries it.
  */
+const { palAnnotationAt, palAssertAt, statementEndAt, strippedPlan } = module_backends_pulse_c_pal_annotation_rules;
 const digraphs = { "<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##" };
 const tokenPattern = /\s+|((?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|((?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|([A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*)|(\.?\d(?:[eEpP][+-]|[\w.'])*)|(%:%:|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[*/%+\-&^|]=|##|<:|:>|<%|%>|%:|::|\S)/gy;
 /** The tokens of one line of C, each placed at `file` and `line`. */
@@ -9189,108 +9916,60 @@ function matching(tokens, at) {
     }
     return -1;
 }
-/** Whether `tokens` from `at` is `annotate (` or `__annotate__ (` and a string, and the string's value. */
-function annotationAt(tokens, at) {
-    const name = tokens[at]?.text;
-    if ((name !== "annotate" && name !== "__annotate__") || tokens[at + 1]?.text !== "(")
-        return undefined;
-    return stringAt(tokens, at + 2)?.value;
+/**
+ * The value of each string literal pal-annotation-rules.ts reads, at its index: the literals in the run right after
+ * each `annotate (` or `__annotate__ (`, the only ones the rules read and the ones read before, decoded as before;
+ * "" at every other index, so no other literal is decoded.
+ */
+function literalValues(tokens) {
+    const values = tokens.map(() => "");
+    for (let at = 0; at + 1 < tokens.length; at++) {
+        const name = tokens[at].text;
+        if ((name !== "annotate" && name !== "__annotate__") || tokens[at + 1].text !== "(")
+            continue;
+        for (let k = at + 2; tokens[k]?.kind === "string"; k++)
+            values[k] = literalValue(tokens[k].text);
+    }
+    return values;
 }
 /** Every `annotate` attribute whose string starts with `pal-` in `tokens`, those a `#pragma` line carries included: PAL reads each by that string. */
 function palAnnotations(tokens) {
     const found = [];
     const scan = (list) => {
+        const values = literalValues(list);
         for (const [index, token] of list.entries()) {
             if (token.kind === "pragma")
                 scan(token.pragma ?? []);
-            const value = annotationAt(list, index);
-            if (value?.startsWith("pal-"))
+            const value = palAnnotationAt(list, values, index);
+            if (value !== "")
                 found.push({ value, token });
         }
     };
     scan(tokens);
     return found;
 }
-/**
- * Whether the attribute list between `from` and `to` (exclusive, inside the attribute's brackets) holds only `annotate`
- * attributes whose strings start with `pal-`: pal.h's annotations, which carry the contract and expand to nothing in a
- * build. `scoped` reads C23's `clang::annotate`.
- */
-function onlyPalAnnotations(tokens, from, to, scoped) {
-    let index = from;
-    let items = 0;
-    while (index < to) {
-        let at = index;
-        if (scoped) {
-            if (!["clang", "__clang__"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "::")
-                return false;
-            at += 2;
-        }
-        if (!annotationAt(tokens, at)?.startsWith("pal-"))
-            return false;
-        const close = matching(tokens, at + 1);
-        if (close < 0 || close >= to)
-            return false;
-        items++;
-        index = close + 1;
-        if (index < to && tokens[index]?.text !== ",")
-            return false;
-        if (index < to)
-            index++;
-    }
-    return items > 0;
-}
 const synthetic = (texts, at) => texts.map(text => ({ text, kind: /^\d/.test(text) ? "number" : "punctuator", file: at.file, line: at.line }));
 /**
  * `tokens` as PAL reads them with pal.h's annotations taken out, so they read as the build reads them: each
  * `__attribute__((annotate("pal-…")))` and `[[clang::annotate("pal-…")]]` goes, with the anchor function pal.h puts after
  * the second (`_include_pulse`, `_let`, `_type`), and the statement `_assert` and `_ghost_stmt` make becomes the
- * `((void)0)` they are in a build. An attribute list that mixes a `pal-` annotation with anything else stays.
+ * `((void)0)` they are in a build, at that statement's file and line. An attribute list that mixes a `pal-` annotation
+ * with anything else stays. Which tokens stay is pal-annotation-rules.ts's plan, and each token kept is the one given.
  */
 function withoutPalAnnotations(tokens) {
     const kept = [];
-    const gnuGroup = (at) => {
-        if (!["__attribute__", "__attribute"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "(" || tokens[at + 2]?.text !== "(")
-            return -1;
-        const inner = matching(tokens, at + 2);
-        const outer = matching(tokens, at + 1);
-        return inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, at + 3, inner, false) ? outer : -1;
-    };
-    for (let index = 0; index < tokens.length; index++) {
-        const token = tokens[index];
-        // ({ __attribute__((annotate("pal-assert", n))) {} }), a statement in PAL's reading and ((void)0) in the build's.
-        if (token.text === "(" && tokens[index + 1]?.text === "{") {
-            const group = gnuGroup(index + 2);
-            const value = group > 0 ? annotationAt(tokens, index + 5) : undefined;
-            if (group > 0 && (value === "pal-assert" || value === "pal-ghost-stmt") && tokens.slice(group + 1, group + 5).map(next => next.text).join(" ") === "{ } } )") {
-                kept.push(...synthetic(["(", "(", "void", ")", "0", ")"], token));
-                index = group + 4;
-                continue;
-            }
-        }
-        const group = gnuGroup(index);
-        if (group > 0) {
-            index = group;
-            continue;
-        }
-        if (token.text === "[" && tokens[index + 1]?.text === "[") {
-            const inner = matching(tokens, index + 1);
-            const outer = matching(tokens, index);
-            if (inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, index + 2, inner, true)) {
-                index = outer;
-                const anchor = tokens.slice(index + 1, index + 8).map(next => next.text);
-                if (anchor[0] === "void" && /^__pal_\w+_anchor_\d+$/.test(anchor[1] ?? "") && anchor.slice(2).join(" ") === "( void ) { }")
-                    index += 7;
-                continue;
-            }
-        }
-        kept.push(token);
+    const values = literalValues(tokens);
+    for (const at of strippedPlan(tokens, values)) {
+        if (statementEndAt(tokens, values, at) > at)
+            kept.push(...synthetic(["(", "(", "void", ")", "0", ")"], tokens[at]));
+        else
+            kept.push(tokens[at]);
     }
     return kept;
 }
 /** The tokens with each `__pal_c_assert (x)`, the assert pal.h gives PAL, read as `assert (x)`. */
 function withPalAssert(tokens) {
-    return tokens.map((token, index) => token.text === "__pal_c_assert" && tokens[index + 1]?.text === "(" ? { ...token, text: "assert" } : token);
+    return tokens.map((token, index) => palAssertAt(tokens, index) ? { ...token, text: "assert" } : token);
 }
 /** The probe an assert expansion is read from: `assert(pddKitAssertProbe)` alone on line `assertProbeLine`. */
 const assertProbeExpression = "pdd_kit_assert_probe_expression";
