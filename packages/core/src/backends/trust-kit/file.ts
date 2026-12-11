@@ -8,6 +8,8 @@ import { containedWrites, NativeModuleMismatch, NativeModuleMissing, type Contai
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
+import { lscLockFile, lscLockName } from "../lemmascript/lsc-lock.ts";
+import { trustGateFolder } from "./folder.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
@@ -22,8 +24,9 @@ export type GateBackend = (typeof gateBackends)[number];
 export const trustGateFile = "trust-gate.mjs";
 /** Lean's audit program, which the LemmaScript gate runs from beside the trust gate. */
 export const auditProgramFile = "PddKitAudit.lean";
-/** Where a project commits them: under .github/, beside its CI workflows. */
-export const trustGateFolder = ".github/pdd-kit";
+// Where a project commits them, in a module of its own that imports nothing, so the scripts that only need the folder
+// (lsc's install lines) read no more than it.
+export { trustGateFolder };
 /**
  * Verus's own CI script before the gate served Verus too. pdd-kit never removes it: one that looks like pdd-kit wrote it
  * may hold checks a project added, so the person removes it, and the gate isn't current while it is there.
@@ -194,11 +197,17 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   return `${header}${head}\n\n${scopes.join("\n\n")}\n\n${run}`;
 }
 
-/** What a project commits for `backends`: the trust gate, and for LemmaScript Lean's audit program beside it. */
+/**
+ * What a project commits for `backends`: the trust gate, and for LemmaScript Lean's audit program beside it and the
+ * lockfile CI installs the pinned lsc from.
+ */
 const committed = async (backends: ReadonlySet<GateBackend>) => new Map<string, string>([
   [trustGateFile, await trustGateScript(backends)],
-  ...backends.has("lemmascript") ? [[auditProgramFile, await readFile(leanAuditProgram, "utf8")] as [string, string]] : [],
+  ...backends.has("lemmascript") ? [[auditProgramFile, await readFile(leanAuditProgram, "utf8")], [lscLockName, await readFile(lscLockFile, "utf8")]] as [string, string][] : [],
 ]);
+
+/** `names` as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+const listed = (names: readonly string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
 
 /** The folder a project at or above `folder` commits its trust gate in: .github/pdd-kit/ of the nearest folder with a .git. */
 export function trustGateFolderOf(folder: string): string {
@@ -236,7 +245,7 @@ export async function trustGateState(folder: string, backend: GateBackend): Prom
 
 /** The `linked` state of `folder`'s trust gate when a link is on the way to its files, said with the link, or nothing. */
 async function linkedGate(folder: string, backend: GateBackend): Promise<GateState | undefined> {
-  for (const name of [trustGateFile, auditProgramFile]) {
+  for (const name of [trustGateFile, auditProgramFile, lscLockName]) {
     const linked = await linkOnTheWay(folder, join(folder, name));
     if (linked !== undefined) return { state: "linked", ...linked, served: new Set(), wanted: new Set([backend]), retired: false };
   }
@@ -380,7 +389,7 @@ async function writeThrough(handles: ContainedWrites, folder: string, backend: G
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {
     text: [
-      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => printedPath(join(folder, name))).join(" and ")} for ${serving}.`,
+      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${listed([...files.keys()].map(name => printedPath(join(folder, name))))} for ${serving}.`,
       ...gate.retired ? [retiredAdvice(folder, gate.wanted.has("verus"))] : [],
       `Commit ${files.size > 1 ? "them" : "it"}${ciFolder}: each backend's CI step runs \`node ${trustGateFolder}/${trustGateFile} <backend> …\`, and \`pdd-kit tool <backend> trust\` decides alike.`,
     ].join("\n"),

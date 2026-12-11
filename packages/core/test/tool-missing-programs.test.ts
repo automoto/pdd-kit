@@ -30,7 +30,7 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
     [["verus", "report", "--crate", home], /^verus report couldn't run: cargo isn't installed or isn't on PATH \(.+\)\. Install Rust with rustup; pdd-setup installs the toolchain Verus pins\.\n$/],
     [["verus", "build", "--crate", home], /^verus build couldn't run: cargo isn't installed or isn't on PATH /],
     // The pinned lsc isn't in the tools folder, and npm, which installs it there, isn't on PATH.
-    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed, and installing it into \S+ failed: `npm install [^`]+` could not start: .+ or install it with pdd-setup\. Then run this again\.\n$/],
+    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed, and installing it into \S+ failed: `npm ci [^`]+` could not start: .+ or install it with pdd-setup\. Then run this again\.\n$/],
     [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which clones PAL at [0-9a-f]{40} and builds it\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
     [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-setup, which builds pal-csharp's palcs at its pin\.\n$/],

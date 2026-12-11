@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { Project, ts } from "ts-morph";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin, lscTsMorph, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { lscLockFile } from "../src/backends/lemmascript/lsc-lock.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -520,9 +521,11 @@ test("the check loads only the ts-morph of the pinned lemmascript package in pdd
     try {
         const file = join(root, "unit.ts");
         await writeFile(file, "export function add(xs: number[]): number {\n  xs.push(1);\n  return 0;\n}\n");
-        /** The pinned lemmascript package as npm installs it in `folder`, with ts-morph beside it when `morph`; returns the folder. */
+        /** The pinned lemmascript package as npm installs it in `folder` from the pinned lockfile, with ts-morph beside it when `morph`; returns the folder. */
         const install = async (folder: string, morph: boolean) => {
             const pkg = join(root, folder, "node_modules", "lemmascript");
+            await mkdir(join(root, folder), { recursive: true });
+            await writeFile(join(root, folder, "package-lock.json"), await readFile(lscLockFile));
             await mkdir(join(pkg, "tools", "dist"), { recursive: true });
             await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
             await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n");
@@ -564,9 +567,11 @@ test("lsc gen and the check both take lsc from pdd-kit's own install of the pin,
     const root = await realpath(temporary("pdd-kit-lsc-decoy-"));
     const before = { cwd: process.cwd(), path: process.env.PATH, tools: process.env.PDD_KIT_TOOLS_HOME, lemmascript: process.env.LEMMASCRIPT };
     try {
-        /** A lemmascript package at the pin as npm installs it in `folder`, whose lsc runs `script`, with ts-morph beside it. */
+        /** A lemmascript package at the pin as npm installs it in `folder` from the pinned lockfile, whose lsc runs `script`, with ts-morph beside it. */
         const install = async (folder: string, script: string) => {
             const pkg = join(folder, "node_modules", "lemmascript");
+            await mkdir(folder, { recursive: true });
+            await writeFile(join(folder, "package-lock.json"), await readFile(lscLockFile));
             await mkdir(join(pkg, "tools", "dist"), { recursive: true });
             await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
             await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\n${script}\n`, { mode: 0o755 });

@@ -89,7 +89,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | --- | --- | --- |
 | Verus, its Rust toolchain, rustup and the Z3 Verus bundles | `src/backends/verus/release.ts` | `verusRelease`, `verusRustPin`, `verusRustSrcPin`, `verusRustToolsPin`, `rustupPin`, `verusZ3` |
 | Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
-| LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin` |
+| LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin`, `lscLock` (the SHA-256 of `lsc-lock.json`) |
 | PAL, and the LLVM it builds with | `src/backends/pulse-c/pal.ts`, `src/backends/pulse-c/llvm.ts` | `palPin`, `palLlvmMajor`, `palLlvmAptKey`, `palLlvmDarwinX64`, `palWindowsSources` |
 | pal-csharp, the F\* it builds and its Z3s, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `fstarReleases`, `fstarDarwinLibraries`, `fstarLicenseInputs`, `karamelPin` |
@@ -124,6 +124,16 @@ To move a proof tool to a new release, follow these steps:
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
 1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
+1. For LemmaScript, also write the lockfile again. PDD Kit installs `lsc` with `npm ci` from `src/backends/lemmascript/lsc-lock.json`, so every package that `lemmascript` pulls in is pinned too:
+
+   ```bash
+   cd "$(mktemp -d)"
+   printf '{"name":"pdd-kit-lsc","private":true,"dependencies":{"lemmascript":"VERSION"}}\n' > package.json
+   npm install --package-lock-only --no-audit --no-fund
+   ```
+
+   Replace `VERSION` with the new `lscPin.version`. Copy the `package-lock.json` that this writes to `src/backends/lemmascript/lsc-lock.json`, and set `lscLock.sha256` to its SHA-256. Then run `node bin/pdd-kit.mjs tool lemmascript trust-gate`, which copies the lockfile to `.github/pdd-kit/lemmascript-lock.json`, where CI installs `lsc` from.
+
 1. Open the pull request. A pin change runs the `tools` workflow. It builds, on every platform, each family whose scripts read the pin, and smoke-tests it there.
 
 A skill never names the version, so no skill changes.

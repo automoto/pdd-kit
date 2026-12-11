@@ -101,7 +101,14 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/lemmascript/lsc.ts",
     "symbol": "<module>",
-    "count": 2,
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "lscInstallLinesFrom",
+    "count": 5,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {

@@ -4,7 +4,7 @@
 #
 # PLATFORM=<key> (linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64) stages:
 #   $OUT/lean-<version>-<platform>/             an ELAN_HOME: elan, its proxies and the pinned Lean toolchain
-#   $OUT/lemmascript-<version>-<platform>/      lsc's npm package, installed from the recorded lockfile
+#   $OUT/lemmascript-<version>-<platform>/      lsc's npm package, installed from the lockfile the core pins
 # PLATFORM=win32-arm64 stages nothing: neither Lean nor elan has an ARM64 Windows release.
 #
 # PLATFORM=any stages the platform-independent row, in parts of at most PART_BYTES of files each (default 1.75 GiB),
@@ -163,25 +163,17 @@ stage_lean() {
 }
 
 stage_lemmascript() {
-  local stage="$OUT/lemmascript-$lsc_version-$PLATFORM" lock="$here/lemmascript-$lsc_version.package-lock.json"
-  [ -f "$lock" ] || fail "no lockfile for lemmascript $lsc_version: write $lock with npm install --package-lock-only from lemmascript-package.json"
-  node -e '
-    const lock = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-    const found = lock.packages["node_modules/lemmascript"]?.version;
-    if (found !== process.argv[2]) { console.error(`the lockfile holds lemmascript ${found}, not the pinned ${process.argv[2]}`); process.exit(1); }
-  ' "$lock" "$lsc_version"
+  local stage="$OUT/lemmascript-$lsc_version-$PLATFORM" lock="$repo/packages/core/src/backends/lemmascript/lsc-lock.json" lock_script
   rm -rf "$stage"
   mkdir -p "$stage"
-  node -e '
-    const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-    pkg.dependencies = { lemmascript: process.argv[3] };
-    require("fs").writeFileSync(process.argv[2], JSON.stringify(pkg, null, 2) + "\n");
-  ' "$here/lemmascript-package.json" "$stage/package.json" "$lsc_version"
-  cp "$lock" "$stage/package-lock.json"
-  # Fetch and install in one: npm ci takes every package from the lockfile, each checked against its integrity, and
-  # runs none of their scripts.
+  # The folder as pdd-kit's own install of lsc makes it, so pdd-kit's check takes it: the lockfile the core pins, checked
+  # against its SHA-256 (lscLock) and written as package-lock.json with the package.json it belongs to, then npm ci, which
+  # takes every package from the lockfile, each checked against its integrity, and runs none of their scripts. Both files
+  # stay: the check reads package-lock.json. The script is read into a variable of its own, so set -e stops the build
+  # when it can't be read, and imported by its file:// URL, which Node's import() needs on Windows.
+  lock_script="$(node -e 'import(require("node:url").pathToFileURL(process.argv[1]).href).then(m => process.stdout.write(m.lscLockScript))' "$(native "$repo/packages/core/src/backends/lemmascript/lsc-lock.ts")")"
+  node -e "$lock_script" -- "$(native "$lock")" "$(native "$stage")"
   (cd "$stage" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
-  rm "$stage/package.json" "$stage/package-lock.json"
   if on_windows; then [ -f "$stage/node_modules/.bin/lsc.cmd" ] || fail "npm installed no lsc.cmd"
   else [ -x "$stage/node_modules/.bin/lsc" ] || fail "npm installed no lsc"; fi
   mkdir -p "$stage/licenses/npm"
@@ -189,7 +181,7 @@ stage_lemmascript() {
   family record "$stage" "$stage.inputs.json" "$(node -e '
     const [p, v, lock, sha] = process.argv.slice(1);
     console.log(JSON.stringify({ tool: "lemmascript", version: v, platform: p, inputs: [
-      { name: lock, url: "https://github.com/githubnext/pdd-kit/blob/main/scripts/tools/lean/" + lock, sha256: sha },
+      { name: lock, url: "https://github.com/githubnext/pdd-kit/blob/main/packages/core/src/backends/lemmascript/" + lock, sha256: sha },
     ], uses: [] }));' "$PLATFORM" "$lsc_version" "$(basename "$lock")" "$(family sha256 "$lock")")"
 }
 

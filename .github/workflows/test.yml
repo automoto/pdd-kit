@@ -86,10 +86,67 @@ jobs:
           unset path_left path_kept path_folder
           system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
           lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
-          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac
-          mkdir -p -- "$lsc_home"
-          cd -- "$lsc_home"
-          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
+          lsc_lock="$(node -e '\''process.stdout.write(require("node:path").resolve(process.argv[1]))'\'' -- .github/pdd-kit/lemmascript-lock.json)"
+          lsc_new="$(node -e '\''const { mkdirSync, mkdtempSync } = require("node:fs");
+          const home = process.argv[1];
+          mkdirSync(require("node:path").dirname(home), { recursive: true, mode: 0o700 });
+          process.stdout.write(mkdtempSync(home + ".new-"));'\'' -- "$lsc_home")"
+          lsc_stage="$lsc_new"
+          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_stage="$(system_run cygpath -u -- "$lsc_new")" ;; esac
+          trap '\''rm -rf -- "$lsc_stage"'\'' EXIT
+          cd -- "$lsc_stage"
+          node -e '\''const { createHash } = require("node:crypto");
+          const { mkdirSync, writeFileSync } = require("node:fs");
+          const { join } = require("node:path");
+          const [lock, folder] = process.argv.slice(1);
+          const again = "; writing the trust gate again with PDD Kit writes the copy beside it again";
+          let text;
+          const readLock = path => {
+            const fs = require("node:fs");
+            let fd;
+            try { fd = fs.openSync(path, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); } catch (error) { return error.code === "ENOENT" ? "missing" : "unread"; }
+            try {
+              const stat = fs.fstatSync(fd);
+              if (!stat.isFile() || stat.size > 4194304) return "unread";
+              const bytes = Buffer.alloc(stat.size);
+              let read = 0;
+              for (let count = 1; read < bytes.length && count > 0; read += count) count = fs.readSync(fd, bytes, read, bytes.length - read, read);
+              return bytes.subarray(0, read);
+            } catch { return "unread"; } finally { fs.closeSync(fd); }
+          };
+          const bytes = readLock(lock);
+          if (typeof bytes === "string") { process.stderr.write(lock + (bytes === "missing" ? " can'\''\'\'''\''t be read" : " isn'\''\'\'''\''t a file of at most 4194304 bytes it can read") + ", so lemmascript 0.6.19 wasn'\''\'\'''\''t installed" + again + "\n"); process.exit(1); }
+          text = bytes.toString("utf8").replace(/\r\n/g, "\n");
+          const sha = createHash("sha256").update(text).digest("hex");
+          if (sha !== "433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1") { process.stderr.write(lock + " has SHA-256 " + sha + ", not 433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1, the lockfile pdd-kit pins for lemmascript 0.6.19, so nothing was installed" + again + "\n"); process.exit(1); }
+          mkdirSync(folder, { recursive: true });
+          writeFileSync(join(folder, "package-lock.json"), text);
+          writeFileSync(join(folder, "package.json"), "{\"name\":\"pdd-kit-lsc\",\"private\":true,\"dependencies\":{\"lemmascript\":\"0.6.19\"}}\n");'\'' -- "$lsc_lock" .
+          npm ci --no-audit --no-fund
+          cd -- "$lsc_stage/.."
+          node -e '\''const { spawnSync } = require("node:child_process");
+          const { randomBytes } = require("node:crypto");
+          const { renameSync, rmSync } = require("node:fs");
+          const [stage, home] = process.argv.slice(1);
+          const pinned = folder => spawnSync(process.execPath, ["-e", "const { createHash } = require(\"node:crypto\");\nconst { readFileSync, realpathSync, statSync } = require(\"node:fs\");\nconst { createRequire } = require(\"node:module\");\nconst { isAbsolute, join, relative, resolve } = require(\"node:path\");\nconst version = \"0.6.19\";\nconst folder = require(\"node:path\").resolve(process.argv[1]);\nconst stop = why => { process.stderr.write(\"lemmascript \" + version + \" isn'\''\'\'''\''t installed as PDD Kit installs it in \" + folder + \": \" + why + \". Install it there with the command PDD Kit'\''\'\'''\''s LemmaScript knowledge prints\\n\"); process.exit(1); };\nconst inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== \"\" && !isAbsolute(rel) && rel !== \"..\" && start !== \"../\" && start !== \"..\\\\\"; };\nconst stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };\nconst real = (path, what) => { try { return stored(path); } catch { return stop(what + \" isn'\''\'\'''\''t there\"); } };\nconst home = real(folder, \"the folder\");\nconst pkg = real(join(home, \"node_modules\", \"lemmascript\"), \"node_modules/lemmascript\");\nif (!inside(home, pkg)) stop(\"node_modules/lemmascript leads to \" + pkg + \", outside the folder\");\nlet manifest; try { manifest = JSON.parse(readFileSync(join(pkg, \"package.json\"), \"utf8\")); } catch { stop(\"node_modules/lemmascript has no package.json it can read\"); }\nif (manifest?.name !== \"lemmascript\") stop(\"node_modules/lemmascript'\''\'\'''\''s package.json names \" + JSON.stringify(manifest?.name) + \", not lemmascript\");\nif (manifest?.version !== version) stop(\"node_modules/lemmascript is version \" + String(manifest?.version));\nconst bins = manifest?.bin;\nconst bin = typeof bins === \"string\" ? bins : typeof bins === \"object\" && bins !== null ? bins.lsc : undefined;\nif (typeof bin !== \"string\") stop(\"its package.json names no lsc command\");\nconst entry = real(resolve(pkg, bin), \"its lsc command, \" + bin + \",\");\nif (!inside(pkg, entry) || !statSync(entry).isFile()) stop(\"its lsc command, \" + bin + \", isn'\''\'\'''\''t a file inside the package\");\nlet morph = \"\"; try { morph = stored(createRequire(entry).resolve(\"ts-morph\")); } catch { stop(\"lsc'\''\'\'''\''s ts-morph can'\''\'\'''\''t be found from it\"); }\nif (!inside(home, morph)) stop(\"lsc would load ts-morph from \" + morph + \", outside the folder\");\nconst readLock = path => {\n  const fs = require(\"node:fs\");\n  let fd;\n  try { fd = fs.openSync(path, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); } catch (error) { return error.code === \"ENOENT\" ? \"missing\" : \"unread\"; }\n  try {\n    const stat = fs.fstatSync(fd);\n    if (!stat.isFile() || stat.size > 4194304) return \"unread\";\n    const bytes = Buffer.alloc(stat.size);\n    let read = 0;\n    for (let count = 1; read < bytes.length && count > 0; read += count) count = fs.readSync(fd, bytes, read, bytes.length - read, read);\n    return bytes.subarray(0, read);\n  } catch { return \"unread\"; } finally { fs.closeSync(fd); }\n};\nconst bytes = readLock(join(home, \"package-lock.json\"));\nif (bytes === \"missing\") stop(\"its package-lock.json isn'\''\'\'''\''t there, so what it pulls in wasn'\''\'\'''\''t installed from the lockfile PDD Kit pins\");\nif (bytes === \"unread\") stop(\"its package-lock.json isn'\''\'\'''\''t a file of at most 4194304 bytes it can read, so what it pulls in wasn'\''\'\'''\''t installed from the lockfile PDD Kit pins\");\nconst lock = createHash(\"sha256\").update(bytes).digest(\"hex\");\nif (lock !== \"433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1\") stop(\"its package-lock.json has SHA-256 \" + lock + \", not 433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1, the lockfile PDD Kit pins, so what it pulls in may be other packages\");\nprocess.stdout.write(entry);", "--", folder], { stdio: "ignore" }).status === 0;
+          if (!pinned(stage)) { process.stderr.write("npm ci finished, but " + stage + " isn'\''\'\'''\''t an install of lemmascript 0.6.19 the runner takes, so the old install is left as it is.\n"); process.exit(1); }
+          try { renameSync(stage, home); } catch {
+            const stale = home + ".stale-" + randomBytes(6).toString("hex");
+            let aside = false;
+            try { renameSync(home, stale); aside = true; } catch {}
+            try { renameSync(stage, home); } catch (error) {
+              if (aside) {
+                try { renameSync(stale, home); } catch {
+                  if (pinned(home)) rmSync(stale, { recursive: true, force: true });
+                  else process.stderr.write("Another folder is at " + home + " now, and isn'\''\'\'''\''t an install of the pin, so the old install is kept, renamed to " + stale + ".\n");
+                }
+              }
+              throw error;
+            }
+            try { rmSync(stale, { recursive: true, force: true }); } catch (error) {
+              process.stderr.write("The new install is in place, but the old one, renamed to " + stale + ", couldn'\''\'\'''\''t be removed: " + error.message + ". Remove it when nothing uses it.\n");
+            }
+          }'\'' -- "$lsc_new" "$lsc_home"'
 
       - name: Choose the test files and the runners that share them
         id: plan
@@ -885,7 +942,8 @@ jobs:
           PATH="$path_kept"
           export PATH
           unset path_left path_kept path_folder
-          lsc_entry="$(node -e '\''const { readFileSync, realpathSync, statSync } = require("node:fs");
+          lsc_entry="$(node -e '\''const { createHash } = require("node:crypto");
+          const { readFileSync, realpathSync, statSync } = require("node:fs");
           const { createRequire } = require("node:module");
           const { isAbsolute, join, relative, resolve } = require("node:path");
           const version = "0.6.19";
@@ -907,6 +965,24 @@ jobs:
           if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn'\''\'\'''\''t a file inside the package");
           let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc'\''\'\'''\''s ts-morph can'\''\'\'''\''t be found from it"); }
           if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");
+          const readLock = path => {
+            const fs = require("node:fs");
+            let fd;
+            try { fd = fs.openSync(path, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); } catch (error) { return error.code === "ENOENT" ? "missing" : "unread"; }
+            try {
+              const stat = fs.fstatSync(fd);
+              if (!stat.isFile() || stat.size > 4194304) return "unread";
+              const bytes = Buffer.alloc(stat.size);
+              let read = 0;
+              for (let count = 1; read < bytes.length && count > 0; read += count) count = fs.readSync(fd, bytes, read, bytes.length - read, read);
+              return bytes.subarray(0, read);
+            } catch { return "unread"; } finally { fs.closeSync(fd); }
+          };
+          const bytes = readLock(join(home, "package-lock.json"));
+          if (bytes === "missing") stop("its package-lock.json isn'\''\'\'''\''t there, so what it pulls in wasn'\''\'\'''\''t installed from the lockfile PDD Kit pins");
+          if (bytes === "unread") stop("its package-lock.json isn'\''\'\'''\''t a file of at most 4194304 bytes it can read, so what it pulls in wasn'\''\'\'''\''t installed from the lockfile PDD Kit pins");
+          const lock = createHash("sha256").update(bytes).digest("hex");
+          if (lock !== "433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1") stop("its package-lock.json has SHA-256 " + lock + ", not 433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1, the lockfile PDD Kit pins, so what it pulls in may be other packages");
           process.stdout.write(entry);'\'')" || exit 1
           lsc() { node "$lsc_entry" "$@"; }
           lean_base() {

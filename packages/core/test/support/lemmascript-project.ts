@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { lscPin } from "../../src/backends/lemmascript/lsc.ts";
+import { lscLockFile } from "../../src/backends/lemmascript/lsc-lock.ts";
 import { writeTrustGate } from "../../src/backends/trust-kit/file.ts";
 import { temporary } from "./hermetic.ts";
 import { writeStandIn } from "./stand-in.ts";
@@ -14,8 +15,8 @@ const pddKit = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.url));
 /**
  * A stand-in for the pinned lemmascript package as npm installs it where pdd-kit does, in the tools folder `tools`: the
  * package at the pin, whose lsc entry runs `script`, linked from node_modules/.bin/lsc, with ts-morph beside it, this
- * checkout's devDependency, the version the pinned lsc carries (see the test that compares them). Returns the entry's real
- * path, which the gate and the checks run with Node.js.
+ * checkout's devDependency, the version the pinned lsc carries (see the test that compares them), and the pinned lockfile
+ * beside it, as `npm ci` leaves the folder. Returns the entry's real path, which the gate and the checks run with Node.js.
  */
 export async function fakeLscPackage(tools: string, script: string): Promise<string> {
   const home = join(tools, "lemmascript", lscPin.version);
@@ -27,6 +28,7 @@ export async function fakeLscPackage(tools: string, script: string): Promise<str
   await symlink(join(pkg, "tools", "dist", "lsc.js"), join(home, "node_modules", ".bin", "lsc"));
   await mkdir(join(home, "node_modules", "ts-morph"), { recursive: true });
   await writeFile(join(home, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
+  await writeFile(join(home, "package-lock.json"), await readFile(lscLockFile));
   return realpath(join(pkg, "tools", "dist", "lsc.js"));
 }
 

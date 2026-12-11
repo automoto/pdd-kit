@@ -1,7 +1,0 @@
-{
-  "name": "pdd-kit-lemmascript",
-  "private": true,
-  "dependencies": {
-    "lemmascript": "0.6.19"
-  }
-}

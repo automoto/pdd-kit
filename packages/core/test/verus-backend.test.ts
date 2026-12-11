@@ -826,7 +826,8 @@ test("every backend's CI installs its own pinned tools and runs them and the che
         for (const step of [...backend.ci.install, ...backend.ci.steps]) {
             assert.doesNotMatch(step.run.argv.join(" "), /\bpdd-kit tool\b|(^|[;&|(`]|\$\()\s*pdd-kit(?![\w-])|@githubnext\/pdd-kit/m, `${backend.id}: ${step.name}`);
         }
-        for (const file of backend.ci.files ?? []) assert.ok(backend.ci.steps.some(step => step.run.argv.join(" ").includes(file.path)), `${backend.id}: a step runs ${file.path}`);
+        // Each file the project commits for CI is one a step reads: the trust gate a check runs, or a lockfile an install reads.
+        for (const file of backend.ci.files ?? []) assert.ok([...backend.ci.install, ...backend.ci.steps].some(step => step.run.argv.join(" ").includes(file.path)), `${backend.id}: a step reads ${file.path}`);
     }
 });
 

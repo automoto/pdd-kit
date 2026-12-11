@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate } from "../types.ts";
+import { lscLockName } from "../lemmascript/lsc-lock.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder, trustGateFolderOf, writeTrustGate, type GateBackend } from "./file.ts";
 import { trustGate } from "./main.ts";
 
@@ -25,12 +26,14 @@ export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp
 /** `pdd-kit tool <backend> trust-gate`: writes the trust gate the backend's CI step runs into the project. */
 export const trustGateTool = (backend: GateBackend): BackendGate => {
   const audit = backend === "lemmascript";
-  const summary = `Writes CI's trust gate, ${trustGateFile}${audit ? ` and ${auditProgramFile}` : ""}, adding ${backend} to it.`;
+  const files = audit ? `${trustGateFile}, ${auditProgramFile} and ${lscLockName}` : trustGateFile;
+  // One line of 100 characters at most: with the audit program and lsc's lockfile, the files are the gate's whole name.
+  const summary = audit ? `Writes CI's ${files}, adding ${backend}.` : `Writes CI's trust gate, ${files}, adding ${backend} to it.`;
   const help: ToolHelp = {
     summary,
     usage: `pdd-kit tool ${backend} trust-gate [--dir <folder>] [--check]`,
     details: [
-      `Writes ${trustGateFile}${audit ? ` and ${auditProgramFile}` : ""} into the repository's ${trustGateFolder}/ (or --dir) so CI runs the same checks as \`pdd-kit tool ${backend} trust\` with Node.js 18 or later. One ${trustGateFile} serves every in-place backend the project uses: this keeps the backends it already serves and adds ${backend}, and it carries the code of only those backends. Commit ${audit ? "these files" : "it"} and write ${audit ? "them" : "it"} again whenever pdd-kit changes.`,
+      `Writes ${files} into the repository's ${trustGateFolder}/ (or --dir) so CI runs the same checks as \`pdd-kit tool ${backend} trust\` with Node.js 18 or later${audit ? `, and installs lsc from the lockfile ${lscLockName}` : ""}. One ${trustGateFile} serves every in-place backend the project uses: this keeps the backends it already serves and adds ${backend}, and it carries the code of only those backends. Commit ${audit ? "these files" : "it"} and write ${audit ? "them" : "it"} again whenever pdd-kit changes.`,
     ],
     options: [
       { term: "--dir <folder>", description: `The folder to write or check. Default: ${trustGateFolder} in the repository's top folder (the nearest folder at or above the current one with a .git), else in the current folder.` },

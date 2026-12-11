@@ -13,7 +13,8 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { programAt } from "../src/program-launch.ts";
 import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
-import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
+import { lscTool } from "../src/backends/lemmascript/lsc.ts";
+import { lscLockFile } from "../src/backends/lemmascript/lsc-lock.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
 import { zip } from "./support/zip.ts";
@@ -991,10 +992,12 @@ test("an offline session installs nothing and says what is missing", async t => 
     await assert.rejects(pinnedToolHome(tool("/nonexistent"), signal()), /^ToolInstallStop: widget 1\.2\.3 isn't installed in .*, and this session is offline \(ATOMIC_OFFLINE or PI_OFFLINE is set\), so pdd-kit downloads nothing: install it with pdd-setup, or run online\.$/);
 });
 
-test("lsc is installed as the pinned lemmascript npm package in a folder of its own", () => {
+test("lsc is installed as the pinned lemmascript npm package in a folder of its own, from the pinned lockfile", () => {
+    const [lock, ci] = lscTool.install("x").map(command => command.argv);
+    assert.deepEqual(lock!.slice(-3), ["--", lscLockFile, "."], "the lockfile is written into the folder first, checked against the pin");
     // On Windows npm is a .cmd file, which a program started without a shell can't run, so it's npm's own JavaScript beside this Node.js.
     const npm = process.platform === "win32" ? [process.execPath, join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")] : ["npm"];
-    assert.deepEqual(lscTool.install("x").map(command => command.argv), [[...npm, "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`]]);
+    assert.deepEqual(ci, [...npm, "ci", "--no-audit", "--no-fund"]);
     assert.deepEqual(lscTool.hosts, ["registry.npmjs.org"]);
 });
 

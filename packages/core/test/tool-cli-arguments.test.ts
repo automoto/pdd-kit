@@ -115,7 +115,7 @@ test("an option's --name=value is read as the tool reads --name value, so trust-
   const dir = join(await folder(t), "chosen");
   const result = await tool("lemmascript", "trust-gate", `--dir=${dir}`);
   assert.equal(result.code, 0, result.err);
-  assert.deepEqual((await readdir(dir)).sort(), ["PddKitAudit.lean", "trust-gate.mjs"]);
+  assert.deepEqual((await readdir(dir)).sort(), ["PddKitAudit.lean", "lemmascript-lock.json", "trust-gate.mjs"]);
 });
 
 test("an option followed by another option is missing its value, so --dir never takes --chek as a folder", async t => {
