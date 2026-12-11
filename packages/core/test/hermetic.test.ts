@@ -144,4 +144,19 @@ test("preloaded, hermetic.ts fails a test file whose module never ran to its end
   const early = run("early.test.mjs");
   assert.equal(early.status, 0, early.stdout + early.stderr);
   assert.match(early.stdout, /ℹ tests 2\n/);
+  assert.doesNotMatch(early.stdout + early.stderr, /DeprecationWarning/, "its hooks run in the process, through registerHooks, which no Node version deprecates");
+});
+
+test("preloaded, hermetic.ts leaves a test file that already failed with its own failure and exit code, not one it says a late await caused", () => {
+  const dir = temporary("pdd-kit-load-fails-");
+  writeFileSync(join(dir, "syntax.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nconst x = ;\n');
+  writeFileSync(join(dir, "exits.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nprocess.exit(2);\n');
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  for (const file of ["syntax.test.mjs", "exits.test.mjs"]) {
+    const ran = spawnSync(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", "--test-reporter=spec", file], { cwd: dir, env, encoding: "utf8" });
+    assert.notEqual(ran.status, 0, ran.stdout + ran.stderr);
+    assert.doesNotMatch(ran.stdout + ran.stderr, /ended before the end of its module ran/, file);
+  }
+  const exits = spawnSync(process.execPath, ["--import", hermetic, "exits.test.mjs"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(exits.status, 2, exits.stdout + exits.stderr);
 });

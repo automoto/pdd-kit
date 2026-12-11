@@ -8,7 +8,7 @@
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { register } from "node:module";
+import { registerHooks } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -69,31 +69,28 @@ process.on("exit", () => {
  * A test file's process exits only after the end of its module has run. Under --test-force-exit, which CI passes, the
  * runner ends a file's process once every test registered so far is done: a module-level await after a test, in the
  * file or in a module it imports, lets that happen while a module still waits, and every test after the await is never
- * registered and never runs, with the file reported as passing. Preloaded (--import), this module has the loader note
- * when it loads the test file, before any module it imports runs, and mark the end of the test file's source; a process
- * that loaded the file but never reached that end exits 1, saying so. Imported by the test file itself, it comes after
- * the file was loaded, so it notes nothing and checks nothing.
+ * registered and never runs, with the file reported as passing. Preloaded (--import), this module's load hook notes when
+ * the test file loads, before any module it imports runs, and marks the end of the test file's source; a process that
+ * loaded the file, never reached that end and was about to exit 0 exits 1, saying so. One already failing keeps its own
+ * code. Imported by the test file itself, it comes after the file was loaded, so it notes nothing and checks nothing.
  */
 const testFile = process.argv[1];
 if (testFile !== undefined) {
-  const urls = [...new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href))];
-  // Set by the loader, on its own thread, the moment it loads the test file: read here at exit, with no message to wait for.
-  const loaded = new Int32Array(new SharedArrayBuffer(4));
-  register(`data:text/javascript,${encodeURIComponent(`
-    const urls = ${JSON.stringify(urls)};
-    let loaded;
-    export function initialize(data) { loaded = data.loaded; }
-    export async function load(url, context, next) {
-      const result = await next(url, context);
-      if (!urls.includes(url) || result.source == null) return result;
-      Atomics.store(loaded, 0, 1);
+  const urls = new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href));
+  let loaded = false;
+  registerHooks({
+    load(url, context, next) {
+      const result = next(url, context);
+      if (!urls.has(url) || result.source == null) return result;
+      loaded = true;
       const text = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
-      return { ...result, source: text + "\\n;globalThis.pddKitTestFileEnded = true;\\n" };
-    }`)}`, { data: { loaded } });
-  process.on("exit", () => {
+      return { ...result, source: `${text}\n;globalThis.pddKitTestFileEnded = true;\n` };
+    },
+  });
+  process.on("exit", code => {
     // A named member, not a computed key: the LemmaScript backend reads the whole project, and a read of globalThis by a
     // key it can't spell may reach any global, so it would refuse every unit's element reads.
-    if (Atomics.load(loaded, 0) !== 1 || (globalThis as { pddKitTestFileEnded?: true }).pddKitTestFileEnded) return;
+    if (code !== 0 || !loaded || (globalThis as { pddKitTestFileEnded?: true }).pddKitTestFileEnded) return;
     process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test, in the file or a module it imports, lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
     process.exitCode = 1;
   });

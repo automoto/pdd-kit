@@ -367,6 +367,23 @@ function repeatsWith(node: Node, loop: Node): boolean {
 const registersIn = (scope: Node) => scope.getDescendantsOfKind(SyntaxKind.CallExpression).some(registers);
 
 /**
+ * Where `node` first runs as its module loads: where it stands when no function holds it, or only a function written in
+ * place, such as a callback handed to describe or forEach; inside a named function, the first place the module names
+ * that function, where it can call it or hand it on. Nothing, for a function the module never names.
+ */
+function runsFrom(node: Node, seen = new Set<Node>()): number | undefined {
+  const holder = node.getFirstAncestor(Node.isFunctionLikeDeclaration);
+  if (holder === undefined) return node.getStart();
+  const binding = holder.getParent();
+  const name = Node.isFunctionDeclaration(holder) ? holder.getNameNode() : Node.isVariableDeclaration(binding) ? binding.getNameNode() : undefined;
+  if (name === undefined || !Node.isIdentifier(name)) return runsFrom(holder, seen);
+  if (seen.has(holder)) return undefined;
+  seen.add(holder);
+  const from = name.findReferencesAsNodes().filter(use => use !== name && use.getSourceFile() === node.getSourceFile()).map(use => runsFrom(use, seen)).filter(at => at !== undefined);
+  return from.length ? Math.min(...from) : undefined;
+}
+
+/**
  * HT-6: a module-level await after a test registers, or one that waits again on each pass of a loop that registers one
  * (a `for await` that registers in its body included). Under --test-force-exit the runner ends the file's process once
  * the tests registered so far are done, which can happen while the module still waits: every test after the await is
@@ -377,7 +394,7 @@ const awaitAfterTest: GuardRule = {
   why: "a test file registers every test before it awaits at module level, so --test-force-exit can't end it with later tests never run",
   fix: "read what the module needs synchronously, or await it before the first test registers, or in a before() hook or the test that needs it",
   find: project => project.getSourceFiles().flatMap(file => {
-    const first = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(registers).map(call => call.getStart()).sort((a, b) => a - b)[0];
+    const first = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(registers).map(call => runsFrom(call)).filter(at => at !== undefined).sort((a, b) => a - b)[0];
     if (first === undefined) return [];
     const forAwaits = file.getDescendantsOfKind(SyntaxKind.ForOfStatement).filter(loop => loop.getAwaitKeyword() !== undefined);
     const awaits = [...file.getDescendantsOfKind(SyntaxKind.AwaitExpression), ...forAwaits];
@@ -510,7 +527,7 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
   }, 7);
 });
 
-test("HT-6 finds a module-level await after a test or suite registers, or one that waits again in a loop that registers one, through any import of node:test, and not one before the first, one read once before a loop, one inside a function, or another module's test", () => {
+test("HT-6 finds a module-level await after a test or suite registers, or one that waits again in a loop that registers one, through any import of node:test, and not one before the first, one read once before a loop, one inside a function, or another module's test, nor one before the module first names a function that registers one", () => {
   plantedViolation(awaitAfterTest, {
     "tests/after.test.ts": [
       'import { describe, test } from "node:test";',
@@ -544,5 +561,22 @@ test("HT-6 finds a module-level await after a test or suite registers, or one th
       'test("not node:test");',
       'await Promise.resolve(6);',
     ].join("\n"),
-  }, 5);
+    "tests/helper-early.test.ts": [
+      'import { test } from "node:test";',
+      'const early = () => { test("early", () => {}); };',
+      'early();',
+      'await Promise.resolve(7);',
+    ].join("\n"),
+    "tests/callback.test.ts": [
+      'import { test } from "node:test";',
+      '["a"].forEach(name => test(name, () => {}));',
+      'await Promise.resolve(8);',
+    ].join("\n"),
+    "tests/helper-later.test.ts": [
+      'import { test } from "node:test";',
+      'function later() { test("later", () => {}); }',
+      'await Promise.resolve(9);',
+      'later();',
+    ].join("\n"),
+  }, 7);
 });
