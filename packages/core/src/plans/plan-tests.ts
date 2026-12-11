@@ -35,6 +35,9 @@ import { nodesOfKinds } from "../tools/ast-grep.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
 import { ranTags, testMarkers, testName } from "./fold-shape.ts";
 import { planTests, type ShapeProblem } from "./plan-shape.ts";
+import {
+  canState, commentSyntax, firstPlace, holdsOne, hostedTail, isMarkedAbove, isMissingTest, isTestsFile, isUnknownTest, lastPart, nextPlace,
+} from "./plan-test-rules.ts";
 import { commentsOf, holds, isNote, sentence } from "./promise-comments.ts";
 
 /** git's output for `args`, run by the path PATH's absolute folders give it; rejects when git fails or there is none. */
@@ -96,21 +99,15 @@ async function repositoryFiles(repo: string, files: ContainedWrites, signal: Abo
   return found;
 }
 
-/** Whether the comment and attribute lines right above a declaration carry a test's marker. */
-function markedAbove(lines: readonly string[], line: number): boolean {
-  const opens = /^(?:\/\*|\(\*)/;
-  let text = "";
-  let inBlock = false;
-  for (let at = line - 2; at >= 0; at--) {
-    const above = lines[at]!.trim();
-    if (inBlock || /(?:\*\/|\*\))$/.test(above)) {
-      text += above;
-      inBlock = !opens.test(above);
-    } else if (/^(?:\/\/|#!?\[|\[|\\\*)/.test(above)) text += above;
-    else break;
-  }
-  return testMarkers.some(marker => text.includes(marker));
-}
+/** The comment and attribute syntax read above a declaration, in every language a test may be in. */
+const syntax = commentSyntax();
+
+/** The markers a test may carry above it, and the statuses of a scenario whose check ran. */
+const markers = [...testMarkers];
+const ran = [...ranTags];
+
+/** Whether the comment and attribute lines right above the declaration on 1-based line `line` carry a test's marker. */
+const markedAbove = (trimmed: string[], line: number) => isMarkedAbove(trimmed, line - 1, markers, syntax);
 
 /** A declaration of a file: its name, the 1-based line it starts on, whether it is a test, and its code. */
 interface Declaration {
@@ -161,13 +158,24 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
     const grammar = grammars[language];
     if (grammar) byGrammar.set(language, [...byGrammar.get(language) ?? [], file]);
     else {
-      const lines = text.split("\n");
+      const trimmed = text.split("\n").map(line => line.trim());
       declared.set(file, modelDeclarations(text, language).map(({ name, line }) =>
-        ({ name, line, test: testName(name.split(".").at(-1)!) || markedAbove(lines, line), language })));
+        ({ name, line, test: testName(lastPart(name)) || markedAbove(trimmed, line), language })));
     }
   }
   // The native search reports each file by its real path, so files are named from where the repository really is.
   const realRepo = await realpath(repo);
+  // Each file's lines, as written and trimmed, split once for all its declarations.
+  const split = new Map<string, { lines: string[]; trimmed: string[] }>();
+  const linesIn = (file: string) => {
+    let found = split.get(file);
+    if (!found) {
+      const lines = files.get(file)?.split("\n") ?? [];
+      found = { lines, trimmed: lines.map(line => line.trim()) };
+      split.set(file, found);
+    }
+    return found;
+  };
   for (const [language, paths] of byGrammar) {
     const grammar = grammars[language]!;
     const { matches } = await nodesOfKinds(grammar.declarations, grammar.fields, paths.map(path => join(repo, path)), signal);
@@ -175,10 +183,10 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
       const name = grammar.declared(match);
       if (name === undefined) continue;
       const file = relative(realRepo, match.path).split(sep).join("/");
-      const lines = files.get(file)?.split("\n") ?? [];
+      const { lines, trimmed } = linesIn(file);
       const found = declared.get(file) ?? [];
       found.push({
-        name, line: match.startLine, test: testName(name) || markedAbove(lines, match.startLine), language,
+        name, line: match.startLine, test: testName(name) || markedAbove(trimmed, match.startLine), language,
         text: [...linesAbove(lines, match.startLine), ...linesOf(lines, match.startLine, match.text, language)].join("\n"),
       });
       declared.set(file, found);
@@ -191,7 +199,7 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
  * The repository file a formal group's link names: the path after a GitHub link's `blob/<ref>/`, whatever slashes its ref
  * holds, or a relative link from the plan's folder or the repository's root.
  */
-function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & TestsPlace, known: ReadonlySet<string>): string | undefined {
+function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & TestsPlace, known: Set<string>): string | undefined {
   if (URL.canParse(target)) {
     const parsed = new URL(target);
     const azureDevOps = /(?:^|\.)dev\.azure\.com$/i.test(parsed.hostname) || /\.visualstudio\.com$/i.test(parsed.hostname);
@@ -203,8 +211,8 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
   const hosted = /^https?:\/\/[^/\s]+\/(?:[^\s]*?\/)?(?:-\/)?(?:blob|src|tree|raw)\/(.+?)(?:[?#].*)?$/.exec(target);
   if (hosted) {
     const parts = decodeURIComponent(hosted[1]!).split("/");
-    for (let at = 1; at < parts.length; at++) if (known.has(parts.slice(at).join("/"))) return parts.slice(at).join("/");
-    return undefined;
+    const at = hostedTail(parts, known);
+    return at === 0 ? undefined : parts.slice(at).join("/");
   }
   if (/^[a-z]+:/i.test(target)) return undefined;
   const starts = [...place.planDir ? [place.planDir] : [], place.repo];
@@ -261,6 +269,7 @@ async function testProblemsIn(repo: string, files: ContainedWrites, tests: Retur
   const entrypoints = new Set(bare.flatMap(({ names }) => names));
   const linked = new Set(links.flatMap(target => linkedFile(target, { ...place, repo }, known) ?? []));
   // Only the files that mention a name a scenario gives, and the linked ones, are read for their declarations.
+  const mentioned = [...named, ...entrypoints];
   const read = new Map<string, string>();
   const texts = new Map<string, string>();
   for (const file of all) {
@@ -269,20 +278,20 @@ async function testProblemsIn(repo: string, files: ContainedWrites, tests: Retur
     const text = await files.read(join(repo, file)).then(found => found?.text, () => undefined);
     if (text === undefined || text.length > largest) continue;
     texts.set(file, text);
-    if (linked.has(file) || [...named, ...entrypoints].some(name => text.includes(name))) read.set(file, text);
+    if (linked.has(file) || holdsOne(text, mentioned)) read.set(file, text);
   }
   const declared = await declarationsOf(repo, read, signal);
-  const declares = (file: string, name: string) =>
-    (declared.get(file) ?? []).some(declaration => declaration.name === name || declaration.name.split(".").at(-1) === name);
+  const namesIn = (file: string) => (declared.get(file) ?? []).map(({ name }) => name);
+  const declaredNames = [...declared.keys()].map(namesIn);
+  const scenarioTests = [...named];
   const problems: ShapeProblem[] = [];
   for (const { at, tags, names } of scenarios) {
-    if (names.length !== 1 || !tags.some(tag => ranTags.includes(tag))) continue;
-    if (![...declared.keys()].some(file => declares(file, names[0]!))) problems.push({ at, problem: "test-unknown", found: names[0]! });
+    if (isUnknownTest(tags, ran, names, declaredNames)) problems.push({ at, problem: "test-unknown", found: names[0]! });
   }
-  const testsFiles = [...declared.keys()].filter(file => linked.has(file) || [...named].some(name => declares(file, name))).sort();
+  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests)).sort();
   for (const file of testsFiles) {
     for (const { name, line, test } of declared.get(file)!) {
-      if (test && !named.has(name) && !named.has(name.split(".").at(-1)!)) {
+      if (isMissingTest(test, name, lastPart(name), scenarioTests)) {
         problems.push({ at: "plan", problem: "test-missing", found: name, expected: `${file}:${line}` });
       }
     }
@@ -311,7 +320,7 @@ function statedIn(bare: readonly { at: string }[], texts: ReadonlyMap<string, st
     const model = !grammars[language];
     for (const comment of commentsOf(text, language)) {
       // A model marks no promise of its own: there, any comment that reads as the sentence states it.
-      if ((!model && !comment.promise) || isNote(comment)) continue;
+      if (!canState(model, comment.promise, isNote(comment))) continue;
       for (const { at } of wanted) if (!stated.has(at) && holds(comment.lines, at)) stated.set(at, `${file}:${comment.at[0]! + 1}`);
     }
   }
@@ -338,7 +347,7 @@ async function unannotatedContracts(
     const names = new Set(bare.flatMap(({ names }) => names));
     for (const [file, declarations] of [...declared].sort(([a], [b]) => a < b ? -1 : 1)) {
       for (const { name, line, test, text, language } of declarations) {
-        const short = name.split(".").at(-1)!;
+        const short = lastPart(name);
         const grammar = grammars[language];
         // A name some declaration already annotates needs no question, wherever else it is declared, as in a probe.
         if (test || text === undefined || !grammar || contracted.get(short) === "" || !names.has(short)) continue;
@@ -357,16 +366,15 @@ async function unannotatedContracts(
         if (read !== text) await writeFile(code, read);
         if (!await grammar.contract({ file: code, text: read, annotations, signal, clauseFile })) continue;
         // A contract whose promises are annotated states the invariants its comments name, and this one is none of them.
-        const annotatedPromise = commentsOf(text, language).some(comment => comment.promise && !isNote(comment));
-        if (annotatedPromise) contracted.set(short, "");
-        else if (!contracted.has(short)) contracted.set(short, `${file}:${line}`);
+        const annotatedPromise = commentsOf(text, language).some(comment => canState(false, comment.promise, isNote(comment)));
+        contracted.set(short, nextPlace(contracted.has(short), contracted.get(short) ?? "", annotatedPromise, `${file}:${line}`));
       }
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
   return bare.flatMap(({ at, names }) => {
-    const where = names.map(name => contracted.get(name)).find(Boolean);
+    const where = firstPlace(names.map(name => contracted.get(name) ?? ""));
     return where ? [`"${at}": \`${where}\` has a contract with no invariant comments; does it state this invariant? If it does, write the invariant's sentence above the clause that states it, and show the contract in this invariant's fold.`] : [];
   });
 }

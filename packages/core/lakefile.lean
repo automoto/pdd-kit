@@ -182,6 +182,11 @@ lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
 
+-- src/plans/plan-test-rules.ts and its tests
+lean_lib PlanTestRules where
+  srcDir := "src/plans"
+  roots := #[`«plan-test-rules.types», `«plan-test-rules.def», `«plan-test-rules.spec», `«plan-test-rules.proof», `«plan-test-rules.test.types», `«plan-test-rules.test.spec», `«plan-test-rules.test.def», `«plan-test-rules.test.proof»]
+
 -- src/plans/plan-verdict-rules.ts and its tests
 lean_lib PlanVerdictRules where
   srcDir := "src/plans"
