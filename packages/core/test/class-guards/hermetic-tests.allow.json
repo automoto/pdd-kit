@@ -78,41 +78,6 @@
   },
   {
     "rule": "HT-3",
-    "file": "apps/atomic-extension/test/extension.test.ts",
-    "symbol": "inScratchHome",
-    "count": 2,
-    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "apps/opencode-plugin/test/opencode-plugin.test.ts",
-    "symbol": "<module>",
-    "count": 2,
-    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "apps/pi-extension/test/extension.test.ts",
-    "symbol": "inScratchHome",
-    "count": 2,
-    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "packages/core/test/backends-planned-files.test.ts",
-    "symbol": "environment",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "packages/core/test/hermetic.test.ts",
-    "symbol": "<module>",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
     "file": "packages/core/test/mutate-runs.test.ts",
     "symbol": "<module>",
     "count": 8,
@@ -131,13 +96,6 @@
     "symbol": "<module>",
     "count": 8,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "packages/core/test/processes.test.ts",
-    "symbol": "<module>",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
     "rule": "HT-3",
@@ -162,13 +120,6 @@
   },
   {
     "rule": "HT-3",
-    "file": "packages/core/test/support/fake-verus.ts",
-    "symbol": "setFor",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
     "file": "packages/core/test/support/setup.ts",
     "symbol": "<module>",
     "count": 1,
@@ -178,7 +129,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/verus-backend.test.ts",
     "symbol": "<module>",
-    "count": 2,
+    "count": 1,
     "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -190,38 +141,10 @@
   },
   {
     "rule": "HT-3",
-    "file": "packages/core/test/verus-in-place.test.ts",
-    "symbol": "<module>",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "packages/core/test/verus-trust-gate.test.ts",
-    "symbol": "inEnvironment",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "tests/release-install.test.ts",
-    "symbol": "ghStandIn",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
     "file": "tests/source-install.test.ts",
     "symbol": "<module>",
     "count": 2,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
-  },
-  {
-    "rule": "HT-3",
-    "file": "tests/test-shard.test.ts",
-    "symbol": "<module>",
-    "count": 1,
-    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
     "rule": "HT-4",

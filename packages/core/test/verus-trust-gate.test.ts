@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -246,23 +246,9 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
-/** What `work` gives back, with the variables in `env` set while it runs, and put back after. */
-async function inEnvironment<T>(env: Record<string, string>, work: () => Promise<T>): Promise<T> {
-    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
-    Object.assign(process.env, env);
-    try {
-        return await work();
-    } finally {
-        for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
-}
-
 /** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
 async function tool(env: Record<string, string>, name: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
-    return await inEnvironment(env, async () => {
+    return withVariables(env, async () => {
         const out: string[] = [];
         const code = await runTool("verus", name, args, { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(timeoutMs));
         return { code, out: out.join("") };
@@ -652,7 +638,7 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     const whole = await tool(env, "trust", ["--crate", crate]);
     assert.equal(verdict(whole.out), "trust account: justified", whole.out);
     // Output the runner cut short is never read as the target's whole results.
-    const cut = await inEnvironment(env, () => trustAccount(crate, undefined, async (argv, options) => {
+    const cut = await withVariables(env, () => trustAccount(crate, undefined, async (argv, options) => {
         const result = await spawnCommand(argv, options);
         return argv.includes("--output-json") ? { ...result, stdout_truncated: true as const } : result;
     }, verusRelease));

@@ -10,22 +10,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { platformOf } from "../../src/backends/install.ts";
 import { verusBundleName } from "../../src/backends/verus/account.ts";
 import { verusRelease } from "../../src/backends/verus/release.ts";
-import { temporary } from "./hermetic.ts";
+import { setVariables, temporary } from "./hermetic.ts";
 import { systemFolders, writeStandIn } from "./stand-in.ts";
 import { zip } from "./zip.ts";
 
 const fake = fileURLToPath(new URL("../fixtures/verus-backend/fake-verus.mjs", import.meta.url));
 
 /** Sets `name` for the rest of the test, restored after it. */
-function setFor(t: TestContext, name: string, value: string | undefined) {
-  const saved = process.env[name];
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-  t.after(() => {
-    if (saved === undefined) delete process.env[name];
-    else process.env[name] = saved;
-  });
-}
+const setFor = (t: TestContext, name: string, value: string | undefined) => setVariables(t, { [name]: value });
 
 /** Writes the fake `verus` (tests/fixtures/verus-backend/fake-verus.mjs) into `dir`, with a version.json beside it naming `commit`; the names of the files it wrote. */
 async function writeFake(dir: string, commit: string): Promise<string[]> {

@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -1424,14 +1424,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     for (const [name, pattern] of Object.entries(expected)) {
         const dir = await realProbe(t, name, shared);
         const variables = await environments[name]?.(dir) ?? {};
-        const before = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
-        Object.assign(process.env, variables);
-        const account = await trustAccount(dir, undefined, spawnCommand, verusRelease).finally(() => {
-            for (const [key, value] of Object.entries(before)) {
-                if (value === undefined) delete process.env[key];
-                else process.env[key] = value;
-            }
-        });
+        const account = await withVariables(variables, () => trustAccount(dir, undefined, spawnCommand, verusRelease));
         assert.equal(account.matches, false, name);
         assert.match(account.lines.join("\n"), pattern, `${name}\n${account.lines.join("\n")}`);
     }

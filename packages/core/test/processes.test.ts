@@ -12,7 +12,7 @@ import { spawnCommand } from "../src/backends/verus/account.ts";
 import { isValidPositivePid } from "../src/process-group.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 // A check or a proof has no wall-clock limit, so the backend tools that run one give runProcess no timeout.
@@ -257,14 +257,10 @@ test("on Windows, a shell started by its path with no PATH folder that names its
 // Node on Windows hands a child the parent's own PATH when the child's environment has none, relative entries and all.
 test("on Windows, a program started with no PATH of its own gets only folders that name their drive or share, never pdd-kit's relative ones", { skip: process.platform === "win32" ? false : "Node hands a child the parent's PATH on Windows only" }, async () => {
     const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "Path";
-    const kept = process.env[pathName];
-    process.env[pathName] = `tools;.;${kept ?? ""}`;
-    try {
+    await withVariables({ [pathName]: `tools;.;${process.env.PATH ?? ""}` }, async () => {
         const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: temporary("pdd-kit-windows-path-"), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
         const entries = ran.stdout.split(";").filter(Boolean);
         assert.ok(entries.length > 0, ran.stderr);
         for (const entry of entries) assert.match(entry, /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/, `the child's PATH ${ran.stdout}`);
-    } finally {
-        process.env[pathName] = kept;
-    }
+    });
 });

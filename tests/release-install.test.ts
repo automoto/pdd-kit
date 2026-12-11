@@ -75,7 +75,7 @@ function ghStandIn(): Record<string, string> {
   writeFileSync(join(folder, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${shim}" "$@"\n`);
   chmodSync(join(folder, "gh"), 0o755);
   writeFileSync(join(folder, "gh.cmd"), `@"${process.execPath}" "${shim}" %*\r\n`);
-  return { [pathKey]: `${folder}${delimiter}${process.env[pathKey] ?? ""}`, PDD_KIT_GH_REAL: realGh() };
+  return { [pathKey]: `${folder}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_GH_REAL: realGh() };
 }
 const standIn = tag ? ghStandIn() : {};
 

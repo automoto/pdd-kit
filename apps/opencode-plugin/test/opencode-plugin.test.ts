@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { astGrepTool, pddKitBinDirectory, pldbServer } from "@githubnext/pdd-kit-core";
 import { tool } from "@opencode-ai/plugin";
 
-import { temporary } from "../../../packages/core/test/support/hermetic.ts";
+import { setVariables, temporary } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import openCode1 from "../index.ts";
 import openCode2 from "../server.ts";
@@ -25,13 +25,8 @@ writeFileSync(join(project, "lib.ts"), "export function first(a: number): number
 // The session environment reads the person's tools folder and home (a pinned Verus there goes first on PATH), so these
 // tests run against an empty scratch home instead of the real one.
 const scratchHome = temporary("pdd-kit-opencode-home-");
-const savedEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
-Object.assign(process.env, { HOME: scratchHome, USERPROFILE: scratchHome, PDD_KIT_TOOLS_HOME: join(scratchHome, "tools") });
+setVariables({ after }, { HOME: scratchHome, USERPROFILE: scratchHome, PDD_KIT_TOOLS_HOME: join(scratchHome, "tools") });
 after(() => {
-  for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
   rmSync(project, { recursive: true, force: true });
   rmSync(scratchHome, { recursive: true, force: true });
 });

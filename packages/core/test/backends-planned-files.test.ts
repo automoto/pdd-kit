@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -44,16 +44,6 @@ async function put(cwd: string, path: string, text: string) {
     await writeFile(join(cwd, path), text);
 }
 
-/** Sets an environment variable for one test, restored after it. */
-function environment(t: TestContext, name: string, value: string) {
-    const saved = process.env[name];
-    process.env[name] = value;
-    t.after(() => {
-        if (saved === undefined) delete process.env[name];
-        else process.env[name] = saved;
-    });
-}
-
 /** A built PAL and palcs, as pdd-setup leaves them: the fakes the backend tests run, with PAL's argv logged to `palLog`. */
 async function builtTools(t: TestContext): Promise<{ palLog: string }> {
     const root = temporary("pdd-kit-planned-tools-");
@@ -73,9 +63,7 @@ async function builtTools(t: TestContext): Promise<{ palLog: string }> {
         await writeFile(join(home, ".git", "HEAD"), `${commit}\n`);
     }
     const palLog = join(root, "pal.log");
-    environment(t, "PDD_KIT_PAL_HOME", join(root, "pal"));
-    environment(t, "PDD_KIT_PALCS_HOME", join(root, "pal-csharp"));
-    environment(t, "FAKE_PAL_LOG", palLog);
+    setVariables(t, { PDD_KIT_PAL_HOME: join(root, "pal"), PDD_KIT_PALCS_HOME: join(root, "pal-csharp"), FAKE_PAL_LOG: palLog });
     return { palLog };
 }
 

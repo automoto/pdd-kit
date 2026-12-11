@@ -10,7 +10,7 @@ import { temporary } from "../packages/core/test/support/hermetic.ts";
 const script = join(import.meta.dirname, "..", ".github", "scripts", "test-shard.ts");
 
 /** This process's environment without the variable that makes a node --test started inside a test report to it. */
-const { NODE_TEST_CONTEXT: _context, ...outside } = process.env;
+const outside = { ...process.env, NODE_TEST_CONTEXT: undefined };
 
 test("runners split a list by position, and together cover it once", () => {
   const items = ["a", "b", "c", "d", "e"];

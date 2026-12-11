@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { home, shortSocketFolder, temporary } from "./support/hermetic.ts";
+import { home, setVariables, shortSocketFolder, temporary, withVariables } from "./support/hermetic.ts";
 
 const hermetic = new URL("./support/hermetic.ts", import.meta.url).href;
 const windows = process.platform === "win32";
@@ -83,8 +83,7 @@ test("a folder from temporary() or shortSocketFolder() is there for the test's a
     "});",
   ].join("\n"));
   // A test runner of its own, not one inside this file's: Node skips a run whose environment says it's inside a test file.
-  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env, encoding: "utf8" });
+  const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: "utf8" });
   assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
 });
 
@@ -106,6 +105,26 @@ test("shortSocketFolder() holds a Unix socket with an 80-byte name, however long
   const server = createServer();
   await new Promise<void>((listening, failed) => server.once("error", failed).listen(join(folder, "s".repeat(80)), listening));
   await new Promise(closed => server.close(closed));
+});
+
+test("setVariables gives a test's variables back the values they had before it first set them, however often it set them; withVariables once its run settles", async () => {
+  process.env.PDD_KIT_HERMETIC_A = "before";
+  delete process.env.PDD_KIT_HERMETIC_B;
+  const hooks: Array<() => void> = [];
+  const t = { after: (hook: () => void) => void hooks.push(hook) };
+  setVariables(t, { PDD_KIT_HERMETIC_A: "first", PDD_KIT_HERMETIC_B: "set" });
+  setVariables(t, { PDD_KIT_HERMETIC_A: undefined });
+  setVariables(t, { PDD_KIT_HERMETIC_A: "last" });
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, process.env.PDD_KIT_HERMETIC_B], ["last", "set"]);
+  assert.equal(hooks.length, 1, "one hook puts back all of a test's variables");
+  hooks[0]!();
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, "PDD_KIT_HERMETIC_B" in process.env], ["before", false]);
+  await assert.rejects(withVariables({ PDD_KIT_HERMETIC_A: undefined, PDD_KIT_HERMETIC_B: "inside" }, async () => {
+    assert.deepEqual(["PDD_KIT_HERMETIC_A" in process.env, process.env.PDD_KIT_HERMETIC_B], [false, "inside"]);
+    throw new Error("the run failed");
+  }), /the run failed/);
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, "PDD_KIT_HERMETIC_B" in process.env], ["before", false]);
+  delete process.env.PDD_KIT_HERMETIC_A;
 });
 
 test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test in it or in a module it imports, and passes one that registers every test first, #! line and all", () => {

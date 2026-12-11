@@ -136,3 +136,45 @@ export function shortSocketFolder(): string {
   shortFolders.push(folder);
   return folder;
 }
+
+/** Sets each of `values` in this process's environment, deleting a variable given undefined. */
+function assign(values: Readonly<Record<string, string | undefined>>): void {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
+// For each test that set variables through setVariables, the value each had before the test first set it.
+const before = new WeakMap<object, Record<string, string | undefined>>();
+
+/**
+ * Sets each of `values` in this process's environment for the rest of test `t`, deleting a variable given undefined.
+ * When the test ends, each variable it set this way gets back the value it had before the test first set it, however
+ * many times it was set.
+ */
+export function setVariables(t: { after(fn: () => void): void }, values: Readonly<Record<string, string | undefined>>): void {
+  let saved = before.get(t);
+  if (saved === undefined) {
+    const restore: Record<string, string | undefined> = {};
+    before.set(t, restore);
+    t.after(() => assign(restore));
+    saved = restore;
+  }
+  for (const name of Object.keys(values)) if (!Object.hasOwn(saved, name)) saved[name] = process.env[name];
+  assign(values);
+}
+
+/**
+ * Runs `run` with each of `values` set in this process's environment, a variable given undefined deleted, and gives each
+ * back the value it had once `run` settles.
+ */
+export async function withVariables<T>(values: Readonly<Record<string, string | undefined>>, run: () => Promise<T>): Promise<T> {
+  const saved = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
+  assign(values);
+  try {
+    return await run();
+  } finally {
+    assign(saved);
+  }
+}
