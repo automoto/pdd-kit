@@ -91,6 +91,7 @@ import type { Binding, Findings, FunctionLike, ImportOf } from "./closures.mjs";
 import { resolveImport, tsconfigAliases } from "./imports.ts";
 import { lscHome } from "./lsc-package.ts";
 import { lscMorph } from "./mutations.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { externContracts };
 
@@ -181,37 +182,37 @@ const shown = (scope: Scope, file: string) => relative(scope.root, file).split(s
 function functionVerdict(analysis: Analysis, fn: FunctionLike, file: string, scope: Scope, label: string): { why?: string } {
   const path = shown(scope, file);
   const own = analysis.problemIn(fn);
-  if (own !== undefined) return { why: `whose \`${label}\` in ${path} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
+  if (own !== undefined) return { why: `whose \`${label}\` in ${printedPath(path)} isn't a function of its arguments alone (line ${own.line}: ${own.detail.split(". ")[0]}), while lsc translates an imported function as an opaque Lean function of its arguments` };
   const typed = analysis.typed(fn);
   if (typed.length) {
     const given = typed.map(entry => `${entry.name === "\\result" ? "its result" : `its parameter \`${entry.name}\``} the type \`${entry.type}\` (line ${entry.line})`).join(" and ");
-    return { why: `whose \`${label}\` in ${path} gives ${given} with a \`//@ type\` line, which the importing file's Lean drops: lsc writes an opaque \`${label}\` over the types TypeScript declares, and its \`//@\` contract as an axiom over every value of them, values the proof never covered, which can prove anything (upstream LemmaScript#469). Drop the \`//@ type\` line and state the bound as a \`//@ requires\`, or don't import the function` };
+    return { why: `whose \`${label}\` in ${printedPath(path)} gives ${given} with a \`//@ type\` line, which the importing file's Lean drops: lsc writes an opaque \`${label}\` over the types TypeScript declares, and its \`//@\` contract as an axiom over every value of them, values the proof never covered, which can prove anything (upstream LemmaScript#469). Drop the \`//@ type\` line and state the bound as a \`//@ requires\`, or don't import the function` };
   }
-  if (analysis.annotated(fn) && !scope.unit.has(file)) return { why: `whose \`${label}\` in ${path} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${path} to the unit` };
+  if (analysis.annotated(fn) && !scope.unit.has(file)) return { why: `whose \`${label}\` in ${printedPath(path)} carries a \`//@\` contract, which lsc turns into an axiom of the importing file's Lean that nothing in this unit proves: add ${printedPath(path)} to the unit` };
   return {};
 }
 
 /** Whether `file` exports `name` as something another module may use: nothing when it doesn't export it, `{}` when it may, and why not otherwise. */
 async function exportVerdict(file: string, name: string, scope: Scope): Promise<{ why?: string } | undefined> {
   const path = shown(scope, file);
-  if (scope.reading.has(file)) return { why: `which leads back to ${path} through an import cycle the check doesn't follow` };
+  if (scope.reading.has(file)) return { why: `which leads back to ${printedPath(path)} through an import cycle the check doesn't follow` };
   const analysis = await analyze(file, scope);
-  if (analysis instanceof Unreadable) return { why: analysis.parse ? `whose ${path} the TypeScript grammar can't read whole` : `whose ${path} holds ${analysis.reason}` };
+  if (analysis instanceof Unreadable) return { why: analysis.parse ? `whose ${printedPath(path)} the TypeScript grammar can't read whole` : `whose ${printedPath(path)} holds ${analysis.reason}` };
   const { found, stars } = analysis.exportOf(name);
   if (found === undefined) {
     for (const star of stars) {
       const target = await resolveImport(star, file, scope.root, scope.aliases);
-      if (target === undefined) return { why: `which ${path} may re-export from \`${star}\`, which doesn't lead to a TypeScript file of the repository` };
+      if (target === undefined) return { why: `which ${printedPath(path)} may re-export from \`${star}\`, which doesn't lead to a TypeScript file of the repository` };
       const verdict = await exportVerdict(target, name, scope);
       if (verdict !== undefined) return verdict;
     }
     return undefined;
   }
-  if ("why" in found) return { why: `which ${path} exports ${found.why}` };
+  if ("why" in found) return { why: `which ${printedPath(path)} exports ${found.why}` };
   if ("reexport" in found) {
     const target = await resolveImport(found.reexport.specifier, file, scope.root, scope.aliases);
-    if (target === undefined) return { why: `which ${path} re-exports from \`${found.reexport.specifier}\`, which doesn't lead to a TypeScript file of the repository` };
-    return await exportVerdict(target, found.reexport.name, scope) ?? { why: `which ${path} re-exports from ${shown(scope, target)}, which doesn't export it in a form the check can follow` };
+    if (target === undefined) return { why: `which ${printedPath(path)} re-exports from \`${found.reexport.specifier}\`, which doesn't lead to a TypeScript file of the repository` };
+    return await exportVerdict(target, found.reexport.name, scope) ?? { why: `which ${printedPath(path)} re-exports from ${printedPath(shown(scope, target))}, which doesn't export it in a form the check can follow` };
   }
   if ("fn" in found) return functionVerdict(analysis, found.fn, file, scope, name);
   const binding = found.binding;
@@ -220,11 +221,11 @@ async function exportVerdict(file: string, name: string, scope: Scope): Promise<
   if (binding.kind === "const" && binding.primitive) return {};
   if (binding.kind === "import") {
     const why = await analysis.importReason(binding);
-    return why === undefined ? {} : { why: `which ${path} imports in turn, ${why}` };
+    return why === undefined ? {} : { why: `which ${printedPath(path)} imports in turn, ${why}` };
   }
-  if (binding.kind === "let" || binding.kind === "var") return { why: `which ${path} declares as a \`${binding.kind}\` on line ${binding.line}, so that module may reassign it` };
-  if (binding.kind === "const") return { why: `which ${path} declares on line ${binding.line} as a \`const\` whose value isn't a primitive literal or a function` };
-  return { why: `which ${path} declares as a ${binding.kind} on line ${binding.line}, used here as a value` };
+  if (binding.kind === "let" || binding.kind === "var") return { why: `which ${printedPath(path)} declares as a \`${binding.kind}\` on line ${binding.line}, so that module may reassign it` };
+  if (binding.kind === "const") return { why: `which ${printedPath(path)} declares on line ${binding.line} as a \`const\` whose value isn't a primitive literal or a function` };
+  return { why: `which ${printedPath(path)} declares as a ${binding.kind} on line ${binding.line}, used here as a value` };
 }
 
 /**

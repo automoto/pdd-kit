@@ -9,6 +9,7 @@ import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, Command } from "./types.ts";
 import { nullFile } from "../null-file.ts";
 import { isFolderName, isFullCommit, isLinkEntry, isPinnedCheckout } from "./source-rules.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 export { isFolderName };
 
@@ -221,7 +222,7 @@ async function pinnedText(source: ToolSource, home: string, path: string, signal
     const run = await runProcess(["git", "-C", home, ...args], { cwd: home, signal, env });
     if (run.exit_code === 0) return run.stdout;
     const said = run.stderr.trim() || run.error;
-    throw new Error(`${source.title}'s source at ${commit} has no ${path}: git ${args.join(" ")} said ${said}`);
+    throw new Error(`${source.title}'s source at ${commit} has no ${printedPath(path)}: git ${args.join(" ")} said ${said}`);
   };
   let read = path;
   for (let links = 0; links <= linkLimit; links++) {
@@ -229,7 +230,7 @@ async function pinnedText(source: ToolSource, home: string, path: string, signal
     if (!isLinkEntry(entry)) return await git("show", `${commit}:${read}`);
     read = posix.normalize(posix.join(posix.dirname(read), (await git("show", `${commit}:${read}`)).trim()));
   }
-  throw new Error(`${source.title}'s source at ${commit} links ${path} through more than ${linkLimit} links`);
+  throw new Error(`${source.title}'s source at ${commit} links ${printedPath(path)} through more than ${linkLimit} links`);
 }
 
 /**

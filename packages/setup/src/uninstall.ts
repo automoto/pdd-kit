@@ -8,6 +8,7 @@ import { copyPlan, keptLines, recordFile, removeCopy, sizeOf } from "./installed
 import { AgentProgram, machineFor, readState, writeState, type Machine } from "./machine.ts";
 import { findProgram, present, readRegularFile, realPathAsStored, runProgram } from "./programs.ts";
 import { foldersBetween, isMarkFor, safeFolder } from "./removal-rules.ts";
+import { printedPath } from "./printed-path.ts";
 
 /** Where a command prints, and how it asks the person a question: undefined when no one is there to answer. */
 export interface UninstallIo {
@@ -314,7 +315,7 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   machine.save = () => {
     if (save()) return;
     if (present(data) && !realFolder(data)) throw new Error(`${data} is a link, or not a folder, so uninstall can't save setup's record in it, and changed nothing here`);
-    throw new Error(`setup's record ${record} was replaced while uninstall asked, so uninstall changed nothing here`);
+    throw new Error(`setup's record ${printedPath(record)} was replaced while uninstall asked, so uninstall changed nothing here`);
   };
   for (const { agent, file } of found) {
     if (file === undefined) continue;

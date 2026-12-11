@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
@@ -265,7 +266,7 @@ function checkStep(unit: Pick<Unit, "source" | "files">): CheckStep {
       for (const file of [...new Set(files.map(file => resolve(root, file)))]) {
         const problems = await faithfulClauseProblemsIn(file, dirname(file), undefined, signal);
         signal.throwIfAborted();
-        const shown = pathFrom(root, file);
+        const shown = printedPath(pathFrom(root, file));
         for (const problem of problems) {
           if (problem.unread) unread = true;
           else refused = true;

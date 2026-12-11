@@ -658,3 +658,27 @@ test("every backend's mutate names --jobs, --sample and --budget in its help", a
         for (const option of ["--jobs", "--sample", "--budget"]) assert.match(printed, new RegExp(option), `${backend.id} ${option}`);
     }
 });
+
+test("mutate's refusals print a path that holds a control character quoted, each control escaped, as pdd-kit tool shows them", async t => {
+    const scratch = temporary("pdd-kit-mutate-controls-");
+    t.after(() => rm(scratch, { recursive: true, force: true }));
+    const root = join(scratch, "project");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "inc.js"), increment);
+    const run = async (args: readonly string[]) => {
+        let printed = "";
+        const code = await runTool("lemmascript", "mutate", args, { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+        return { code, printed };
+    };
+    const common = ["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", join(scratch, "out.json")];
+    // A --root that names no folder, with an ESC sequence that would clear the screen.
+    const noRoot = await run([...common, "--root", join(scratch, "no\u001b[2Jroot"), "inc.js"]);
+    assert.notEqual(noRoot.code, 0);
+    assert.match(noRoot.printed, /--root "[^"\n]*no\\u001b\[2Jroot" isn't a folder\./);
+    assert.doesNotMatch(noRoot.printed, /\u001b/);
+    // A file outside the project whose name rings the bell.
+    const outside = await run([...common, "--root", root, "../out\u0007side.js"]);
+    assert.notEqual(outside.code, 0);
+    assert.match(outside.printed, /"\.\.\/out\\u0007side\.js" is outside the project /);
+    assert.doesNotMatch(outside.printed, /\u0007/);
+});

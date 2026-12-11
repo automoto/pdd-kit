@@ -36,6 +36,8 @@ test("the walk below a folder stops its caller when the path isn't below it, or 
   await mkdir(join(root, "inside"), { recursive: true });
   await writeFile(join(root, "inside", "file"), "");
   assert.throws(() => linkBelow(join(root, "inside"), join(root, "outside")), /isn't below/);
+  // A name that holds a control character is printed quoted, each control escaped, as an account prints a path.
+  assert.throws(() => linkBelow(join(root, "inside"), join(root, "out\u001b[2Jside")), (error: Error) => error.message.includes('out\\u001b[2Jside"') && !error.message.includes("\u001b"));
   assert.throws(() => linkBelow(root, join(root, "inside", "file", "below")), { code: "ENOTDIR" }, "a file on the way rules nothing out");
   if (process.getuid?.() !== 0) {
     chmodSync(join(root, "inside"), 0o000);

@@ -7,6 +7,7 @@ import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
 import { keptVariables, leanOverrides, pathIndex, pinnedSettings } from "./toolchain-rules.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A pin's release archives, by the target each is built for. */
 type Archives = Readonly<Record<string, { file: string; sha256: string }>>;
@@ -308,7 +309,7 @@ export async function pinnedLeanEnvironment(dir: string, env: NodeJS.ProcessEnv 
   if (named !== leanToolchainPin.toolchain) {
     const shown = file.replace(/[\x00-\x1f\x7f]/g, "");
     const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
-    return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+    return { problem: `${printedPath(shown)} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
   }
   return pinnedLeanInstalled(env, process.platform);
 }

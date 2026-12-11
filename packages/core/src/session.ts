@@ -10,6 +10,7 @@ import { userPinnedVerus } from "./backends/verus/bundle.ts";
 import { leavesFolder } from "./leaves-folder.ts";
 import { programAt, resolveProgram, spawnProgramSync } from "./program-launch.ts";
 import { sessionFolders, verusZ3Setting } from "./session-rules.ts";
+import { printedPath } from "./workflows/lib/printed-path.ts";
 import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
@@ -154,7 +155,7 @@ export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
   const given = env.PDD_KIT_TOOLS_HOME?.trim();
   const tools = given || join(home, ".pdd-kit", "tools");
   if (!existsSync(join(resolve(cwd, tools), "lemmascript"))) return undefined;
-  if (!fullPath(tools)) return { problem: `${given ? "PDD_KIT_TOOLS_HOME" : "the home folder"} is ${given || home}, not a full path, which names another folder depending on where a command runs. Set it to a full path` };
+  if (!fullPath(tools)) return { problem: `${given ? "PDD_KIT_TOOLS_HOME" : "the home folder"} is ${printedPath(given || home)}, not a full path, which names another folder depending on where a command runs. Set it to a full path` };
   const folder = join(tools, "lemmascript", lscPin.version);
   const realCwd = realOrUndefined(cwd) ?? resolve(cwd);
   const checkout = checkoutTop(realCwd);
@@ -162,14 +163,14 @@ export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
   const roleOf = (project: string) => project === realCwd ? "the folder lsc would run in" : "the Git checkout of the folder lsc would run in";
   // Each name is checked for a link before anything follows it; only then do the checks read what it leads to.
   const followed = followedInstall(tools, ["lemmascript", lscPin.version], projects);
-  if (followed !== undefined && "link" in followed) return { problem: `${followed.link} is a link${followed.project === undefined ? " in the tools folder's own path" : `, inside ${followed.project}, ${roleOf(followed.project)}`}, and lsc is run through no link there. Install lemmascript ${lscPin.version} in a tools folder that is a folder of its own, with no link in it` };
-  if (followed === undefined) return { problem: `lemmascript ${lscPin.version} isn't installed as PDD Kit installs it in ${folder}: the folder isn't there. Install it there with the command PDD Kit's LemmaScript knowledge prints` };
+  if (followed !== undefined && "link" in followed) return { problem: `${printedPath(followed.link)} is a link${followed.project === undefined ? " in the tools folder's own path" : `, inside ${printedPath(followed.project)}, ${roleOf(followed.project)}`}, and lsc is run through no link there. Install lemmascript ${lscPin.version} in a tools folder that is a folder of its own, with no link in it` };
+  if (followed === undefined) return { problem: `lemmascript ${lscPin.version} isn't installed as PDD Kit installs it in ${printedPath(folder)}: the folder isn't there. Install it there with the command PDD Kit's LemmaScript knowledge prints` };
   const { tools: realTools, install: realLsc } = followed;
-  if (realLsc === realTools || !within(realTools, realLsc)) return { problem: `${folder} leads to ${realLsc}, outside the tools folder ${realTools}` };
+  if (realLsc === realTools || !within(realTools, realLsc)) return { problem: `${printedPath(folder)} leads to ${printedPath(realLsc)}, outside the tools folder ${printedPath(realTools)}` };
   const realHome = realOrUndefined(home) ?? resolve(home);
   for (const project of projects) {
     if (!within(project, realTools) && !within(project, realLsc)) continue;
-    if (!within(project, realHome)) return { problem: `the tools folder ${realTools} is inside ${project}, ${roleOf(project)}, and no file there runs as lsc. Set PDD_KIT_TOOLS_HOME to a full path outside it` };
+    if (!within(project, realHome)) return { problem: `the tools folder ${printedPath(realTools)} is inside ${printedPath(project)}, ${roleOf(project)}, and no file there runs as lsc. Set PDD_KIT_TOOLS_HOME to a full path outside it` };
     // The home folder or a folder that holds it, as a dotfiles checkout of ~ does, holds every path in the home folder,
     // so the check is what it supplies: no link it holds on the way (above), and no file its checkout tracks.
     if (project === checkout) {

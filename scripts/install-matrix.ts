@@ -26,6 +26,7 @@ import { registry } from "../packages/core/src/backends/registry.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { dotnetSdkHome } from "../packages/core/src/backends/pulse-csharp/dotnet.ts";
 import type { Setup } from "../packages/core/src/backends/types.ts";
+import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -313,7 +314,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (phase === "install") {
     await mkdir(project, { recursive: true });
     const init = await sh("git init -q", project, process.env);
-    if (init.code !== 0) throw new Error(`git init exited ${init.code} in ${project}`);
+    if (init.code !== 0) throw new Error(`git init exited ${init.code} in ${printedPath(project)}`);
     const outcome = await install(backend, project, layOutFor(cell, project));
     await writeFile(stateFile(project), `${JSON.stringify(outcome, null, 2)}\n`);
     await summary(`**${where}** install: ${outcome.state.toUpperCase()}: ${outcome.reason}`);

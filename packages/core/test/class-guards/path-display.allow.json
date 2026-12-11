@@ -1,0 +1,44 @@
+[
+  {
+    "rule": "PI-5",
+    "file": "packages/core/bin/load-typescript.mjs",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "Runs before Node can load pdd-kit's TypeScript, so it can't import printedPath. The path it prints is Node's own executable, not a path a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "packages/core/scripts/artifact-install.mjs",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "Runs in Chopin's microVM image with only Node and curl, and imports only plain JavaScript, so it can't import printedPath, which is TypeScript. The name it prints is the file name of the archive URL pdd-kit pins, not a path a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "packages/core/scripts/artifact-install.mjs",
+    "symbol": "destinationOf",
+    "count": 1,
+    "reason": "Runs in Chopin's microVM image with only Node and curl, and imports only plain JavaScript, so it can't import printedPath, which is TypeScript. The folder it prints is the one the image's install plan, which pdd-kit wrote, names on its command line, not a path a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "scripts/release-archive.mjs",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "A release script in plain JavaScript that runs without pdd-kit's TypeScript sources. The folders it names are release archives the release workflow unpacked, not paths a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "scripts/release-version.mjs",
+    "symbol": "setVersion",
+    "count": 1,
+    "reason": "A release script in plain JavaScript that runs without pdd-kit's TypeScript sources. The file it names is one of pdd-kit's own manifests, not a path a project chose."
+  },
+  {
+    "rule": "PI-5",
+    "file": "scripts/vendor-skills.mjs",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "A build script in plain JavaScript that runs without pdd-kit's TypeScript sources. The folder it prints is the agent plugin's own skills folder in pdd-kit's checkout, not a path a project chose."
+  }
+]

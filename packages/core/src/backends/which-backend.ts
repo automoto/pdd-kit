@@ -7,6 +7,7 @@ import { unitSubjectOf, unitSubjects } from "./registry-rules.ts";
 import { asUnit, resolveBackend } from "./resolve.ts";
 import type { ToolHelp } from "./tool-help.ts";
 import type { BackendSettings, ProofBackend, Resolution } from "./types.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /** Where a project's backend setting lives. Absent means no setting. */
 export const backendSettingsFile = ".pdd-kit/backends.json";
@@ -28,9 +29,9 @@ async function readBackendSettings(root: string): Promise<BackendSettings> {
   try {
     settings = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${path} is not valid JSON: ${(error as Error).message}`);
+    throw new Error(`${printedPath(path)} is not valid JSON: ${(error as Error).message}`);
   }
-  if (!Check(backendSettingsSchema, settings)) throw new Error(`${path} must be an object with optional "languages" and "units" maps from a language or a unit to a backend id.`);
+  if (!Check(backendSettingsSchema, settings)) throw new Error(`${printedPath(path)} must be an object with optional "languages" and "units" maps from a language or a unit to a backend id.`);
   return settings as BackendSettings;
 }
 

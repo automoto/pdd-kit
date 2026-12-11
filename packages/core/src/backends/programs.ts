@@ -3,6 +3,7 @@ import { access, stat } from "node:fs/promises";
 
 import { runProcess } from "../workflows/lib/processes.ts";
 import { UsageError } from "./tool-help.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * Throws when the program a tool runs isn't there to start, naming it and `fix`, so `pdd-kit tool` exits 1 with the fix
@@ -19,7 +20,7 @@ export async function requireProgram(argv: readonly [string, ...string[]], folde
 
 /** Throws a usage error, exit 2, unless `folder.path`, which `folder.option` names, is a folder. */
 export async function requireFolder(folder: { path: string; option?: string }): Promise<void> {
-  if (!(await stat(folder.path).catch(() => undefined))?.isDirectory()) throw new UsageError(`${folder.option === undefined ? "The folder" : folder.option} ${folder.path} isn't a folder. Name the folder that holds the project.`);
+  if (!(await stat(folder.path).catch(() => undefined))?.isDirectory()) throw new UsageError(`${folder.option === undefined ? "The folder" : folder.option} ${printedPath(folder.path)} isn't a folder. Name the folder that holds the project.`);
 }
 
 /**
@@ -28,12 +29,12 @@ export async function requireFolder(folder: { path: string; option?: string }): 
  */
 export async function requireBuilt(name: string, path: string, fix: string): Promise<void> {
   const found = await stat(path).catch(() => undefined);
-  if (found === undefined) throw new Error(`${name} isn't built at ${path}. ${fix}`);
-  if (!found.isFile()) throw new Error(`${name} isn't built at ${path}: a folder is there, not the program. ${fix}`);
-  if (!await access(path, constants.X_OK).then(() => true, () => false)) throw new Error(`${name} at ${path} can't be run: the file has no execute permission for this user. ${fix}`);
+  if (found === undefined) throw new Error(`${name} isn't built at ${printedPath(path)}. ${fix}`);
+  if (!found.isFile()) throw new Error(`${name} isn't built at ${printedPath(path)}: a folder is there, not the program. ${fix}`);
+  if (!await access(path, constants.X_OK).then(() => true, () => false)) throw new Error(`${name} at ${printedPath(path)} can't be run: the file has no execute permission for this user. ${fix}`);
 }
 
 /** Throws, naming `fix`, when the program at `path` the tool ran couldn't start (`error`), however it passed requireBuilt. */
 export function requireStarted(name: string, path: string, error: string | undefined, fix: string): void {
-  if (error !== undefined) throw new Error(`${name} at ${path} couldn't start (${error}). ${fix}`);
+  if (error !== undefined) throw new Error(`${name} at ${printedPath(path)} couldn't start (${error}). ${fix}`);
 }

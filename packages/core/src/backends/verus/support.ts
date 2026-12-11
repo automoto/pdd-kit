@@ -12,6 +12,7 @@ import { filesOnDisk } from "../planned.ts";
 import type { Command, Support, Unit } from "../types.ts";
 import { bundledVerus, installedPinnedVerus, useVerus, verusProgram, verusTool } from "./bundle.ts";
 import { innerAttributeLines, jsonLines } from "./verus-result-rules.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * Whether `path`, absolute, is `top` or inside it, by `relative` and the folder rule: so `/` and a drive root such as `C:\`
@@ -107,7 +108,7 @@ export function commandCrate(unit: Pick<Unit, "files">, project = process.cwd())
   const file = unit.files.find(entry => entry.endsWith(".rs"));
   if (file !== undefined && (inProject(project, file) === undefined || !physicallyInProject(project, file))) throw new Error(outsideProject(file, resolve(project)));
   const folder = crateFolder(unit, project);
-  if (file !== undefined && !physicallyInProject(project, folder)) throw new Error(`${file} is in the crate ${folder}, which leads outside the project at ${resolve(project)} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it`);
+  if (file !== undefined && !physicallyInProject(project, folder)) throw new Error(`${printedPath(file)} is in the crate ${printedPath(folder)}, which leads outside the project at ${printedPath(resolve(project))} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it`);
   return folder;
 }
 
@@ -185,14 +186,14 @@ async function askVerus(verus: string, project: string, file: string, source: st
     const probe = join(dir, "lib.rs");
     await writeFile(probe, wrapped ? source : `${head.map(entry => `${entry.text}\n`).join("")}${prefix}${body}\n} // verus!\n`);
     const run = await runProcess([verus, "--crate-type=lib", "--no-verify", "--error-format=json", probe], { cwd: dir, timeoutMs: probeTimeoutMs, signal });
-    if (run.error || run.timed_out) throw new Error(`Verus couldn't check ${file}: verus ${processFailure(run, probeTimeoutMs)}`);
+    if (run.error || run.timed_out) throw new Error(`Verus couldn't check ${printedPath(file)}: verus ${processFailure(run, probeTimeoutMs)}`);
     const errors = diagnostics(`${run.stdout}\n${run.stderr}`).filter(entry => entry.level === "error" && !/^aborting due to/.test(entry.message));
     const lineOf = (line: number) => line <= head.length ? head[line - 1]!.line : Math.max(1, line - offset);
     const at = (entry: Diagnostic) => entry.line === undefined ? file : `${file}:${lineOf(entry.line)}`;
     const rust = errors.find(entry => entry.code !== null);
     if (rust) return { unchecked: `Verus wasn't asked about ${file}: on its own, without the rest of its crate and its dependencies, Rust can't build it (${at(rust)}: ${rust.message}). That error is about the file's imports and says nothing about the constructs it uses; to learn whether Verus takes one, run \`cargo verus verify\` on it in a scratch crate that has the file's dependencies, or with a small stand-in for the missing item, and read Verus's own tests (\`pdd-kit tool verus source\`)` };
     if (errors.length) return { refusals: errors.map(entry => `${at(entry)}: Verus says "${entry.message}"`) };
-    if (run.exit_code !== 0) throw new Error(`Verus couldn't check ${file}: verus ${processFailure(run, probeTimeoutMs)}`);
+    if (run.exit_code !== 0) throw new Error(`Verus couldn't check ${printedPath(file)}: verus ${processFailure(run, probeTimeoutMs)}`);
     return { refusals: [] };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -217,12 +218,12 @@ export async function verusSupports(unit: Unit, project: string, signal: AbortSi
     signal.throwIfAborted();
     if (crateFiles.has(basename(file))) continue;
     if (!file.endsWith(".rs")) {
-      reasons.push(`${file} isn't a Rust source file`);
+      reasons.push(`${printedPath(file)} isn't a Rust source file`);
       continue;
     }
     if (planned.includes(file)) continue;
     const source = await readFile(resolve(project, file), "utf8").catch(() => undefined);
-    if (source === undefined) reasons.push(`${file} can't be read`);
+    if (source === undefined) reasons.push(`${printedPath(file)} can't be read`);
     else existing.push({ file, source });
   }
   if (!unit.files.some(file => file.endsWith(".rs"))) reasons.push(`${unit.name} names no Rust source file`);

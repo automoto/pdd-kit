@@ -10,6 +10,7 @@ import { invocation, programAt } from "../../program-launch.ts";
 import { apalachePin, ensureApalache, ensureTlaTools } from "./pins.ts";
 import { runTlc } from "./tlc.ts";
 import { configFileOf, modelIndex, optionValue, specIndex, tlcOptions } from "./tla-backend-rules.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 const tlcHelp: ToolHelp = {
   summary: "Runs the pinned TLC model checker on a TLA+ specification and summarizes the outcome.",
@@ -93,13 +94,13 @@ const cfg: BackendTool = {
     if (at < 0) throw new UsageError("Name the model: pdd-kit tool tla cfg <model.json> [--out <file.cfg>]");
     const file = args[at]!;
     const json = await readFile(resolve(file), "utf8").catch((error: Error) => {
-      throw new Error(`${file} can't be read: ${error.message}`);
+      throw new Error(`${printedPath(file)} can't be read: ${error.message}`);
     });
     let model: TlcModel;
     try {
       model = JSON.parse(json) as TlcModel;
     } catch (error) {
-      throw new Error(`${file} isn't a JSON model: ${(error as Error).message}`);
+      throw new Error(`${printedPath(file)} isn't a JSON model: ${(error as Error).message}`);
     }
     const problems = tlcModelProblems(model);
     if (problems.length) throw new Error(["the model can't be checked as written:", ...problems.map(problem => `  - ${problem}`)].join("\n"));

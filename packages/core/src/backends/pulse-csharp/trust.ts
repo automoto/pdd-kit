@@ -46,6 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -505,8 +506,8 @@ async function projectOf(file: string, root: string): Promise<string> {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     const projects = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith(".csproj"));
     if (projects.length === 1) return join(dir, projects[0]!);
-    if (projects.length > 1) throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
-    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${file} compiles it`);
+    if (projects.length > 1) throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
+    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${printedPath(file)} compiles it`);
   }
 }
 
@@ -748,7 +749,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
     // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
     // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));

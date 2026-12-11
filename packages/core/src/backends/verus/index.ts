@@ -19,6 +19,7 @@ import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { verusSources } from "./sources.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { verusRelease } from "./release.ts";
 export { verusBundle } from "./bundle.ts";
@@ -75,7 +76,7 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
   const problems: string[] = [];
   if (!existsSync(join(crate, "Cargo.toml"))) return { items, problems };
   const shown = (path: string) => pathFrom(crate, path) || ".";
-  const unread = (path: string, why: string) => problems.push(`UNREAD     ${shown(path)}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
+  const unread = (path: string, why: string) => problems.push(`UNREAD     ${printedPath(shown(path))}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
   const walk = (dir: string) => {
     let entries;
     try {
@@ -98,7 +99,7 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
           continue;
         }
         const read = refutedItems(text);
-        for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
+        for (const line of read.unsupported) problems.push(`REFUTE FORM ${printedPath(shown(path))} ${line}`);
         for (const item of read.items) items.push({ ...item, file: path });
       } else if (step === "statLink") {
         let folder = false;

@@ -1,9 +1,11 @@
 /**
  * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
- * imports only Node's own modules, since the committed trust gates carry it.
+ * imports only Node's own modules and printed-path.ts, since the committed trust gates carry it.
  */
 import { lstatSync, type Stats } from "node:fs";
 import { dirname, resolve } from "node:path";
+
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
@@ -17,7 +19,7 @@ export function linkBelow(from: string, path: string): string | undefined {
   const chain: string[] = [];
   for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
     if (dirname(at) === at) {
-      throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+      throw new Error(`${printedPath(path)} isn't below ${printedPath(from)}, so no link on the way to it could be ruled out.`);
     }
     chain.unshift(at);
   }

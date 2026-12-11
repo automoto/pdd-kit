@@ -21,6 +21,7 @@ import { palIrFile } from "./trust.ts";
 import { llvmInstall } from "./llvm-install.ts";
 import { palLlvmAptKey, palLlvmMajor } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
 export const specHeader = "pal_specs.h";
@@ -591,7 +592,7 @@ async function supports(unit: Unit, signal: AbortSignal, project?: string): Prom
     const result = await survey(files, cwd, signal);
     if (!result.setUp) throw new Error(`pulse-c can't survey ${unit.name}: ${result.problems.join("; ")}`);
     if (result.lines.length) {
-        return { ok: true, relation: { kind: "extraction", extractor: extractorCommand(unit), reference: referenceCommand(unit) }, why: `PAL can't annotate it in place, so it is a Pulse rewrite, ${extractionFolder(unit)}/${extractionModule(unit)}.fst, extracted to C with KaRaMeL and tested against the original: ${result.lines.join("; ")}.` };
+        return { ok: true, relation: { kind: "extraction", extractor: extractorCommand(unit), reference: referenceCommand(unit) }, why: `PAL can't annotate it in place, so it is a Pulse rewrite, ${printedPath(extractionFolder(unit))}/${extractionModule(unit)}.fst, extracted to C with KaRaMeL and tested against the original: ${result.lines.join("; ")}.` };
     }
     const onlyNewC = !files.length && planned.some(file => file.endsWith(".c"));
     if (result.problems.length && !onlyNewC) return { ok: false, reasons: result.problems.map(problem => `PAL can't survey it, so neither PAL nor a Pulse rewrite applies: ${problem}`) };

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runProgram, type Ran } from "./programs.ts";
+import { printedPath } from "./printed-path.ts";
 
 /** What `pdd-kit setup` remembers between runs, so it changes or removes only what it made. */
 export interface SetupState {
@@ -125,7 +126,7 @@ export class AgentProgram {
   change(args: string[], options: { cwd?: string; nothingThere?: RegExp } = {}): boolean {
     const shown = [this.name, ...args].join(" ");
     if (this.machine.dryRun) {
-      this.machine.say(`  would run${options.cwd ? `, in ${options.cwd}` : ""}: ${shown}`);
+      this.machine.say(`  would run${options.cwd ? `, in ${printedPath(options.cwd)}` : ""}: ${shown}`);
       return true;
     }
     this.machine.say(`  ${shown}`);

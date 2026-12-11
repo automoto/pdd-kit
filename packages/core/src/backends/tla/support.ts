@@ -1,6 +1,7 @@
 import { crosscheckCommand } from "../layout.ts";
 import type { Command, Support, Unit } from "../types.ts";
 import { tlaModuleName, tlaUnitFolder } from "./unit.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * The conformance crosscheck that ties a unit's TLA+ model to its code: the harness in models/tla/<Module>/crosscheck (or the
@@ -18,7 +19,7 @@ export const traceReplay = (unit: Pick<Unit, "name">): Command => crosscheckComm
  */
 export async function tlaSupports(unit: Unit): Promise<Support> {
   if (unit.subject === "protocol" || unit.subject === "state-machine") {
-    return { ok: true, relation: { kind: "model", differential: traceReplay(unit) }, why: `TLC checks its model in ${tlaUnitFolder(unit)}, and replaying the real code's traces into TLC checks the model against the code.` };
+    return { ok: true, relation: { kind: "model", differential: traceReplay(unit) }, why: `TLC checks its model in ${printedPath(tlaUnitFolder(unit))}, and replaying the real code's traces into TLC checks the model against the code.` };
   }
   return {
     ok: false,

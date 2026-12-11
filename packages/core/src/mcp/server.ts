@@ -8,6 +8,7 @@ import { Value } from "typebox/value";
 import { resolveProjectRoot } from "../project-root.ts";
 import { astGrepParams, astGrepTool, globBase, runAstGrep, ToolError, type AstGrepParams } from "../tools/ast-grep.ts";
 import { insideFolder, negotiateVersion } from "./protocol-rules.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * `pdd-kit mcp`: a Model Context Protocol server on stdin and stdout that serves `ast_grep` to an agent that has no
@@ -58,7 +59,7 @@ async function folderOfAbsolutePaths(paths: readonly string[], fallback: string)
   const entries = paths.map(path => path.trim());
   const relativePath = entries.find(path => !isAbsolute(path) && !urlScheme.test(path));
   if (relativePath !== undefined) {
-    throw new ToolError(`ast_grep can't resolve the relative path "${relativePath}": the agent started PDD Kit's MCP server in its plugin folder and named no project folder. Pass absolute paths.`);
+    throw new ToolError(`ast_grep can't resolve the relative path "${printedPath(relativePath)}": the agent started PDD Kit's MCP server in its plugin folder and named no project folder. Pass absolute paths.`);
   }
   const first = entries.find(path => isAbsolute(path));
   return first === undefined ? fallback : resolveProjectRoot(dirname(first));

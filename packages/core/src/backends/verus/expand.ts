@@ -15,6 +15,7 @@ import { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePa
 import { closingBracket } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { rustName, type RustName } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One item of an expansion: its text with comments and Verus's own attributes dropped and spaces collapsed, whether it
@@ -349,8 +350,8 @@ function specModuleProblems(items: readonly ExpandedItem[], path: string, scope?
   const out: string[] = [];
   for (const inner of items) {
     if (inner.module !== undefined) out.push(...specModuleProblems(inner.items!, `${path}::${inner.module}`, scope));
-    else if (reExport(inner.key) && !ghostUse(inner.key.replace(/^pub\b(?:\s*\([^)]*\))?\s*/, ""), undefined, scope)) out.push(`RE-EXPORT FROM THE SPEC MODULE ${path}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
-    else if (!inner.ghost && !erasedLeftover(inner.key) && !/^use\b/.test(inner.key)) out.push(`RUNS IN THE SPEC MODULE ${path}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
+    else if (reExport(inner.key) && !ghostUse(inner.key.replace(/^pub\b(?:\s*\([^)]*\))?\s*/, ""), undefined, scope)) out.push(`RE-EXPORT FROM THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
+    else if (!inner.ghost && !erasedLeftover(inner.key) && !/^use\b/.test(inner.key)) out.push(`RUNS IN THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
   }
   return out;
 }
@@ -378,7 +379,7 @@ export function expansionDifferences(plain: readonly ExpandedItem[], verifier: r
     if (item.heading !== undefined) {
       const at = plainContainers.findIndex(other => other.heading === item.heading);
       if (at === -1) {
-        if (!item.ghost) out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
+        if (!item.ghost) out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
         continue;
       }
       const [other] = plainContainers.splice(at, 1);
@@ -390,20 +391,20 @@ export function expansionDifferences(plain: readonly ExpandedItem[], verifier: r
       plainModules.delete(item.module);
       if (other) out.push(...expansionDifferences(other.items!, item.items!, `${path}::${item.module}`, false, scope, module === undefined ? undefined : `${module}::${item.module}`, buildOnly));
       else if (top && item.module === "verus_specs") out.push(...specModuleProblems(item.items!, `${path}::verus_specs`, scope));
-      else out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
+      else out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
       continue;
     }
     if (matched[flat++]) continue;
-    if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key)) out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
+    if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key)) out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
   }
-  for (const [index, item] of plainItems.entries()) for (let copy = 0; copy < compiledOut[index]!; copy++) out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
-  for (const other of plainContainers) out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
+  for (const [index, item] of plainItems.entries()) for (let copy = 0; copy < compiledOut[index]!; copy++) out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build ships it and no proof sees it)`);
+  for (const other of plainContainers) out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(other.key)}  (the build ships it and no proof sees it)`);
   for (const [name, other] of plainModules) {
     const listed = buildOnly?.modules.get(name) ?? 0;
     if (listed > 0) {
       buildOnly!.modules.set(name, listed - 1);
       out.push(...buildOnlyProblems(name, other, verifier, path, buildOnly!.uses));
-    } else out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: mod ${name}  (the build ships it and no proof sees it)`);
+    } else out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: mod ${name}  (the build ships it and no proof sees it)`);
   }
   return out;
 }
@@ -669,7 +670,7 @@ const allKeys = (items: readonly ExpandedItem[]): string[] => items.flatMap(item
  */
 function buildOnlyProblems(name: string, module: ExpandedItem, siblings: readonly ExpandedItem[], path: string, uses: readonly string[]): string[] {
   const out: string[] = [];
-  const where = `BUILD-ONLY MODULE ${path}::${name}`;
+  const where = `BUILD-ONLY MODULE ${printedPath(path)}::${name}`;
   const why = "(verified code can't reach a module only the build compiles only as long as it stays out of every name and trait verified code uses)";
   if (siblings.some(item => boundNames(item).includes(name))) out.push(`${where}: the verifier compiles another item named ${name} in its place  ${why}`);
   // No trait impl at all, wherever in the module it is written (a function's body or a derive's const block included):
@@ -711,5 +712,5 @@ export async function buildScriptProblem(path: string): Promise<string | undefin
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
   const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
-  return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
+  return match ? `BUILD SCRIPT ${printedPath(path)} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }

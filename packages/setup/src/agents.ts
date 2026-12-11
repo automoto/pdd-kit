@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { AgentProgram, type Machine, saveState, type SetupState, sha256 } from "./machine.ts";
 import { addStep, type Holder, keptPlugins, listsOurPlugin, namedHolder, removeStep } from "./marketplace-rules.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
+import { printedPath } from "./printed-path.ts";
 
 /** How one agent's step ended: done, with what changed, or failed, with why. */
 export type Outcome = { ok: true; done: string } | { ok: false; why: string };
@@ -243,7 +244,7 @@ function folderFingerprint(folder: string): string {
       else if (stat.isDirectory()) walk(path, `${shown}/`);
       else {
         const bytes = readRegularFile(path);
-        if (bytes === undefined) throw new Error(`${path} isn't a regular file of its own`);
+        if (bytes === undefined) throw new Error(`${printedPath(path)} isn't a regular file of its own`);
         entries.push(`file ${shown} ${sha256(bytes)}`);
       }
     }
@@ -555,7 +556,7 @@ export const agents: readonly Agent[] = [
       const entry = pathToFileURL(integration(machine, "opencode-plugin")).href;
       const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
       if (listsOurPlugin(plugins.map(plugin => plugin === entry))) return done("already in the plugin list");
-      machine.say(`  ${machine.dryRun ? "would add" : "adding"} ${entry} to the plugin list in ${config.path}`);
+      machine.say(`  ${machine.dryRun ? "would add" : "adding"} ${entry} to the plugin list in ${printedPath(config.path)}`);
       if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: [...plugins, entry] }));
       return done("installed");
     },
@@ -566,7 +567,7 @@ export const agents: readonly Agent[] = [
       const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
       const ours = plugins.map(plugin => plugin === entry);
       if (!listsOurPlugin(ours)) return done("nothing to remove");
-      machine.say(`  ${machine.dryRun ? "would remove" : "removing"} ${entry} from the plugin list in ${config.path}`);
+      machine.say(`  ${machine.dryRun ? "would remove" : "removing"} ${entry} from the plugin list in ${printedPath(config.path)}`);
       if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: keptPlugins(ours).map(at => plugins[at]) }));
       return done("removed");
     },
@@ -584,11 +585,11 @@ export const agents: readonly Agent[] = [
       if (present(link) && !linksTo(link, target, machine.platform)) {
         if (!linksTo(link, before, machine.platform)) return failed(`${link} already holds another plugin named pdd-kit; move it away, then run setup again`);
         // Setup's own link to apps/amp-plugin, where the plugin was before it moved into .plugin-root.
-        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${link} to ${before}`);
+        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${printedPath(link)} to ${printedPath(before)}`);
         if (!machine.dryRun) (machine.platform === "win32" ? rmdirSync : unlinkSync)(link);
       }
       if (!linksTo(link, target, machine.platform)) {
-        machine.say(`  ${machine.dryRun ? "would link" : "linking"} ${link} to ${target}`);
+        machine.say(`  ${machine.dryRun ? "would link" : "linking"} ${printedPath(link)} to ${printedPath(target)}`);
         if (!machine.dryRun) {
           mkdirSync(dirname(link), { recursive: true });
           symlinkSync(target, link, machine.platform === "win32" ? "junction" : "dir");
@@ -623,7 +624,7 @@ export const agents: readonly Agent[] = [
     uninstall(program, machine, state) {
       const link = ampLink(machine);
       if (linksTo(link, pluginRoot(machine, "amp-plugin"), machine.platform) || linksTo(link, integration(machine, "amp-plugin"), machine.platform)) {
-        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${link}`);
+        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${printedPath(link)}`);
         if (!machine.dryRun) (machine.platform === "win32" ? rmdirSync : unlinkSync)(link);
       }
       const server = ampPldb(machine);

@@ -13,6 +13,7 @@ import { closingBracket } from "./rust-text-rules.ts";
 import { maskRust } from "./rusttext.ts";
 import { anyLine, manifestPlan, tableEnd, tableStart, withDeclaration, type LineTest } from "./scaffold-rules.ts";
 import { pinnedVerus } from "./support.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 const quickTimeoutMs = 120_000;
 
@@ -147,10 +148,10 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     // What scaffold decides from, read through the folder handles it writes through, so a decision and its write see the same folder.
     const existing = (await files.read(manifest))?.text;
     const fresh = existing === undefined;
-    if (fresh && input.name === undefined) throw new UsageError(`${manifest} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
+    if (fresh && input.name === undefined) throw new UsageError(`${printedPath(manifest)} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
     const name = input.name ?? basename(crate);
-    if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
-    if (existing !== undefined && tableStart(existing.split("\n"), "package") < 0) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
+    if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${printedPath(name)}" isn't a Cargo package name, so nothing was written: name it with --name.`);
+    if (existing !== undefined && tableStart(existing.split("\n"), "package") < 0) throw new UsageError(`${printedPath(manifest)} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
 
     // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
     let bundle: string;
@@ -173,7 +174,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
       newManifest = (await readFile(join(scratch, fresh ? name : "probe", "Cargo.toml"), "utf8")).trimStart();
       if (fresh) {
         if (!await create(files, manifest, `${newManifest.trimEnd()}\n`, written)) {
-          throw new Error(`${manifest} appeared while scaffold ran, so it was left as it is: run this again to set up that crate.`);
+          throw new Error(`${printedPath(manifest)} appeared while scaffold ran, so it was left as it is: run this again to set up that crate.`);
         }
         await create(files, join(crate, ".gitignore"), `${(await readFile(join(scratch, name, ".gitignore"), "utf8").catch(() => "/target")).trimEnd()}\n`, written);
         await create(files, join(crate, "src", "lib.rs"), `use vstd::prelude::*;\n\n${emptyVerus}`, written);

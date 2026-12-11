@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { printedPath } from "../src/workflows/lib/printed-path.ts";
+
 /**
  * Writes src/secret-rules.mjs, the JavaScript secret.mjs runs the proved rules of src/secret-rules.ts from: TypeScript's
  * own compiler emits secret-rules.ts, as it emits the trust gates' bodies, under a header naming its source. secret.mjs
@@ -41,12 +43,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes("--check")) {
     const committed = await readFile(secretRulesModule, "utf8").catch(() => undefined);
     if (committed !== emitted) {
-      console.error(`${secretRulesModule} isn't what src/secret-rules.ts gives: run node scripts/secret-rules.ts in packages/core, and commit it.`);
+      console.error(`${printedPath(secretRulesModule)} isn't what src/secret-rules.ts gives: run node scripts/secret-rules.ts in packages/core, and commit it.`);
       process.exit(1);
     }
-    console.log(`${secretRulesModule} is what src/secret-rules.ts gives.`);
+    console.log(`${printedPath(secretRulesModule)} is what src/secret-rules.ts gives.`);
   } else {
     await writeFile(secretRulesModule, emitted);
-    console.log(`Wrote ${secretRulesModule}.`);
+    console.log(`Wrote ${printedPath(secretRulesModule)}.`);
   }
 }

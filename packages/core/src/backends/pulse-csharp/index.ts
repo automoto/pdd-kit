@@ -21,6 +21,7 @@ import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { pulseCsharpSources } from "./sources.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export const pulseCsharpLayout = {
     root: "<project>",
@@ -121,24 +122,24 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
         if (projects.length || real === root) break;
         folder = dirname(folder);
     }
-    if (!projects.length) throw new Error(`no .csproj in the project holds ${files[0]}, so palcs has no C# file to translate it with: its project's files.`);
+    if (!projects.length) throw new Error(`no .csproj in the project holds ${printedPath(files[0]!)}, so palcs has no C# file to translate it with: its project's files.`);
     const dotnet = dotnetProgram();
     await dotnetSdk();
     const mutated = await Promise.all(files.map(file => realpath(resolve(project, file)).catch(() => resolve(project, file))));
     const matches: { csproj: string; compiled: string[] }[] = [];
     for (const csproj of projects) {
         const inside = await realPathWithin(root, csproj);
-        if (inside === undefined) throw new Error(`${pathFrom(root, csproj)} leads out of the project, so its compilation isn't the project's.`);
+        if (inside === undefined) throw new Error(`${printedPath(pathFrom(root, csproj))} leads out of the project, so its compilation isn't the project's.`);
         const path = join(root, inside);
         const listed = await csharpProjectFiles(path, dirname(path));
         if (typeof listed === "string") throw new Error(listed);
         const compiled = await Promise.all(listed.map(file => realpath(file)));
-        if (compiled.some(file => !within(file))) throw new Error(`${relative(root, csproj)} compiles a file outside the project, which mutate never copies.`);
+        if (compiled.some(file => !within(file))) throw new Error(`${printedPath(relative(root, csproj))} compiles a file outside the project, which mutate never copies.`);
         if (compiled.length && mutated.every(file => compiled.includes(file))) matches.push({ csproj: path, compiled });
     }
-    if (matches.length > 1) throw new Error(`more than one .csproj beside ${relative(root, projects[0]!)} compiles ${files.join(", ")} with pal-csharp's annotations, so which compilation palcs translates is unclear.`);
+    if (matches.length > 1) throw new Error(`more than one .csproj beside ${printedPath(relative(root, projects[0]!))} compiles ${files.map(printedPath).join(", ")} with pal-csharp's annotations, so which compilation palcs translates is unclear.`);
     const match = matches[0];
-    if (match === undefined) throw new Error(`no .csproj above ${files[0]} that references pal-csharp's annotations compiles ${files.join(", ")}, so palcs has no C# file to translate it with.`);
+    if (match === undefined) throw new Error(`no .csproj above ${printedPath(files[0]!)} that references pal-csharp's annotations compiles ${files.map(printedPath).join(", ")}, so palcs has no C# file to translate it with.`);
     const version = await projectSdk(dotnet, dirname(match.csproj));
     const name = relative(root, match.csproj).split(sep).join("/");
     // The project's whole compilation, as the CI step translates it: its SPOTs, the files holding pdd_spot, included.

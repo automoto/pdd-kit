@@ -8,6 +8,8 @@ import { leavesFolder } from "../leaves-folder.ts";
 import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
 import { blankedBytes, byteSpan, byteWindow } from "./byte-rules.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
+
 export { compareBytes } from "./byte-rules.ts";
 export const DEFAULT_AST_LIMIT = 50;
 const PARSE_ERROR_DISPLAY_LIMIT = 20;
@@ -370,7 +372,7 @@ async function validateAndResolvePaths(paths: string[], cwd: string): Promise<Re
   for (const original of paths) {
     const path = original.trim();
     if (path.length === 0) throw new ToolError("ast_grep paths must not contain empty entries");
-    if (URL_RE.test(path)) throw new ToolError(`ast_grep searches local files, not URLs: ${path}`);
+    if (URL_RE.test(path)) throw new ToolError(`ast_grep searches local files, not URLs: ${printedPath(path)}`);
     const absolute = isAbsolute(path) ? path : resolve(cwd, path);
     scopePaths.push(path);
 
@@ -394,7 +396,7 @@ async function validateAndResolvePaths(paths: string[], cwd: string): Promise<Re
     }
   }
   if (resolved.length === 0) {
-    throw new ToolError(`ast_grep path does not exist: ${missing[0] ?? scopePaths[0]}`);
+    throw new ToolError(`ast_grep path does not exist: ${printedPath(missing[0] ?? scopePaths[0] ?? "")}`);
   }
   return {
     paths: resolved,

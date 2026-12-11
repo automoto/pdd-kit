@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { verusBundleName } from "../src/backends/verus/account.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
-import { fullPath, pddKitBinDirectory, pinnedLscDirectory } from "../src/session.ts";
+import { fullPath, pddKitBinDirectory, pinnedLsc, pinnedLscDirectory } from "../src/session.ts";
 
 const pddKit = fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url));
 const posix = process.platform === "win32" ? "the sh lines run in a POSIX shell" : false;
@@ -381,4 +381,15 @@ test("npm packs PDD Kit's lsc launchers into the core package, the sh ones execu
   const launchers = packed.files.filter(file => file.path.startsWith("bin/pinned-lsc/")).map(file => [file.path, file.mode]);
   assert.deepEqual(launchers.map(([path]) => path).sort(), ["bin/pinned-lsc/lsc", "bin/pinned-lsc/lsc.cmd", "bin/pinned-lsc/lsc.mjs", "bin/pinned-lsc/lsc.ps1"]);
   if (process.platform !== "win32") for (const [path, mode] of launchers) if (!String(path).endsWith(".cmd") && !String(path).endsWith(".ps1")) assert.ok(Number(mode) & 0o111, `${path} is executable`);
+});
+
+// A folder's name may hold a control character a terminal acts on, so each refusal names it as an account prints a path.
+test("the pinned lsc's refusals name the tools folder quoted, each control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, t => {
+  const tools = join(temporary("pdd-kit-tools-controls-"), "to\u001b[2Jols");
+  t.after(() => rmSync(dirname(tools), { recursive: true, force: true }));
+  mkdirSync(join(tools, "lemmascript"), { recursive: true });
+  const found = pinnedLsc({ PDD_KIT_TOOLS_HOME: tools }, dirname(tools));
+  assert.ok(found !== undefined && "problem" in found, JSON.stringify(found));
+  assert.match(found.problem, /isn't installed as PDD Kit installs it in "[^"]*to\\u001b\[2Jols\/lemmascript\/[^"]*": the folder isn't there/);
+  assert.doesNotMatch(found.problem, /\u001b/);
 });

@@ -77,6 +77,7 @@ import {
   assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert,
   outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, type CDeclaration, type CToken,
 } from "./preprocessed.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One PAL run: the C files it translated, the folder it wrote, and the spec headers it preincluded, each with the folder
@@ -753,14 +754,14 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       for (const [file, body] of [[name, text], ...fsti === undefined ? [] : [[`${module}.fsti`, fsti]]] as const) {
         const generated = body.split("\n");
         const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
-        if (!lineFeedsOnly) fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
+        if (!lineFeedsOnly) fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
         for (const marker of scanFStarSource(body)) {
           const declaration = /^ */.exec(generated[marker.line - 1]!)![0].length;
           const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
           if (wrote === "pal") continue;
           if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
           escapes++;
-          fail(`ESCAPE     generated ${file}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+          fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
         }
       }
       const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
@@ -816,7 +817,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
           same = false;
         }
         if (!same) {
-          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${printedPath(file)}, so what PAL read can't be told: name the file without \`..\``);
           continue;
         }
       }

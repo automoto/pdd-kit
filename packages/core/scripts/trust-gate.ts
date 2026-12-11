@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { trustGateBody } from "../src/backends/trust-kit/file.ts";
 import { refuseRedeclared } from "./gate-scopes.ts";
+import { printedPath } from "../src/workflows/lib/printed-path.ts";
 
 /**
  * Writes src/backends/trust-kit/body.mjs, the code of the trust-gate.mjs a project commits, from the code `pdd-kit tool
@@ -38,7 +39,7 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
   const visit = (path: string) => {
     if (bodies.has(path) || visiting.has(path)) return;
     const text = emitted.get(path);
-    if (text === undefined) throw new Error(`${path} wasn't emitted`);
+    if (text === undefined) throw new Error(`${printedPath(path)} wasn't emitted`);
     visiting.add(path);
     const lines: string[] = [];
     const exported: string[] = [];
@@ -50,7 +51,7 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
         const target = posix.normalize(posix.join(posix.dirname(path), local[2]!));
         visit(target);
         lines.push(`const { ${local[1]!.replace(/ as /g, ": ")} } = ${variable(target)};`);
-      } else if (/^import\b/.test(line) || /^export .* from /.test(line)) throw new Error(`${path} imports something trust-gate.mjs can't carry: ${line}`);
+      } else if (/^import\b/.test(line) || /^export .* from /.test(line)) throw new Error(`${printedPath(path)} imports something trust-gate.mjs can't carry: ${line}`);
       else if (/^export \{\s*\};?$/.test(line)) continue;
       else {
         const named = /^export (?:async )?function\*? ?([\w$]+)|^export (?:const|let|var|class) ([\w$]+)/.exec(line);
@@ -94,7 +95,7 @@ async function bundledLicenses(bundle: string): Promise<string> {
     const names = (await readdir(join(repository, "src", ...folder.split("/")))).filter(name => /^LICENSE-[\w-]+\.txt$/.test(name)).sort();
     for (const name of names) {
       const text = (await readFile(join(repository, "src", ...folder.split("/"), name), "utf8")).replace(/\r\n/g, "\n").trimEnd();
-      if (text.includes("*/")) throw new Error(`src/${folder}/${name} holds "*/", which would end the comment trust-gate.mjs carries it in`);
+      if (text.includes("*/")) throw new Error(`src/${printedPath(folder)}/${name} holds "*/", which would end the comment trust-gate.mjs carries it in`);
       comments += `\n/* src/${folder}/${name}, the license the code above from src/${folder} comes under:\n\n${text}\n*/\n`;
     }
   }
@@ -119,6 +120,6 @@ export async function emittedTrustGateBody(): Promise<string> {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await writeFile(trustGateBody, await emittedTrustGateBody());
-  console.log(`Wrote ${fileURLToPath(trustGateBody)}.`);
+  console.log(`Wrote ${printedPath(fileURLToPath(trustGateBody))}.`);
 }
 

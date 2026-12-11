@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { distinctNames } from "../packages/core/src/agent-variable-rules.ts";
+import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts";
 
 export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 export const coreSkillsDir = join(repoRoot, "apps", "skills", "core");
@@ -91,5 +92,5 @@ export function syncSkillCopies(): void {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   syncSkillCopies();
-  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.join(", ")}, and the session-start hook into ${pluginsWithSessionHook.join(", ")}.`);
+  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.map(printedPath).join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.map(printedPath).join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.map(printedPath).join(", ")}, and the session-start hook into ${pluginsWithSessionHook.map(printedPath).join(", ")}.`);
 }

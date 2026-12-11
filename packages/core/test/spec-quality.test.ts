@@ -12,7 +12,7 @@ import { containedFolder } from "../src/backends/contained-writes.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
 import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 import {
-    judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
+    judgeSpecQuality, mutationScore, readReport, requiredRuns, settleSpecQuality, specQualityThresholds,
     type ContainedFiles, type JudgeInput, type MutationReport, type UnitRuns,
 } from "../src/workflows/lib/spec-quality.ts";
 import type { Evidence } from "../src/workflows/lib/verdicts.ts";
@@ -1484,4 +1484,23 @@ test("after a proof a model run's check is the prove command too, so it must nam
     await writeFile(model, JSON.stringify(await mutationReport(cwd, "model", [qualityFiles.model], { inputs: [qualityFiles.manifest, qualityFiles.model, qualityFiles.spec, proof] })));
     assert.equal((await judgeSpecQuality(proving)).status, "pass");
     assert.deepEqual((await judgeSpecQuality({ ...proving, specFiles: [] })).problems, [`Increment: the model mutation run ${model} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`]);
+});
+
+test("a report the gate can't read, or one listing mutants of a file it doesn't hash, names each path quoted with its controls escaped", async t => {
+    const scratch = temporary("pdd-kit-report-controls-");
+    t.after(() => rm(scratch, { recursive: true, force: true }));
+    // A report that isn't there: the path, and the file system's own message, which names it again.
+    const missing = await readReport(join(scratch, "gone\u001b[2J.json"));
+    assert.ok("problem" in missing);
+    assert.match(missing.problem, /gone\\u001b\[2J\.json" can't be read: "E[A-Z]+/);
+    assert.doesNotMatch(missing.problem, /\u001b/);
+    // A report that lists mutants of a file it doesn't hash, whose name rings the bell.
+    await writeQualityFiles(scratch);
+    const report = await mutationReport(scratch, "code", [qualityFiles.spec]);
+    const stray = { ...report, mutants: [...report.mutants, { ...report.mutants[0]!, id: "stray:1", file: "stray\u0007.ts" }] };
+    await writeFile(join(scratch, "stray.json"), JSON.stringify(stray));
+    const strays = await readReport(join(scratch, "stray.json"));
+    assert.ok("problem" in strays);
+    assert.match(strays.problem, /lists mutants of "stray\\u0007\.ts", which it doesn't hash/);
+    assert.doesNotMatch(strays.problem, /\u0007/);
 });
