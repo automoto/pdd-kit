@@ -2,6 +2,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
 import { killProcessTree, signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
+import { processFailure as processFailureOf, stderrExcerpt, truncationNote as truncationNoteOf } from "./process-result-rules.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -346,24 +347,14 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
 
 /** What of a command's output was cut, in plain words, or undefined when all of it was kept. */
 export function truncationNote(result: ProcessResult): string | undefined {
-  const cut = [
-    ...(result.stdout_truncated ? ["its stdout was cut short"] : []),
-    ...(result.stderr_truncated ? [`only the last ${stderrKept} characters of its stderr were kept`] : []),
-  ];
-  return cut.length ? cut.join(" and ") : undefined;
+  return truncationNoteOf(result.stdout_truncated === true, result.stderr_truncated === true, stderrKept) || undefined;
 }
 
 /** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
 export function processFailure(result: ProcessResult, timeoutMs?: number): string | undefined {
-  if (result.error) return `could not start: ${result.error}`;
-  if (result.timed_out) return `timed out after ${timeoutMs} ms${result.left_running ? `, and ${result.left_running}` : ""}`;
-  if (result.exit_code !== 0) {
-    const stderr = result.stderr.trim();
-    const shown = stderr.length > 500 || result.stderr_truncated ? ` (stderr cut to its last ${Math.min(stderr.length, 500)} characters)` : "";
-    return `exited ${result.exit_code ?? "by signal"}${stderr ? `${shown}: ${stderr.slice(-500)}` : ""}`;
-  }
-  if (result.stdout_truncated) return "printed more output than is kept, so its output was cut short";
-  return undefined;
+  const failed = result.exit_code !== 0;
+  const excerpt = failed ? stderrExcerpt(result.stderr.trim(), result.stderr_truncated === true) : "";
+  return processFailureOf(result.error || "", result.timed_out, `${timeoutMs}`, result.left_running || "", failed, `${result.exit_code ?? "by signal"}`, excerpt, result.stdout_truncated === true) || undefined;
 }
 
 /** The last `length` characters of `text`, where a failing command says why. */

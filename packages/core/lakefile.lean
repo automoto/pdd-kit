@@ -199,6 +199,12 @@ lean_lib ProcessGroupRules where
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
+-- src/workflows/lib/process-result-rules.ts and its tests
+lean_lib ProcessResultRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«process-result-rules.types», `«process-result-rules.def», `«process-result-rules.proof»,
+    `«process-result-rules.test.types», `«process-result-rules.test.def», `«process-result-rules.test.proof»]
+
 -- src/process-stat-rules.ts and its tests
 lean_lib ProcessStatRules where
   srcDir := "src"
