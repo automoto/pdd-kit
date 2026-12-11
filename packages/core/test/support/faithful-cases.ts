@@ -602,6 +602,35 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("declare global {", "  interface Math {", "    trunc(x: number): string;", "  }", "}", "export function f(x: number): string {", "  return Math.trunc(x);", "}"), "property"],
         ],
     },
+    "math-floor": {
+        admits: [
+            lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}"),
+            lines("export function f(s: string, t: string): number {", "  return Math.floor((s.length + t.length) / 3);", "}"),
+            // A binary search's midpoint, as derive-rules.ts finds one: a natural-number name given the floored half of a sum.
+            lines(
+                "export function f(starts: number[], offset: number): number {", "  //@ type low nat", "  //@ type high nat", "  //@ type middle nat",
+                "  let low = 0;", "  let high = starts.length;", "  while (low < high) {", "    //@ invariant low <= high && high <= starts.length", "    //@ decreases high - low",
+                "    const middle = Math.floor((low + high) / 2);", "    if (middle < starts.length && starts[middle]! <= offset) low = middle + 1;", "    else high = middle;", "  }", "  return low;", "}",
+            ),
+        ],
+        refuses: [
+            // A number that may be negative: the subset reads Math.floor of a division only over natural numbers.
+            [lines("export function f(x: number): number {", "  return Math.floor(x / 2);", "}"), "math-floor"],
+            [lines("export function f(n: number, k: number): number {", "  //@ type n nat", "  //@ type k nat", "  return Math.floor(n / k);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 0);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / -2);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2 + 1);", "}"), "math-floor"],
+            // Division anywhere but under Math.floor: JavaScript keeps the fraction, and lsc's Lean has none.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return n / 2;", "}"), "BinaryExpression"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2) + n / 2;", "}"), "BinaryExpression"],
+            // A Math that isn't the global one.
+            [lines("export function f(Math: { floor(x: number): number }, n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}"), "property"],
+            // A call through `?.`, which the pinned lsc refuses: the call and property rules say why.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  Math?.floor(n / 2);", "  return 0;", "}"), "property"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor?.(n / 2);", "}"), "call"],
+        ],
+    },
 };
 
 // ── Regression rows: lsc's known mistranslations ─────────────────────────────────────────────────────────────────
@@ -1199,6 +1228,24 @@ export const families: Record<string, Family> = {
             ["advance", [s, i % 3]], ["opener", [s, i % 3]],
         ] as Call[]),
     },
+    // Math.floor of a natural number over an integer literal above 0: zero, odd and even sums, by 1, 2 and 3; a halved
+    // count given to a natural-number name; and a binary search's midpoint, as derive-rules.ts finds one.
+    "halves": {
+        source: lines(
+            "export function half(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}",
+            "export function third(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 3);", "}",
+            "export function whole(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 1);", "}",
+            "export function mean(s: string, t: string): number {", "  return Math.floor((s.length + t.length) / 2);", "}",
+            "export function twice(n: number): number {", "  //@ type n nat", "  //@ type h nat", "  const h = Math.floor((n + 1) / 2);", "  return h + h;", "}",
+            "export function search(starts: number[], offset: number): number {", "  //@ type low nat", "  //@ type high nat", "  //@ type middle nat",
+            "  let low = 0;", "  let high = starts.length;", "  while (low < high) {", "    //@ invariant low <= high && high <= starts.length", "    //@ decreases high - low",
+            "    const middle = Math.floor((low + high) / 2);", "    if (middle < starts.length && starts[middle]! <= offset) low = middle + 1;", "    else high = middle;", "  }", "  return low;", "}",
+        ),
+        calls: [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 99, 100].flatMap((n, i) => [
+            ["half", [n]], ["third", [n]], ["whole", [n]], ["twice", [n]], ["mean", [texts[i]!, texts[(i * 5) % texts.length]!]],
+            ["search", [[0, 2, 2, 5, 9, 9, 14].slice(0, i % 8), n % 16 - 1]],
+        ] as Call[]),
+    },
     "spots": {
         file: "case.test.ts",
         source: lines(
@@ -1255,7 +1302,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals", "halves"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

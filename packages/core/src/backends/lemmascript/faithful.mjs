@@ -1353,6 +1353,9 @@ const rules = {
     const callee = node.expression;
     // Math.trunc is the math-trunc entry's to admit or refuse.
     if (mathCall(context, node) === "trunc") return false;
+
+    // Math.floor is the math-floor entry's to admit or refuse.
+    if (mathCall(context, node) === "floor") return false;
     if (ts.isPropertyAccessExpression(callee)) return { walk: [callee] };
     if (!ts.isIdentifier(callee)) return "calls something other than a named function";
     const declaration = context.declarationOf(callee);
@@ -1423,6 +1426,17 @@ const rules = {
     // The subset's numbers are safe integers and it has no `/`, so the argument is whole, and lsc's Lean writes the call as the argument itself.
     return { walk: [node.arguments[0]] };
   },
+  "math-floor": (node, context) => {
+    const { ts } = context;
+    if (mathCall(context, node) !== "floor") return false;
+    const quotient = node.arguments.length === 1 ? unwrap(ts, node.arguments[0]) : undefined;
+    if (!quotient || !ts.isBinaryExpression(quotient) || quotient.operatorToken.kind !== ts.SyntaxKind.SlashToken) return "calls `Math.floor` other than on one division, `n / k`";
+    if (!context.is.number(node)) return "calls `Math.floor` where a declaration types its result as other than a number";
+    if (!positiveLiteral(ts, quotient.right)) return "divides by something other than an integer literal above 0: lsc's Lean divides by 0 as 0, where JavaScript gives Infinity or NaN, and Lean's integer division rounds otherwise than Math.floor by a negative number";
+    if (!natValued(context, quotient.left)) return "divides a number that nothing shows lsc's Lean holds as a natural number, so nothing shows it is at least 0";
+    // lsc 0.6.19 writes Math.floor(n / k) by a positive literal as Lean's n / k, which floors as Math.floor does for n >= 0.
+    return { walk: [quotient.left] };
+  },
 };
 
 /** The method, `filter` or `map`, that `call` calls on an array; undefined for any other call. */
@@ -1456,6 +1470,14 @@ function mathCall(context, node) {
 const globalAmbient = (ts, declaration) => {
   const file = declaration.getSourceFile();
   return file.isDeclarationFile && !ts.isExternalModule(file) && ts.findAncestor(declaration.parent, ts.isModuleDeclaration) === undefined;
+};
+
+/** Whether `node` is an integer literal above 0 and at most 2^53 - 1. */
+const positiveLiteral = (ts, node) => {
+  const literal = unwrap(ts, node);
+  // Read as lsc reads the literal's spelling (literalValue), so a legacy octal one is no such literal.
+  const value = ts.isNumericLiteral(literal) ? literalValue(literal) : undefined;
+  return value !== undefined && Number.isSafeInteger(value) && value > 0;
 };
 
 /** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
@@ -1558,8 +1580,9 @@ function aliasNames(context, fn) {
  * natural-number name, field or result is checked where it is given (the declaration, assignment and arithmetic rules
  * here; lsc's Lean doesn't build one given an integer), the value JavaScript computes: a `//@ type … nat` name of the
  * function, a string's or an array's length, a field its record types `//@ type nat`, a call to a function of the file
- * whose `//@ type \result nat` types its result, a number literal at least 0, and `+` and `*` of these and `?:` between two
- * of them. Subtraction is never one: it is the arithmetic rule's.
+ * whose `//@ type \result nat` types its result, a number literal at least 0, `+` and `*` of these and `?:` between two
+ * of them, and Math.floor of one of them over an integer literal above 0. Subtraction is never one: it is the arithmetic
+ * rule's.
  */
 function natValued(context, node) {
   const { ts } = context;
@@ -1582,6 +1605,10 @@ function natValued(context, node) {
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
     if (node.name.text === "length") return context.is.string(node.expression) || context.is.array(node.expression);
     return natField(context, node);
+  }
+  if (mathCall(context, node) === "floor") {
+    const quotient = node.arguments.length === 1 ? unwrap(ts, node.arguments[0]) : undefined;
+    return !!quotient && ts.isBinaryExpression(quotient) && quotient.operatorToken.kind === ts.SyntaxKind.SlashToken && positiveLiteral(ts, quotient.right) && natValued(context, quotient.left);
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
     const callee = context.declarationOf(node.expression);

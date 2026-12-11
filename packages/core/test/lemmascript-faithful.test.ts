@@ -150,6 +150,15 @@ test("an admission that rests on //@ requires or a callee's //@ ensures is an as
     assert.deepEqual(assumptions(guardOnly), []);
 });
 
+test("math-floor refuses Math.floor where a declaration file types its result as other than a number", () => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
+    project.createSourceFile("/math.d.ts", "interface Math {\n  floor(x: number): string;\n}\n");
+    project.createSourceFile("/case.ts", "export function f(n: number): string {\n  //@ type n nat\n  return Math.floor(n / 2);\n}\n");
+    const program = project.getProgram().compilerObject;
+    const found = faithfulProblems(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc);
+    assert.ok(found.some(problem => problem.construct === "math-floor"), JSON.stringify(found));
+});
+
 test("every entry is needed: without it, what it admits is refused", () => {
     for (const [id, cases] of Object.entries(entryCases)) {
         const without = { ...faithfulSubset, entries: faithfulSubset.entries.filter(entry => entry.id !== id) };
