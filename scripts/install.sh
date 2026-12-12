@@ -41,7 +41,7 @@ PDD Kit for each coding agent on this machine. Running it again updates PDD Kit.
 release, or the newest prerelease while there is no stable release.
 
 Options:
-  --version TAG  Installs this release, such as v0.2.0, instead of the latest.
+  --version TAG  Installs this exact tag, such as 0.0.1 or v0.1.0-alpha.3, instead of the latest.
   --prerelease   Installs the newest release, even when it is a prerelease.
   --minimal      Installs only PDD Kit and the pdd-kit command, and sets up no agent.
   --agents LIST  Sets up only these agents, comma-separated (pdd-kit setup --help lists them).
@@ -64,6 +64,7 @@ while [ $# -gt 0 ]; do
       if [ "$1" = --version ]; then version="$2"; else agents="$2"; fi
       shift 2
       ;;
+    --version=) echo "install.sh: --version needs a value." >&2; exit 2 ;;
     --version=*) version="${1#--version=}"; shift ;;
     --agents=*) agents="${1#--agents=}"; shift ;;
     --prerelease) prerelease=1; shift ;;
@@ -75,16 +76,13 @@ while [ $# -gt 0 ]; do
 done
 [ "$minimal" = 0 ] || [ -z "$agents" ] || { echo "install.sh: --minimal sets up no agent, so it takes no --agents." >&2; exit 2; }
 [ "$prerelease" = 0 ] || [ -z "$version" ] || { echo "install.sh: --version names one release, so it takes no --prerelease." >&2; exit 2; }
-case "$version" in
-  "" | v*) ;;
-  *) version="v$version" ;;
-esac
 
-# Whether $1 is a release tag, such as v0.2.0 or v0.3.0-rc.1: nothing else is ever put in a file name or a URL.
+# A legacy tag keeps its v in the download URL and certificate identity, but not in asset names.
 is_release_tag() {
-  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+  local LC_ALL=C release="${1#v}"
+  [[ "$release" != 0.0.0 && "$release" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
 }
-[ -z "$version" ] || is_release_tag "$version" || { echo "install.sh: --version takes a release tag, such as v0.2.0." >&2; exit 2; }
+[ -z "$version" ] || is_release_tag "$version" || { echo "install.sh: --version takes a release tag, such as 0.0.1." >&2; exit 2; }
 
 # Every program the installer runs comes from an absolute PATH folder: a relative entry resolves inside whatever folder
 # the installer runs in, which could hold a program of the same name.
@@ -245,7 +243,11 @@ latest_stable() {
   else
     body="$(mktemp)"
     status="$(curl -sS -o "$body" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null)" || status=""
-    [ "$status" != 200 ] || latest="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$body" | head -n 1)"
+    if [ "$status" = 200 ]; then
+      latest="$(node -e '
+        const tag = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tag_name;
+        if (typeof tag === "string" && !tag.includes("\n")) process.stdout.write(tag);' < "$body" 2>/dev/null)" || latest=""
+    fi
     rm -f "$body"
   fi
   case "$status" in
@@ -279,7 +281,7 @@ newest_release() {
 # for the newest; else the newest release, a prerelease. Says so when it is a prerelease no --version named.
 release_tag() {
   local lookup="Could not look up the releases of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
-  local notag="The release of $REPO to install has no release tag, such as v0.2.0, so nothing was installed."
+  local notag="The release of $REPO to install has no release tag, such as 0.0.1, so nothing was installed."
   if [ -n "$version" ]; then
     tag="$version"
     return

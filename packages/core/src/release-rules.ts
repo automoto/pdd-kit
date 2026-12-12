@@ -362,8 +362,8 @@ export function identifiersFrom(text: string, i: number, start: number): boolean
 }
 
 /**
- * Whether `version` is a version the installer takes as a release: MAJOR.MINOR.PATCH, each a whole number with no
- * leading 0, then perhaps a prerelease such as -rc.1 or -alpha.1.
+ * Whether `version` has the form MAJOR.MINOR.PATCH, each part a whole number with no leading 0, then perhaps a
+ * prerelease such as -rc.1 or -alpha.1. The checkout's 0.0.0 has this form but isn't a release tag.
  */
 //@ pure
 export function isReleaseVersion(version: string): boolean {
@@ -383,19 +383,19 @@ export function isReleaseVersion(version: string): boolean {
   );
 }
 
-/** Whether `tag` is a release tag: v and a release version, such as v0.2.0 or v0.2.0-rc.1. */
+/** Whether `tag` names a release, such as 0.0.1 or 0.2.0-rc.1. */
 export function isReleaseTag(tag: string): boolean {
-  // Note: the rule itself, which the release notes' spots rely on.
-  //@ ensures \result === (tag.slice(0, 1) === "v" && isReleaseVersion(tag.slice(1, tag.length)))
-  return tag.slice(0, 1) === "v" && isReleaseVersion(tag.slice(1, tag.length));
+  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
+  //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
+  return tag !== "0.0.0" && isReleaseVersion(tag);
 }
 
-/** The tag of the release `version`: v and the version. */
+/** The release tag is the version itself. */
 export function releaseTagOf(version: string): string {
-  // The release notes take a tag only when it is v and a version the version check takes as a release
-  //@ ensures isReleaseTag(\result) === isReleaseVersion(version)
-  //@ ensures \result === "v" + version
-  return "v" + version;
+  // Note: the identity function used by the release tag examples.
+  //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
+  //@ ensures \result === version
+  return version;
 }
 
 /** Whether the release `version` is a prerelease: one with a prerelease part, such as 0.2.0-rc.1. */
@@ -652,7 +652,7 @@ export function spotBothMarkersSecond(): string {
 //@ ensures \result === true
 export function spotStableTag(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2.0");
+  answer = isReleaseTag("0.0.1");
   return answer;
 }
 
@@ -660,15 +660,23 @@ export function spotStableTag(): boolean {
 //@ ensures \result === true
 export function spotPrereleaseTag(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2.0-rc.1");
+  answer = isReleaseTag("0.2.0-rc.1");
   return answer;
 }
 
-// pdd_spot: a tag without its v is no release tag.
+// pdd_spot: a tag with a leading v is no release tag.
 //@ ensures \result === false
-export function spotTagWithoutV(): boolean {
+export function spotTagWithV(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("0.2.0");
+  answer = isReleaseTag("v0.0.1");
+  return answer;
+}
+
+// pdd_spot: the checkout's placeholder is no release tag.
+//@ ensures \result === false
+export function spotPlaceholderTag(): boolean {
+  let answer: boolean = false;
+  answer = isReleaseTag("0.0.0");
   return answer;
 }
 
@@ -676,7 +684,7 @@ export function spotTagWithoutV(): boolean {
 //@ ensures \result === false
 export function spotLeadingZero(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v02.0.0");
+  answer = isReleaseTag("02.0.0");
   return answer;
 }
 
@@ -684,7 +692,7 @@ export function spotLeadingZero(): boolean {
 //@ ensures \result === false
 export function spotTwoParts(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2");
+  answer = isReleaseTag("0.2");
   return answer;
 }
 
@@ -692,7 +700,7 @@ export function spotTwoParts(): boolean {
 //@ ensures \result === false
 export function spotDashInPrerelease(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2.0-rc-1");
+  answer = isReleaseTag("0.2.0-rc-1");
   return answer;
 }
 
@@ -700,7 +708,7 @@ export function spotDashInPrerelease(): boolean {
 //@ ensures \result === false
 export function spotEmptyIdentifier(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2.0-rc..1");
+  answer = isReleaseTag("0.2.0-rc..1");
   return answer;
 }
 
@@ -708,12 +716,12 @@ export function spotEmptyIdentifier(): boolean {
 //@ ensures \result === false
 export function spotBuildMetadata(): boolean {
   let answer: boolean = false;
-  answer = isReleaseTag("v0.2.0+build.1");
+  answer = isReleaseTag("0.2.0+build.1");
   return answer;
 }
 
-// pdd_spot: the tag of 0.2.0-rc.1 is v0.2.0-rc.1.
-//@ ensures \result === "v0.2.0-rc.1"
+// pdd_spot: the tag of 0.2.0-rc.1 is 0.2.0-rc.1.
+//@ ensures \result === "0.2.0-rc.1"
 export function spotPrereleaseTagOf(): string {
   let answer: string = "";
   answer = releaseTagOf("0.2.0-rc.1");

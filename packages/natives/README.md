@@ -59,10 +59,10 @@ The loader, `index.js`, comes from `napi build`, and each build writes it again,
 <details>
 <summary>Where the loader looks, and what binding.mjs adds</summary>
 
-The loader checks that a platform package carries this package's version. `scripts/release-version.mjs --set` changes that version with the others, as `napi build` would write it. The loader tries two places, in this order:
+The loader checks that a platform package carries this package's version. Keep it at `0.0.0` in the checkout. The [release workflow](../../docs/agent-guides/releasing.md) sets the version from the tag before it builds the module. The loader tries two places, in this order:
 
-1. The build in this folder.
-1. The platform package `@githubnext/pdd-kit-natives-PLATFORM`, which a release installs as an optional dependency (`npm/PLATFORM/`).
+1. The build in this folder. Each release archive includes it.
+1. The platform package `@githubnext/pdd-kit-natives-PLATFORM`, if present. The release workflow doesn't publish these packages to a registry.
 
 `binding.mjs` wraps the loader for the rest of PDD Kit:
 

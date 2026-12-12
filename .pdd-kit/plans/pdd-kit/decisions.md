@@ -6,6 +6,7 @@ Status: draft. Not reviewed for intent yet. The plan stays a draft until a maint
 
 ## Decided
 
+- **Release versions.** The maintainer chose bare version tags, starting with `0.0.1`. The checkout keeps `0.0.0`. CI stamps the tag into the build and archives. GitHub publishes the release after all eight platform installs pass. The installers also accept the exact tag of a historical release with a `v` prefix.
 - **Scope.** The plan's entrypoints are pdd-kit's public interfaces as a caller meets them: the installers, the `pdd-kit` command and its `setup`, `uninstall`, `tool` and `mcp` commands, the `ast_grep` tool, the native search, and `pdd-kit tool verus scaffold`. Each tool and each tool's command line has its own entrypoint only where it holds a rule worth proving or testing on its own. The plan leaves out CI's proof jobs, and the backends' tools that check the proofs and their quality, `pdd-kit tool BACKEND trust`, `trust-gate`, `spec-quality` and `mutate`, beyond what the `pdd-kit tool <backend> <tool>` entrypoint says of every tool.
 - **Backends.** TypeScript is checked with LemmaScript and Rust with Verus. The MCP roots exchange is a protocol between the client and the server, so a TLA+ model checks it.
 - **Proved rules, tested commands.** The pinned `lsc` 0.6.19 judges a whole file, and every entrypoint's file is refused. For example, `pdd-kit tool backend packages/core/src/backends/registry-rules.ts::unitSubjectOf` lists 14 reasons: closures over module state, module-scope tables, and `node:` imports. So:

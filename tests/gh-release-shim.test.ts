@@ -26,12 +26,12 @@ function gh(args: string[], env: Record<string, string> = {}) {
   const into = join(scratch, `download-${runs++}`);
   const result = spawnSync(process.execPath, [shim, ...args.map(arg => arg.replace("{into}", into))], {
     encoding: "utf8",
-    env: { PATH: process.env.PATH ?? "", PDD_KIT_RELEASE_TEST_ASSETS: assets, PDD_KIT_RELEASE_TEST_TAG: "v0.2.0", PDD_KIT_GH_REAL: realGh, ...env },
+    env: { PATH: process.env.PATH ?? "", PDD_KIT_RELEASE_TEST_ASSETS: assets, PDD_KIT_RELEASE_TEST_TAG: "0.2.0", PDD_KIT_GH_REAL: realGh, ...env },
   });
   return { code: result.status, stderr: result.stderr, into, realGhCalls: existsSync(realGhCalls) ? readFileSync(realGhCalls, "utf8") : "" };
 }
 
-const download = (...patterns: string[]) => ["release", "download", "v0.2.0", "-R", "githubnext/pdd-kit", ...patterns.flatMap(pattern => ["-p", pattern]), "-D", "{into}", "--clobber"];
+const download = (...patterns: string[]) => ["release", "download", "0.2.0", "-R", "githubnext/pdd-kit", ...patterns.flatMap(pattern => ["-p", pattern]), "-D", "{into}", "--clobber"];
 
 describe("the release test's gh", () => {
   test("serves the requested files of the built release, and no others", () => {
@@ -48,10 +48,16 @@ describe("the release test's gh", () => {
     assert.match(stderr, /no assets match the file pattern pdd-kit-0\.2\.0-darwin-arm64\.tar\.gz/);
   });
 
-  test("knows no release but the built one", () => {
-    const { code, stderr } = gh(["release", "download", "v0.1.0", "-p", "SHA256SUMS", "-D", "{into}"]);
+  test("never substitutes a v-prefixed release for the bare tag", () => {
+    const { code, stderr } = gh(["release", "download", "v0.2.0", "-p", "SHA256SUMS", "-D", "{into}"]);
     assert.equal(code, 1);
-    assert.match(stderr, /release not found: v0\.1\.0/);
+    assert.match(stderr, /release not found: v0\.2\.0/);
+  });
+
+  test("serves a published legacy tag exactly as named", () => {
+    const { code, into } = gh(["release", "download", "v0.1.0-alpha.3", "-p", "SHA256SUMS", "-D", "{into}"], { PDD_KIT_RELEASE_TEST_TAG: "v0.1.0-alpha.3", PDD_KIT_RELEASE_TEST_PUBLISHED: "1" });
+    assert.equal(code, 0);
+    assert.equal(readFileSync(join(into, "SHA256SUMS"), "utf8"), "SHA256SUMS bytes");
   });
 
   test("off a tag, and only when asked, answers as a gh that can't check build provenance", () => {
@@ -64,6 +70,12 @@ describe("the release test's gh", () => {
     const { code, realGhCalls } = gh(["attestation", "verify", "pdd-kit-0.2.0-linux-x64.tar.gz", "-R", "githubnext/pdd-kit"], { PDD_KIT_RELEASE_TEST_UNATTESTED: "1", GITHUB_REF_TYPE: "tag" });
     assert.equal(code, 7, "the real gh's exit code");
     assert.equal(realGhCalls, "attestation verify pdd-kit-0.2.0-linux-x64.tar.gz -R githubnext/pdd-kit\n");
+  });
+
+  test("a published release always uses the real gh to check provenance, even on a branch", { skip: posixOnly }, () => {
+    const { code, realGhCalls } = gh(["attestation", "verify", "--help"], { PDD_KIT_RELEASE_TEST_PUBLISHED: "1", PDD_KIT_RELEASE_TEST_UNATTESTED: "1", GITHUB_REF_TYPE: "branch" });
+    assert.equal(code, 7);
+    assert.equal(realGhCalls, "attestation verify --help\n");
   });
 
   test("writes each attestation command it passes on, with the real gh's exit code, where a test can read it", { skip: posixOnly }, () => {

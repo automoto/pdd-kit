@@ -112,10 +112,10 @@ def isReleaseVersion (version : String) : Bool :=
     isVersionNumber (JSString.slice core 0 firstDot) ∧ isVersionNumber (JSString.slice rest 0 secondDot) ∧ JSString.indexOf patch "." < 0 ∧ isVersionNumber patch ∧ (dash < 0 ∨ identifiersFrom (JSString.slice version (dash + 1) version.length) 0 0)
 
 def isReleaseTag (tag : String) : Bool :=
-  JSString.slice tag 0 1 = "v" ∧ isReleaseVersion (JSString.slice tag 1 tag.length)
+  tag ≠ "0.0.0" ∧ isReleaseVersion tag
 
 def releaseTagOf (version : String) : String :=
-  "v" ++ version
+  version
 
 def isPrerelease (version : String) : Bool :=
   JSString.indexOf version "-" ≥ 0

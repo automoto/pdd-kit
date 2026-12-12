@@ -88,7 +88,7 @@ case "$url" in
   https://api.github.com/repos/githubnext/pdd-kit/releases/latest)
     [ -z "$LOOKUP_FAILS" ] || { printf 000; exit 7; }
     if [ -n "$LATEST_NO_TAG" ]; then echo '{"name": "v0.9.0"}' > "$out"; code=200
-    elif [ -n "$LATEST" ]; then printf '  "tag_name": "%s",\\n' "$LATEST" > "$out"; code=200
+    elif [ -n "$LATEST" ]; then printf '{"tag_name":"%s"}\\n' "$LATEST" > "$out"; code=200
     else echo '{"message":"Not Found"}' > "$out"; code=404; fi
     [ "$said" != "%{http_code}" ] || printf %s "$code" ;;
   "https://api.github.com/repos/githubnext/pdd-kit/releases?per_page=100") printf '%s\\n' "$RELEASE_LIST" ;;
@@ -116,11 +116,11 @@ const sha256 = (file: string) => createHash("sha256").update(readFileSync(file))
 
 let worlds = 0;
 /**
- * A temporary HOME, a checkout, releases v0.2.0 and v0.3.0 for linux-x64, linux-x64-musl and linux-arm64-musl, and the
+ * A temporary HOME, a checkout, two releases for linux-x64, linux-x64-musl and linux-arm64-musl, and the
  * fakes on a PATH with no real agent. With `gh: false` no gh is on the PATH at all: the system's folders are links to
  * each of their programs but gh.
  */
-function world({ gh = true } = {}) {
+function world({ gh = true, latest = "v0.3.0", previous = "v0.2.0" } = {}) {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII.
   const home = join(root, "home Ñ é");
@@ -129,16 +129,17 @@ function world({ gh = true } = {}) {
   const releases = join(root, "releases");
   for (const folder of [home, bin, releases]) mkdirSync(folder, { recursive: true });
   fakePddKit(checkout, "0.1.0");
-  for (const version of ["0.2.0", "0.3.0"]) {
+  for (const name of [previous, latest]) {
+    const version = name.replace(/^v/, "");
     const unpacked = join(root, `unpacked-${version}`, "pdd-kit");
     fakePddKit(unpacked, version);
-    const tag = join(releases, `v${version}`);
+    const tag = join(releases, name);
     mkdirSync(tag);
     const files = ["linux-x64", "linux-x64-musl", "linux-arm64-musl"].map(platform => `pdd-kit-${version}-${platform}.tar.gz`);
     for (const file of files) spawnSync("tar", ["-czf", join(tag, file), "-C", dirname(unpacked), "pdd-kit"]);
     // The release's attestation bundle, which the fake gh attestation verify --bundle accepts.
     files.push(`pdd-kit-${version}-provenance.sigstore.json`);
-    writeFileSync(join(tag, files.at(-1)!), `{"attested": "v${version}"}\n`);
+    writeFileSync(join(tag, files.at(-1)!), `{"attested": "${name}"}\n`);
     writeFileSync(join(tag, "SHA256SUMS"), files.map(file => `${sha256(join(tag, file))}  ${file}\n`).join(""));
   }
   fakeCommand(bin, "npm", fakeNpm);
@@ -170,8 +171,8 @@ function world({ gh = true } = {}) {
     PATH: `${bin}:${dirname(process.execPath)}:${system}`,
     CALLS: calls,
     RELEASES: releases,
-    LATEST: "v0.3.0",
-    RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    LATEST: latest,
+    RELEASE_LIST: releaseList([latest, false], [previous, previous.includes("-")]),
     // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
     NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
     FAKE_NODE_ARCH: "x64",
@@ -239,13 +240,36 @@ test("records the new copy also when its path goes through a link, as macOS's te
   assert.ok(existsSync(join(w.app, ".pdd-kit-installer")), out);
 });
 
-test("--version installs that release, and a later run without it updates to the latest", { skip }, () => {
-  const w = world();
-  assert.equal(w.pipe(["--version", "0.2.0"]).status, 0);
-  assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
-  assert.equal(w.pipe().status, 0);
-  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+test("--version keeps a legacy tag; the next install gets GitHub's latest stable release, even at a lower version", { skip }, () => {
+  const w = world({ previous: "v0.1.0-alpha.3", latest: "0.0.1" });
+  const legacy = w.pipe(["--version", "v0.1.0-alpha.3"], { LOOKUP_FAILS: "1" });
+  assert.equal(legacy.status, 0, legacy.out);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.1.0-alpha.3 --version");
+  const stable = w.pipe([], { RELEASE_LIST: releaseList(["v0.1.0-alpha.3", true]) });
+  assert.equal(stable.status, 0, stable.out);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.0.1 --version");
+  const verified = w.calls().filter(call => call.startsWith("gh attestation verify ") && !call.includes("--help"));
+  assert.deepEqual(verified.map(call => call.split(" --cert-identity ")[1]), [
+    "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.3",
+    "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/0.0.1",
+  ]);
   assert.deepEqual(readdir(dirname(w.app)), ["app"]);
+});
+
+test("without a sign-in, the latest stable tag in GitHub's JSON determines the download URL", { skip }, () => {
+  const w = world({ latest: "0.0.1" });
+  const { status, out } = w.pipe([], { GH_SIGNED_OUT: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.endsWith("https://github.com/githubnext/pdd-kit/releases/download/0.0.1/pdd-kit-0.0.1-linux-x64.tar.gz")), w.calls().join("\n"));
+});
+
+test("--version downloads and verifies a bare tag without a sign-in or release lookup", { skip }, () => {
+  const w = world({ previous: "0.0.1" });
+  const { status, out } = w.pipe(["--version=0.0.1"], { GH_SIGNED_OUT: "1", LOOKUP_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.0.1 --version");
+  assert.ok(w.calls().some(call => call.endsWith("https://github.com/githubnext/pdd-kit/releases/download/0.0.1/pdd-kit-0.0.1-provenance.sigstore.json")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.includes("--cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/0.0.1 --bundle ")), w.calls().join("\n"));
 });
 
 test("an update removes only the files the installer put in the copy it replaces, and names the ones it keeps", { skip }, () => {
@@ -267,22 +291,28 @@ test("an update removes only the files the installer put in the copy it replaces
 
 test("takes only a release tag from --version and from the release lookup", { skip }, () => {
   const w = world();
-  for (const version of ["v0.2", "0.2.0/../x", "v0.2.0;x", "latest"]) {
+  for (const version of ["0.0.0", "v0.0.0", "v0.2", "00.0.1", "vv0.0.1", "0.0.1-rc..1", "0.0.1+build", "0.2.0/../x", "v0.2.0;x", "latest"]) {
     const { status, out } = w.pipe(["--version", version]);
     assert.equal(status, 2, version);
-    assert.match(out, /--version takes a release tag, such as v0\.2\.0/);
+    assert.match(out, /--version takes a release tag, such as 0\.0\.1/);
   }
+  assert.equal(w.pipe(["--version="]).status, 2);
+  assert.deepEqual(w.calls(), []);
   for (const [lookup, extra] of [
     ["gh", { LATEST: "v0.3.0/../../x" }],
+    ["gh, checkout version", { LATEST: "0.0.0" }],
+    ["curl, malformed bare tag", { LATEST: "0.0.1-rc..1", GH_SIGNED_OUT: "1" }],
     ["gh, 200 with no tag", { LATEST: "", LATEST_NO_TAG: "1", RELEASE_LIST: releaseList(["v0.4.0", true]) }],
     ["curl, 200 with no tag", { LATEST: "", LATEST_NO_TAG: "1", RELEASE_LIST: releaseList(["v0.4.0", true]), GH_SIGNED_OUT: "1" }],
   ] as [string, Record<string, string>][]) {
     const odd = w.pipe(["--dry-run"], extra);
     assert.equal(odd.status, 1, `${lookup}: ${odd.out}`);
-    assert.match(odd.out, /The release of githubnext\/pdd-kit to install has no release tag, such as v0\.2\.0, so nothing was installed\./, lookup);
+    assert.match(odd.out, /The release of githubnext\/pdd-kit to install has no release tag, such as 0\.0\.1, so nothing was installed\./, lookup);
     assert.ok(!odd.out.includes("../") && !odd.out.includes("prerelease"), `${lookup}: ${odd.out}`);
   }
-  assert.equal(w.pipe(["--version", "v0.3.0-rc.1", "--dry-run"]).status, 0);
+  const preview = w.pipe(["--version", "0.3.0-rc.1", "--dry-run"]);
+  assert.equal(preview.status, 0, preview.out);
+  assert.match(preview.out, /from release 0\.3\.0-rc\.1 of githubnext\/pdd-kit/);
 });
 
 test("--minimal installs PDD Kit and the command, and sets up no agent", { skip }, () => {

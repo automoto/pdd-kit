@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// Stands in for gh while tests/release-install.test.ts installs a release the release workflow built but hasn't
-// published: the installers then run unchanged, with gh's answers coming from that build.
+// Stands in for gh while tests/release-install.test.ts installs a build or a cached published release.
 //
 // - `gh release download TAG …` serves the files from PDD_KIT_RELEASE_TEST_ASSETS, only for PDD_KIT_RELEASE_TEST_TAG,
 //   and fails as gh does when a pattern matches no file.
 // - `gh attestation …` answers as a gh too old to check build provenance only when PDD_KIT_RELEASE_TEST_UNATTESTED=1,
-//   and never on a tag's run (GITHUB_REF_TYPE=tag), where the real attestation of these bytes exists and is checked.
+//   and never for a published release or on a tag's run, where the real attestation of these bytes is checked.
 // - Every other command goes to the real gh, PDD_KIT_GH_REAL. With PDD_KIT_GH_LOG, each `gh attestation …` it passes on
 //   is written there with the real gh's exit code, one JSON line each, so a test can tell provenance was checked.
 import { spawnSync } from "node:child_process";
@@ -40,7 +39,7 @@ function serve([tag, ...options]) {
   }
 }
 
-const unattested = process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag";
+const unattested = process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag" && process.env.PDD_KIT_RELEASE_TEST_PUBLISHED !== "1";
 
 if (args[0] === "release" && args[1] === "download") {
   serve(args.slice(2));

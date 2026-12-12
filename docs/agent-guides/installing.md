@@ -4,6 +4,12 @@ This guide is for maintainers who change the installers ([`scripts/install.sh`](
 
 Setup's steps for each agent are in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts), one entry per agent: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode and Amp. Each entry runs the agent's own commands to install and remove its integration.
 
+## Release tags and filenames
+
+Keep the exact GitHub release tag in download URLs, `gh release download`, and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity. The historical alpha keeps `@refs/tags/v0.1.0-alpha.3`. For asset filenames, omit a legacy `v`, as in `pdd-kit-0.1.0-alpha.3-linux-x64.tar.gz`.
+
+The installer must not add a `v` to a tag or try a different tag when a download fails. `0.0.0` is the checkout version, not a release. See [Choose options](../getting-started/installation.md#choose-options) and [Check a release download](../reference/verifying-your-install.md#check-a-release-download).
+
 ## What PDD Kit owns, and how it knows
 
 | What | Where | Mark |

@@ -1,6 +1,6 @@
 {
   "name": "pdd-kit",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "description": "Proof-driven development: plan a spec with you, prove the code against it with the proof backend that fits the language, and report what is proved, tested and trusted.",
   "author": { "name": "GitHub Next", "url": "https://githubnext.com" },
   "homepage": "https://github.com/githubnext/pdd-kit",

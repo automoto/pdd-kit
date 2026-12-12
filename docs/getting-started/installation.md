@@ -18,12 +18,12 @@ The installer installs the command, then runs `pdd-kit setup`. Setup adds the in
 
 You need the following:
 
-- macOS, Linux or Windows, on an x64 or arm64 processor. Each release has a build for these machines, with the native module built in, so you need no compiler.
+- macOS, Linux, or Windows on an x64 or arm64 processor. The release archives include the native module, so you need no compiler. For the historical alpha's platforms, see [Choose options](#choose-options).
 - [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
 - On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
-- Optional: the [GitHub CLI](https://cli.github.com) 2.52 or later. The installer verifies the build provenance with it: a signed record that this repository's release workflow built the release, at the release's own tag. Signed in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it verifies with the attestation bundle that the release ships. Without the GitHub CLI, or with an older one, the installer checks only the SHA-256. It says so when it downloads and again at the end, with the commands that check the provenance yourself.
+- Optional: the [GitHub CLI](https://cli.github.com) 2.52 or later. The installer uses it to verify build provenance: a signed record that this repository's release workflow built the archive at the release tag. If you sign in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it uses the release's attestation bundle if available. If the installer can't check provenance, it checks only SHA-256 and prints a warning with instructions to check provenance yourself.
 
 ## Run the installer
 
@@ -62,28 +62,34 @@ Do the steps in the `What's left` list. Usually, you restart each agent. Then ru
 
 ### Choose options
 
-The installer takes these options:
+By default, the installer downloads the latest stable release from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases). If there's no stable release, it installs the newest prerelease. To choose a release or change how it installs, use these options:
 
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
-| `--version TAG` | `-Version TAG` | Installs release `TAG`, such as `v0.2.0`, in place of the latest stable release. Use it to install a prerelease. |
-| `--prerelease` | `-Prerelease` | Installs the newest release, also if it is a prerelease. Do not use it with `--version`. |
+| `--version TAG` | `-Version TAG` | Installs the exact tag as it appears on GitHub. For example, use `0.0.1` without a leading `v`. |
+| `--prerelease` | `-Prerelease` | Installs the newest release, even if it's a prerelease. Don't combine it with `--version` or `-Version`. |
 | `--minimal` | `-Minimal` | Installs PDD Kit, but adds it to no agent. Run `pdd-kit setup` later. Do not use it with `--agents`. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to the agents in `LIST`: one name, or names separated by commas. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode`, `amp`. |
 | `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. To preview the changes of setup after an install, run `pdd-kit setup --dry-run`. |
-| `-h`, `--help` | | Prints the usage. |
+| `-h`, `--help` | Not applicable | Prints the usage. |
 
-On macOS or Linux, put the options after `bash -s --`:
+To preview an install of `0.0.1` for Claude Code and Codex on macOS or Linux, put the options after `bash -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,codex --dry-run
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh |
+  bash -s -- --version 0.0.1 --agents claude,codex --dry-run
 ```
 
 On Windows, run the installer as a script block, with the options after it:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex -DryRun
+$url = 'https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1'
+& ([scriptblock]::Create((irm $url))) -Version 0.0.1 -Agents claude,codex -DryRun
 ```
+
+To install, remove `--dry-run` or `-DryRun`. Run `pdd-kit --version` to confirm the version.
+
+For the historical alpha, keep the `v`: use `--version v0.1.0-alpha.3` or `-Version v0.1.0-alpha.3`. That release has no builds for Linux with musl or Windows arm64. It has no attestation bundle, so sign in with `gh auth login` to verify its build provenance.
 
 ### Install with your GitHub sign-in
 
@@ -103,7 +109,7 @@ On Windows, run this command in PowerShell, with any options after it:
 
 ### Install from a checkout
 
-To install a checkout of this repository in place, run the installer from it:
+Running the installer from a checkout uses the source files in place instead of downloading a release. A checkout of `main` reports `pdd-kit 0.0.0`. To install it, run:
 
 ```bash
 git clone https://github.com/githubnext/pdd-kit.git
@@ -115,11 +121,11 @@ On Windows, run `scripts\install.cmd` in the checkout. The installer never updat
 
 ### What the installer changes
 
-The installer does these steps:
+For an install from GitHub Releases, the installer takes these steps:
 
-1. It finds the latest stable release, or the release that you name. If there is no stable release, or you use `--prerelease`, it finds the newest release. It tells you when that release is a prerelease.
+1. It uses the exact tag you name or selects a release as described in [Choose options](#choose-options). If it selects a prerelease, it tells you.
 1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build. The build is the one for the processor that your Node.js runs on, because the native module loads into Node.js.
-1. If the GitHub CLI is installed, it verifies build provenance with `gh attestation verify`, through GitHub or the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
+1. When possible, it verifies build provenance with `gh attestation verify` through GitHub or the release's attestation bundle. A failed check stops the install. If no check is available, it warns and repeats the warning at the end.
 1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.
@@ -191,7 +197,7 @@ To see what setup would change, run `pdd-kit setup --dry-run`.
 
 ## Update
 
-To update PDD Kit, run the installer again. It installs the latest stable release, and setup updates each agent.
+To update to the latest stable release, [run the installer](#run-the-installer) from `main` without a version or prerelease option. If you installed the historical alpha, don't reuse the commands from its release notes: they install that exact version.
 
 The installer removes only the files that it installed earlier. A file that you added or changed stays in `~/.pdd-kit/app.old-…/app`. The installer prints the folder name.
 

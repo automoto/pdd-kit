@@ -8,20 +8,20 @@
 
 - **What it does:** installs PDD Kit into a person's coding agents, routes each unit of code to a proof backend, runs that backend's pinned tools, and serves structural code search.
 - **Entrypoints:**
-  - `install.sh`, `install.ps1`, `install.cmd` → `install.sh`, `install.ps1`, `recordEntries`, `planRemoval`: Installs or updates PDD Kit's copy, its command and its agents from a checked release, or from source when no release fits the machine.
+  - `install.sh`, `install.ps1`, `install.cmd` → `install.sh`, `install.ps1`, `recordEntries`, `planRemoval`: Installs or updates PDD Kit, its command and its agents from a checked release or from the checkout that holds the installer.
   - `pdd-kit setup` → `runSetup`, `namedHolder`, `addStep`, `removeStep`, `listsOurPlugin`, `keptPlugins`: Adds PDD Kit to each coding agent it finds on this machine, with that agent's own commands, or updates what it added.
   - `pdd-kit uninstall` → `runUninstall`, `recordEntries`, `planRemoval`, `safeFolder`, `isMarkFor`, `foldersBetween`: Removes PDD Kit from each agent and from this machine, keeping anything PDD Kit can't show it made.
   - `pdd-kit` → `parseCommandLine`, `routeLeadingWords`, `routeParsed`: Reads pdd-kit's command line and routes it to tool, mcp, setup, uninstall or help.
   - `pdd-kit tool backend` → `resolveBackend`, `subjectModel`, `inPlaceFirst`, `languageApplies`, `firstRoute`, `afterAnswer`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `registryFaults`, `placeProblems`, `claimProblems`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`: Names the proof backend that checks a unit of code, and why, or why none does.
   - `pdd-kit tool plan check` → `checkPlan`, `readFrom`, `cutsOf`, `bestIndex`, `isSpaceIn`, `isWordChar`, `runEnd`, `spaceEnd`, `blockCut`, `contractEnd`, `commentCut`, `decodeEntities`, `readTag`, `planVerdict`, `mergeUnread`, `boldLabelText`, `groupKindOf`, `groupLabelOf`, `sectionReferenceOf`, `isRefutedTestName`, `isTestNameText`, `inClass`, `inClass`, `runEndFrom`, `runEndFrom`, `runEnd`, `runEnd`, `numberedTitle`, `decimalOf`, `numberIs`, `subsectionOrder`, `outOfOrder`, `foldKind`, `homeOf`, `asciiLower`, `sameIgnoringCase`, `isCommitName`, `hasScheme`, `urlStartEnd`, `refKindEnd`, `refAt`, `refAfterSlash`, `codeRef`, `azureGitLink`, `linkPinsCommit`, `isWord`, `treeWord`, `dashFrom`, `commitPart`, `lemmaScriptClause`, `palClauses`, `csharpStrings`, `verbatimText`, `takesClauses`, `callReaches`, `boldTexts`, `explained`, `unexplained`, `lineKind`, `lineTags`, `readScenarios`, `testNamesOf`, `linkTargetsOf`, `declaresName`, `isUnknownTest`, `isTestsFile`, `isMissingTest`, `isMarkedAbove`, `hostedTail`, `canState`, `nextPlace`, `firstPlace`: Checks that a plan has the readable plan's shape and that its scenarios match the unit's tests.
-  - `pdd-kit tool env`, `sessionEnvironment` → `formatSessionEnvironment`, `sessionEnvironment`, `shQuote`, `powershellQuote`, `shPathLine`, `powershellPathLine`, `windowsAbsoluteFolders`, `windowsPathText`, `sessionFolders`, `verusZ3Setting`, `shellQuoteWord`, `isPlainWord`, `commandAction`, `continuationRefused`, `insertionVerdict`, `optionsEndAfter`, `parameterLength`, `pathOperand`: Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
+  - `pdd-kit tool env`, `sessionEnvironment` → `formatSessionEnvironment`, `sessionEnvironment`, `shQuote`, `powershellQuote`, `shPathLine`, `powershellPathLine`, `windowsAbsoluteFolders`, `windowsPathText`, `absolutePathText`, `sessionFolders`, `verusZ3Setting`, `shellQuoteWord`, `isPlainWord`, `commandAction`, `continuationRefused`, `insertionVerdict`, `optionsEndAfter`, `parameterLength`, `pathOperand`: Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
   - `pdd-kit tool <backend> <tool>` → `runTool`, `pinnedInstallLines`, `verifiedDownloadLines`, `matchesPin`, `isSafeGroupId`, `isMarkFor`, `writtenMarkPasses`, `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `problemCount`, `justified`, `isFolderName`, `isPinnedCheckout`, `maskText`, `attributeLineFlags`, `isTargetFact`, `isGlobalFact`, `isLiteralFact`, `isExternalWindow`, `palWrote`, `headKind`, `isIndented`, `definesBody`, `fromRelative`, `slashedPrefix`, `symbolClass`, `readPosixLine`, `ruleNames`, `unescapeName`, `isAllowedAxiom`, `passesGate`, `isUnmarked`, `isAuditRecord`, `auditLineKind`, `blankLean`, `watchedWords`, `usesLocalInstance`, `usesSetOption`, `hasHiddenCharacter`, `stringBraces`, `dotRaws`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `applied`, `keyOrder`, `sampledIndices`, `stopReason`, `tooManyTimeouts`, `fullRunProblem`, `scoredMutants`, `requiredRuns`, `claimsTooMany`, `mutantsWanted`, `countProblem`, `settledStatus`, `standing`, `gateStatus`, `linkingOf`, `buildOnlyRefusal`, `takenOnTrust`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `jsonObjectTexts`, `functionResults`, `describeReports`, `jsonLines`, `innerAttributeLines`, `maskSpans`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `readBack`, `commentOnlyLine`, `isTrustedText`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `quotedEnd`, `isOperatorName`, `tlcConfigTokens`, `readConfigTokens`, `configGaps`, `markedTexts`, `reasonOf`, `driftedNames`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `replacedName`, `keptVariables`, `pathIndex`, `pinnedSettings`, `toolchainParts`, `isReleaseNumber`, `releaseNumberOf`, `toolchainTag`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `traceVerdict`, `replayPasses`, `findUnzipLines`, `unzipLine`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`, `SpecQualityJobsSpec`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `configFolders`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `modelIndex`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `isCompletionLine`, `completeRun`, `tlcVerdict`, `uncheckedReasons`, `palAnnotationAt`, `isAnchorName`, `strippedPlan`, `palAssertAt`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `toolStep`, `planCall`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `linkFailure`, `readPlaces`, `rootVerdict`, `nodeVerdict`, `functionVerdict`, `placeLines`, `readRecords`, `unreadEntries`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `functionAudited`, `datatypeAudited`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`, `withObligation`, `withEvidence`, `withSource`, `withRefusal`, `withUnread`, `withIncomplete`: Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
   - `pdd-kit mcp` → `runMcpServer`, `negotiateVersion`, `insideFolder`, `McpRootsSpec`: Serves the ast_grep tool to a coding agent over the Model Context Protocol on stdin and stdout.
   - `ast_grep` → `runAstGrep`, `validSkip`, `nextPageSkip`, `limitLine`, `byteWindow`, `byteSpan`, `blankedBytes`, `compareBytes`: Searches code by its syntax tree, in 62 grammars, for agents with a PDD Kit extension and through pdd-kit mcp.
   - native `astGrep` → `ast_grep`, `page_size`, `page`, `translate`, `special_name`, `extension_start`, `classify`, `pulse_pragma_lines`, `has_glob`, `mentions_node_modules`, `glob_free_prefix`, `scope_of`: The Rust search behind ast_grep: it walks the paths, parses each file and returns one ordered page of matches.
   - `pdd-kit tool verus scaffold` → `scaffoldCrate`, `is_one_name`, `first_not_one_name`, `manifestPlan`, `tableStart`, `tableEnd`, `passes`, `trimmed`, `withDeclaration`: Adds Verus's layout and vstd dependency to a Rust crate, in place, so its code can be specified and proved.
   - `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode and Amp plugins, the session-start hook, `pdd-kit-mcp` → `pddKit`, `pddKit`, `pddKit`, `pddKit`, `session-env.mjs`, `pdd-kit-mcp`, `distinctNames`, `firstSet`: Connects PDD Kit to an agent session: the ast_grep tool, the skills, the pldb server, and the pdd-kit command on the session's PATH.
-  - `release.yml` → `release`, `archiveDifferences`, `releaseTagOf`: Builds one archive per platform from a version tag, checks and installs each, then publishes them with SHA256SUMS and build provenance.
+  - `release.yml` → `release`, `archiveDifferences`, `isReleaseTag`: Checks and installs all eight archives for a pushed bare tag before publishing them on GitHub with SHA256SUMS and build provenance.
   - `install.sh`, `pdd-kit uninstall` → `install.sh`, `runUninstall`: The installer records what it puts in its copy, and uninstall removes from the copy only what that record shows unchanged.
   - `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → `pinnedToolHome`, `runUninstall`: An install marks the tool folder it made, and uninstall --purge removes a tool folder only by that mark.
   - `release.yml`, `install.sh` → `release`, `install.sh`: A release publishes checksums and build provenance, and the installer installs an archive only when its checksum matches and, where gh 2.52 or later can check it, its provenance too.
@@ -52,9 +52,9 @@ flowchart LR
 
 # Entrypoints
 
-## 1. `install.sh`, `install.ps1`, `install.cmd` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.sh#L1-L568), [`install.ps1`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.ps1#L1-L671), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/copy-plan.ts#L74-L99)
+## 1. `install.sh`, `install.ps1`, `install.cmd` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/install.sh#L1-L570), [`install.ps1`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/install.ps1#L1-L670), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/copy-plan.ts#L74-L99)
 
-- **Description:** Installs or updates PDD Kit's copy, its command and its agents from a checked release, or from source when no release fits the machine.
+- **Description:** Installs or updates PDD Kit, its command and its agents from a checked release or from the checkout that holds the installer.
 
 ### Formal Spec
 
@@ -441,6 +441,135 @@ Scenario: on Windows, refuses a ~/.pdd-kit that is a junction, and puts nothing 
   When  install.ps1 runs
   Then  it refuses
   And   the folder the junction points to is unchanged
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The installers keep the exact tag for downloads and provenance checks, including an older tag's v, but omit the v from file names</summary>
+
+```mermaid
+flowchart LR
+    old["v0.1.0-alpha.3"] --> oldref["release and certificate: v0.1.0-alpha.3"]
+    oldref --> oldfile["pdd-kit-0.1.0-alpha.3-linux-x64.tar.gz"]
+    current["0.0.1"] --> ref["release and certificate: 0.0.1"]
+    ref --> file["pdd-kit-0.0.1-linux-x64.tar.gz"]
+    invalid["0.0.0 or v0.0.0"] --> stop["refuse before download"]
+```
+
+**Caption:** An explicit tag selects that release. With no version or prerelease option, the installers prefer GitHub's latest stable release, even if its version number is lower.
+
+**Tests**
+
+<details>
+<summary>Scenario: install.sh updates an older prerelease to 0.0.1</summary>
+
+```gherkin
+@integration @passed
+Scenario: install.sh updates an older prerelease to 0.0.1
+  Given the test releases v0.1.0-alpha.3 and 0.0.1, which GitHub lists as the latest stable release
+  When  install.sh runs with --version v0.1.0-alpha.3 and then without options
+  Then  the command reports 0.1.0-alpha.3 and then 0.0.1
+  And   the test's gh receives the workflow's certificate identity at refs/tags/v0.1.0-alpha.3 and then refs/tags/0.0.1
+```
+
+</details>
+
+<details>
+<summary>Scenario: install.ps1 updates an older prerelease to 0.0.1</summary>
+
+```gherkin
+@integration @planned
+Scenario: install.ps1 updates an older prerelease to 0.0.1
+  Given the test releases v0.1.0-alpha.3 and 0.0.1, which GitHub lists as the latest stable release
+  When  install.ps1 runs with -Minimal -Version v0.1.0-alpha.3 and then with -Minimal alone
+  Then  the command reports 0.1.0-alpha.3 and then 0.0.1
+  And   the test's gh receives the workflow's certificate identity at refs/tags/v0.1.0-alpha.3 and then refs/tags/0.0.1
+```
+
+</details>
+
+<details>
+<summary>Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's JSON</summary>
+
+```gherkin
+@integration @passed
+Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's JSON
+  Given the test response from releases/latest names 0.0.1
+  When  install.sh runs without a sign-in on Linux x64
+  Then  it downloads releases/download/0.0.1/pdd-kit-0.0.1-linux-x64.tar.gz
+```
+
+</details>
+
+<details>
+<summary>Scenario: the bundle for a bare tag needs no sign-in or release lookup</summary>
+
+```gherkin
+@integration @passed
+Scenario: the bundle for a bare tag needs no sign-in or release lookup
+  Given gh has no sign-in and the test release lookup fails
+  When  install.sh runs with --version=0.0.1
+  Then  it downloads releases/download/0.0.1/pdd-kit-0.0.1-provenance.sigstore.json
+  And   it asks gh to verify the archive with the bundle and the workflow's identity at refs/tags/0.0.1
+  And   the command reports 0.0.1
+```
+
+</details>
+
+<details>
+<summary>Scenario: install.sh refuses the checkout version and malformed tags</summary>
+
+```gherkin
+@integration @passed
+Scenario: install.sh refuses the checkout version and malformed tags
+  Given tags including 0.0.0, v0.0.0, vv0.0.1 and 0.0.1-rc..1
+  When  install.sh reads them from --version
+  Then  it exits 2 before any download
+  And   a lookup that returns 0.0.0 or 0.0.1-rc..1 makes --dry-run exit 1
+  And   --dry-run with --version 0.3.0-rc.1 succeeds
+```
+
+</details>
+
+<details>
+<summary>Scenario: install.ps1 refuses the checkout version and malformed tags</summary>
+
+```gherkin
+@integration @planned
+Scenario: install.ps1 refuses the checkout version and malformed tags
+  Given tags including 0.0.0, v0.0.0, vv0.0.1 and 0.0.1-rc..1
+  When  install.ps1 reads them from -Version
+  Then  it exits 2 before any download
+```
+
+</details>
+
+<details>
+<summary>Scenario: a missing or invalid stable tag does not select a prerelease on Windows</summary>
+
+```gherkin
+@integration @planned
+Scenario: a missing or invalid stable tag does not select a prerelease on Windows
+  Given the latest stable release lookup returns HTTP 200 with no tag, 0.0.0 or 0.0.1-rc..1
+  When  install.ps1 runs with -Minimal
+  Then  it exits 1 instead of installing the listed prerelease v0.4.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: -Prerelease selects the newest release on Windows</summary>
+
+```gherkin
+@integration @planned
+Scenario: -Prerelease selects the newest release on Windows
+  Given 0.0.1 is stable and 0.0.2-rc.1 is the newest release
+  When  install.ps1 runs with -Minimal -Prerelease
+  Then  it installs 0.0.2-rc.1 and identifies it as a prerelease
+  And   combining -Prerelease with -Version 0.0.1 exits 2
 ```
 
 </details>
@@ -17287,7 +17416,7 @@ Scenario: with no name asked about, there is no question
 
 </details>
 
-## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L240-L250), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L216-L229), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L217-L232), [`windowsAbsoluteFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L197-L203), [`windowsPathText`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L240-L246), [`sessionFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L17), [`verusZ3Setting`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L23-L29), [`shellQuoteWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L89-L97), [`isPlainWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L69-L83), [`commandAction`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L110-L128), [`continuationRefused`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L134-L138), [`insertionVerdict`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L147-L155), [`optionsEndAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L161-L166), [`parameterLength`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L203-L222), [`pathOperand`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L225-L231)
+## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L240-L250), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L216-L229), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L217-L232), [`windowsAbsoluteFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L197-L203), [`windowsPathText`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L240-L246), [`absolutePathText`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L285), [`sessionFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L17), [`verusZ3Setting`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L23-L29), [`shellQuoteWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L89-L97), [`isPlainWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L69-L83), [`commandAction`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L110-L128), [`continuationRefused`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L134-L138), [`insertionVerdict`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L147-L155), [`optionsEndAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L161-L166), [`parameterLength`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L203-L222), [`pathOperand`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L225-L231)
 
 - **Description:** Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
 
@@ -17356,6 +17485,19 @@ export function windowsPathText(folders: string[]): string {
   //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
   // Note: the encoding itself, so a caller can tell the text it gets.
   //@ ensures \result === windowsText(folders)
+```
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
 ```
 
 [`session-rules.ts:7-12`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L12)
@@ -18808,6 +18950,143 @@ Scenario: a child's PATH written from absolute folders reads back as exactly tho
   Given 1,000 generated lists of drive, share and POSIX folders, with semicolons, spaces inside, astral characters and lone surrogates
   When  windowsPathText and posixPathText write them and the PATH rule reads the text back
   Then  it gives the same folders, in their order, and the POSIX text splits back unfiltered
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one</summary>
+
+```mermaid
+flowchart LR
+  W["C:\a;tools;#quot;D:\x;y#quot;;;"] -->|Windows| W1["C:\a;#quot;D:\x;y#quot;"]
+  P["/usr/bin::.:rel:/opt/a"] -->|POSIX| P1["/usr/bin:/opt/a"]
+```
+
+**Caption:** Windows reads back the same absolute folders even when none remain. POSIX reads them back when at least one remains, as in [these examples](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L399-L409).
+
+**Formal spec**
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: Windows keeps the quoted semicolon and drops the relative folder</summary>
+
+```gherkin
+@test @proved @spotChildPathWindows
+Scenario: Windows keeps the quoted semicolon and drops the relative folder
+  Given the PATH C:\a;tools;"D:\x;y";;
+  When  absolutePathText reads it with windows set to true
+  Then  it returns C:\a;"D:\x;y"
+```
+
+</details>
+
+<details>
+<summary>Scenario: the Windows result cannot keep tools</summary>
+
+```gherkin
+@test @refuted @refuteChildPathWindows
+Scenario: the Windows result cannot keep tools
+  Given the PATH C:\a;tools;"D:\x;y";;
+  When  a test claims the Windows result is C:\a;tools;"D:\x;y"
+  Then  Lean refuses the claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: POSIX keeps the two absolute folders in order</summary>
+
+```gherkin
+@test @proved @spotChildPathPosix
+Scenario: POSIX keeps the two absolute folders in order
+  Given the PATH /usr/bin::.:rel:/opt/a
+  When  absolutePathText reads it with windows set to false
+  Then  it returns /usr/bin:/opt/a
+```
+
+</details>
+
+<details>
+<summary>Scenario: the POSIX result cannot keep the empty entry</summary>
+
+```gherkin
+@test @refuted @refuteChildPathPosix
+Scenario: the POSIX result cannot keep the empty entry
+  Given the PATH /usr/bin::.:rel:/opt/a
+  When  a test claims the POSIX result is /usr/bin::/opt/a
+  Then  Lean refuses the claim
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder</summary>
+
+```mermaid
+flowchart LR
+  W["Windows: .;tools;C:tools"] --> A["absolutePathText"]
+  P["POSIX: bin::."] --> A
+  A --> E["empty string"]
+```
+
+**Caption:** The proof checks the empty string that absolutePathText returns. [programEnvironment](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/program-launch.ts#L141-L149) omits that value, but on Windows [childEnv](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/program-launch.ts#L52-L58) supplies a system folder instead.
+
+**Formal spec**
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: neither PATH contains an absolute folder</summary>
+
+```gherkin
+@test @proved @spotChildPathNone
+Scenario: neither PATH contains an absolute folder
+  Given the Windows PATH .;tools;C:tools and the POSIX PATH bin::.
+  When  the test joins the two absolutePathText results without a separator
+  Then  the combined text is ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: the combined result cannot keep the relative POSIX path</summary>
+
+```gherkin
+@test @refuted @refuteChildPathNone
+Scenario: the combined result cannot keep the relative POSIX path
+  Given the Windows PATH .;tools;C:tools and the POSIX PATH bin::.
+  When  a test claims the two absolutePathText results joined without a separator give bin::.
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -70856,9 +71135,9 @@ Scenario: the session hook writes to the env file the proved rule picks: the fir
 
 </details>
 
-## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/.github/workflows/release.yml#L1-L563), [`archiveDifferences`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L314-L331), [`releaseTagOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L394-L399)
+## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L1-L573), [`archiveDifferences`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L314-L331), [`isReleaseTag`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L391)
 
-- **Description:** Builds one archive per platform from a version tag, checks and installs each, then publishes them with SHA256SUMS and build provenance.
+- **Description:** Checks and installs all eight archives for a pushed bare tag before publishing them on GitHub with SHA256SUMS and build provenance.
 
 ### Formal Spec
 
@@ -70881,13 +71160,12 @@ export function archiveDifferences(a: ArchiveEntry[], b: ArchiveEntry[]): Archiv
   //@ ensures (forall(i: nat, i < a.length && !isNativeModuleName(a[i].name) ==> exists(j: nat, j < b.length && sameEntry(b[j], a[i]))) && forall(j: nat, j < b.length && !isNativeModuleName(b[j].name) ==> exists(i: nat, i < a.length && sameEntry(a[i], b[j]))) && moduleCount(a, a.length) === 1 && moduleCount(b, b.length) === 1 && forall(i: nat, i < a.length ==> isShippableEntry(a[i])) && forall(j: nat, j < b.length ==> isShippableEntry(b[j])) && forall(i: nat, forall(j: nat, i < a.length && j < b.length && isNativeModule(a[i]) && isNativeModule(b[j]) ==> (a[i].name !== b[j].name && a[i].content !== b[j].content)))) ==> \result.length === 0
 ```
 
-[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L394-L397)
+[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L389)
 
 ```typescript
-export function releaseTagOf(version: string): string {
-  // The release notes take a tag only when it is v and a version the version check takes as a release
-  //@ ensures isReleaseTag(\result) === isReleaseVersion(version)
-  //@ ensures \result === "v" + version
+export function isReleaseTag(tag: string): boolean {
+  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
+  //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
 ```
 
 </details>
@@ -70895,14 +71173,198 @@ export function releaseTagOf(version: string): string {
 ### Invariants
 
 <details>
-<summary>A release archive holds the tagged commit's files minus tests, CI files, the native module's sources and the proof files, plus the built native module</summary>
+<summary>The workflow checks the tagged commit for 0.0.0 and writes the tag's version only in each build's copy</summary>
 
 ```mermaid
 flowchart LR
-    tag["v0.1.0-alpha.3"] --> files["git archive minus tests, CI files, natives sources, .pdd-kit, models, the natives kernel, Lake files, Lean proofs, proof tests"] --> add["+ pdd-kit-natives.linux-x64-gnu.node"] --> tar["pdd-kit-...-linux-x64.tar.gz"]
+    repo["commit from main tagged 0.0.1"] --> check{"all PDD Kit versions at 0.0.0?"}
+    check -->|no| stop["stop before the build"]
+    check -->|yes| tag{"bare release tag?"}
+    tag -->|no| stop
+    tag -->|0.0.1| build["write 0.0.1 in each build's copy"]
+    build --> tree["save that tree for git archive"]
 ```
 
-**Caption:** Each archive is the tagged commit's shipped files plus that platform's native module. The proof files stay out: .pdd-kit/, models/, packages/natives/kernel/, the Lake files, the generated and proof Lean files and the proof tests beside the code; a Lean file the code runs, such as PddKitAudit.lean, ships.
+**Caption:** The [version check](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L155-L163) reads 0.0.1 from the first release tag while main keeps 0.0.0. [Each build](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L177-L185) writes 0.0.1 into its own copy before it runs npm.
+
+**Tests**
+
+<details>
+<summary>Scenario: the repository carries the checkout version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the repository carries the checkout version
+  Given the repository's tracked manifests, lockfiles, native crate and loader
+  When  release-version.mjs checks them for 0.0.0
+  Then  it exits 0
+```
+
+</details>
+
+<details>
+<summary>Scenario: a release number throughout the checkout still fails</summary>
+
+```gherkin
+@integration @passed
+Scenario: a release number throughout the checkout still fails
+  Given every version in the test checkout is 0.0.1
+  When  release-version.mjs checks the checkout
+  Then  it exits 1, names package.json and points to --set 0.0.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: a plugin in a hidden folder still carries 0.1.0</summary>
+
+```gherkin
+@integration @passed
+Scenario: a plugin in a hidden folder still carries 0.1.0
+  Given the checkout uses 0.0.0 except for the Claude Code plugin
+  When  release-version.mjs checks the checkout
+  Then  it exits 1 and names the plugin's manifest, 0.1.0 and --set 0.0.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: the dependency in a compact manifest still gets the checkout version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the dependency in a compact manifest still gets the checkout version
+  Given the root package.json names @githubnext/pdd-kit-core 0.1.0 with no spaces around the colon
+  When  release-version.mjs checks it and then runs with --set 0.0.0
+  Then  the check names the dependency and 0.1.0
+  And   --set writes 0.0.0 without adding spaces
+```
+
+</details>
+
+<details>
+<summary>Scenario: the npm lockfile names the wrong workspace version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the npm lockfile names the wrong workspace version
+  Given the root package in package-lock.json requires @githubnext/pdd-kit-core 0.1.0 instead of 0.0.0
+  When  release-version.mjs checks the checkout
+  Then  it exits 1 and names the lockfile, the dependency and 0.1.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: the npm lockfile omits a workspace dependency</summary>
+
+```gherkin
+@integration @passed
+Scenario: the npm lockfile omits a workspace dependency
+  Given the root package requires @githubnext/pdd-kit-core 0.0.0 but package-lock.json omits the dependency
+  When  release-version.mjs checks the checkout
+  Then  it exits 1 and names the lockfile and @githubnext/pdd-kit-core
+```
+
+</details>
+
+<details>
+<summary>Scenario: the native loader expects another version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the native loader expects another version
+  Given packages/natives/index.js checks for 0.1.0 instead of 0.0.0
+  When  release-version.mjs checks the checkout
+  Then  it exits 1 and names packages/natives/index.js and 0.1.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: the loader's message alone does not establish its version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the loader's message alone does not establish its version
+  Given the message names 0.0.0 but the loader compares bindingPackageVersion without stripping build metadata
+  When  release-version.mjs checks the checkout
+  Then  it exits 1 and reports no version for the loader's check
+```
+
+</details>
+
+<details>
+<summary>Scenario: reading a release tag leaves the checkout at 0.0.0</summary>
+
+```gherkin
+@integration @passed
+Scenario: reading a release tag leaves the checkout at 0.0.0
+  Given a checkout at 0.0.0
+  When  release-version.mjs reads 0.0.1 and then 0.2.0-rc.1
+  Then  the first call prints version=0.0.1 and prerelease=false
+  And   the second prints version=0.2.0-rc.1 and prerelease=true
+  And   the checkout still passes the check for 0.0.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: a tag the workflow cannot use gives no version to the build</summary>
+
+```gherkin
+@integration @passed
+Scenario: a tag the workflow cannot use gives no version to the build
+  Given 0.0.0, v0.1.0-alpha.3, 0.0.1-rc..1 or 0.0.1 followed by a newline and prerelease=true
+  When  release-version.mjs checks the tag
+  Then  it exits 1 and writes nothing to standard output
+```
+
+</details>
+
+<details>
+<summary>Scenario: --set changes PDD Kit's versions and can restore 0.0.0</summary>
+
+```gherkin
+@integration @passed
+Scenario: --set changes PDD Kit's versions and can restore 0.0.0
+  Given a test checkout at 0.1.0
+  When  release-version.mjs runs with --set 0.2.0-rc.1
+  Then  the root package, its PDD Kit dependency, the plugin, both lockfiles and the native loader name 0.2.0-rc.1
+  And   the registry package, workspace link and test fixture keep their values
+  And   after --set 0.0.0 the checkout passes the version check
+```
+
+</details>
+
+<details>
+<summary>Scenario: --set refuses an incomplete version</summary>
+
+```gherkin
+@integration @passed
+Scenario: --set refuses an incomplete version
+  Given a test checkout at 0.2.0
+  When  release-version.mjs runs with --set 0.2
+  Then  it exits 2 and leaves the root package.json unchanged
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Each archive carries the tag's version and its platform's native module, without tests, CI files, proof files or native sources</summary>
+
+```mermaid
+flowchart LR
+    tag["tag 0.0.1, checkout 0.0.0"] --> stamp["write 0.0.1 in the build's copy"]
+    stamp --> files["git archive of the saved tree, without development files"]
+    stamp --> build["build pdd-kit-natives.linux-x64-gnu.node"]
+    files --> tar["pdd-kit-0.0.1-linux-x64.tar.gz"]
+    build --> tar
+```
+
+**Caption:** The build saves the files with version 0.0.1 before it installs dependencies or compiles the native module. It [packs that snapshot](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L239-L248) with the module, not the checkout at 0.0.0.
 
 **Tests**
 
@@ -70914,7 +71376,35 @@ flowchart LR
 Scenario: the release build checks each archive's contents
   Given a release run on a pull request
   When  the build job packs each archive
-  Then  it holds no tests, workflows or native sources, and holds the native module
+  Then  it holds the native module but no tests, workflows, native sources or packages/natives/kernel
+```
+
+</details>
+
+<details>
+<summary>Scenario: the archive ships the Lean file PDD Kit runs but not the proofs of PDD Kit</summary>
+
+```gherkin
+@integration @passed
+Scenario: the archive ships the Lean file PDD Kit runs but not the proofs of PDD Kit
+  Given the tracked files and the paths that git archive packs
+  When  the test compares both lists
+  Then  the archive includes PddKitAudit.lean
+  And   it excludes .pdd-kit, models, the Lake files, generated Lean files, proofs and proof tests
+```
+
+</details>
+
+<details>
+<summary>Scenario: the Linux x64 archive reports the tag's version</summary>
+
+```gherkin
+@integration @passed
+Scenario: the Linux x64 archive reports the tag's version
+  Given a Linux x64 build with version 0.0.1
+  When  the build unpacks and installs pdd-kit-0.0.1-linux-x64.tar.gz
+  Then  pdd-kit --version reports pdd-kit 0.0.1
+  And   pdd-kit mcp answers an ast_grep call
 ```
 
 </details>
@@ -70922,16 +71412,116 @@ Scenario: the release build checks each archive's contents
 </details>
 
 <details>
-<summary>Every published archive is listed in SHA256SUMS, and a pushed tag attests each archive's build provenance before the installers are checked</summary>
+<summary>Only a pushed release tag publishes the archives, after the workflow lists their checksums, attests their build provenance and checks each install</summary>
 
 ```mermaid
 flowchart LR
-    build["5 archives"] --> sums["SHA256SUMS: 5 lines"] --> attest["attest each archive"] --> check["install-check"] --> pub["GitHub Release"]
+    build["8 archives"] --> sums["SHA256SUMS: 8 lines"] --> tag{"pushed release tag?"}
+    tag -->|yes| attest["attest the archives and add the bundle's checksum"] --> check["check each install and verify provenance"]
+    check -->|all pass| pub["GitHub Release"]
+    check -->|failure or skipped install| stop["no release"]
+    tag -->|no| trial["check installs without attestations"] --> stop
 ```
 
-**Caption:** Checksums and attestations exist before any install check runs, and the release comes last.
+**Caption:** A push of 0.0.1 adds the provenance bundle's checksum as the ninth line in SHA256SUMS before the [install checks](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/tests/release-install.test.ts#L83-L123). Pull requests and manual branch runs publish nothing.
 
 **Tests**
+
+<details>
+<summary>Scenario: the first bare tag publishes only after all eight platforms pass</summary>
+
+```gherkin
+@integration @planned
+Scenario: the first bare tag publishes only after all eight platforms pass
+  Given a push of tag 0.0.1
+  When  the workflow builds for x64 and arm64 on Linux with glibc, Linux with musl, macOS and Windows
+  Then  it attests all eight archives and adds the provenance bundle's checksum to SHA256SUMS
+  And   each installer must verify provenance and install a working pdd-kit 0.0.1 with ast_grep
+  And   only after every install passes does the workflow publish the eight archives, the bundle and SHA256SUMS on GitHub
+  And   it marks 0.0.1 as the latest release and publishes no npm packages
+```
+
+</details>
+
+<details>
+<summary>Scenario: a prerelease does not replace the latest stable release</summary>
+
+```gherkin
+@integration @planned
+Scenario: a prerelease does not replace the latest stable release
+  Given a push of tag 0.2.0-rc.1
+  When  all the install checks pass
+  Then  the workflow creates the GitHub Release with --prerelease and --latest=false
+```
+
+</details>
+
+<details>
+<summary>Scenario: a pull request or manual branch run tests 0.0.1 without publishing it</summary>
+
+```gherkin
+@integration @planned
+Scenario: a pull request or manual branch run tests 0.0.1 without publishing it
+  Given a pull request that starts the release workflow or a manual run on a branch
+  When  the workflow builds and installs the archives
+  Then  the installers check the archives for 0.0.1 against SHA256SUMS
+  And   the workflow neither attests the archives nor publishes a release
+```
+
+</details>
+
+<details>
+<summary>Scenario: the Bash installer uses the Linux x64 build before publication</summary>
+
+```gherkin
+@integration @passed
+Scenario: the Bash installer uses the Linux x64 build before publication
+  Given the Linux x64 archive for 0.0.1 and a stand-in for gh that serves it without attestations
+  When  the release test runs install.sh in a temporary home
+  Then  the installed command reports pdd-kit 0.0.1
+  And   the installed pdd-kit mcp finds add through ast_grep
+```
+
+</details>
+
+<details>
+<summary>Scenario: the install check cannot substitute a prefixed tag</summary>
+
+```gherkin
+@integration @passed
+Scenario: the install check cannot substitute a prefixed tag
+  Given the install test serves the build for 0.2.0
+  When  the test requests SHA256SUMS for v0.2.0
+  Then  the stand-in for gh exits 1 and says it cannot find release v0.2.0
+```
+
+</details>
+
+<details>
+<summary>Scenario: the install check keeps an older release's exact tag</summary>
+
+```gherkin
+@integration @passed
+Scenario: the install check keeps an older release's exact tag
+  Given the install test serves the published release v0.1.0-alpha.3
+  When  the test requests SHA256SUMS for v0.1.0-alpha.3
+  Then  the stand-in for gh returns that release's test file
+```
+
+</details>
+
+<details>
+<summary>Scenario: a branch forwards the provenance check for a published release</summary>
+
+```gherkin
+@integration @passed
+Scenario: a branch forwards the provenance check for a published release
+  Given a branch run with a published release and the option for builds without attestations
+  When  the test asks the stand-in for gh attestation verify --help
+  Then  it passes the request to the test's gh and returns its exit code 7
+```
+
+</details>
 
 <details>
 <summary>Scenario: the v0.1.0-alpha.3 release run publishes five archives with SHA256SUMS and attestations</summary>
@@ -71635,39 +72225,40 @@ Scenario: no file a release archive ships mentions the release test's stand-in f
 </details>
 
 <details>
-<summary>The release notes take a tag only when it is v and a version the version check takes as a release</summary>
+<summary>The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0</summary>
 
 ```mermaid
 flowchart LR
-  A["v0.2.0"] --> A1["release tag"]
-  B["v0.2.0-rc.1"] --> B1["release tag, a prerelease"]
-  C["0.2.0"] -->|no v| C1["refused"]
-  D["v02.0.0"] -->|leading 0| D1["refused"]
-  E["v0.2.0+build.1"] -->|build metadata| E1["refused"]
+  A["0.0.1"] --> A1["release tag"]
+  B["0.2.0-rc.1"] --> B1["prerelease tag"]
+  C["v0.0.1"] -->|leading v| R["refused"]
+  D["0.0.0"] -->|checkout version| R
+  E["02.0.0"] -->|leading 0| R
+  F["0.2.0+build.1"] -->|build metadata| R
 ```
 
-**Caption:** isReleaseTag takes v0.2.0 and v0.2.0-rc.1, which isPrerelease marks as a prerelease, and refuses 0.2.0, v02.0.0 and v0.2.0+build.1, as the version check refuses their versions.
+**Caption:** The tag is the version itself, such as 0.0.1 or 0.2.0-rc.1. Although 0.0.0 has the right form, the [release notes](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/release-notes.mjs#L9-L48) refuse it.
 
 **Formal spec**
 
-[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L394-L397)
-
-```typescript
-export function releaseTagOf(version: string): string {
-  // The release notes take a tag only when it is v and a version the version check takes as a release
-  //@ ensures isReleaseTag(\result) === isReleaseVersion(version)
-  //@ ensures \result === "v" + version
-```
-
-[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L387-L389)
+[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L389)
 
 ```typescript
 export function isReleaseTag(tag: string): boolean {
-  // Note: the rule itself, which the release notes' spots rely on.
-  //@ ensures \result === (tag.slice(0, 1) === "v" && isReleaseVersion(tag.slice(1, tag.length)))
+  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
+  //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
 ```
 
-[`release-rules.ts:368-384`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L368-L384)
+[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L394-L397)
+
+```typescript
+export function releaseTagOf(version: string): string {
+  // Note: the identity function used by the release tag examples.
+  //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
+  //@ ensures \result === version
+```
+
+[`release-rules.ts:368-384`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L368-L384)
 
 ```typescript
 //@ pure
@@ -71689,7 +72280,7 @@ export function isReleaseVersion(version: string): boolean {
 }
 ```
 
-[`release-rules.ts:344-347`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L344-L347)
+[`release-rules.ts:344-347`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L344-L347)
 
 ```typescript
 //@ pure
@@ -71698,7 +72289,7 @@ export function isVersionNumber(text: string): boolean {
 }
 ```
 
-[`release-rules.ts:334-341`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L334-L341)
+[`release-rules.ts:334-341`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L334-L341)
 
 ```typescript
 //@ pure
@@ -71711,7 +72302,7 @@ export function allDigitsTo(text: string, n: number): boolean {
 }
 ```
 
-[`release-rules.ts:353-362`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L353-L362)
+[`release-rules.ts:353-362`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L353-L362)
 
 ```typescript
 //@ pure
@@ -71726,7 +72317,7 @@ export function identifiersFrom(text: string, i: number, start: number): boolean
 }
 ```
 
-[`release-rules.ts:402-403`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L402-L403)
+[`release-rules.ts:402-403`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L402-L403)
 
 ```typescript
 export function isPrerelease(version: string): boolean {
@@ -71741,9 +72332,9 @@ export function isPrerelease(version: string): boolean {
 ```gherkin
 @test @proved @spotStableTag
 Scenario: a stable release's tag
-  Given the tag v0.2.0
-  When  the release notes check it
-  Then  it is a release tag
+  Given the tag 0.0.1
+  When  isReleaseTag checks it
+  Then  it returns true
 ```
 
 </details>
@@ -71754,9 +72345,9 @@ Scenario: a stable release's tag
 ```gherkin
 @test @refuted @refuteStableTag
 Scenario: a stable release's tag: the wrong answer
-  Given the tag v0.2.0
-  When  the release notes check it
-  Then  Lean can't prove it isn't
+  Given the tag 0.0.1
+  When  a test claims isReleaseTag returns false
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71767,9 +72358,9 @@ Scenario: a stable release's tag: the wrong answer
 ```gherkin
 @test @proved @spotPrereleaseTag
 Scenario: a prerelease's tag
-  Given the tag v0.2.0-rc.1
-  When  the release notes check it
-  Then  it is a release tag
+  Given the tag 0.2.0-rc.1
+  When  isReleaseTag checks it
+  Then  it returns true
 ```
 
 </details>
@@ -71780,35 +72371,61 @@ Scenario: a prerelease's tag
 ```gherkin
 @test @refuted @refutePrereleaseTag
 Scenario: a prerelease's tag: the wrong answer
-  Given the tag v0.2.0-rc.1
-  When  the release notes check it
-  Then  Lean can't prove it isn't
+  Given the tag 0.2.0-rc.1
+  When  a test claims isReleaseTag returns false
+  Then  Lean refuses the claim
 ```
 
 </details>
 
 <details>
-<summary>Scenario: a tag without its v</summary>
+<summary>Scenario: a tag with a leading v</summary>
 
 ```gherkin
-@test @proved @spotTagWithoutV
-Scenario: a tag without its v
-  Given the tag 0.2.0
-  When  the release notes check it
-  Then  it isn't a release tag
+@test @proved @spotTagWithV
+Scenario: a tag with a leading v
+  Given the tag v0.0.1
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
 
 <details>
-<summary>Scenario: a tag without its v: the wrong answer</summary>
+<summary>Scenario: a tag with a leading v: the wrong answer</summary>
 
 ```gherkin
-@test @refuted @refuteTagWithoutV
-Scenario: a tag without its v: the wrong answer
-  Given the tag 0.2.0
-  When  the release notes check it
-  Then  Lean can't prove it is
+@test @refuted @refuteTagWithV
+Scenario: a tag with a leading v: the wrong answer
+  Given the tag v0.0.1
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: the checkout's placeholder</summary>
+
+```gherkin
+@test @proved @spotPlaceholderTag
+Scenario: the checkout's placeholder
+  Given the tag 0.0.0
+  When  isReleaseTag checks it
+  Then  it returns false
+```
+
+</details>
+
+<details>
+<summary>Scenario: the checkout's placeholder: the wrong answer</summary>
+
+```gherkin
+@test @refuted @refutePlaceholderTag
+Scenario: the checkout's placeholder: the wrong answer
+  Given the tag 0.0.0
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71819,9 +72436,9 @@ Scenario: a tag without its v: the wrong answer
 ```gherkin
 @test @proved @spotLeadingZero
 Scenario: a leading 0
-  Given the tag v02.0.0
-  When  the release notes check it
-  Then  it isn't a release tag
+  Given the tag 02.0.0
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
@@ -71832,9 +72449,9 @@ Scenario: a leading 0
 ```gherkin
 @test @refuted @refuteLeadingZero
 Scenario: a leading 0: the wrong answer
-  Given the tag v02.0.0
-  When  the release notes check it
-  Then  Lean can't prove it is
+  Given the tag 02.0.0
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71845,9 +72462,9 @@ Scenario: a leading 0: the wrong answer
 ```gherkin
 @test @proved @spotTwoParts
 Scenario: a version with two parts
-  Given the tag v0.2
-  When  the release notes check it
-  Then  it isn't a release tag
+  Given the tag 0.2
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
@@ -71858,9 +72475,9 @@ Scenario: a version with two parts
 ```gherkin
 @test @refuted @refuteTwoParts
 Scenario: a version with two parts: the wrong answer
-  Given the tag v0.2
-  When  the release notes check it
-  Then  Lean can't prove it is
+  Given the tag 0.2
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71871,9 +72488,9 @@ Scenario: a version with two parts: the wrong answer
 ```gherkin
 @test @proved @spotDashInPrerelease
 Scenario: a dash inside a prerelease identifier
-  Given the tag v0.2.0-rc-1
-  When  the release notes check it
-  Then  it isn't a release tag
+  Given the tag 0.2.0-rc-1
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
@@ -71884,9 +72501,9 @@ Scenario: a dash inside a prerelease identifier
 ```gherkin
 @test @refuted @refuteDashInPrerelease
 Scenario: a dash inside a prerelease identifier: the wrong answer
-  Given the tag v0.2.0-rc-1
-  When  the release notes check it
-  Then  Lean can't prove it is
+  Given the tag 0.2.0-rc-1
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71897,9 +72514,9 @@ Scenario: a dash inside a prerelease identifier: the wrong answer
 ```gherkin
 @test @proved @spotEmptyIdentifier
 Scenario: an empty prerelease identifier
-  Given the tag v0.2.0-rc..1
-  When  the release notes check it
-  Then  it isn't a release tag
+  Given the tag 0.2.0-rc..1
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
@@ -71910,9 +72527,9 @@ Scenario: an empty prerelease identifier
 ```gherkin
 @test @refuted @refuteEmptyIdentifier
 Scenario: an empty prerelease identifier: the wrong answer
-  Given the tag v0.2.0-rc..1
-  When  the release notes check it
-  Then  Lean can't prove it is
+  Given the tag 0.2.0-rc..1
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71923,9 +72540,9 @@ Scenario: an empty prerelease identifier: the wrong answer
 ```gherkin
 @test @proved @spotBuildMetadata
 Scenario: build metadata
-  Given the tag v0.2.0+build.1
-  When  the release notes check it
-  Then  it isn't a release tag
+  Given the tag 0.2.0+build.1
+  When  isReleaseTag checks it
+  Then  it returns false
 ```
 
 </details>
@@ -71936,9 +72553,9 @@ Scenario: build metadata
 ```gherkin
 @test @refuted @refuteBuildMetadata
 Scenario: build metadata: the wrong answer
-  Given the tag v0.2.0+build.1
-  When  the release notes check it
-  Then  Lean can't prove it is
+  Given the tag 0.2.0+build.1
+  When  a test claims isReleaseTag returns true
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -71950,8 +72567,8 @@ Scenario: build metadata: the wrong answer
 @test @proved @spotPrereleaseTagOf
 Scenario: the tag of a prerelease version
   Given the version 0.2.0-rc.1
-  When  the version check writes its tag
-  Then  the tag is v0.2.0-rc.1
+  When  releaseTagOf returns its tag
+  Then  the tag is 0.2.0-rc.1
 ```
 
 </details>
@@ -71963,8 +72580,8 @@ Scenario: the tag of a prerelease version
 @test @refuted @refutePrereleaseTagOf
 Scenario: the tag of a prerelease version: the wrong answer
   Given the version 0.2.0-rc.1
-  When  the version check writes its tag
-  Then  Lean can't prove it is 0.2.0-rc.1
+  When  a test claims releaseTagOf returns v0.2.0-rc.1
+  Then  Lean refuses the claim
 ```
 
 </details>
@@ -72022,27 +72639,57 @@ Scenario: a stable version: the wrong answer
 </details>
 
 <details>
-<summary>Scenario: --set changes only the version lines, everywhere, and the check then passes</summary>
+<summary>Scenario: the tag check agrees with the version pattern except for 0.0.0</summary>
 
 ```gherkin
-@integration @passed
-Scenario: --set changes only the version lines, everywhere, and the check then passes
-  Given a repository at 0.1.0
-  When  release-version.mjs sets 0.2.0-rc.1 and checks the tag v0.2.0-rc.1
-  Then  it prints version=0.2.0-rc.1 and prerelease=true
+@differential @passed
+Scenario: the tag check agrees with the version pattern except for 0.0.0
+  Given examples including 0.0.0 and 0.0.1, plus 20,000 strings generated with seed 17
+  When  Node compares the version and tag checks with the test's pattern
+  Then  isReleaseVersion agrees with the pattern and isReleaseTag also excludes 0.0.0
+  And   releaseTagOf keeps each input unchanged
+  And   adding a leading v never gives a release tag
 ```
 
 </details>
 
 <details>
-<summary>Scenario: refuses a tag that isn't v and a release version, and a prerelease flag that isn't true or false</summary>
+<summary>Scenario: the prerelease commands fetch the installers from their own tag</summary>
 
 ```gherkin
 @integration @passed
-Scenario: refuses a tag that isn't v and a release version, and a prerelease flag that isn't true or false
-  Given the tag 0.1.0, or the tag v0.1.0 with the flag yes or none
+Scenario: the prerelease commands fetch the installers from their own tag
+  Given the tag 0.2.0-rc.1 and the flag true
+  When  release-notes.mjs writes the Install section
+  Then  each command fetches install.sh or install.ps1 from 0.2.0-rc.1 instead of main
+  And   each command passes 0.2.0-rc.1 to the installer
+```
+
+</details>
+
+<details>
+<summary>Scenario: all four install commands name the stable version</summary>
+
+```gherkin
+@integration @passed
+Scenario: all four install commands name the stable version
+  Given the tag 0.0.1 and the flag false
+  When  release-notes.mjs writes the Install section
+  Then  the two shell commands pass --version 0.0.1 and the two PowerShell commands pass -Version 0.0.1
+  And   the section does not mention a prerelease
+```
+
+</details>
+
+<details>
+<summary>Scenario: the notes refuse a prefixed tag, the checkout version or an invalid flag</summary>
+
+```gherkin
+@integration @passed
+Scenario: the notes refuse a prefixed tag, the checkout version or an invalid flag
+  Given v0.0.1 false, v0.1.0-alpha.3 true, 0.0.0 false, 0.0.1 yes or 0.0.1 with no flag
   When  release-notes.mjs runs
-  Then  it exits 2 and writes nothing
+  Then  it exits 2, prints usage on standard error and writes nothing to standard output
 ```
 
 </details>
@@ -72167,7 +72814,7 @@ Still open: the two rules live in two packages, core and setup, each proved agai
 
 </details>
 
-## 17. `release.yml`, `install.sh` → [`release`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/.github/workflows/release.yml#L1-L563), [`install.sh`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.sh#L1-L568)
+## 17. `release.yml`, `install.sh` → [`release`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L1-L573), [`install.sh`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/install.sh#L1-L570)
 
 - **Description:** A release publishes checksums and build provenance, and the installer installs an archive only when its checksum matches and, where gh 2.52 or later can check it, its provenance too.
 
@@ -86441,11 +87088,11 @@ Shared vocabulary for humans and agents.
 ## Installing
 
 **Installed copy**:
-The folder ~/.pdd-kit/app that the **installer** fills from a release or a fresh clone, such as the files of pdd-kit 0.1.0-alpha.3.
+The folder ~/.pdd-kit/app that the **installer** fills from a release, such as the files of pdd-kit 0.1.0-alpha.3.
 _Avoid_: app folder, install folder
 
 **Installer**:
-scripts/install.sh, install.ps1 or install.cmd, which downloads a checked release, or clones and builds when none fits, and puts the **installed copy** and the pdd-kit command in place.
+scripts/install.sh, install.ps1 or install.cmd, which sets up the pdd-kit command from a checkout or a checked release. Without a checkout or a release for the machine, it stops.
 _Avoid_: setup script
 
 **Record**:
@@ -87473,10 +88120,16 @@ Whether an entry is a file or a link, and a file wherever it is named as a nativ
 The text after a path's last /, its file's own name: baseNameOf("a/b/LICENSE", 11) is LICENSE.
 
 **isReleaseVersion**:
-Whether a version is MAJOR.MINOR.PATCH, each with no leading 0, then perhaps a dash and dot-separated ASCII identifiers: 0.2.0-rc.1 is one, 0.2.0+build.1 isn't.
+Whether the text has three decimal numbers separated by dots, with no leading zeros and an optional prerelease suffix. The suffix starts with a dash, then the dot-separated letters and digits that **identifiersFrom** accepts, as in 0.2.0-rc.1.
 
 **isReleaseTag**:
-Whether a tag is v and a release version: v0.2.0 and v0.2.0-rc.1 are, 0.2.0 and v0.2.0+build.1 aren't.
+Whether the tag is a bare version that **isReleaseVersion** accepts, other than 0.0.0. The release workflow accepts 0.0.1 and 0.2.0-rc.1, but only the installers also accept older tags such as v0.1.0-alpha.3.
+
+**releaseTagOf**:
+The helper returns the version text unchanged in the examples. The release scripts call **isReleaseTag** directly and refuse 0.0.0.
+
+**isPrerelease**:
+Whether the text contains a dash, as in 0.2.0-rc.1. This check alone does not tell whether the version is valid.
 
 **isVersionNumber**:
 Whether a text is ASCII digits with no leading 0 but in 0 itself.
@@ -89009,7 +89662,7 @@ Each difference record the proved rule returns becomes one line naming its kind,
 A file is binary, and names no marker, when a NUL byte is among its first 8000, as grep -I decides; otherwise its bytes, one per character, go to the proved marker rule. → [`release-archive.mjs:54-57`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/release-archive.mjs#L54-L57)
 
 **git ls-files, the version files and their edits** *(assumed)*:
-release-version.mjs reads every tracked manifest's version and the native loader's and crate's, and writes a version only into those lines; the proved rule decides only whether a version is a release version, its tag and whether it is a prerelease. → [`release-version.mjs:1-113`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/release-version.mjs#L1-L113)
+The proof checks the version and tag rules, not the files. release-version.mjs checks the tag with isReleaseTag. It finds PDD Kit's versions in tracked package and plugin manifests, workspace dependencies, the native crate and loader, and both lockfiles. Its --set option changes those versions, not registry packages, workspace links or test fixtures. → [`release-version.mjs:19-163`](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L19-L163)
 
 **uname -s and ldd** *(assumed)*:
 uname -s names the system, and ldd --version mentions musl exactly on a musl C library; install.sh reads only these and the node's processor. → [`install.sh:198-215`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.sh#L198-L215)

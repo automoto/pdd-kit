@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit-setup",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "description": "Sets up PDD Kit for each coding agent on this machine, and takes it out again: the steps `pdd-kit setup` and `pdd-kit uninstall` run.",
   "type": "module",
   "repository": {

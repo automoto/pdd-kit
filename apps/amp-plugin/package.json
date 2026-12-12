@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit-amp",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "PDD Kit for Amp: the ast_grep tool and the PDD Kit skills, as an Amp directory plugin.",
@@ -11,7 +11,7 @@
   },
   "main": "./.plugin-root/index.ts",
   "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
+    "@githubnext/pdd-kit-core": "0.0.0"
   },
   "devDependencies": {
     "@ampcode/plugin": "0.0.0-20261208001222-g900f469"

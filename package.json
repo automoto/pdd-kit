@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "private": true,
   "description": "Proof-driven development for any coding agent: skills, custom tools and plugins that turn plain-English requirements into formally verified code.",
   "license": "MIT",
@@ -26,7 +26,7 @@
     "sync:skill-copies": "node scripts/sync-skill-copies.ts"
   },
   "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
+    "@githubnext/pdd-kit-core": "0.0.0"
   },
   "devDependencies": {
     "@babel/parser": "8.1.5",

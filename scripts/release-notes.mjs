@@ -3,19 +3,19 @@
 // release's own tag holds it, so a release's commands stay the same however the installer changes later. GitHub puts
 // the generated notes after them.
 //
-//   node scripts/release-notes.mjs <tag> <prerelease>   prints the Install section for <tag>, such as v0.2.0, where
+//   node scripts/release-notes.mjs <tag> <prerelease>   prints the Install section for <tag>, such as 0.0.1, where
 //                                                       <prerelease> is true or false as release-version.mjs prints it
 
 import { isReleaseTag } from "../packages/core/src/release-rules.ts";
 
 const [tag, prerelease] = process.argv.slice(2);
 if (!isReleaseTag(tag ?? "") || (prerelease !== "true" && prerelease !== "false")) {
-  console.error("Usage: node scripts/release-notes.mjs <tag> <prerelease>, such as v0.2.0 false or v0.2.0-rc.1 true.");
+  console.error("Usage: node scripts/release-notes.mjs <tag> <prerelease>, such as 0.0.1 false or 0.2.0-rc.1 true.");
   process.exit(2);
 }
 
 const intro = prerelease === "true"
-  ? `PDD Kit ${tag} is a prerelease. Once PDD Kit has a stable release, the installer takes the stable one unless you name this version, as these commands do.`
+  ? `PDD Kit ${tag} is a prerelease. The installer prefers a stable release unless you name this version, as these commands do.`
   : `To install PDD Kit ${tag}, run the installer with its version.`;
 
 process.stdout.write(`## Install

@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit-atomic",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "description": "PDD Kit for Atomic: plan, prove and ship formally verified code, with structural code search (ast_grep), the PDD Kit skills and the pldb research-paper MCP server.",
   "license": "MIT",
   "type": "module",
@@ -35,7 +35,7 @@
     "prepack": "node ../../scripts/vendor-skills.mjs"
   },
   "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
+    "@githubnext/pdd-kit-core": "0.0.0"
   },
   "peerDependencies": {
     "@bastani/atomic": "*",

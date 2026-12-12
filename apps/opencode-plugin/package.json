@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit-opencode",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "PDD Kit for OpenCode: the ast_grep tool, the PDD Kit skills and the pldb MCP server.",
@@ -21,7 +21,7 @@
     ".": "./server.ts"
   },
   "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3",
+    "@githubnext/pdd-kit-core": "0.0.0",
     "@opencode-ai/plugin": "1.19.6",
     "js-yaml": "5.5.1"
   }

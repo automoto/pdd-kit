@@ -1,20 +1,20 @@
 name: release
 
-# A version tag (v0.1.0, or v0.1.0-rc.1 for a prerelease) builds PDD Kit for each platform, checks each build the way
+# A version tag (0.0.1, or 0.1.0-rc.1 for a prerelease) builds PDD Kit for each platform, checks each build the way
 # the installer uses it, installs the builds with this commit's own installers on Linux, macOS and Windows, and only
 # then publishes the archives, their SHA-256 checksums and build provenance attestations as a GitHub Release. A manual
 # run, and a pull request that changes what the archives are made of or the installers, build, check and install the
 # same archives without publishing them.
 #
-# Each archive holds one folder, pdd-kit/: the tag's files without what only development needs, and the native module
-# built for that platform. The installer extracts it, runs `npm ci --omit=dev --ignore-scripts` in it, and puts its
+# Each archive holds one folder, pdd-kit/: the stamped release files and the native module built for that platform.
+# The installer extracts it, runs `npm ci --omit=dev --ignore-scripts` in it, and puts its
 # bin/ on PATH; no Rust toolchain is needed.
 
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
   # What the archives are built from, less the tests they leave out: a later pattern wins, so the release test and its
   # stand-in come after the patterns that leave tests out.
   pull_request:
@@ -59,11 +59,11 @@ jobs:
           echo "::error::Run this workflow by hand on a branch. A tag publishes when it is pushed, and its installs check the attestation only that push makes."
           exit 1
 
-      - name: Read the version, and check every package and the tag carry it
+      - name: Check the checkout's 0.0.0 versions and the release tag
         id: version
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
-        run: node scripts/release-version.mjs ${TAG:+"$TAG"} >> "$GITHUB_OUTPUT"
+          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '0.0.1' }}
+        run: node scripts/release-version.mjs "$TAG" >> "$GITHUB_OUTPUT"
 
       # Every run writes the notes' Install section, so a pull request or a manual run shows, as an artifact, what a tag
       # would publish; tests/release-notes.test.ts checks what the script writes.
@@ -72,7 +72,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          node scripts/release-notes.mjs "v$VERSION" "$PRERELEASE" > "$RUNNER_TEMP/release-notes.md"
+          node scripts/release-notes.mjs "$VERSION" "$PRERELEASE" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -174,6 +174,16 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
+      # HEAD still carries 0.0.0. Save the stamped tree before npm or the native build can change it.
+      - name: Stamp the checkout and save the tree to archive
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node scripts/release-version.mjs --set "$VERSION"
+          git add -u
+          tree="$(git write-tree)"
+          echo "RELEASE_TREE=$tree" >> "$GITHUB_ENV"
+
       # rustup comes preinstalled on GitHub-hosted runners; using it directly needs no third-party action.
       - name: Install Rust
         id: rust
@@ -232,7 +242,7 @@ jobs:
           pathspecs=()
           while IFS= read -r spec; do pathspecs+=("$spec"); done <<< "$specs"
           [ "${pathspecs[0]:-}" = . ] && [ "${#pathspecs[@]}" -gt 1 ] || { echo "::error::scripts/release-archive.mjs gave no pathspecs"; exit 1; }
-          git archive --format=tar --prefix=pdd-kit/ HEAD -- "${pathspecs[@]}" | tar -x -C "$stage"
+          git archive --format=tar --prefix=pdd-kit/ "$RELEASE_TREE" -- "${pathspecs[@]}" | tar -x -C "$stage"
           # The vendored grammars are compiled into the module: their sources stay out, their licenses ship with it.
           node scripts/release-archive.mjs prune "$RUNNER_TEMP/stage/pdd-kit"
           cp "packages/natives/pdd-kit-natives.$NAPI_PLATFORM.node" "$stage/pdd-kit/packages/natives/"
@@ -494,7 +504,7 @@ jobs:
         if: matrix.container == ''
         env:
           PDD_KIT_RELEASE_TEST: "1"
-          PDD_KIT_RELEASE_TEST_TAG: v${{ needs.version.outputs.version }}
+          PDD_KIT_RELEASE_TEST_TAG: ${{ needs.version.outputs.version }}
           PDD_KIT_RELEASE_TEST_ASSETS: ${{ runner.temp }}/release
           PDD_KIT_RELEASE_TEST_UNATTESTED: ${{ github.ref_type != 'tag' && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
@@ -507,7 +517,7 @@ jobs:
         if: matrix.container != ''
         env:
           PDD_KIT_RELEASE_TEST: "1"
-          PDD_KIT_RELEASE_TEST_TAG: v${{ needs.version.outputs.version }}
+          PDD_KIT_RELEASE_TEST_TAG: ${{ needs.version.outputs.version }}
           PDD_KIT_RELEASE_TEST_UNATTESTED: ${{ github.ref_type != 'tag' && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
           CONTAINER: ${{ matrix.container }}
@@ -553,7 +563,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           # The notes start with the Install section the version job wrote for this tag; GitHub puts the generated notes

@@ -286,7 +286,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "gh release list named no release tag: \"$tag\"" >&2; exit 1; }
+          # Older releases have a leading v. Keep the published tag verbatim for the download and attestation.
+          TAG="$tag" node --input-type=module -e '
+            import { isReleaseTag } from "./packages/core/src/release-rules.ts";
+            if (!isReleaseTag(process.env.TAG.replace(/^v/, ""))) {
+              console.error(`gh release list named no release tag: "${process.env.TAG}"`);
+              process.exit(1);
+            }'
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-X64) platform=linux-x64 ;; Linux-ARM64) platform=linux-arm64 ;; macOS-ARM64) platform=darwin-arm64 ;;
             macOS-X64) platform=darwin-x64 ;; Windows-X64) platform=win32-x64 ;;

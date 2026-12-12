@@ -23,13 +23,14 @@ import {
   spotOtherFileShips,
   spotOwnModulesEqual,
   spotPipeInBoth,
+  spotPlaceholderTag,
   spotPrereleaseTag,
   spotPrereleaseFlag,
   spotPrereleaseTagOf,
   spotSameModule,
   spotStableFlag,
   spotStableTag,
-  spotTagWithoutV,
+  spotTagWithV,
   spotTwoModules,
   spotTwoParts,
 } from "./release-rules.ts";
@@ -150,11 +151,18 @@ export function refutePrereleaseTag(): boolean {
   return spotPrereleaseTag();
 }
 
-// pdd_refute: tag_without_v_taken
+// pdd_refute: tag_with_v_taken
 //@ skip
 //@ ensures \result === true
-export function refuteTagWithoutV(): boolean {
-  return spotTagWithoutV();
+export function refuteTagWithV(): boolean {
+  return spotTagWithV();
+}
+
+// pdd_refute: placeholder_tag_taken
+//@ skip
+//@ ensures \result === true
+export function refutePlaceholderTag(): boolean {
+  return spotPlaceholderTag();
 }
 
 // pdd_refute: leading_zero_taken
@@ -227,9 +235,9 @@ export function refuteBothMarkersSecond(): string {
   return spotBothMarkersSecond();
 }
 
-// pdd_refute: tag_without_v
+// pdd_refute: tag_with_v
 //@ skip
-//@ ensures \result === "0.2.0-rc.1"
+//@ ensures \result === "v0.2.0-rc.1"
 export function refutePrereleaseTagOf(): string {
   return spotPrereleaseTagOf();
 }
@@ -269,12 +277,13 @@ test("spotBothMarkersFirst", () => assert.equal(spotBothMarkersFirst(), "gh-rele
 test("spotBothMarkersSecond", () => assert.equal(spotBothMarkersSecond(), "PDD_KIT_RELEASE_" + "TEST"));
 test("spotStableTag", () => assert.equal(spotStableTag(), true));
 test("spotPrereleaseTag", () => assert.equal(spotPrereleaseTag(), true));
-test("spotTagWithoutV", () => assert.equal(spotTagWithoutV(), false));
+test("spotTagWithV", () => assert.equal(spotTagWithV(), false));
+test("spotPlaceholderTag", () => assert.equal(spotPlaceholderTag(), false));
 test("spotLeadingZero", () => assert.equal(spotLeadingZero(), false));
 test("spotTwoParts", () => assert.equal(spotTwoParts(), false));
 test("spotDashInPrerelease", () => assert.equal(spotDashInPrerelease(), false));
 test("spotEmptyIdentifier", () => assert.equal(spotEmptyIdentifier(), false));
 test("spotBuildMetadata", () => assert.equal(spotBuildMetadata(), false));
-test("spotPrereleaseTagOf", () => assert.equal(spotPrereleaseTagOf(), "v0.2.0-rc.1"));
+test("spotPrereleaseTagOf", () => assert.equal(spotPrereleaseTagOf(), "0.2.0-rc.1"));
 test("spotPrereleaseFlag", () => assert.equal(spotPrereleaseFlag(), true));
 test("spotStableFlag", () => assert.equal(spotStableFlag(), false));

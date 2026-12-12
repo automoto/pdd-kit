@@ -12,7 +12,7 @@ In a new terminal, run:
 pdd-kit --version
 ```
 
-The output is the version, for example `pdd-kit 0.1.0-alpha.1`.
+For a release archive, the output is its version, for example `pdd-kit 0.0.1`. A source checkout of `main` reports `pdd-kit 0.0.0`. Only the release workflow sets the version in the archives.
 
 If the shell does not find `pdd-kit`, add the folder of the command to your `PATH`. Then open a new terminal, and run `pdd-kit --version` again.
 
@@ -50,7 +50,7 @@ If the module does not load, the output ends with the platform, the error codes 
 
 ```text
 ast_grep is unavailable: PDD Kit can't load its native module for linux-x64-gnu.
-  Load errors: ERR_DLOPEN_FAILED; module pdd-kit-natives.linux-x64-gnu.node; platform linux-x64-gnu; PDD Kit 0.1.0-alpha.3
+  Load errors: ERR_DLOPEN_FAILED; module pdd-kit-natives.linux-x64-gnu.node; platform linux-x64-gnu; PDD Kit 0.0.1
   Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.
 ```
 
@@ -70,15 +70,26 @@ If the module loads and your agent still cannot use `ast_grep`, check your agent
 
 ## Check a release download
 
-The installer checks each release archive before it installs it. Do this check if you downloaded an archive yourself, to confirm that it came from this repository and did not change. Each release has a `SHA256SUMS` file with the checksum of each archive. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. Run the commands in one folder:
+If you downloaded an archive yourself, check that it came from this repository and hasn't changed. You need the [GitHub CLI](https://cli.github.com) 2.52 or later. Use `gh auth login` to sign in, or use the release's attestation bundle if the files are available without a sign-in.
 
-1. Download the archive for your system and the release's `SHA256SUMS`. If you already have the archive, put it in this folder, and leave out the `-p 'pdd-kit-…'` pattern:
+Use the exact tag for the download and the attestation. Filenames and `pdd-kit --version` never include a leading `v`:
+
+| Release | `TAG` | `VERSION` |
+| --- | --- | --- |
+| Stable example | `0.0.1` | `0.0.1` |
+| Historical alpha | `v0.1.0-alpha.3` | `0.1.0-alpha.3` |
+
+Run the commands in one folder:
+
+1. Download the archive for your system and `SHA256SUMS` from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases). Without a sign-in, also download `pdd-kit-VERSION-provenance.sigstore.json`. The historical alpha has no bundle, so you need to sign in to verify its provenance.
+
+   If you're signed in, you can download the files with this command:
 
    ```bash
-   gh release download vVERSION -R githubnext/pdd-kit -p 'pdd-kit-VERSION-PLATFORM.*' -p SHA256SUMS
+   gh release download TAG -R githubnext/pdd-kit -p 'pdd-kit-VERSION-PLATFORM.*' -p SHA256SUMS
    ```
 
-   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name.
+   Replace `TAG` and `VERSION` as shown in the table. If you already have the archive, put it in this folder and leave out the `-p 'pdd-kit-…'` pattern.
 
    Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-arm64`, `darwin-x64`, `win32-x64` or `win32-arm64`. `darwin` is macOS. Use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. On Linux with musl, such as Alpine Linux, add `-musl`. The Windows archives end in `.zip`, and the others end in `.tar.gz`.
 
@@ -88,7 +99,7 @@ The installer checks each release archive before it installs it. Do this check i
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
-   On macOS, run `shasum -a 256 --check --ignore-missing SHA256SUMS`. The output names the archive, followed by `OK`.
+   On macOS, run `shasum -a 256 --check --ignore-missing SHA256SUMS`. On both systems, confirm that the output names your archive followed by `OK`. If you downloaded the bundle, check its line too.
 
    On Windows, run these commands in PowerShell, with `win32-arm64` in place of `win32-x64` on an ARM processor. The output is `True`:
 
@@ -97,19 +108,13 @@ The installer checks each release archive before it installs it. Do this check i
    (Get-FileHash $file -Algorithm SHA256).Hash -eq ((Select-String -Path SHA256SUMS -Pattern $file -SimpleMatch).Line -split '\s+')[0]
    ```
 
-1. Verify the build provenance of the archive. This is a signed record, called an attestation, of the workflow that built the archive. On Windows, the archive ends in `.zip`:
+1. Verify the archive's build provenance. The attestation must identify this repository's release workflow at the exact tag. On Windows, replace `.tar.gz` with `.zip`. Without a sign-in, append `--bundle pdd-kit-VERSION-provenance.sigstore.json` to this command:
 
    ```bash
-   gh attestation verify pdd-kit-VERSION-PLATFORM.tar.gz --repo githubnext/pdd-kit
+   gh attestation verify pdd-kit-VERSION-PLATFORM.tar.gz --repo githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/TAG
    ```
 
-   In a terminal, the output says `✓ Verification succeeded!`. It names the workflow that built the archive, `.github/workflows/release.yml`, at the release's tag. If the archive does not match an attestation from this repository, the command exits with an error.
-
-   Without a sign-in, `gh` cannot ask GitHub for the attestation. Instead, use the attestation bundle that the release ships, `pdd-kit-VERSION-provenance.sigstore.json`, which needs GitHub CLI 2.52 or later. Download it from the release, then run:
-
-   ```bash
-   gh attestation verify pdd-kit-VERSION-PLATFORM.tar.gz --bundle pdd-kit-VERSION-provenance.sigstore.json --repo githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/vVERSION
-   ```
+   For `0.0.1`, the identity ends in `@refs/tags/0.0.1`. For the historical alpha, it ends in `@refs/tags/v0.1.0-alpha.3`. Check that `gh` reports `Verification succeeded!`.
 
 If a check fails, do not use the archive. On macOS or Linux, a failed SHA-256 check prints `FAILED` after the archive name. In PowerShell, the output is `False`. Download the archive again from the [releases page](https://github.com/githubnext/pdd-kit/releases), and repeat the checks.
 

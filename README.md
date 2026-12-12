@@ -118,7 +118,7 @@ For the full list, see [Install PDD Kit](docs/getting-started/installation.md#be
 
 ### Install
 
-The installer installs for your user only, without `sudo`, and adds PDD Kit to every [supported agent](#supported-agents) it finds.
+The installer downloads PDD Kit from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases) and installs it for your user only, without `sudo`. It adds PDD Kit to every [supported agent](#supported-agents) it finds.
 
 On macOS and Linux, run:
 
@@ -141,8 +141,8 @@ The installer takes these options:
 
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
-| `--version TAG` | `-Version TAG` | Installs this release, such as `v0.2.0`, instead of the latest stable one. Name a prerelease here to install it. |
-| `--prerelease` | `-Prerelease` | Installs the newest release, also if it is a prerelease. |
+| `--version TAG` | `-Version TAG` | Installs the exact release tag, such as `0.0.1` (no `v`), instead of the latest stable release. For the historical alpha, use `v0.1.0-alpha.3`. |
+| `--prerelease` | `-Prerelease` | Installs the newest release, even if it's a prerelease. |
 | `--minimal` | `-Minimal` | Installs PDD Kit and the `pdd-kit` command, and adds PDD Kit to no agent. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to these agents, comma-separated, such as `claude,codex`. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode` and `amp`. |
 | `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. |
@@ -171,7 +171,7 @@ On Windows, run in PowerShell:
 & ([scriptblock]::Create((gh api repos/githubnext/pdd-kit/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String)))
 ```
 
-- **Update:** run the installer again. In a checkout, run `git pull`, then run the installer from the checkout.
+- **Update:** run the [installer](#install) again without a version. In a checkout, run `git pull`, then run the installer from the checkout.
 - **Uninstall:** run `pdd-kit uninstall`. It lists what it removes and keeps, asks you to type `yes`, and keeps your plans.
 - **Full guide:** see [Install PDD Kit](docs/getting-started/installation.md), [Verify your install](docs/reference/verifying-your-install.md) and [Troubleshooting](docs/getting-started/troubleshooting.md).
 

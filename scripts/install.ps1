@@ -16,7 +16,7 @@ To remove PDD Kit, run: pdd-kit uninstall
 It installs the latest stable release, or the newest prerelease while there is no stable release.
 
 .PARAMETER Version
-Installs this release, such as v0.2.0, instead of the latest.
+Installs this exact tag, such as 0.0.1 or v0.1.0-alpha.3, instead of the latest.
 
 .PARAMETER Prerelease
 Installs the newest release, even when it is a prerelease.
@@ -81,10 +81,9 @@ function Say([string] $Text) { Write-Host $Text }
 function Warn([string] $Text) { Write-Warning $Text }
 
 $AgentList = (@($Agents | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }) -join ',')
-if ($Version -and -not $Version.StartsWith('v')) { $Version = "v$Version" }
 
-# A release tag, such as v0.2.0 or v0.3.0-rc.1: nothing else is ever put in a file name or a URL.
-$ReleaseTag = '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+# A legacy tag keeps its v in the download URL and certificate identity, but not in asset names.
+$ReleaseTag = '^v?(?!0\.0\.0\z)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?\z'
 
 # Every program the installer runs comes from a fully qualified PATH folder: a relative entry resolves inside whatever
 # folder the installer runs in. This changes this run's PATH only.
@@ -258,7 +257,7 @@ function Get-NewestRelease([string] $Lookup) {
 # newest; else the newest release, a prerelease. Says so when it is a prerelease no -Version named.
 function Get-ReleaseTag {
   $lookup = "Could not look up the releases of $Repo. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
-  $noTag = "The release of $Repo to install has no release tag, such as v0.2.0, so nothing was installed."
+  $noTag = "The release of $Repo to install has no release tag, such as 0.0.1, so nothing was installed."
   if ($Version) { return $Version }
   if (-not $Prerelease) {
     $latest = Get-LatestStable $lookup
@@ -649,7 +648,7 @@ $ghHostBefore = $env:GH_HOST
 try {
   $env:GH_HOST = 'github.com'
   if ($Minimal -and $AgentList) { Fail '-Minimal sets up no agent, so it takes no -Agents.' 2 }
-  if ($Version -and $Version -cnotmatch $ReleaseTag) { Fail '-Version takes a release tag, such as v0.2.0.' 2 }
+  if ($PSBoundParameters.ContainsKey('Version') -and $Version -cnotmatch $ReleaseTag) { Fail '-Version takes a release tag, such as 0.0.1.' 2 }
   if ($Version -and $Prerelease) { Fail '-Version names one release, so it takes no -Prerelease.' 2 }
   $code = Install-PddKit | Select-Object -Last 1
 } catch [InstallStop] {

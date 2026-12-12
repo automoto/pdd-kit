@@ -173,8 +173,8 @@ prove_correct isReleaseTag by
 
 prove_correct releaseTagOf by
   velvet_vcgen [releaseTagOf] with (expose_names; try finish)
-  all_goals simp only [Pure.isReleaseTag, Pure.releaseTagOf, slice_v_head, slice_v_tail]
-  all_goals simp
+  all_goals simp only [Pure.isReleaseTag, Pure.releaseTagOf]
+  exact decide_eq_true_eq
 
 prove_correct isPrerelease by
   velvet_vcgen [isPrerelease] with (expose_names; try finish)
@@ -337,9 +337,12 @@ prove_correct spotPrereleaseTag by
   velvet_vcgen [spotPrereleaseTag] with (expose_names; try finish)
   all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom])
 
-prove_correct spotTagWithoutV by
-  velvet_vcgen [spotTagWithoutV] with (expose_names; try finish)
-  all_goals (cases a <;> simp_all (config := { decide := true }))
+prove_correct spotTagWithV by
+  velvet_vcgen [spotTagWithV] with (expose_names; try finish)
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo])
+
+prove_correct spotPlaceholderTag by
+  velvet_vcgen [spotPlaceholderTag] with finish
 
 prove_correct spotLeadingZero by
   velvet_vcgen [spotLeadingZero] with (expose_names; try finish)

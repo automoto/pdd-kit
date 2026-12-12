@@ -1,6 +1,6 @@
 {
   "name": "@githubnext/pdd-kit-pi",
-  "version": "0.1.0-alpha.3",
+  "version": "0.0.0",
   "description": "PDD Kit for Pi: plan, prove and ship formally verified code, with structural code search (ast_grep) and the PDD Kit skills.",
   "license": "MIT",
   "type": "module",
@@ -29,7 +29,7 @@
     "prepack": "node ../../scripts/vendor-skills.mjs"
   },
   "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
+    "@githubnext/pdd-kit-core": "0.0.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

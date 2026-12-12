@@ -265,13 +265,13 @@ method isReleaseVersion (version : String) returns (res : Bool)
     return Pure.isReleaseVersion version
 
 method isReleaseTag (tag : String) returns (res : Bool)
-  ensures ensures_1: (res = (JSString.slice tag 0 1 = "v" ∧ Pure.isReleaseVersion (JSString.slice tag 1 tag.length)) : Prop)
+  ensures ensures_1: (res = (tag ≠ "0.0.0" ∧ Pure.isReleaseVersion tag) : Prop)
   do
     return Pure.isReleaseTag tag
 
 method releaseTagOf (version : String) returns (res : String)
-  ensures ensures_1: (Pure.isReleaseTag res = Pure.isReleaseVersion version : Prop)
-  ensures ensures_2: (res = "v" ++ version : Prop)
+  ensures ensures_1: (Pure.isReleaseTag res = (version ≠ "0.0.0" ∧ Pure.isReleaseVersion version) : Prop)
+  ensures ensures_2: (res = version : Prop)
   do
     return Pure.releaseTagOf version
 
@@ -483,60 +483,67 @@ method spotStableTag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2.0"
+    answer ← isReleaseTag "0.0.1"
     return answer
 
 method spotPrereleaseTag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2.0-rc.1"
+    answer ← isReleaseTag "0.2.0-rc.1"
     return answer
 
-method spotTagWithoutV  returns (res : Bool)
+method spotTagWithV  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "0.2.0"
+    answer ← isReleaseTag "v0.0.1"
+    return answer
+
+method spotPlaceholderTag  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let mut answer : Bool := false
+    answer ← isReleaseTag "0.0.0"
     return answer
 
 method spotLeadingZero  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v02.0.0"
+    answer ← isReleaseTag "02.0.0"
     return answer
 
 method spotTwoParts  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2"
+    answer ← isReleaseTag "0.2"
     return answer
 
 method spotDashInPrerelease  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2.0-rc-1"
+    answer ← isReleaseTag "0.2.0-rc-1"
     return answer
 
 method spotEmptyIdentifier  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2.0-rc..1"
+    answer ← isReleaseTag "0.2.0-rc..1"
     return answer
 
 method spotBuildMetadata  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut answer : Bool := false
-    answer ← isReleaseTag "v0.2.0+build.1"
+    answer ← isReleaseTag "0.2.0+build.1"
     return answer
 
 method spotPrereleaseTagOf  returns (res : String)
-  ensures ensures_1: (res = "v0.2.0-rc.1" : Prop)
+  ensures ensures_1: (res = "0.2.0-rc.1" : Prop)
   do
     let mut answer : String := ""
     answer ← releaseTagOf "0.2.0-rc.1"

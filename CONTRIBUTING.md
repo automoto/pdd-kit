@@ -31,6 +31,8 @@ npm run ensure --workspace @githubnext/pdd-kit-natives # prints "PDD Kit's nativ
 
 `npm ci` does not build the native module. Run `npm run build:native` again after you pull a change to `packages/natives/`. Node.js runs the TypeScript files directly, so nothing else needs a build.
 
+Keep PDD Kit's version at `0.0.0` in the checkout. Run `node scripts/release-version.mjs` to check it. Only the [release workflow](docs/agent-guides/releasing.md) sets the version in the archives, from a tag such as `0.0.1`.
+
 ## Run the tests
 
 Run the same checks as continuous integration (CI):
@@ -153,7 +155,7 @@ A pull request runs these checks:
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files: what the archives are built from (not its tests), the installers, or the release test | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with Rust and a C compiler (it takes minutes) |
 
-The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` cannot list the releases, it fails.
+The install of the newest release uses this checkout's installer with the exact tag that `gh release list` returns, including a prerelease. If `gh` can't name a release tag, the job fails.
 
 The `install matrix` workflow runs every night and on manual dispatch, never on pull requests. Its `pdd-kit (PLATFORM)` job installs the newest release, then installs with no options, both with this checkout's installer. Its `BACKEND (PLATFORM)` job installs pinned tools with their own install commands, proves one small unit, and refutes another. A job stays red until a fix closes the gap it found.
 

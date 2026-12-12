@@ -53,7 +53,7 @@ The copies follow these rules:
 - After you change a core skill or one of these scripts, run `npm run sync:skill-copies`, then `npm test`. Its `tests/plugins.test.ts` fails while a copy differs from its source.
 - The `pdd-kit-mcp` and `session-env` scripts find their `.mjs` file in their own `scripts/` folder. They run `node` only from absolute `PATH` folders, because some agents start them in the project folder. Kiro CLI starts `./scripts/pdd-kit-mcp` from its power folder.
 - Each plugin's root, copies included, is a hidden `apps/<agent>/.plugin-root/` folder. Tools that collect skills from every `skills/` folder, such as `gh skill install`, skip hidden folders, so they see each skill once. `tests/plugins.test.ts` checks that no other visible `skills/` folder holds a skill.
-- Each plugin's `version` follows the root `package.json`.
+- Each plugin's `version` follows the root `package.json`: `0.0.0` in the checkout, the [release tag](releasing.md#publish-a-release) in the archives.
 
 ## Runtime
 

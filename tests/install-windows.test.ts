@@ -109,7 +109,7 @@ function releaseList(...releases: [string, boolean][]) {
 }
 
 let worlds = 0;
-function world(checkoutName = "pdd-kit") {
+function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0" } = {}) {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII, as many Windows profiles do.
   const home = join(root, "home Ñ é");
@@ -119,13 +119,15 @@ function world(checkoutName = "pdd-kit") {
   const releases = join(root, "releases");
   for (const dir of [home, bin, localAppData, releases]) mkdirSync(dir, { recursive: true });
   fakePddKit(checkout, "0.1.0");
-  for (const version of ["0.2.0", "0.3.0"]) {
+  for (const tag of [previous, latest]) {
+    const version = tag.replace(/^v/, "");
     const unpacked = join(root, `unpacked-${version}`, "pdd-kit");
     fakePddKit(unpacked, version);
-    mkdirSync(join(releases, `v${version}`));
+    const folder = join(releases, tag);
+    mkdirSync(folder);
     const names = ["win32-x64", "win32-arm64"].map(platform => `pdd-kit-${version}-${platform}.zip`);
-    for (const name of names) powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${join(releases, `v${version}`, name)}'`);
-    writeFileSync(join(releases, `v${version}`, "SHA256SUMS"), names.map(name => `${createHash("sha256").update(readFileSync(join(releases, `v${version}`, name))).digest("hex")}  ${name}\n`).join(""));
+    for (const name of names) powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${join(folder, name)}'`);
+    writeFileSync(join(folder, "SHA256SUMS"), names.map(name => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`).join(""));
   }
   const fake = join(root, "fake.mjs");
   writeFileSync(fake, fakeScript);
@@ -149,8 +151,8 @@ function world(checkoutName = "pdd-kit") {
     ...(process.env.PSModulePath ? { PSModulePath: process.env.PSModulePath } : {}),
     CALLS: calls,
     RELEASES: releases,
-    LATEST: "v0.3.0",
-    RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    LATEST: latest,
+    RELEASE_LIST: releaseList([latest, false], [previous, previous.includes("-")]),
     // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
     NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
     FAKE_NODE_ARCH: "x64",
@@ -486,17 +488,28 @@ test("installs the newest prerelease while there is no stable release, and says 
   assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
 });
 
-test("installs the latest stable release over newer prereleases, also one too old to be on the first page of the list; -Prerelease installs the newest release, and never with -Version", { skip }, () => {
-  const w = world();
-  const list = releaseList(["v0.3.0", true]);
-  const stable = w.ps1(["-Minimal"], { LATEST: "v0.2.0", RELEASE_LIST: list });
+test("-Version keeps a legacy tag; the next install gets GitHub's latest stable release, even at a lower version", { skip }, () => {
+  const w = world({ previous: "v0.1.0-alpha.3", latest: "0.0.1" });
+  const legacy = w.ps1(["-Minimal", "-Version", "v0.1.0-alpha.3"], { LOOKUP_FAILS: "1" });
+  assert.equal(legacy.status, 0, legacy.out);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.1.0-alpha.3 --version");
+  const stable = w.ps1(["-Minimal"], { RELEASE_LIST: releaseList(["v0.1.0-alpha.3", true]) });
   assert.equal(stable.status, 0, stable.out);
-  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
-  const { status, out } = w.ps1(["-Minimal", "-Prerelease"], { LATEST: "v0.2.0", RELEASE_LIST: list });
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.0.1 --version");
+  const verified = w.calls().filter(call => call.startsWith("gh attestation verify ") && !call.includes("--help"));
+  assert.deepEqual(verified.map(call => call.split(" --cert-identity ")[1]), [
+    "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.3",
+    "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/0.0.1",
+  ]);
+});
+
+test("-Prerelease installs the newest release, and never with -Version", { skip }, () => {
+  const w = world({ previous: "0.0.1", latest: "0.0.2-rc.1" });
+  const { status, out } = w.ps1(["-Minimal", "-Prerelease"], { LATEST: "0.0.1", RELEASE_LIST: releaseList(["0.0.2-rc.1", true]) });
   assert.equal(status, 0, out);
-  assert.match(out, /v0\.3\.0, the newest release of githubnext\/pdd-kit, is a prerelease\./);
-  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
-  const both = w.ps1(["-Prerelease", "-Version", "v0.2.0"]);
+  assert.match(out, /0\.0\.2-rc\.1, the newest release of githubnext\/pdd-kit, is a prerelease\./);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.0.2-rc.1 --version");
+  const both = w.ps1(["-Prerelease", "-Version", "0.0.1"]);
   assert.equal(both.status, 2);
   assert.match(both.out, /-Version names one release, so it takes no -Prerelease/);
 });
@@ -517,10 +530,10 @@ test("stops when the releases can't be looked up, never taking that for no stabl
 
 test("a 200 answer with no release tag, or an odd one, stops the install, never taking it for no stable release", { skip }, () => {
   const w = world();
-  for (const extra of [{ LATEST: "", LATEST_NO_TAG: "1" }, { LATEST: "v0.3.0/../x" }] as Record<string, string>[]) {
+  for (const extra of [{ LATEST: "", LATEST_NO_TAG: "1" }, { LATEST: "v0.3.0/../x" }, { LATEST: "0.0.0" }, { LATEST: "0.0.1-rc..1" }] as Record<string, string>[]) {
     const { status, out } = w.ps1(["-Minimal"], { ...extra, RELEASE_LIST: releaseList(["v0.4.0", true]) });
     assert.equal(status, 1, out);
-    assert.match(out, /The release of githubnext\/pdd-kit to install has no release tag, such as v0\.2\.0, so nothing was installed\./);
+    assert.match(out, /The release of githubnext\/pdd-kit to install has no release tag, such as 0\.0\.1, so nothing was installed\./);
     assert.doesNotMatch(out, /prerelease|\.\.\//);
   }
 });
@@ -558,9 +571,13 @@ test("says a release that has no build for this machine has none, and installs n
 });
 
 test("takes only a release tag from -Version", { skip }, () => {
-  const { status, out } = world().ps1(["-Version", "v0.2;x"]);
-  assert.equal(status, 2);
-  assert.match(out, /-Version takes a release tag, such as v0\.2\.0/);
+  const w = world();
+  for (const tag of ["0.0.0", "v0.0.0", "00.0.1", "vv0.0.1", "0.0.1-rc..1", "0.0.1+build", "v0.2;x"]) {
+    const { status, out } = w.ps1(["-Version", tag]);
+    assert.equal(status, 2, tag);
+    assert.match(out, /-Version takes a release tag, such as 0\.0\.1/);
+  }
+  assert.deepEqual(w.calls(), []);
 });
 
 test("-Minimal sets up no agent, and refuses -Agents", { skip }, () => {
@@ -601,7 +618,7 @@ test("the command takes node.exe only from an absolute PATH folder, never the pr
 });
 
 test("the command runs a PDD Kit whose path holds characters outside the console's code page", { skip }, () => {
-  const w = world("pdd-kit-\u00fc-\u65e5\u672c");
+  const w = world({ checkoutName: "pdd-kit-\u00fc-\u65e5\u672c" });
   assert.equal(w.cmd(["-Minimal"]).status, 0);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.1.0 --version");
 });

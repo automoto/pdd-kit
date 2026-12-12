@@ -4,6 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, r
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isReleaseTag } from "../packages/core/src/release-rules.ts";
 import { shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
 
 // Installs the newest published release with this checkout's installers, the way a person does, and runs the command
@@ -24,17 +25,17 @@ const windows = process.platform === "win32";
  */
 function newest(): string | undefined {
   const listed = spawnSync("gh", ["release", "list", "-R", "githubnext/pdd-kit", "--exclude-drafts", "--limit", "1", "--json", "tagName", "--jq", ".[0].tagName"], { encoding: "utf8" });
-  const found = (listed.stdout ?? "").trim();
+  const found = (listed.stdout ?? "").replace(/\r?\n$/, "");
   if (listed.status === 0 && found === "") return undefined;
-  if (listed.status !== 0 || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(found)) {
+  if (listed.status !== 0 || !isReleaseTag(found.replace(/^v/, ""))) {
     throw new Error(`gh release list found no release tag (exit ${listed.status}): ${listed.stdout ?? ""}${listed.stderr ?? ""}${listed.error?.message ?? ""}`);
   }
   return found;
 }
-/** The tag of the unpublished release in PDD_KIT_RELEASE_TEST_ASSETS. A missing or malformed one is a failure. */
-function built(): string {
+/** Only a published release can carry a legacy v. Keep its exact tag for downloads and attestation. */
+function assetTag(): string {
   const named = process.env.PDD_KIT_RELEASE_TEST_TAG ?? "";
-  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(named)) throw new Error(`PDD_KIT_RELEASE_TEST_TAG names no release tag: "${named}"`);
+  if (!isReleaseTag(published ? named.replace(/^v/, "") : named)) throw new Error(`PDD_KIT_RELEASE_TEST_TAG names no release tag: "${named}"`);
   return named;
 }
 const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
@@ -44,7 +45,7 @@ const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
  */
 const published = process.env.PDD_KIT_RELEASE_TEST_PUBLISHED === "1";
 if (process.env.PDD_KIT_RELEASE_TEST && published && !assets) throw new Error("PDD_KIT_RELEASE_TEST_PUBLISHED=1 names no folder of the release's files in PDD_KIT_RELEASE_TEST_ASSETS");
-const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest() ?? "";
+const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? assetTag() : newest() ?? "";
 const skip = !process.env.PDD_KIT_RELEASE_TEST ? "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in"
   : tag ? false : "githubnext/pdd-kit has no published release yet, so there is none to install";
 
@@ -102,8 +103,10 @@ function assertVerified(ghLog: string, output: string) {
   if (!mustVerify) return;
   assert.doesNotMatch(output, /build provenance wasn't checked/, "the installer fell back to the SHA-256 alone");
   const calls = existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").map(line => JSON.parse(line) as { args: string[]; status: number }) : [];
-  const verified = calls.some(call => call.args[0] === "attestation" && call.args[1] === "verify" && /pdd-kit-[^\\/]+\.(tar\.gz|zip)$/.test(call.args[2] ?? "") && call.status === 0);
-  assert.ok(verified, `the real gh verified no archive's build provenance: ${JSON.stringify(calls)}`);
+  const identity = `https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/${tag}`;
+  const verified = calls.some(({ args, status }) => status === 0 && args[0] === "attestation" && args[1] === "verify" && /pdd-kit-[^\\/]+\.(tar\.gz|zip)$/.test(args[2] ?? "")
+    && args.some((arg, i) => arg === "--cert-identity" && args[i + 1] === identity));
+  assert.ok(verified, `the real gh verified no archive's build provenance for ${identity}: ${JSON.stringify(calls)}`);
 }
 
 const version = tag.replace(/^v/, "");

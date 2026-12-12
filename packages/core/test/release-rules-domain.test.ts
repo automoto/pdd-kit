@@ -29,7 +29,6 @@ const variable = "PDD_KIT_RELEASE_" + "TEST";
 
 /** The scripts' earlier rules, which the proved ones replace. */
 const versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
-const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 const modulePattern = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
 // The earlier rule's basename split at \ too on Windows, where no file name holds one, so it matched POSIX's there.
 const earlierShipped = (path: string) => !path.startsWith("packages/natives/vendor/") || /^(?:LICENSE|NOTICE)/.test(posix.basename(path));
@@ -95,8 +94,8 @@ test("a text has no n digits when it has fewer than n characters, though the ver
   assert.equal(allDigitsTo("5x", 1), true);
 });
 
-test("the version and tag rules take what the earlier patterns took, on named versions and thousands of built ones", () => {
-  const named = ["0.0.0", "0.2.0", "10.20.30", "0.2.0-rc.1", "1.0.0-alpha.1.2", "1.0.0-0", "1.0.0-00", "01.0.0", "0.01.0", "0.0.01", "0.2", "0.2.0.1",
+test("release tags are bare versions other than the checkout's 0.0.0, on named versions and thousands of built ones", () => {
+  const named = ["0.0.1", "0.0.0", "0.2.0", "10.20.30", "0.2.0-rc.1", "1.0.0-alpha.1.2", "1.0.0-0", "1.0.0-00", "01.0.0", "0.01.0", "0.0.01", "0.2", "0.2.0.1",
     "0.2.0-", "0.2.0-rc..1", "0.2.0-.rc", "0.2.0-rc.", "0.2.0-rc-1", "0.2.0+build.1", "0.2.0 ", " 0.2.0", "", "v0.2.0", "0.2.0-r\u00e9", "0.2.0-\u{1D7CE}", "\uff10.2.0", "0.2.0-\uD800"];
   const pieces = ["0", "1", "9", "01", "10", ".", "-", "a", "Z", "rc", "_", "+", " ", "v", ...astral, ...lone];
   const next = seeded(17);
@@ -108,10 +107,12 @@ test("the version and tag rules take what the earlier patterns took, on named ve
   });
   let taken = 0;
   for (const version of [...named, ...built]) {
-    assert.equal(isReleaseVersion(version), versionPattern.test(version), JSON.stringify(version));
-    assert.equal(isReleaseTag(version), tagPattern.test(version), JSON.stringify(version));
-    assert.equal(isReleaseTag(releaseTagOf(version)), isReleaseVersion(version), JSON.stringify(version));
-    if (isReleaseVersion(version)) {
+    const valid = versionPattern.test(version);
+    assert.equal(isReleaseVersion(version), valid, JSON.stringify(version));
+    assert.equal(isReleaseTag(version), valid && version !== "0.0.0", JSON.stringify(version));
+    assert.equal(releaseTagOf(version), version);
+    assert.equal(isReleaseTag(`v${version}`), false, JSON.stringify(version));
+    if (valid) {
       taken++;
       assert.equal(isPrerelease(version), version.includes("-"), JSON.stringify(version));
     }
