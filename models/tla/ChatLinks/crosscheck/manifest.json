@@ -1,0 +1,10 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/progress/chat-place.ts",
+    "packages/core/src/progress/decisions.ts",
+    "packages/core/src/progress/progress-record.ts",
+    "models/tla/ChatLinks/ChatLinks.tla",
+    "models/tla/ChatLinks/crosscheck/replay.mjs"
+  ]
+}

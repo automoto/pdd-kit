@@ -42,7 +42,8 @@ tool description).
   question beats several. [pdd-voice](../pdd-voice/SKILL.md#questions-to-the-person) shows how such a question
   reads. Ask the person in the chat, or with your agent's question prompt when it has one. Record each
   question, its options and the answer, or the assumption while nobody answers, in
-  `.pdd-kit/plans/<slug>/decisions.md`.
+  `.pdd-kit/plans/<slug>/decisions.md`. Right after each answer, run `pdd-kit tool progress ref` and put
+  the link it prints at the end of that answer, so the person can reopen the chat where they answered.
 - Decide everything else yourself, including which backend checks each unit and what is trusted. Name
   how a popular, long-maintained project handles the same case (only one you know well or checked;
   never invent one), and record the call in the plan as an assumed decision the reader can override.
@@ -146,7 +147,7 @@ and put its intent review to the engineer. Keep the plan folder up to date yours
 
 - `plan.md`: the plan.
 - `decisions.md`: a `Status:` line first, `draft` or `ready to prove`, then each question with its options and
-  the answer, or the assumption the plan makes until someone answers.
+  the answer and its chat link, or the assumption the plan makes until someone answers.
 - `plan.assets/`: any picture the plan shows.
 
 Never store credentials or tokens in plan files. Set the status to `ready to prove` only after

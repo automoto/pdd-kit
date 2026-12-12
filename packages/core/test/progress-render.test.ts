@@ -186,7 +186,7 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
     "│                                                               │",
     "│ Recorded by pdd-kit on this machine. CI's trust gate decides  │",
     "│ what's proven.                                                │",
-    "╰─ Esc to close ────────────────────────────────────────────────╯",
+    "╰─ ↑↓ choose · Enter open · Esc close ──────────────────────────╯",
   ]);
   const narrow = panelRows(content, 44, plainHost);
   assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
@@ -196,7 +196,7 @@ test("the panel boxes now, next, the stages and the footnote under a title with 
   assert.equal(panelRows({ groups: [] }, 80, plainHost)[1], "│ No verification in progress in this project. │");
   const painted = panelRows(content, 100, { ...plainHost, measure: text => [...untagged(text)].length, paint: tags });
   assert.equal(painted[0], "╭─ <strong>PDD Kit · refundable · 81%</strong> ──────────────────────────────────╮");
-  assert.equal(painted.at(-1), "╰─<muted> Esc to close </muted>────────────────────────────────────────────────╯");
+  assert.equal(painted.at(-1), "╰─<muted> ↑↓ choose · Enter open · Esc close </muted>──────────────────────────╯");
 });
 
 test("a plan's percentage counts each of its eight milestones the same, the current one half, and tries not at all", () => {

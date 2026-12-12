@@ -1,0 +1,13 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/progress/view.ts",
+    "packages/core/src/progress/chat-preview.ts",
+    "packages/core/src/progress/render.ts",
+    "apps/atomic-extension/index.ts",
+    "apps/pi-extension/index.ts",
+    "models/tla/StatusPanel/StatusPanel.tla",
+    "models/tla/StatusPanel/crosscheck/TraceStatusPanel.tla",
+    "models/tla/StatusPanel/crosscheck/replay.mjs"
+  ]
+}

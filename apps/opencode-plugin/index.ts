@@ -11,8 +11,9 @@ interface EditableConfig {
 
 /**
  * PDD Kit for OpenCode 1: `ast_grep` as a native tool, the PDD Kit skills, the `pldb` MCP server, and `pdd-kit` first
- * on the shell's PATH. OpenCode 1 loads this file through the package's `main` and calls every function it exports, so it
- * exports only this one. It reads nothing of the input OpenCode calls it with, so it takes none.
+ * on the shell's PATH, with the session and tool call the shell runs in, so `pdd-kit` can link a step to its chat. OpenCode
+ * 1 loads this file through the package's `main` and calls every function it exports, so it exports only this one. It
+ * reads nothing of the input OpenCode calls it with, so it takes none.
  */
 const pddKit = (async () => ({
   config: async input => {
@@ -22,8 +23,10 @@ const pddKit = (async () => ({
     config.skills = { ...config.skills, paths: paths.includes(skills) ? paths : [...paths, skills] };
     config.mcp = { ...config.mcp, pldb: config.mcp?.pldb ?? pldbMcpConfig };
   },
-  "shell.env": async ({ cwd }, output) => {
+  "shell.env": async ({ cwd, sessionID, callID }, output) => {
     await addPddKitEnvironment(cwd, output.env);
+    if (sessionID !== undefined) output.env.PDD_KIT_OPENCODE_SESSION = sessionID;
+    if (callID !== undefined) output.env.PDD_KIT_OPENCODE_CALL = callID;
   },
   tool: {
     [astGrepTool.name]: tool({

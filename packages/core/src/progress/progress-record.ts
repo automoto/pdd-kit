@@ -7,14 +7,15 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/repository-root.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
+import { isChatPlace, type ChatPlace } from "./chat-place.ts";
 import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
 import { openBelow } from "./project-files.ts";
 import { planClaimRefusal, quickClaimRefusal, setupClaimRefusal, triesAfter } from "./step-rules.ts";
 
-export interface HistoryEntry { step: Step; at: string; try?: number; backend?: string; note?: string }
+export interface HistoryEntry { step: Step; at: string; try?: number; backend?: string; note?: string; chat?: ChatPlace }
 export interface PlanProgress { slug: string; step?: PlanStep; tries: { review: number; attack: number }; backends: string[]; note?: string; history: HistoryEntry[] }
-export interface SetupProgress { backend: string; step: SetupStep; at: string }
-export interface QuickProgress { step: QuickStep; note?: string; at: string }
+export interface SetupProgress { backend: string; step: SetupStep; at: string; chat?: ChatPlace }
+export interface QuickProgress { step: QuickStep; note?: string; at: string; chat?: ChatPlace }
 export type ActiveEntry = { kind: "plan"; slug: string } | { kind: "setup"; backend: string } | { kind: "quick" };
 
 /** One project's verification progress: every backend's setup, every plan in order, the inline work, and what moved last. */
@@ -24,7 +25,7 @@ export interface ProgressRecord { version: 1; setup: SetupProgress[]; plans: Pla
 export type StepTarget = { kind: "plan"; slug: string } | { kind: "setup"; backend: string } | { kind: "quick" };
 
 /** A skill's claim that the run reached `step`, before its evidence is checked. */
-export interface StepClaim { target: StepTarget; step: Step; try?: number; backend?: string; note?: string }
+export interface StepClaim { target: StepTarget; step: Step; try?: number; backend?: string; note?: string; chat?: ChatPlace }
 
 export const emptyRecord = (): ProgressRecord => ({ version: 1, setup: [], plans: [] });
 
@@ -48,6 +49,7 @@ export class RecordUnreadable extends Error {}
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
 const optionalText = (value: unknown) => value === undefined || isText(value);
+const optionalPlace = (value: unknown) => value === undefined || isChatPlace(value);
 /**
  * A backend's name as pdd-kit's backends are named: lowercase letters, digits and dashes. A receipt's file is named after
  * it, so a name that could leave the receipts' folder, such as `..` or one with a `/`, makes the record unread.
@@ -57,7 +59,7 @@ const isCount = (value: unknown) => typeof value === "number" && Number.isSafeIn
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {
   return isObject(value) && isText(value.step) && (isPlanStep(value.step) || isSetupStep(value.step) || isQuickStep(value.step)) && isText(value.at)
-    && (value.try === undefined || isCount(value.try)) && (value.backend === undefined || isBackendName(value.backend)) && optionalText(value.note);
+    && (value.try === undefined || isCount(value.try)) && (value.backend === undefined || isBackendName(value.backend)) && optionalText(value.note) && optionalPlace(value.chat);
 }
 
 function isPlanProgress(value: unknown): value is PlanProgress {
@@ -68,10 +70,10 @@ function isPlanProgress(value: unknown): value is PlanProgress {
 }
 
 const isSetupProgress = (value: unknown): value is SetupProgress =>
-  isObject(value) && isBackendName(value.backend) && isText(value.step) && isSetupStep(value.step) && isText(value.at);
+  isObject(value) && isBackendName(value.backend) && isText(value.step) && isSetupStep(value.step) && isText(value.at) && optionalPlace(value.chat);
 
 const isQuickProgress = (value: unknown): value is QuickProgress =>
-  isObject(value) && isText(value.step) && isQuickStep(value.step) && optionalText(value.note) && isText(value.at);
+  isObject(value) && isText(value.step) && isQuickStep(value.step) && optionalText(value.note) && isText(value.at) && optionalPlace(value.chat);
 
 const isActive = (value: unknown): value is ActiveEntry =>
   isObject(value) && ((value.kind === "plan" && isText(value.slug) && isSlug(value.slug)) || (value.kind === "setup" && isBackendName(value.backend)) || value.kind === "quick");
@@ -165,6 +167,7 @@ export function claimRefusal(record: ProgressRecord, claim: StepClaim): string |
 export function applyClaim(record: ProgressRecord, claim: StepClaim, at: string): ProgressRecord {
   const next: ProgressRecord = structuredClone(record);
   const { target, step } = claim;
+  const chat = claim.chat === undefined ? {} : { chat: structuredClone(claim.chat) };
   if (target.kind === "plan") {
     const plan = planIn(next, target.slug);
     const planStep = step as PlanStep;
@@ -173,18 +176,21 @@ export function applyClaim(record: ProgressRecord, claim: StepClaim, at: string)
     if (claim.backend !== undefined && !plan.backends.includes(claim.backend)) plan.backends.push(claim.backend);
     if (claim.note !== undefined) plan.note = claim.note;
     else if (planStep !== "blocked" && planStep !== "failed") delete plan.note;
-    plan.history.push({ step, at, ...claim.try === undefined ? {} : { try: claim.try }, ...claim.backend === undefined ? {} : { backend: claim.backend }, ...claim.note === undefined ? {} : { note: claim.note } });
+    plan.history.push({ step, at, ...claim.try === undefined ? {} : { try: claim.try }, ...claim.backend === undefined ? {} : { backend: claim.backend }, ...claim.note === undefined ? {} : { note: claim.note }, ...chat });
     next.active = { kind: "plan", slug: target.slug };
   } else if (target.kind === "setup") {
     const entry = next.setup.find(setup => setup.backend === target.backend);
-    if (entry === undefined) next.setup.push({ backend: target.backend, step: step as SetupStep, at });
-    else Object.assign(entry, { step, at });
+    if (entry === undefined) next.setup.push({ backend: target.backend, step: step as SetupStep, at, ...chat });
+    else {
+      Object.assign(entry, { step, at, ...chat });
+      if (claim.chat === undefined) delete entry.chat;
+    }
     next.active = { kind: "setup", backend: target.backend };
   } else if (step === "quick.done") {
     delete next.quick;
     if (next.active?.kind === "quick") delete next.active;
   } else {
-    next.quick = { step: step as QuickStep, at, ...claim.note === undefined ? {} : { note: claim.note } };
+    next.quick = { step: step as QuickStep, at, ...claim.note === undefined ? {} : { note: claim.note }, ...chat };
     next.active = { kind: "quick" };
   }
   return next;

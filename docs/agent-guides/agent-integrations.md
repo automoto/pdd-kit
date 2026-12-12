@@ -61,12 +61,15 @@ Every integration draws the same status line from `.pdd-kit/state/progress.json`
 
 A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setup edits the person's own settings, and only after a yes (see [Claude Code](#claude-code)).
 
+Each step and each answered question can also open the part of the chat where it happened (see [The progress record](core.md#the-progress-record) in the core guide). Atomic, Pi and OpenCode 1 show it in a `/pdd-status` panel or dialog; in every agent, `pdd-kit tool progress show --format checklist --links` lists what opens and `pdd-kit tool progress open <number>` prints it. A chat is read on this machine, with the reader for the agent that wrote it, whichever agent opens it. Atomic's chats are the exception: they are read only inside Atomic, through its session API.
+
 ## Atomic
 
 - `package.json` declares the extension (`index.ts`) and the `pldb` MCP server in its `atomic` field.
 - `index.ts` registers the `ast_grep` tool. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
 - `index.ts` shows the project's verification progress in the footer with the core's `progressDisplay()` (`ctx.ui.setStatus`), redrawn after each tool runs and whenever the progress record changes. It adds nothing above the editor. Its `/pdd-status` command opens `progressPanel()` as an overlay (`ctx.ui.custom` with `overlay: true`). The checklist follows the record while open and closes on Esc or `q`.
+- The panel's arrows, Enter and Page Up/Down are named through `matchesKey`, `p` pastes a step's chat link into the prompt (`ctx.ui.pasteToEditor`), and Atomic's own chats are read through the session store (`ctx.sessionManager.getSessionStore().load`, wrapped by `storedSessionReader`), whatever store the person chose.
 - The package mirrors the Pi package on Atomic's API.
 
 ## Pi
@@ -74,7 +77,7 @@ A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setu
 - `package.json` declares the extension (`index.ts`) in its `pi` field.
 - `index.ts` registers the `ast_grep` tool, with its terminal rendering, and the `pldb` MCP server. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
-- `index.ts` shows the project's verification progress as the Atomic package does: `progressDisplay()` in the footer, and `/pdd-status` for the `progressPanel()` overlay.
+- `index.ts` shows the project's verification progress as the Atomic package does: `progressDisplay()` in the footer, and `/pdd-status` for the `progressPanel()` overlay. Pi's chats are JSONL files, so the panel reads them with core's own Pi reader.
 
 ## Claude Code
 

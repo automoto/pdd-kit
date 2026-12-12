@@ -13,7 +13,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
   - **Where it shows**: OpenCode 1 shows it under a session's prompt, right of the agent and model, and in a row under the home prompt. OpenCode 2 shows it under a session's prompt, and in the footer of the home screen.
   - **How it fits**: it takes only the room that OpenCode's own words leave. It drops the next step, then the bar, before it cuts words. Under a session's prompt in a narrow terminal, such as 80 columns in OpenCode 2, it shows nothing rather than only the plan's name.
   - **What it reads**: `.pdd-kit/state/progress.json`, the record that the skills update and git ignores. The line shows only while your project has one, and changes within a second of each step. Progress stays on your machine, and CI's trust gate decides what is proven.
-  - **The whole checklist**: run `pdd-kit tool progress show --format checklist` in a shell.
+  - **The whole checklist**: type `/pdd-status` in OpenCode 1 for a list of each step and each answered question of your plan. Choose one to see its card, then the messages around it in the chat where it happened. In OpenCode 2, or in a shell, run `pdd-kit tool progress show --format checklist --links`, then `pdd-kit tool progress open <number>`.
 
 <details>
 <summary>What each skill does</summary>

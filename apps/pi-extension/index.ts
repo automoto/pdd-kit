@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
 
 /**
  * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
@@ -15,6 +15,10 @@ const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped:
 /** A tone in the agent's theme: bold for what leads, and bold in the warning colour for what waits on the person. */
 const themePaint = (theme: { fg(color: (typeof toneColours)[keyof typeof toneColours], text: string): string; bold(text: string): string }) =>
   (tone: keyof typeof toneColours | "strong", text: string) => tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
+
+/** Which of the /pdd-status panel's keys `data` is: the arrows, Enter, Page Up and Page Down. */
+const panelKeyOf = (data: string): PanelKey | undefined =>
+  matchesKey(data, Key.up) ? "up" : matchesKey(data, Key.down) ? "down" : matchesKey(data, Key.enter) ? "open" : matchesKey(data, Key.pageUp) ? "page-up" : matchesKey(data, Key.pageDown) ? "page-down" : undefined;
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -82,9 +86,12 @@ export default function pddKit(pi: ExtensionAPI): void {
         requestRender: () => tui.requestRender(),
         close: () => done(),
         isClose: data => matchesKey(data, Key.escape) || data === "q",
+        keyOf: panelKeyOf,
         measure: visibleWidth,
         fit: (text, width) => truncateToWidth(text, width),
         paint: themePaint(theme),
+        rows: () => tui.terminal.rows,
+        putInPrompt: text => ctx.ui.pasteToEditor(text),
       }), { overlay: true });
     },
   });

@@ -1,4 +1,4 @@
-import { progressRoot, progressViewAt, watchProgress, type ProgressView } from "@githubnext/pdd-kit-core";
+import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressRoot, progressViewAt, readerContext, watchProgress, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
 
 /** The terminal OpenCode draws in, as its renderer reports it: how many columns it has, and when that changes. */
 interface Terminal {
@@ -18,6 +18,104 @@ interface OpenCode1TuiApi {
   renderer: Terminal;
   slots: { register(plugin: { slots: { session_prompt_right(): unknown; home_bottom(): unknown } }): string };
   lifecycle: { onDispose(dispose: () => void): () => void };
+  /** The command layer OpenCode 1.19.6's own /diff registers through: a palette command's slashName is its slash command. */
+  keymap?: { registerLayer(layer: { commands: PaletteCommand[] }): () => void };
+  ui?: {
+    dialog: { replace(render: () => unknown, onClose?: () => void): void };
+    DialogSelect(props: { title: string; options: { title: string; value: string; description?: string; category?: string }[]; onSelect?(option: { value: string }): void; skipFilter?: boolean }): unknown;
+    DialogAlert(props: { title: string; message: string; onConfirm?(): void }): unknown;
+  };
+}
+
+/** A command in OpenCode 1's command palette, as packages/tui/src/keymap.tsx reads one at v1.19.6. */
+interface PaletteCommand { name: string; title: string; namespace: "palette"; slashName: string; category?: string; run(): void }
+
+/** How wide the preview's text is in OpenCode's dialog: its medium size, less its padding. */
+const dialogColumns = 56;
+
+/** A row of the status dialog's list: what it opens, its title, and the words beside it. */
+interface StatusOption { open: Openable; title: string; description: string; category: string }
+
+/** The status dialog's rows: each step that was recorded and each answered question, under its stage. */
+function statusOptions(view: ProgressView | undefined, decisions: readonly Decision[]): StatusOption[] {
+  if (view === undefined) return [];
+  const rows = panelChecklist({ groups: view.groups, decisions });
+  let category = "";
+  return rows.flatMap(row => {
+    if (row.kind === "stage") category = row.left.map(span => span.text).join("").replace(/^\S+ /, "");
+    if (row.open === undefined) return [];
+    const title = row.left.map(span => span.text).join("").trim();
+    const right = [...row.right ?? [], ...row.link === undefined ? [] : [{ text: row.right === undefined ? row.link.text : ` · ${row.link.text}` }]];
+    return [{ open: row.open, title, description: right.map(span => span.text).join(""), category }];
+  });
+}
+
+/** A preview as plain lines for OpenCode's alert dialog, under the dialog's own title. */
+const previewText = (preview: Preview) => previewSpans(preview, dialogColumns).slice(1).map(spans => spans.map(span => span.text).join("")).join("\n");
+
+/**
+ * Registers /pdd-status in OpenCode 1: a dialog that lists each recorded step and each answered question of the project
+ * `directory` is in. Selecting one shows its card, and then the chat around it once pdd-kit has read it; confirming
+ * goes back to the list. Without OpenCode's command layer or dialogs, it registers nothing.
+ */
+export function registerStatusDialog(api: OpenCode1TuiApi): (() => void) | undefined {
+  const { keymap, ui } = api;
+  if (keymap === undefined || ui === undefined) return undefined;
+  const root = progressRoot(api.state.path.directory).catch(() => api.state.path.directory);
+  let disposed = false;
+  let active: AbortController | undefined;
+  // OpenCode 1.19.6 closes the outgoing dialog on replace, and clears an alert after onConfirm.
+  // Each close must abort only its own work, not the successor already opening.
+  const beginDialog = () => {
+    active?.abort();
+    active = new AbortController();
+    return active;
+  };
+  const showPreview = (preview: Preview) => {
+    const card = beginDialog();
+    ui.dialog.replace(() => ui.DialogAlert({
+      title: preview.title,
+      message: previewText(preview),
+      onConfirm: () => { if (!card.signal.aborted) void open(); },
+    }), () => card.abort());
+    return card.signal;
+  };
+  const open = async (): Promise<void> => {
+    if (disposed) return;
+    const list = beginDialog();
+    const at = await root;
+    const view = await progressViewAt(at).catch(() => undefined);
+    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
+    if (list.signal.aborted) return;
+    const options = statusOptions(view, decisions);
+    if (options.length === 0) {
+      ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: view === undefined ? "No verification in progress in this project." : view.line }), () => list.abort());
+      return;
+    }
+    const heading = `PDD Kit${view?.title === undefined ? "" : ` · ${view.title}`}${view?.now === undefined ? "" : ` · ${view.now}`}`;
+    ui.dialog.replace(() => ui.DialogSelect({
+      title: heading,
+      skipFilter: true,
+      options: options.map(option => ({ title: option.title, value: option.open.key, description: option.description, category: option.category })),
+      onSelect: chosen => {
+        if (list.signal.aborted) return;
+        const target = options.find(option => option.open.key === chosen.value)?.open;
+        if (target === undefined) return;
+        const preview = previewOf(target);
+        const signal = showPreview(preview);
+        if (preview.chat.state !== "loading") return;
+        void findChatPlace(preview.place, readerContext(at, signal)).then(found => {
+          if (!signal.aborted) showPreview(previewFound(preview, found, coreReaders));
+        }, () => undefined);
+      },
+    }), () => list.abort());
+  };
+  const unregister = keymap.registerLayer({ commands: [{ name: "pdd-kit.status", title: "PDD Kit: where verification stands", namespace: "palette", slashName: "pdd-status", category: "PDD Kit", run: () => void open() }] });
+  return () => {
+    disposed = true;
+    active?.abort();
+    unregister();
+  };
 }
 
 /**
@@ -159,6 +257,8 @@ export function pddKitTui(lineView: (colours: () => LineColours) => LineView) {
       const home = lineView(colours);
       api.lifecycle.onDispose(followProgress(api.state.path.directory, api.renderer, [{ room: lineRoom.session1, view: session }, { room: lineRoom.home1, view: home }]));
       api.slots.register({ slots: { session_prompt_right: session.draw, home_bottom: home.drawRow } });
+      const unregister = registerStatusDialog(api);
+      if (unregister !== undefined) api.lifecycle.onDispose(unregister);
     },
     setup: (ctx: OpenCode2TuiContext): (() => void) => {
       const colours = () => ({ muted: ctx.theme.text.muted, attention: ctx.theme.text.feedback.warning.base, stopped: ctx.theme.text.feedback.error.base });

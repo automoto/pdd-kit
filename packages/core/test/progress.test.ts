@@ -49,7 +49,14 @@ async function progress(root: string, ...args: string[]): Promise<{ code: number
   const err: string[] = [];
   const [name, ...rest] = args;
   const code = await runTool("progress", name, [...rest, "--project", root], { out: text => void out.push(text), err: text => void err.push(text) }, new AbortController().signal, registry);
-  return { code, out: out.join(""), err: err.join("") };
+  return { code, out: name === "record" && code === 0 ? withoutChatMark(out.join("")) : out.join(""), err: err.join("") };
+}
+
+/** A recorded step's output without its last line, the chat mark, which is new each time: it must be there. */
+function withoutChatMark(printed: string): string {
+  const mark = /\nChat mark: pk[0-9a-f]{8}\n$/.exec(printed);
+  assert.ok(mark, `record printed no chat mark: ${JSON.stringify(printed)}`);
+  return printed.slice(0, mark.index + 1);
 }
 
 async function seed(root: string, record: ProgressRecord): Promise<void> {
@@ -437,7 +444,7 @@ test("a command or a backend named like one of every object's own properties is 
     for (const args of [[name], [name, "--help"]]) {
       const ran = await progress(root, ...args);
       assert.equal(ran.code, 2, `${args.join(" ")}: ${ran.out}${ran.err}`);
-      assert.equal(ran.err, `pdd-kit tool progress has no command "${name}": its commands are record, plans, show, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
+      assert.equal(ran.err, `pdd-kit tool progress has no command "${name}": its commands are record, ref, plans, show, open, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
     }
   }
   await seed(root, { version: 1, setup: [{ backend: "constructor", step: "setup.install", at }], plans: [], active: { kind: "setup", backend: "constructor" } });

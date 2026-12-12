@@ -67,7 +67,9 @@ Record each step when you reach it; each workflow skill names its own steps.
 - A request that needs several plans: `pdd-kit tool progress plans <slug>…`, in the order you'll plan them.
 - Inline work: `pdd-kit tool progress record --quick quick.checking --note "<what you're checking>"`, then
   `--quick quick.done` when you report.
-- `pdd-kit tool progress show --format checklist` prints the whole checklist when the person asks.
+- `pdd-kit tool progress show --format checklist` prints the whole checklist when the person asks. With
+  `--links`, it also lists the plan's answered questions and numbers each step and answer; when the person
+  asks where something was decided, `pdd-kit tool progress open <number>` prints that part of the chat.
 
 ## Scope and approvals
 

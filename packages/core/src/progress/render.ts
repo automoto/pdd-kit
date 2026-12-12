@@ -1,6 +1,8 @@
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { finishesMilestone, milestoneOf, milestones, stages, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
-import type { PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
+import type { ChatPlace } from "./chat-place.ts";
+import type { Decision } from "./decisions.ts";
+import type { HistoryEntry, PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
 
 /** A backend's name as people know it, such as Verus for verus; the id when no title is given. */
 export type BackendTitles = Readonly<Record<string, string>>;
@@ -243,8 +245,16 @@ export function progressStrip(step: PlanStep | undefined): string {
   return `${milestoneStatuses(step).map(markOf).join("")} ${at}/${milestones.length}`;
 }
 
-/** One step of a group: where it stands (and its Unicode mark), its label, and its tries while it counts them. */
-export interface ProgressItem { status: StepStatus; mark: Mark; label: string; tries?: string }
+/** One recorded step behind a checklist item: the step, when, its try and note, and where it happened in the chat. */
+export type StepEntry = Pick<HistoryEntry, "step" | "at" | "try" | "note" | "chat">;
+
+/** What a checklist row opens: the steps recorded behind a checklist item, or an answered question of the plan. */
+export type Openable =
+  | { kind: "step"; key: string; label: string; entries: StepEntry[] }
+  | { kind: "decision"; key: string; decision: Decision };
+
+/** One step of a group: where it stands (and its Unicode mark), its label, its tries while it counts them, and the recorded steps behind it. */
+export interface ProgressItem { status: StepStatus; mark: Mark; label: string; tries?: string; entries?: StepEntry[]; key?: string }
 
 /**
  * One stage of the checklist: Set up, Plan, Prove or Ship (or the inline Quick check), its mark, its items, and how
@@ -260,7 +270,9 @@ function stageStatus(items: readonly ProgressItem[]): StepStatus {
   return "now";
 }
 
-const item = (status: StepStatus, label: string, extra: { tries?: string } = {}): ProgressItem => ({ status, mark: markOf(status), label, ...extra });
+const item = (status: StepStatus, label: string, extra: { tries?: string; entries?: StepEntry[]; key?: string } = {}): ProgressItem => ({ status, mark: markOf(status), label, ...extra });
+const entriesOf = (entries: readonly StepEntry[], key: string) => entries.length === 0 ? {} : { entries: entries.map(entry => ({ ...entry })), key };
+const entry = (step: StepEntry["step"], at: string, chat: ChatPlace | undefined, note?: string): StepEntry => ({ step, at, ...note === undefined ? {} : { note }, ...chat === undefined ? {} : { chat } });
 const group = (label: string, items: ProgressItem[], counted: boolean): ProgressGroup => {
   const status = stageStatus(items);
   return { label, status, mark: markOf(status), items, ...counted ? { done: items.filter(entry => entry.status === "done").length, total: items.length } : {} };
@@ -268,28 +280,53 @@ const group = (label: string, items: ProgressItem[], counted: boolean): Progress
 
 /** The progress as stages: the backends' setup, then the focused plan's Plan, Prove and Ship, each with its steps. */
 export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}): ProgressGroup[] {
-  const setupItems: ProgressItem[] = record.setup.map(entry => entry.step === "setup.ready"
-    ? item("done", titleOf(titles, entry.backend))
-    : item("now", setupWords(entry, titles).replace(/^Setting up /, "")));
+  const setupItems: ProgressItem[] = record.setup.map(setup => {
+    const opens = entriesOf([entry(setup.step, setup.at, setup.chat)], `setup:${setup.backend}`);
+    return setup.step === "setup.ready"
+      ? item("done", titleOf(titles, setup.backend), opens)
+      : item("now", setupWords(setup, titles).replace(/^Setting up /, ""), opens);
+  });
   const setup: ProgressGroup[] = setupItems.length === 0 ? [] : [group("Set up", setupItems, false)];
-  if (record.active?.kind === "quick" && record.quick !== undefined) return [...setup, group("Quick check", [item("now", noteOf(record.quick.note, "Checking"))], false)];
+  if (record.active?.kind === "quick" && record.quick !== undefined) {
+    const quick = record.quick;
+    return [...setup, group("Quick check", [item("now", noteOf(quick.note, "Checking"), entriesOf([entry(quick.step, quick.at, quick.chat, quick.note)], "quick"))], false)];
+  }
   const plan = focusPlan(record);
   if (plan === undefined) return setup;
   const statuses = milestoneStatuses(plan.step);
   const counting = plan.step === "plan.review" ? "review" : plan.step === "prove.attack" ? "attack" : undefined;
   return [...setup, ...stages.map(stage => group(stage, milestones.flatMap((milestone, index) => milestone.stage !== stage ? [] : [
-    item(statuses[index]!, milestone.label, statuses[index] === "now" && counting !== undefined ? { tries: tries(plan, counting) } : {}),
+    item(statuses[index]!, milestone.label, {
+      ...statuses[index] === "now" && counting !== undefined ? { tries: tries(plan, counting) } : {},
+      ...entriesOf(plan.history.filter(recorded => (milestone.steps as readonly string[]).includes(recorded.step)), `plan:${plan.slug}:${index}`),
+    }),
   ]), true))];
 }
 
 /** One span of a row and how it is painted. */
 export interface Span { text: string; tone?: Tone }
 
-/** One row of a checklist: its label part, and at the right a status in words (or a stage's count). */
-export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" }
+/**
+ * One row of a checklist: its label part, and at the right a status in words (or a stage's count). A row that opens
+ * says what it opens, and its `link` says in a word whether that has a place in the chat.
+ */
+export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" | "decision"; open?: Openable; link?: Span }
 
-/** What a checklist shows: its heading, what is happening now and next, and the stages. */
-export interface ChecklistContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean }
+/**
+ * What a checklist shows: its heading, what is happening now and next, and the stages. With `links`, each step that
+ * was recorded, and each of the plan's answered `decisions`, opens, and says whether it links to the chat.
+ */
+export interface ChecklistContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean; links?: boolean; numbered?: boolean; decisions?: readonly Decision[] }
+
+/** The word a row that opens ends with when it links to its place in the chat. A row without a link says nothing more. */
+export const linkWord = "chat";
+
+const linkSpan = (place: ChatPlace | undefined, numbered: boolean): Span | undefined => place !== undefined ? { text: linkWord } : numbered ? { text: "", tone: "muted" } : undefined;
+
+/** The place a step's preview opens on: the last of its recorded steps that has one. */
+const linked = (link: Span | undefined) => link === undefined ? {} : { link };
+
+export const stepPlace = (entries: readonly StepEntry[]): ChatPlace | undefined => entries.findLast(recorded => recorded.chat !== undefined)?.chat;
 
 /** What a checklist ends with, in every surface: the record is pdd-kit's note of the run on this machine, not a proof of it. */
 const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.";
@@ -309,6 +346,13 @@ export function checklistHeading(record: ProgressRecord): string | undefined {
  * still to do recede, and colour only repeats what the mark and the word already say.
  */
 export function checklistRows(content: ChecklistContent, style: RenderStyle = {}): ChecklistRow[] {
+  const rows = checklistRowsUnnumbered(content, style);
+  if (!content.numbered) return rows;
+  let number = 0;
+  return rows.map(row => row.link === undefined ? row : { ...row, link: { ...row.link, text: `${row.link.text}${row.link.text === "" ? "" : " "}#${++number}` } });
+}
+
+function checklistRowsUnnumbered(content: ChecklistContent, style: RenderStyle): ChecklistRow[] {
   const rows: ChecklistRow[] = [];
   if (content.heading !== undefined) rows.push({ kind: "heading", left: [{ text: plainDots(content.heading, style), tone: "strong" }] });
   if (content.now !== undefined) rows.push({ kind: "now", left: [{ text: "Now:  ", tone: "strong" }, { text: content.now, ...content.nowTone === undefined ? {} : { tone: content.nowTone } }] });
@@ -319,12 +363,25 @@ export function checklistRows(content: ChecklistContent, style: RenderStyle = {}
     rows.push({ kind: "stage", left: [{ text: statusMark(stage.status, style), tone: stage.status }, { text: " " }, { text: stage.label, tone: "strong" }], right: [{ text: count, tone: stage.status === "to-do" ? "muted" : stage.total === undefined ? stage.status : undefined }] });
     for (const step of stage.items) {
       const label: Tone | undefined = step.status === "now" ? "strong" : step.status === "to-do" ? "muted" : undefined;
+      const opens = content.links && step.entries !== undefined && step.key !== undefined
+        ? { open: { kind: "step", key: step.key, label: step.label, entries: step.entries } satisfies Openable, ...linked(linkSpan(stepPlace(step.entries), content.numbered === true)) }
+        : {};
       rows.push({
         kind: "step",
         left: [{ text: "  " }, { text: statusMark(step.status, style), tone: step.status }, { text: " " }, { text: step.label, tone: label }],
         right: [{ text: statusWords[step.status], tone: step.status }, ...step.tries === undefined ? [] : [{ text: `, ${step.tries}`, tone: step.status }]],
+        ...opens,
       });
     }
+  }
+  if (content.links && content.decisions !== undefined && content.decisions.length > 0) {
+    rows.push({ kind: "stage", left: [{ text: "Decisions", tone: "strong" }], right: [{ text: `${content.decisions.length} answered`, tone: "muted" }] });
+    content.decisions.forEach((decision, index) => rows.push({
+      kind: "decision",
+      left: [{ text: "  " }, { text: printedText(plainDots(decision.title, style)) }],
+      open: { kind: "decision", key: `decision:${index}:${decision.title}`, decision },
+      ...linked(linkSpan(decision.place, content.numbered === true)),
+    }));
   }
   if (content.footnote && content.groups.length > 0) rows.push({ kind: "gap", left: [] }, { kind: "note", left: [{ text: recordFootnote, tone: "muted" }] });
   return rows;
@@ -362,10 +419,15 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
 /** A step's tries moved off its row onto a line of their own below its label, for a screen too narrow for both. */
 function triesBelow(rows: readonly ChecklistRow[]): ChecklistRow[] {
   return rows.flatMap(row => {
-    const [status, tries] = row.right ?? [];
+    const tries = row.right?.find(span => span.text.startsWith(", "));
     if (row.kind !== "step" || tries === undefined) return [row];
-    return [{ ...row, right: [status!] }, { kind: "step", left: [{ text: "      " }, { text: tries.text.replace(/^, /, ""), tone: "muted" }] }];
+    return [{ ...row, right: row.right!.filter(span => span !== tries) }, { kind: "step", left: [{ text: "      " }, { text: tries.text.replace(/^, /, ""), tone: "muted" }] }];
   });
+}
+
+/** Each row's link word moved to the end of its right-hand part, after a middle dot when the row has a status. */
+function linksAtRight(rows: readonly ChecklistRow[], style: RenderStyle): ChecklistRow[] {
+  return rows.map(row => row.link === undefined ? row : { ...row, right: [...row.right ?? [], ...row.right === undefined ? [] : [{ text: plainDots(" · ", style) }], row.link] });
 }
 
 /**
@@ -373,7 +435,8 @@ function triesBelow(rows: readonly ChecklistRow[]): ChecklistRow[] {
  * Given a `width`, what is happening now and next wraps under its label, a step's tries move to a line of their own,
  * and labels give up room and end in an ellipsis; the status words are never cut.
  */
-export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {}, columns?: number): string[] {
+export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = {}, columns?: number): string[] {
+  const rows = linksAtRight(given, style);
   const rightOf = (shown: readonly ChecklistRow[]) => Math.max(0, ...shown.map(row => width(spanText(row.right))));
   const natural = Math.max(0, ...rows.filter(row => row.right !== undefined).map(row => width(spanText(row.left)))) + 3;
   const shown = columns !== undefined && natural + rightOf(rows) > columns ? triesBelow(rows) : rows;
@@ -401,9 +464,18 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
 }
 
 /** The progress as text: the plan's title, what is happening now and next, then each stage with its steps below it. */
-export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle; footnote?: boolean } = {}): string[] {
+export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle; footnote?: boolean; decisions?: readonly Decision[] } = {}): string[] {
+  return layoutRows(progressChecklistRows(record, titles, options), options.style, options.width);
+}
+
+/**
+ * The checklist's rows. Given `decisions`, the plan's answered questions follow the stages, and each row that opens
+ * ends with whether it links to the chat and its number for pdd-kit tool progress open.
+ */
+export function progressChecklistRows(record: ProgressRecord, titles: BackendTitles = {}, options: { style?: RenderStyle; footnote?: boolean; decisions?: readonly Decision[] } = {}): ChecklistRow[] {
   const groups = progressGroups(record, titles);
   if (groups.length === 0) return [];
   const { now, next, tone } = progressNowNext(record, titles);
-  return layoutRows(checklistRows({ heading: checklistHeading(record), now, ...tone === undefined ? {} : { nowTone: tone }, next, groups, footnote: options.footnote }, options.style), options.style, options.width);
+  const links = options.decisions === undefined ? {} : { links: true, numbered: true, decisions: options.decisions };
+  return checklistRows({ heading: checklistHeading(record), now, ...tone === undefined ? {} : { nowTone: tone }, next, groups, footnote: options.footnote, ...links }, options.style);
 }

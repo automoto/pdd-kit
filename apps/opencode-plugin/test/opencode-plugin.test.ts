@@ -77,6 +77,19 @@ test("OpenCode 1: the shell gets pdd-kit first on PATH, once", async () => {
   assert.deepEqual(output.env.PATH!.split(delimiter), [pddKitBinDirectory, "/usr/bin"]);
 });
 
+test("OpenCode 1: the shell names its session and tool call when OpenCode gives them, for pdd-kit's chat links", async () => {
+  const hooks = await openCode1();
+  const output = { env: { PATH: "/usr/bin" } as Record<string, string> };
+  await hooks["shell.env"]!({ cwd: project, sessionID: "ses_26861a2f2001", callID: "call_ed55eb62d3c0" }, output);
+  assert.equal(output.env.PDD_KIT_OPENCODE_SESSION, "ses_26861a2f2001");
+  assert.equal(output.env.PDD_KIT_OPENCODE_CALL, "call_ed55eb62d3c0");
+
+  const bare = { env: { PATH: "/usr/bin" } as Record<string, string> };
+  await hooks["shell.env"]!({ cwd: project }, bare);
+  assert.equal("PDD_KIT_OPENCODE_SESSION" in bare.env, false);
+  assert.equal("PDD_KIT_OPENCODE_CALL" in bare.env, false);
+});
+
 /** A stand-in for OpenCode 2's plugin context: each domain records what the plugin registers. */
 function fakeOpenCode2(existing: { pldb?: unknown; skills?: string[] } = {}) {
   const tools: any[] = [];

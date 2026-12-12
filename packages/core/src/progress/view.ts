@@ -2,7 +2,11 @@ import { unwatchFile, watchFile } from "node:fs";
 
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
-import { checklistRows, focusPlan, layoutRows, linePrefix, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, type BackendTitles, type ChecklistRow, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
+import { chatLink, type Agent } from "./chat-place.ts";
+import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
+import type { ChatReader } from "./chat-readers/reader.ts";
+import { planDecisions, type Decision } from "./decisions.ts";
+import { checklistRows, focusPlan, layoutRows, linePrefix, terminalStyle, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, type BackendTitles, type ChecklistRow, type Openable, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
@@ -18,7 +22,7 @@ async function registryTitles(): Promise<BackendTitles> {
 }
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
-export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string }
+export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; plan?: string }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -42,7 +46,7 @@ export async function progressViewAt(root: string, width?: number, style: Render
       root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
       now, ...next === undefined ? {} : { next },
       ...title === undefined ? {} : { title },
-      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step) },
+      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
     };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
@@ -124,12 +128,17 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
   };
 }
 
+/** A key the panel acts on, as the agent's terminal reads it. */
+export type PanelKey = "up" | "down" | "open" | "page-up" | "page-down";
+
 /** What a progress panel needs from the agent's terminal: how to redraw, close, read a key, and measure and style text. */
 export interface ProgressPanelHost {
   requestRender(): void;
   close(): void;
-  /** Whether a key the panel received closes it: Esc, or q as in most terminal tools. */
+  /** Whether a key the panel received closes it: Esc, or q as in most terminal tools. In a preview, it goes back to the list. */
   isClose(data: string): boolean;
+  /** Which of the panel's keys `data` is: the arrows, Enter, Page Up and Page Down. Without it, only `j`, `k` and Esc work. */
+  keyOf?(data: string): PanelKey | undefined;
   /** How many columns `text` takes on screen. */
   measure(text: string): number;
   /** `text` cut to `width` columns. */
@@ -139,6 +148,14 @@ export interface ProgressPanelHost {
    * Colour only repeats what the marks and words already say.
    */
   paint?(tone: Tone, text: string): string;
+  /** How many rows the panel may take, so a long preview scrolls. Default: 24. */
+  rows?(): number;
+  /** Readers of the agent's own chats, through its plugin API, tried before pdd-kit's own. */
+  readers?: Partial<Record<Agent, ChatReader>>;
+  /** Puts `text` in the agent's prompt, for the person to send. The preview offers `p` only when the host has this. */
+  putInPrompt?(text: string): void;
+  /** Whether the terminal shows only ASCII marks, as for TERM=dumb. */
+  ascii?: boolean;
 }
 
 /** A panel over the chat that shows the whole checklist, follows the record while open, and closes on Esc. */
@@ -151,59 +168,184 @@ export interface ProgressPanel {
 
 export const panelCloseCue = "Esc to close";
 
-/** What a panel shows: its heading (the plan and how far it is), what is happening now and next, and the stages. */
-export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[] }
+/** The cues a panel's bottom edge names, each key with its action, in the order they are dropped on a narrow screen: last first. */
+export const panelCues = {
+  list: ["↑↓ choose", "Enter open", "Esc close"],
+  preview: ["↑↓ scroll", "p put in prompt", "Esc back"],
+} as const;
 
-/**
- * The progress in a box titled PDD Kit and its heading, with the cue to close it in its bottom edge. It opens on what
- * is happening now and what is next, then each stage with its count at the right and its steps below it, each with its
- * mark and its status in words in one column, so the panel reads the same to a screen reader and in monochrome. It
- * ends, as the printed checklist does, by saying the record is what pdd-kit noted on this machine.
- */
-export function panelRows(content: PanelContent, width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "paint">): string[] {
-  const style: RenderStyle = host.paint === undefined ? {} : { paint: host.paint };
-  const rows: ChecklistRow[] = content.groups.length === 0
-    ? [{ kind: "heading", left: [{ text: "No verification in progress in this project." }] }]
-    : checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: content.groups, footnote: true }, style);
-  const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
+/** What a panel shows: its heading (the plan and how far it is), what is happening now and next, the stages, and the plan's answered questions. */
+export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; decisions?: readonly Decision[] }
+
+type BoxHost = Pick<ProgressPanelHost, "measure" | "fit" | "paint" | "ascii">;
+
+/** `lines` in a box titled `heading`, the cues in its bottom edge, as many of them as fit, the box at most `width` wide. */
+function boxed(heading: string, lines: readonly string[], cues: readonly string[], width: number, natural: number, host: BoxHost): string[] {
+  const dot = host.ascii ? " - " : " · ";
   const title = ` ${host.paint?.("strong", heading) ?? heading} `;
-  const cue = ` ${panelCloseCue} `;
-  const natural = Math.max(...layoutRows(rows.filter(row => row.kind !== "note")).map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
-  const inner = Math.max(1, Math.min(natural + 2, width - 2));
-  const edge = (left: string, label: string, right: string) => `${left}─${label}${"─".repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
-  const lines = layoutRows(rows, style, Math.max(1, inner - 2));
-  const row = (line: string) => `│ ${line}${" ".repeat(Math.max(0, inner - 2 - host.measure(line)))} │`;
-  return [edge("╭", host.fit(title, Math.max(1, inner - 1)), "╮"), ...lines.map(row), edge("╰", host.paint?.("muted", cue) ?? cue, "╯")];
+  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(title) + 2, host.measure(` ${cues.join(dot)} `) + 2) + 2, width - 2));
+  let shown = [...cues];
+  while (shown.length > 1 && host.measure(` ${shown.join(dot)} `) > inner - 1) shown = [...shown.slice(0, -2), shown.at(-1)!];
+  const cue = ` ${shown.join(dot)} `;
+  const box = host.ascii ? { across: "-", down: "|", top: ["+", "+"], bottom: ["+", "+"] } : { across: "─", down: "│", top: ["╭", "╮"], bottom: ["╰", "╯"] };
+  const edge = (left: string, label: string, right: string) => `${left}${box.across}${label}${box.across.repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
+  const row = (line: string) => `${box.down} ${line}${" ".repeat(Math.max(0, inner - 2 - host.measure(line)))} ${box.down}`;
+  const fittedCue = host.fit(cue, Math.max(1, inner - 1));
+  return [edge(box.top[0]!, host.fit(title, Math.max(1, inner - 1)), box.top[1]!), ...lines.map(row), edge(box.bottom[0]!, host.paint?.("muted", fittedCue) ?? fittedCue, box.bottom[1]!)];
 }
 
-/** The panel for the project `cwd` is in: it reads the record now, and again each time the record changes while open. */
-export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPanel {
+const styleOf = (host: BoxHost): RenderStyle => ({ ...host.ascii ? { ascii: true } : {}, ...host.paint === undefined ? {} : { paint: host.paint } });
+
+/** The rows a panel's list shows: the checklist with what each step opens, or a line saying there's no progress. */
+export function panelChecklist(content: PanelContent, style: RenderStyle = {}): ChecklistRow[] {
+  return content.groups.length === 0
+    ? [{ kind: "heading", left: [{ text: "No verification in progress in this project." }] }]
+    : checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: content.groups, footnote: true, links: true, ...content.decisions === undefined ? {} : { decisions: content.decisions } }, style);
+}
+
+/** `rows` with the row that opens `selected` marked by a pointer and in bold, so the choice never rests on colour alone. */
+function pointed(rows: readonly ChecklistRow[], selected: string | undefined, style: RenderStyle): ChecklistRow[] {
+  return rows.map(row => {
+    if (row.open === undefined || row.open.key !== selected) return row;
+    const [, ...rest] = row.left;
+    return { ...row, left: [{ text: style.ascii ? "> " : "▸ ", tone: "strong" }, ...rest.map(span => span.text.trim() === "" || (span.tone !== "muted" && span.tone !== undefined) ? span : { ...span, tone: "strong" as const })] };
+  });
+}
+
+/**
+ * The progress in a box titled PDD Kit and its heading, with the keys in its bottom edge. It opens on what is happening
+ * now and what is next, then each stage with its count at the right and its steps below it, each with its mark and its
+ * status in words in one column, so the panel reads the same to a screen reader and in monochrome. A step that was
+ * recorded, and each answered question, ends with a word that says whether it links to the chat; `selected` names the
+ * one the pointer is on. It ends, as the printed checklist does, by saying the record is what pdd-kit noted on this machine.
+ */
+export function panelRows(content: PanelContent, width: number, host: BoxHost, selected?: string): string[] {
+  const style = styleOf(host);
+  const rows = pointed(panelChecklist(content, style), selected, style);
+  const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
+  const opens = rows.some(row => row.open !== undefined);
+  const cues = opens ? panelCues.list : [panelCloseCue];
+  const natural = Math.max(...layoutRows(rows.filter(row => row.kind !== "note"), style).map(line => host.measure(line)));
+  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(heading) + 4) + 2, width - 2));
+  return boxed(host.ascii ? heading.replaceAll("·", "-") : heading, layoutRows(rows, style, Math.max(1, inner - 2)), cues.map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue), width, natural, host);
+}
+
+/** A preview in a box: `scroll` lines down, as many lines as `height` holds, and the keys it takes in its bottom edge. */
+export function previewRows(preview: Preview, width: number, height: number, scroll: number, host: BoxHost & { putInPrompt?: unknown }): string[] {
+  const style = styleOf(host);
+  const inner = Math.max(10, width - 4);
+  const lines = previewSpans(preview, inner, style).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
+  const room = Math.max(1, height - 2);
+  const top = Math.max(0, Math.min(scroll, lines.length - room));
+  const cues = panelCues.preview.filter(cue => cue !== "p put in prompt" || (host.putInPrompt !== undefined && preview.place !== undefined)).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
+  const loading = preview.chat.state === "loading" && host.ascii ? lines.map(line => line.replace("…", "...")) : lines;
+  return boxed("PDD Kit", loading.slice(top, top + room), cues, width, inner, host);
+}
+
+/**
+ * The panel for the project `cwd` is in: it reads the record now, and again each time the record changes while open.
+ * The arrows move a pointer over the steps and answered questions, Enter opens one, and its preview reads the chat
+ * around it; Esc goes back to the list, and from the list closes the panel.
+ */
+export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPanel {
+  const host: ProgressPanelHost = given.ascii === undefined && terminalStyle(process.env, true).ascii ? { ...given, ascii: true } : given;
   let content: PanelContent = { groups: [] };
   let unwatch: (() => void) | undefined;
   let closed = false;
+  let selected: string | undefined;
+  let open: { preview: Preview; scroll: number } | undefined;
+  const aborter = new AbortController();
+  const previews = new Map<string, Preview>();
   const root = progressRoot(cwd).catch(() => cwd);
+  const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
-    const view = await progressViewAt(await root).catch(() => undefined);
+    const at = await root;
+    const view = await progressViewAt(at).catch(() => undefined);
+    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
     if (closed) return;
-    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next } };
+    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...decisions.length === 0 ? {} : { decisions } };
+    const keys = openables().map(entry => entry.key);
+    if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step") ?? keys[0];
     host.requestRender();
   };
-  void root.then(found => {
-    if (!closed) unwatch = watchProgress(found, () => void load());
+  const show = async (target: Openable) => {
+    const key = JSON.stringify(target);
+    const cached = previews.get(key);
+    const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
+    if (initial.chat.state === "loading") previews.set(key, initial);
+    open = { preview: initial, scroll: 0 };
+    host.requestRender();
+    if (initial.chat.state !== "loading") return;
+    const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
+    if (closed || open?.preview !== initial) return;
+    const readers = withHostReaders(host.readers ?? {});
+    const result = await findChatPlace(initial.place, readerContext(await root, aborter.signal), readers).catch(() => undefined);
+    if (closed || result === undefined || previews.get(key) !== initial) return;
+    const preview = previewFound(initial, result, readers);
+    previews.set(key, preview);
+    if (open?.preview !== initial) return;
+    open = { ...open, preview };
+    host.requestRender();
+  };
+  void root.then(at => {
+    if (!closed) unwatch = watchProgress(at, () => void load());
   });
   void load();
   const dispose = () => {
     closed = true;
+    aborter.abort();
     unwatch?.();
   };
+  const move = (by: number) => {
+    const keys = openables().map(entry => entry.key);
+    if (keys.length === 0) return;
+    const at = selected === undefined ? -1 : keys.indexOf(selected);
+    selected = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
+    host.requestRender();
+  };
+  const height = () => Math.max(6, host.rows?.() ?? 24);
   return {
-    render: width => panelRows(content, width, host),
+    render: width => open === undefined ? panelRows(content, width, host, selected) : previewRows(open.preview, width, height(), open.scroll, host),
     invalidate() {},
     handleInput(data) {
-      if (!host.isClose(data)) return false;
-      dispose();
-      host.close();
-      return true;
+      const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : undefined);
+      if (open !== undefined) {
+        if (host.isClose(data)) {
+          open = undefined;
+          host.requestRender();
+          return true;
+        }
+        const page = height() - 3;
+        const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page : key === "page-up" ? -page : 0;
+        if (by !== 0) {
+          open.scroll = Math.max(0, open.scroll + by);
+          host.requestRender();
+          return true;
+        }
+        if (data === "p" && host.putInPrompt !== undefined && open.preview.place !== undefined) {
+          host.putInPrompt(chatLink(open.preview.place));
+          dispose();
+          host.close();
+          return true;
+        }
+        return false;
+      }
+      if (host.isClose(data)) {
+        dispose();
+        host.close();
+        return true;
+      }
+      if (key === "up" || key === "down") {
+        move(key === "down" ? 1 : -1);
+        return true;
+      }
+      if (key === "open") {
+        const target = openables().find(entry => entry.key === selected);
+        if (target === undefined) return false;
+        void show(target);
+        return true;
+      }
+      return false;
     },
     dispose,
   };
