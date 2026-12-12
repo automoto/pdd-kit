@@ -65,7 +65,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 
 ### Ship it
 
-PDD Kit wires formal methods into your existing build and [GitHub Actions CI](https://github.com/githubnext/pdd-kit/actions/runs/48673272036), so a change that breaks a proof fails CI before your change merges.
+PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
 
 <p align="center">
   <picture>
