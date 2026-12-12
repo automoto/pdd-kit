@@ -1626,9 +1626,14 @@ test("LemmaScript's check step checks the refuted SPOTs of the unit's files and 
     const step = ls.commands.checkStep!(unit())!;
     const env = { PATH: "" };
     assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "no test file: nothing to check");
-    // The .test.ts beside a unit file is the line's to build only when it holds a SPOT, and so the step's to check.
+    // The .test.ts beside a unit file is the line's to build when it holds a SPOT or a refuted one, and so the step's to
+    // check: one that holds only refuted SPOTs, its SPOTs in the unit file, is checked too.
     await writeFile(join(root, "src", "clamp.test.ts"), "import { clamp } from \"./clamp\";\n\n// pdd_refute: below\n//@ skip\n//@ ensures \\result === -1\nexport function refuted(): number {\n  return clamp(-1, 0, 10);\n}\n");
-    assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "a test file with no SPOT the line built: nothing to check");
+    const refutesOnly = await step.run(root, env, AbortSignal.timeout(60_000));
+    assert.equal(refutesOnly.exitCode, 125, refutesOnly.output);
+    assert.match(refutesOnly.output, /^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m);
+    await writeFile(join(root, "src", "clamp.test.ts"), "import { clamp } from \"./clamp\";\n\ntest(\"clamps\", () => {});\n");
+    assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "a test file with neither marker: the line doesn't build it, so nothing to check");
     await writeFile(join(root, "src", "clamp.test.ts"), "import { clamp } from \"./clamp\";\n\n// pdd_spot: inside\n//@ ensures \\result === 5\nexport function inside(): number {\n  return clamp(5, 0, 10);\n}\n");
     assert.deepEqual(await step.run(root, env, AbortSignal.timeout(60_000)), { exitCode: 0, output: "" }, "SPOTs, none refuted: nothing to check");
     await writeFile(join(root, "src", "clamp.test.ts"), `${await readFile(join(root, "src", "clamp.test.ts"), "utf8")}\n// pdd_refute: below\n//@ skip\n//@ ensures \\result === -1\nexport function refuted(): number {\n  return clamp(-1, 0, 10);\n}\n`);
@@ -3097,6 +3102,49 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         assert.equal(proved.exitCode, 1, proved.output);
         assert.match(proved.output, /^NOT REFUTED refuteEleven {2}src\/pddlimit\.test\.ts:12 /m);
         assert.deepEqual(await scratchLeft(), []);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// A unit whose SPOTs sit in its own file, as when a SPOT can't import from the module it tests, keeps its refuted SPOTs
+// in the .test.ts beside it, with no pdd_spot there. That file is the line's to build and check, and the step's.
+test("real LemmaScript: a .test.ts beside the unit that holds only refuted SPOTs is built and checked by prove and the check step, so weakening the contract until its refuted answer follows fails both", { skip: real, timeout: 1_800_000 }, async () => {
+    const limit = (bound: number) => [`//@ ensures \\result <==> (0 <= x && x <= ${bound})`, "export function inLimit(x: number): boolean {", `  return 0 <= x && x <= ${bound};`, "}", ""].join("\n");
+    const refutes = [
+        "import { inLimit } from \"./pddrefutes\";", "",
+        "// pdd_refute: eleven_in_limit", "//@ skip", "//@ ensures \\result === true", "export function refuteEleven(): boolean {", "  return inLimit(11);", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddrefutes.types", "pddrefutes.def", "pddrefutes.proof", "pddrefutes.test.types", "pddrefutes.test.def"], {
+        "pddrefutes.ts": limit(10),
+        "pddrefutes.proof.lean": "import «pddrefutes.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inLimit by\n  velvet_vcgen [inLimit] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inLimit])\n",
+        "pddrefutes.test.ts": refutes,
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const target = unit({ name: "pddrefutes", source: "src/pddrefutes.ts::inLimit", files: ["src/pddrefutes.ts"] });
+        const prove = () => {
+            const command = ls.commands.prove(target);
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const strict = await prove();
+        assert.equal(strict.code, 0, strict.out);
+        assert.match(strict.out, /^refuted {4}refuteEleven {2}src\/pddrefutes\.test\.ts:6 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m);
+        assert.match(strict.out, /\ntrust account: justified\n/);
+        const step = ls.commands.checkStep!(target)!;
+        const stepEnv = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+        const stepped = await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000));
+        assert.equal(stepped.exitCode, 0, stepped.output);
+        assert.match(stepped.output, /^refuted {4}refuteEleven {2}src\/pddrefutes\.test\.ts:6 /m);
+
+        await writeFile(join(cwd, "src", "pddrefutes.ts"), limit(11));
+        const weakened = await prove();
+        assert.equal(weakened.code, 1, weakened.out);
+        assert.match(weakened.out, /^NOT REFUTED refuteEleven {2}src\/pddrefutes\.test\.ts:6 {2}with its \/\/@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out$/m);
+        const proved = await step.run(cwd, stepEnv, AbortSignal.timeout(1_500_000));
+        assert.equal(proved.exitCode, 1, proved.output);
+        assert.match(proved.output, /^NOT REFUTED refuteEleven {2}src\/pddrefutes\.test\.ts:6 /m);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

@@ -19,6 +19,7 @@ import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
 import { refuteSpots, type Run } from "./trust.ts";
+import { selectSpotFiles } from "./spot-file-rules.ts";
 import { sourcePath, unitFiles } from "./unit.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -192,7 +193,7 @@ const ready: Command = {
 
 /**
  * lsc over each TypeScript file of a unit, wherever in the project it lives, and over its `<file>.test.ts` when that
- * holds proof-oriented tests (`pdd_spot`), then a build of the Lean modules beside each file in the unit's Lake package
+ * holds proof-oriented tests (`pdd_spot`) or refuted ones (`pdd_refute`), then a build of the Lean modules beside each file in the unit's Lake package
  * (see `lake_package`). lsc failing to generate a file (its own failure, 1 to 125) ends the run with exit status 125, as
  * a check does that can't test what it was given: no contract was checked. So does a file whose path holds a line break,
  * before anything runs, since its module's Lake target can't be kept whole. Strict also fails on `declaration uses
@@ -225,7 +226,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       eachFile,
       '  t="${f%.*}.test.ts"',
       '  for g in "$f" "$t"; do',
-      '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q pdd_spot "$g"; } || continue',
+      '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q -e pdd_spot -e pdd_refute "$g"; } || continue',
       // lsc refusing a file is no contract checked: 125, as a check that can't test what it was given exits (1 to 125 only:
       // 126 and 127 are an lsc that can't run, and a signal is no answer).
       '    s=0; lsc gen --backend=lean "$g" || s=$?',
@@ -305,18 +306,19 @@ function refutedSpotsStep(unit: Pick<Unit, "source" | "files">): CheckStep {
           return { code: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
         }
       };
-      // The files the check line built: each unit file, and the .test.ts beside it when that holds a SPOT (pdd_spot), as
-      // the line admits one.
-      const listed = files.map(file => resolve(root, file));
-      const beside = listed.map(file => file.replace(/\.[^./\\]*$/, ".test.ts")).filter(file => {
-        if (listed.includes(file)) return false;
+      // The files the check line built: each unit file, and the .test.ts beside it when that holds a SPOT or a refuted one
+      // (pdd_spot or pdd_refute), as the line admits one. spot-file-rules.ts's selectSpotFiles says which, from what is found here.
+      const tests = selectSpotFiles(files.map(unitFile => resolve(root, unitFile)).map(unitFile => {
+        const file = unitFile.replace(/\.[^./\\]*$/, ".test.ts");
+        let marked = false;
         try {
-          return readFileSync(file, "utf8").includes("pdd_spot");
+          const text = readFileSync(file, "utf8");
+          marked = text.includes("pdd_spot") || text.includes("pdd_refute");
         } catch {
-          return false;
+          marked = false;
         }
-      });
-      const tests = [...new Set([...listed.filter(file => existsSync(file)), ...beside])];
+        return { file: unitFile, present: existsSync(unitFile), beside: file, marked };
+      }));
       const checked = await refuteSpots({ files: tests, root, run, env });
       return { exitCode: { refuted: 0, verified: 1, unattributed: 125 }[checked.outcome], output: checked.lines.map(line => `${line}\n`).join("") };
     },
