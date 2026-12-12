@@ -14,23 +14,23 @@
   <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent of your choice. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and ships that verified code while reporting what is [proven, tested, and trusted](#ship-it-and-report-honestly).
+Proof-Driven Development Kit (PDD Kit) adds formal verification to your coding agent of choice. It helps you create a formal spec, proves your code against it, and helps you ship that verified code while reporting what is proven, tested, and trusted without manual code review.
 
 ## What is formal verification?
 
-Formal verification is a methodology that lets you mathematically prove that every case you defined is correct.
+[Formal verification](https://en.wikipedia.org/wiki/Formal_verification) is a methodology that lets you mathematically prove the correctness of your code.
 
 ### Why should I care?
 
-Your coding agent writes code faster than anyone can review it, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
+Your coding agent writes code faster than anyone can review manually, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
 
-PDD Kit lets you write correct code with the agent you already use. If this sounds like something you'd like, **[Try it now&nbsp;→](#install)**.
+PDD Kit lets you write correct and secure code with the agent you already use. If this sounds like something you'd like, **[Install it here&nbsp;→](#install)**.
 
 ## What it does
 
 ### Plan a spec with you
 
-Ask PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it writes the [spec](docs/reference/glossary.md#spec) on your code, or in a [model](docs/reference/glossary.md#model), with [SPOTs](docs/reference/glossary.md#spot): small concrete examples the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec for inconsistencies before you approve the plan.
+Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it annotates your code with a formal spec, a more precise version of a natural language spec, or a formal model that mirrors your code. Formal specs are validated using small proof-oriented tests (SPOTs) which check the spec for inconsistencies.
 
 <p align="center">
   <picture>
@@ -41,7 +41,7 @@ Ask PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history,
 
 ### Prove the code
 
-PDD Kit proves code in [supported languages](#supported-languages) directly [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts it. For protocols and state machines, it checks a [model](docs/reference/glossary.md#model) and ties it to your code with tests. Everything else stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, and the report says no proof covers it.
+PDD Kit proves the bodies of your code in the following [supported languages](#supported-languages) using the language's verifier tool. For protocols and state machines, it checks a formal model and ties it to your code with tests. Any component that cannot be formally verified stays as a trusted boundary: tests empirically verify it, and the generated PR outlines what components were trusted vs approved.
 
 <p align="center">
   <picture>
@@ -52,13 +52,7 @@ PDD Kit proves code in [supported languages](#supported-languages) directly [in 
 
 ### Security testing
 
-A passing proof shows that the code does what its spec says. It can't show that the spec says what you meant. So once the proof passes, two [adversaries](docs/reference/glossary.md#reviewers-and-adversaries), separate agents on other model families, run attacker-style tests to find what a proof can't:
-
-- **A spec that doesn't match what you meant.** It might be vacuous: every output meets it, so the proof promises nothing. Its requirements might contradict each other. Or it might leave out a case you care about, such as an injection.
-- **A trusted call that doesn't behave as its spec says.** The proof [trusts](docs/reference/glossary.md#trusted) calls it can't see into, such as the system clock or a library, to behave as their specs state. The adversaries look for where they don't.
-- **Something the spec doesn't cover.** For example, how fast the code runs or how much memory it uses, what a person sees in the UI, or something that should eventually happen but never does.
-
-These are tests, not proofs, so they can miss things. Each adversary reports what it finds as a failing test or counterexample. Your agent fixes the code or the proof. When the spec itself is wrong, your agent brings a revised spec back to you to approve, and never weakens it on its own. The proof stands when both adversaries fail to break it in the same round. Your agent starts them as sub-agents or in separate sessions, or asks you to start one. Without them, the report says that nobody attacked the proof.
+A proof is a certificate that the code does what its spec says. It can't show that the spec captures your intent. So, once the proof passes, adversarial agents attack your system to find gaps in your formal spec.
 
 <p align="center">
   <picture>
@@ -67,9 +61,9 @@ These are tests, not proofs, so they can miss things. Each adversary reports wha
   </picture>
 </p>
 
-### Ship it, and report honestly
+### Ship it
 
-`pdd-ship` wires the proof into your build and GitHub Actions CI, so a change that breaks a proof fails CI before it merges.
+PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
 
 <p align="center">
   <picture>
@@ -78,13 +72,13 @@ These are tests, not proofs, so they can miss things. Each adversary reports wha
   </picture>
 </p>
 
-PDD Kit never claims more than it has proven. For any code it ships, it returns one of four labels:
+PDD Kit never overstates what is proven. For any code it ships, it returns one of four labels to understand the guarantees in your code:
 
 | Label | What it means for you |
 | --- | --- |
 | **Proven** | The proof checker ran and passed. The claim holds for every input the spec covers. |
 | **Tested** | Tests ran and passed for the inputs they check. Other inputs are not checked. |
-| **Trusted** | Assumed without a proof, such as a library or the operating system, with a `// TRUSTED:` reason in your code. |
+| **Trusted** | Assumed without a proof, such as an unverified external library. |
 | **Not applicable** | Outside what a proof checks, such as runtime speed or behavior nobody specified. |
 
 <p align="center">
@@ -96,17 +90,15 @@ PDD Kit never claims more than it has proven. For any code it ships, it returns 
 
 ## Project status
 
-PDD Kit is a research prototype from [GitHub Next](https://githubnext.com), under active development. Commands, options and files can change from one release to the next. Each release's notes on the [Releases page](https://github.com/githubnext/pdd-kit/releases) list its changes.
+PDD Kit is a research prototype from [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com), under active development. The project is subject to significant change between releases. Each release's notes on the [Releases page](https://github.com/githubnext/pdd-kit/releases) list its changes.
 
-**What it is for.** PDD Kit adds formal verification to the coding agent you already use. It plans a spec with you, proves your code against it, and adds the proof checks to your build and CI. It isn't a proof tool of its own: it runs existing ones, such as Verus and LemmaScript. Your tests stay, as evidence rather than proof.
+**What it is for.** PDD Kit adds formal verification to the coding agent you already use. It plans a spec with you, proves your code against it, and adds the proof checks to your build and CI. It isn't a proof tool of its own: it runs existing ones. Empirical testing is used to cover code that cannot be formally verified.
 
 **What it doesn't do.** Know these limits before you rely on a result:
 
-- A proof covers only what its spec says. A passing proof can't show that the spec says what you meant.
-- Code that no proof tool checks, and calls that a proof can't see into, stay [trusted](docs/reference/glossary.md#trusted). Tests check them, and the report names each one with its reason.
-- [Security testing](#security-testing) is testing, not proof, so it can miss things.
-- PDD Kit proves Rust, TypeScript, C and C# in place. Other languages get a TLA+ model for protocols and state machines, or stay trusted. See [Supported languages](#supported-languages).
-- It works only in the [supported agents](#supported-agents).
+- A proof covers only what its formal spec says. A passing proof can't show that the spec matches your original intent.
+- Code that no verifier tool checks, and calls that a proof can't see into, stay trusted. Tests check them, and a report names each one with its reason.
+- PDD Kit currently only supports a limited number of languages. See [Supported languages](#supported-languages) for more info.
 
 **What's next.** Planned work and known problems are tracked in [GitHub issues](https://github.com/githubnext/pdd-kit/issues). Contributions are welcome: see [Contributing](#contributing).
 
@@ -117,11 +109,8 @@ Install PDD Kit once, then ask your coding agent to verify your code.
 ### Requirements
 
 - macOS, Linux or Windows, on an x64 or arm64 processor.
-- [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
-- At least one [supported agent](#supported-agents).
-- Network access the first time you use each [proof backend](docs/reference/glossary.md#proof-backend). PDD Kit then downloads the proof tools that it pins and checks them. It installs most of them in `~/.pdd-kit/tools`, or in the folder that `PDD_KIT_TOOLS_HOME` names.
-- To prove Rust code on Linux: glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. Verus, the Rust proof tool, needs it.
-- To check TLA+ models: a Java runtime on your `PATH`, Java 8 or later for TLC and Java 21 or later for Apalache. PDD Kit doesn't install Java.
+- [Node.js](https://nodejs.org) 24.20 or later.
+- At least one [supported coding agent](#supported-agents).
 
 For the full list, see [Install PDD Kit](docs/getting-started/installation.md#before-you-begin).
 
@@ -141,7 +130,7 @@ On Windows, run in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-Restart your agent if the installer asks. Prebuilt releases include the [native module](docs/reference/glossary.md#native-module) for macOS, Linux and Windows on x64 and arm64, so you need no compiler.
+Restart your agent if the installer asks. Prebuilt releases include the native module for macOS, Linux and Windows on x64 and arm64, so you need no compiler.
 
 <details>
 <summary>Installer options, GitHub sign-in, update and uninstall</summary>
@@ -194,13 +183,13 @@ Start your coding agent in your project folder, then ask:
 Verify my codebase.
 ```
 
-Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a [plan](docs/reference/glossary.md#plan) in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
+Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a plan artifact in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
 
 For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
 
 ## Supported languages
 
-PDD Kit proves these languages [in place](docs/reference/glossary.md#in-place), directly in the code you already have:
+PDD Kit proves these languages in-place, directly in the code you already have:
 
 | Language | Proof tool |
 | --- | --- |
@@ -208,8 +197,6 @@ PDD Kit proves these languages [in place](docs/reference/glossary.md#in-place), 
 | **TypeScript** | LemmaScript |
 | **C** | Pulse |
 | **C#** | Pulse |
-
-Other languages, such as Python or Go, are covered by a TLA+ [model](docs/reference/glossary.md#model) checked against your code for protocols and state machines, or stay a [trusted](docs/reference/glossary.md#trusted) boundary that tests check. For how PDD Kit selects a backend and pins each tool, see [Proof backends](packages/core/docs/proof-backends.md).
 
 ## Supported agents
 
@@ -226,11 +213,9 @@ Other languages, such as Python or Go, are covered by a TLA+ [model](docs/refere
 | **OpenCode** | Adds the PDD Kit plugin to the `plugin` list in `~/.config/opencode/opencode.json`. | That `plugin` list | [README](apps/opencode-plugin/README.md) |
 | **Amp** | Links the PDD Kit plugin into `~/.config/amp/plugins/pdd-kit`, and adds the `pldb` MCP server unless Amp already has one. | `amp plugins list` | [README](apps/amp-plugin/README.md) |
 
-In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. [Setup](docs/reference/glossary.md#setup) uses each agent's own commands and never replaces a `pdd-kit` [integration](docs/reference/glossary.md#integration) from another source. For full per-agent checks, see [Verify your install](docs/reference/verifying-your-install.md).
+In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout.
 
 ## How it works
-
-The `pdd-kit-manual` skill picks the path for your request. The workflow skills then take the work from intent to a proof in your build:
 
 ```mermaid
 flowchart LR
@@ -246,12 +231,10 @@ flowchart LR
     ship --> report
 ```
 
-Planning stops after five review rounds, and proving after ten rounds of attacks. Each reports what is still open.
-
 <details>
 <summary>Planning, step by step</summary>
 
-`pdd-plan` settles intent before anyone proves code. Two reviewers must approve the spec in the same round:
+`pdd-plan` settles intent before anyone proves code. Developers should play an active role in this process:
 
 ```mermaid
 flowchart LR
@@ -264,14 +247,12 @@ flowchart LR
     gate -- "yes" --> write["Write the plan<br/>.pdd-kit/plans/"]
 ```
 
-The check runs the backend's checker on the spec, and then mutation-tests it. A change to the spec that nothing catches shows a clause that nothing pins. For the details, see [Spec quality](packages/core/docs/spec-quality.md).
-
 </details>
 
 <details>
 <summary>Proving, step by step</summary>
 
-`pdd-prove` proves the code against the approved spec. Then two adversaries test for what the proof can't show:
+`pdd-prove` proves the code against the approved spec. This happens autonomously without human oversight.
 
 ```mermaid
 flowchart LR
@@ -293,7 +274,7 @@ flowchart LR
 <details>
 <summary>Which proof backend checks your code</summary>
 
-PDD Kit does not guess. The language's backend runs its pinned tool on your code to decide whether it can prove the code in place.
+PDD Kit's language backend runs its pinned tool on your code to decide whether it can prove the code.
 
 ```mermaid
 flowchart TB
@@ -307,8 +288,6 @@ flowchart TB
     machine -- "yes" --> tla
     machine -- "no" --> trusted["A trusted boundary<br/>with tests"]
 ```
-
-No backend names a fallback. Code that its backend refuses, or that no backend takes, stays a trusted boundary with tests, unless it is a state machine. To see the choice and the reason, run `pdd-kit tool backend FILE`. For the full order, see [Proof backends and tool pins](packages/core/docs/proof-backends.md).
 
 </details>
 
@@ -338,20 +317,9 @@ flowchart TB
     cmd --> backends
 ```
 
-Every agent gets the same parts:
-
-| Part | What it is |
-| --- | --- |
-| Skills | The workflow, in the [Agent Skills](https://agentskills.io) format, with one skill for each proof backend. |
-| `pdd-kit` command | Installs and checks the proof tools. |
-| `ast_grep` | Structural code search in 62 grammars, the proof languages among them. |
-| `pldb` | An [MCP server](docs/reference/glossary.md#mcp-server) that searches programming-language research papers. |
-
-Each integration brings these parts with it. Where an agent's plugin cannot hold a part, setup adds it: the `pdd-kit` MCP server for Codex, and `pldb` for Amp.
-
 </details>
 
-More docs: [Demos](docs/getting-started/demos.md) · [Install guide](docs/getting-started/installation.md) · [Troubleshooting](docs/getting-started/troubleshooting.md) · [Glossary](docs/reference/glossary.md) · [Repository map](docs/agent-guides/project-and-development.md).
+More docs: [Demos](docs/getting-started/demos.md) · [Install guide](docs/getting-started/installation.md) · [Troubleshooting](docs/getting-started/troubleshooting.md) · [Repository map](docs/agent-guides/project-and-development.md).
 
 ## Contributing
 
@@ -363,7 +331,7 @@ PDD Kit is released under the MIT License: see [LICENSE.md](LICENSE.md). Third-p
 
 ## Maintainers
 
-PDD Kit is maintained by [GitHub Next](https://githubnext.com). Its maintainer is [@lavaman131](https://github.com/lavaman131), as [CODEOWNERS](.github/CODEOWNERS) lists.
+PDD Kit is maintained by [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com). Its maintainer are in the [CODEOWNERS](.github/CODEOWNERS) list.
 
 ## Support
 
@@ -380,7 +348,5 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not report it in a
 PDD Kit builds on the work of these projects:
 
 - **Proof tools:** [Verus](https://github.com/verus-lang/verus), [LemmaScript](https://github.com/midspiral/lemmascript), [Lean 4](https://github.com/leanprover/lean4), [F\* and Pulse](https://github.com/FStarLang/FStar), [PAL](https://github.com/FStarLang/pal), [pal-csharp](https://github.com/FStarLang/pal-csharp), [KaRaMeL](https://github.com/FStarLang/karamel), the [Z3](https://github.com/Z3Prover/z3) solver, the [TLA+ tools](https://github.com/tlaplus/tlaplus) and [Apalache](https://github.com/apalache-mc/apalache).
-- **The native module:** [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter) and the grammars PDD Kit vendors, [napi-rs](https://github.com/napi-rs/napi-rs) and [cap-std](https://github.com/bytecodealliance/cap-std).
-- **Skills that PDD Kit adapted:** [proof-copilot](https://github.com/FStarLang/proof-copilot) from the F\* project, [leanprover/skills](https://github.com/leanprover/skills) and [lean4-skills](https://github.com/cameronfreer/lean4-skills).
 
 For each project's license and the version or commit that PDD Kit uses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

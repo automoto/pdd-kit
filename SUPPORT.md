@@ -17,7 +17,7 @@ The issue form for a bug asks for the following:
 - What you did, what you expected, and what happened, with the exact error message.
 - The smallest set of steps or commands that shows the problem.
 - Your coding agent, such as Claude Code or Codex.
-- The output of `pdd-kit --version`, your agent's version, and the [proof backend](docs/reference/glossary.md#proof-backend) involved, if any.
+- The output of `pdd-kit --version`, your agent's version, and the proof backend involved, if any.
 - Your operating system, such as macOS 15 or Ubuntu 24.04.
 
 Do not put credentials, tokens, private code or other sensitive data in an issue.

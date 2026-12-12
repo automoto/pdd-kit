@@ -1,6 +1,6 @@
 # Spec quality
 
-This page is for people who want to know how PDD Kit checks that a [spec](../../../docs/reference/glossary.md#spec) promises something real, and what the results mean. A weak spec can pass a proof and still promise nothing. For example, a postcondition of `ensures true` is always proven, and says nothing.
+This page is for people who want to know how PDD Kit checks that a spec promises something real, and what the results mean. A weak spec can pass a proof and still promise nothing. For example, a postcondition of `ensures true` is always proven, and says nothing.
 
 ## Who runs the checks
 
@@ -15,14 +15,14 @@ The plan and the final report show the result. To run a check by hand, see [Run 
 
 The checks use these words:
 
-- **[SPOT](../../../docs/reference/glossary.md#spot):** A small, concrete example that the proof tool proves from the spec alone.
-- **[Unit](../../../docs/reference/glossary.md#unit):** The code that one plan proves, such as a function and its helpers.
+- **SPOT:** A small, concrete example that the proof tool proves from the spec alone.
+- **Unit:** The code that one plan proves, such as a function and its helpers.
 - **Mutant:** A copy of your spec, model, or code with one small change at one place, or site, such as `<` changed to `<=`. A good spec or proof rejects it.
 - **Killed or survived:** A mutant is killed when a check fails on it. It survives when every check still passes. A survivor is a gap: something nothing checks.
 - **Unviable:** A mutant that the backend's tool refuses to read, so no contract judges it. Its check exits `125`, the status `git bisect run` uses for a version it cannot test. An unviable mutant is neither killed nor survived, and it counts toward no score or bar.
 - **Equivalent mutant:** A survivor whose change makes no observable difference. A reviewer on another model family must confirm each one. A model family is the AI models of one maker. So the reviewer is a different AI from the one that wrote the spec.
 - **Intent suite (`T`):** The inputs that the plan's tests give for the unit.
-- **Differential test:** PDD Kit runs your real code and a second version on the same inputs, and compares the results. The second version is a TLA+ [model](../../../docs/reference/glossary.md#model), or C that PDD Kit extracts from a Pulse rewrite. For TLA+, a replay feeds traces, which are recorded runs of your real code, into the model checker.
+- **Differential test:** PDD Kit runs your real code and a second version on the same inputs, and compares the results. The second version is a TLA+ model, or C that PDD Kit extracts from a Pulse rewrite. For TLA+, a replay feeds traces, which are recorded runs of your real code, into the model checker.
 
 The following diagram shows how the checks feed one gate:
 
@@ -92,7 +92,7 @@ The unit's evidence is then its `spec` run and hand-written code mutants that ad
 
 ## Run the checks by hand
 
-Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds.
+Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the installer adds.
 
 <details>
 <summary>Commands, placeholders, and exit codes</summary>

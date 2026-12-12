@@ -1,6 +1,6 @@
 # Read a PDD Kit plan
 
-This page is for people who review, approve, or change a PDD Kit [plan](../../../docs/reference/glossary.md#plan). Your coding agent writes the plan when you ask it to plan a proof. The plan says, in plain words, what PDD Kit will prove about your code, and how each promise is checked.
+This page is for people who review, approve, or change a PDD Kit plan. Your coding agent writes the plan when you ask it to plan a proof. The plan says, in plain words, what PDD Kit will prove about your code, and how each promise is checked.
 
 ## Words in a plan
 
@@ -9,10 +9,10 @@ A plan uses these words:
 - **Entrypoint:** A function or route that callers use, such as `POST /refunds`.
 - **Invariant:** One promise about an entrypoint, stated as one plain sentence, such as "A refund never exceeds the charge."
 - **Contract:** The rules on a function that a proof checks: what must hold before a call, and what holds after it.
-- **Formal spec:** The contracts, written in the [proof tool's](../../../docs/reference/glossary.md#proof-tool) language. Together they make the [spec](../../../docs/reference/glossary.md#spec).
-- **Formal model:** A TLA+ [model](../../../docs/reference/glossary.md#model) of the behavior, when a model checks the entrypoint instead of a proof on the code.
+- **Formal spec:** The contracts, written in the proof tool's language. Together they make the spec.
+- **Formal model:** A TLA+ model of the behavior, when a model checks the entrypoint instead of a proof on the code.
 - **Fold:** A collapsed section. GitHub and most Markdown viewers show it as a title that you click to open.
-- **Trusted Computing Base:** The list of everything the proofs assume and do not prove, each with its reason. See [trusted](../../../docs/reference/glossary.md#trusted).
+- **Trusted Computing Base:** The list of everything the proofs assume and do not prove, each with its reason. See trusted.
 
 ## Find the plan
 
@@ -49,7 +49,7 @@ Each invariant is a fold whose title is its sentence. Read the titles to see eve
 | `@test @refuted` | The test states a wrong result, and the proof shows that the wrong result cannot happen. |
 | `@unit @planned` or `@agent-browser @planned` | An ordinary test that runs the code. A computer use test adds a storyboard. |
 
-Tests in a plan include its [SPOTs](../../../docs/reference/glossary.md#spot) (Small Proof-Oriented Tests). A SPOT is a small, concrete example that the proof tool, such as Verus for Rust, proves from the spec alone. Your agent runs these checks while it plans, so the `@proved`, `@checked`, and `@refuted` tags are results. A `@refuted` test is a good outcome: it shows that the wrong result cannot happen.
+Tests in a plan include its SPOTs (Small Proof-Oriented Tests). A SPOT is a small, concrete example that the proof tool, such as Verus for Rust, proves from the spec alone. Your agent runs these checks while it plans, so the `@proved`, `@checked`, and `@refuted` tags are results. A `@refuted` test is a good outcome: it shows that the wrong result cannot happen.
 
 These tags give the status of the example, not of your code. `@proved` means that the formal spec implies the example, and `@refuted` means that the formal spec rules out the wrong result. Your code is proven only later, when your agent proves the plan.
 
@@ -80,7 +80,7 @@ Your agent asks you only what the code, its tests, and its history do not settle
 A plan becomes ready in this order:
 
 1. `pdd-kit tool plan check` passes.
-2. Two independent [reviewers](../../../docs/reference/glossary.md#reviewers-and-adversaries) approve the spec in the same round, with no question to you still open. Your agent starts them as separate agents on other model families. In a round, both reviewers read the same version of the plan. Your agent's report gives their verdicts.
+2. Two independent reviewers approve the spec in the same round, with no question to you still open. Your agent starts them as separate agents on other model families. In a round, both reviewers read the same version of the plan. Your agent's report gives their verdicts.
 3. Every invariant holds its formal spec or model, and its tests. A draft, where each of these is one line, is not ready.
 4. Your agent sets `Status: ready to prove` in `decisions.md`.
 5. You read the plan. To approve it, tell your agent: "Prove the plan." Your reply does not change the status. Your agent then proves your code against the plan.
@@ -91,7 +91,7 @@ To see what is still missing, read the status in `decisions.md`, run `pdd-kit to
 
 ## Check a plan's shape
 
-To check a plan's shape, run the following command. It needs the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds. To confirm that you have it, run `pdd-kit --version`:
+To check a plan's shape, run the following command. It needs the `pdd-kit` command, which the installer adds. To confirm that you have it, run `pdd-kit --version`:
 
 ```bash
 pdd-kit tool plan check --repo REPO_DIR PLAN_FILE

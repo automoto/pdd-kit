@@ -1,10 +1,10 @@
 # Proof backends
 
-This page is for people who use PDD Kit through their coding agent. It tells you which [proof backend](../../../docs/reference/glossary.md#proof-backend) proves your code, and how to choose one. It also shows what PDD Kit adds to your repository, and how to fix a failing trust gate. To change or add a backend, see [Backend internals](../../../docs/agent-guides/backends.md).
+This page is for people who use PDD Kit through their coding agent. It tells you which proof backend proves your code, and how to choose one. It also shows what PDD Kit adds to your repository, and how to fix a failing trust gate. To change or add a backend, see [Backend internals](../../../docs/agent-guides/backends.md).
 
 ## Which backend proves your code
 
-PDD Kit proves code [in place](../../../docs/reference/glossary.md#in-place) when a backend's [proof tool](../../../docs/reference/glossary.md#proof-tool) accepts it. A protocol or a state machine can instead get a TLA+ [model](../../../docs/reference/glossary.md#model). A [unit](../../../docs/reference/glossary.md#unit) is the code that one [plan](../../../docs/reference/glossary.md#plan) proves, such as a function and its helpers. Its subject is the kind of behavior it has, such as a protocol or a state machine. Your agent names the subject in the plan.
+PDD Kit proves code in place when a backend's proof tool accepts it. A protocol or a state machine can instead get a TLA+ model. A unit is the code that one plan proves, such as a function and its helpers. Its subject is the kind of behavior it has, such as a protocol or a state machine. Your agent names the subject in the plan.
 
 | Your code | Backend | How it proves |
 | --- | --- | --- |
@@ -14,13 +14,13 @@ PDD Kit proves code [in place](../../../docs/reference/glossary.md#in-place) whe
 | C# | **Pulse for C#** | In place with `palcs`, the C# compiler for Pulse. |
 | A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
 | A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
-| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it [trusted](../../../docs/reference/glossary.md#trusted), not [proven](../../../docs/reference/glossary.md#proven). |
+| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it trusted, not proven. |
 
 **Verus on Linux:** Verus's Linux release ships a Z3 solver that needs glibc 2.38 or later, such as on Ubuntu 24.04 or later, or Debian 13 or later. Ubuntu 22.04 and Debian 12 have an older glibc.
 
 Before PDD Kit commits to an in-place backend, it runs that backend's tool on your existing files. If the tool refuses them, the unit falls back as the table shows, and the plan says why. TLA+ takes a unit by its subject, and checks a model instead of your files.
 
-To see the backend for a unit, and why, run `pdd-kit tool backend` with the unit's file, and `::` and the function's name. The [installer](../../../docs/reference/glossary.md#the-installer) puts the `pdd-kit` command on your `PATH`:
+To see the backend for a unit, and why, run `pdd-kit tool backend` with the unit's file, and `::` and the function's name. The installer puts the `pdd-kit` command on your `PATH`:
 
 ```bash
 pdd-kit tool backend src/parser.rs::parse
@@ -85,7 +85,7 @@ Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec qualit
 
 In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Only TLA+ models get their own folder, `models/tla/`. PDD Kit adds these files:
 
-| Backend | Spec module (one for each crate or project) | [SPOTs](../../../docs/reference/glossary.md#spot) | Other files |
+| Backend | Spec module (one for each crate or project) | SPOTs | Other files |
 | --- | --- | --- | --- |
 | **Verus** | `<crate>/src/verus_specs.rs` | Your crate's tests, marked `pdd_spot` | `.github/pdd-kit/trust-gate.mjs` |
 | **LemmaScript** | None | `*.test.ts` | Lean files and a Lake configuration beside `package.json`, `.github/pdd-kit/trust-gate.mjs` |
@@ -134,7 +134,7 @@ Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, or `pulse-csharp`. Eac
 
 ### Add the gate to CI
 
-To add the proof to CI, ask your agent: "Ship the proof, and add it to CI." Its `pdd-ship` [skill](../../../docs/reference/glossary.md#skill) writes the steps into your CI workflow. To write them yourself, do these steps:
+To add the proof to CI, ask your agent: "Ship the proof, and add it to CI." Its `pdd-ship` skill writes the steps into your CI workflow. To write them yourself, do these steps:
 
 1. Run `pdd-kit tool BACKEND trust-gate`, and commit `.github/pdd-kit/trust-gate.mjs`.
 2. Run `pdd-kit tool BACKEND knowledge`. Its CI section lists the install steps for the pinned tools, then the steps that check the proof.

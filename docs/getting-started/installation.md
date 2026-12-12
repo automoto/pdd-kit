@@ -6,13 +6,13 @@ This guide is for developers who use a coding agent. After you follow it, PDD Ki
 
 PDD Kit has two parts on your machine:
 
-- **The [`pdd-kit` command](../reference/glossary.md#pdd-kit-command).** The skills run it to install and run the [proof tools](../reference/glossary.md#proof-tool). PDD Kit downloads each proof tool the first time a request needs it.
-- **One [integration](../reference/glossary.md#integration) for each agent.** This is the plugin, extension, package or power that the agent loads. It gives the agent these parts:
-  - The PDD Kit [skills](../reference/glossary.md#skill): instructions that the agent follows to plan and prove code.
-  - [`ast_grep`](../reference/glossary.md#ast_grep): a tool that searches code by its structure, not only by its text.
-  - [`pldb`](../reference/glossary.md#pldb): an [MCP server](../reference/glossary.md#mcp-server) that searches research papers on programming languages.
+- **The `pdd-kit` command.** The skills run it to install and run the proof tools. PDD Kit downloads each proof tool the first time a request needs it.
+- **One integration for each agent.** This is the plugin, extension, package or power that the agent loads. It gives the agent these parts:
+  - The PDD Kit skills: instructions that the agent follows to plan and prove code.
+  - `ast_grep`: a tool that searches code by its structure, not only by its text.
+  - `pldb`: an MCP server that searches research papers on programming languages.
 
-The installer installs the command, then runs `pdd-kit setup`. [Setup](../reference/glossary.md#setup) adds the integration to each agent that it finds.
+The installer installs the command, then runs `pdd-kit setup`. Setup adds the integration to each agent that it finds.
 
 ## Before you begin
 
@@ -145,7 +145,7 @@ The installer stops, and installs nothing, in these cases:
 
 Setup finds each agent's command in an absolute `PATH` folder. Then it installs PDD Kit with the agent's own commands.
 
-In the following table, [`PDD_KIT_DIR`](../reference/glossary.md#pdd_kit_dir) is `~/.pdd-kit/app`, or your checkout. A marketplace is a list of plugins that an agent can install, and a power is the Kiro CLI name for a plugin:
+In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. A marketplace is a list of plugins that an agent can install, and a power is the Kiro CLI name for a plugin:
 
 | Agent | What setup does | To load PDD Kit | Guide |
 | --- | --- | --- | --- |
@@ -231,7 +231,7 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - A checkout that you installed from, or a copy that an older installer made without a file record.
 - Plugins, extensions, servers and settings from other sources.
 - Kiro CLI's power and Amp's `pldb` server, if uninstall cannot first update `~/.pdd-kit/setup.json`. This happens when the file changed while uninstall asked, or when `~/.pdd-kit` is a link. Uninstall says which, and stops before it removes the `pdd-kit` command. Run it again. If `~/.pdd-kit` is a link, make it a folder first.
-- Your [plans](../reference/glossary.md#plan), which stay in your projects.
+- Your plans, which stay in your projects.
 
 Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder.
 

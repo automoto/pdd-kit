@@ -4,7 +4,7 @@ This guide is for contributors who change a proof backend, its routing, its pinn
 
 ## Terms
 
-These words have the same meaning as in the [glossary](../reference/glossary.md):
+These words mean:
 
 - **Unit:** The code that one plan proves, such as a function and its helpers.
 - **Subject:** The kind of behavior that a unit has: `protocol`, `state-machine`, `pure-function`, or `stateful-or-async`. The plan names it, and `pdd-kit tool backend --subject` sets it.
@@ -367,5 +367,4 @@ Before you start, open an [issue](https://github.com/githubnext/pdd-kit/issues),
 10. Update every docs list of the backends:
     - The pin table in [core.md](core.md#pins-live-in-code-only), and its count of backends.
     - The tables and the list of backend IDs in [Proof backends](../../packages/core/docs/proof-backends.md#which-backend-proves-your-code).
-    - The `#proof-backend` entry in the [glossary](../reference/glossary.md#proof-backend).
 11. Run `npm run typecheck` and `npm test`.
