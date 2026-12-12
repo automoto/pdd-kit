@@ -27,6 +27,10 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
     backend: "lemmascript",
     changes: [{
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
+      add: { run: "node .github/scripts/unit-sources.ts" },
+      why: "every TypeScript file with a //@ clause, and every committed unit's test file with a SPOT or a refuted SPOT, has its generated file committed, since the steps below find the units by their committed generated files and would never check a file without one",
+    }, {
+      before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }}" },
       why: "the plan's runners (36, or as few as six on a pull request that proves only some units) share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
     }, {

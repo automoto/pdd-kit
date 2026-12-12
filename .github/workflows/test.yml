@@ -870,6 +870,12 @@ jobs:
           unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
           trap - EXIT'
 
+      # The steps below find the units by their committed generated files, so a file LemmaScript checks but whose
+      # generated file nobody committed would never be checked: a TypeScript file with a //@ clause, or a unit's test
+      # file with a SPOT or a refuted SPOT. Every runner reads the whole tree for them before it keeps its part.
+      - name: Check that every TypeScript file LemmaScript checks has its generated file committed
+        run: node .github/scripts/unit-sources.ts
+
       # A speed-up, not a check: the steps below find the units by `git ls-files '*.def.lean'`, so this runner's part
       # stays in git's index and the others' generated files leave it, in this checkout only.
       - name: Keep this runner's part of the units
