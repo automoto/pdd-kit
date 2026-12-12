@@ -56,6 +56,11 @@ lean_lib AuditRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.proof», `«audit-rules.test.types», `«audit-rules.test.def», `«audit-rules.test.proof»]
 
+-- src/backends/trust-kit/body-rules.ts and its tests
+lean_lib BodyRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«body-rules.types», `«body-rules.def», `«body-rules.proof», `«body-rules.test.def»]
+
 -- src/tools/byte-rules.ts and its tests
 lean_lib ByteRules where
   srcDir := "src/tools"
@@ -81,6 +86,11 @@ lean_lib ClangAstRules where
 lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
+
+-- src/backends/trust-kit/comment-rules.ts and its tests
+lean_lib CommentRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«comment-rules.types», `«comment-rules.def», `«comment-rules.proof», `«comment-rules.test.def»]
 
 -- src/plans/commit-link-rules.ts and its tests
 lean_lib CommitLinkRules where

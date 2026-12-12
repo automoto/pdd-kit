@@ -13,6 +13,8 @@ import { trustGateFolder } from "./folder.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
+import { readBodyLine } from "./body-rules.ts";
+import { lineEnd } from "./comment-rules.ts";
 import { trustGateUsages } from "./main.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
@@ -74,12 +76,13 @@ function splitBody(body: string): { imports: Map<string, Set<string>>; namespace
   const imports = new Map<string, Set<string>>();
   const namespaces = new Map<string, Set<string>>();
   const code: string[] = [];
+  // body-rules.ts's readBodyLine says what each line is: a named or namespace import of one of Node's modules, the
+  // gate's export, which is left out, or code, kept in its order.
   for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
-    const found = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
-    const namespace = /^import \* as ([A-Za-z_$][\w$]*) from "(node:[a-z_/]+)";$/.exec(line);
-    if (found) for (const binding of found[1]!.split(", ")) imports.set(found[2]!, (imports.get(found[2]!) ?? new Set()).add(binding));
-    else if (namespace) namespaces.set(namespace[2]!, (namespaces.get(namespace[2]!) ?? new Set()).add(namespace[1]!));
-    else if (!/^export \{ (?:trustGateModule|verusGateModule) \};$/.test(line)) code.push(line);
+    const read = readBodyLine(line);
+    if (read.kind === 1) for (const binding of read.names.split(", ")) imports.set(read.module, (imports.get(read.module) ?? new Set()).add(binding));
+    else if (read.kind === 2) namespaces.set(read.module, (namespaces.get(read.module) ?? new Set()).add(read.names));
+    else if (read.kind === 0) code.push(line);
   }
   return { imports, namespaces, code: code.join("\n").trim() };
 }
@@ -100,23 +103,19 @@ const assumptions: Record<GateBackend, string> = {
   "verus": "the assumptions in Verus's account of each crate",
 };
 
-/** `text` as comment lines of at most 120 characters, never breaking inside a `code` span. */
+/**
+ * `text` as comment lines of at most 120 characters, never breaking inside a `code` span: comment-rules.ts's lineEnd
+ * says where each line ends, after whole words, and the space it ends at is left out.
+ */
 function commentLines(text: string): string[] {
-  const words: string[] = [];
-  for (const word of text.split(" ")) {
-    if (words.length && (words.at(-1)!.split("`").length % 2 === 0)) words[words.length - 1] += ` ${word}`;
-    else words.push(word);
-  }
   const lines: string[] = [];
-  let line = "//";
-  for (const word of words) {
-    if (line.length + 1 + word.length > 120 && line !== "//") {
-      lines.push(line);
-      line = "//";
-    }
-    line += ` ${word}`;
+  for (let start = 0; start <= text.length; ) {
+    if (!Number.isSafeInteger(start)) throw new Error(`a comment line would start at ${start}, not a whole number`);
+    const end = lineEnd(text, start);
+    lines.push(`// ${text.slice(start, end)}`);
+    start = end + 1;
   }
-  return [...lines, line];
+  return lines;
 }
 
 /**
