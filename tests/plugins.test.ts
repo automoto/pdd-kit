@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
-import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
+import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithProgressHook, pluginsWithSessionHook, pluginsWithSkillCopies, progressHookScripts, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 import { sessionFolders } from "../packages/core/src/session-rules.ts";
 
 type Json = Record<string, any>;
@@ -88,8 +88,25 @@ for (const { agent, marketplace, root } of agents.filter((entry) => entry.sessio
   });
 }
 
-test("Copilot CLI has no session-start hook, because its hooks can't set environment variables", () => {
-  assert.equal(existsSync(join(repoRoot, pluginDir(".github/plugin/marketplace.json"), "com.github.copilot", "hooks")), false);
+test("Copilot CLI: the plugin's one hook runs scripts/progress-hook after each tool call, from com.github.copilot/hooks/, the only hook file Copilot reads for an Agent Plugins plugin", () => {
+  const dir = pluginDir(".github/plugin/marketplace.json");
+  assert.equal(readJson(`${dir}/plugin.json`).$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+  assert.equal(existsSync(join(repoRoot, dir, "hooks")), false, "Copilot ignores hooks/hooks.json in a plugin that declares the Agent Plugins schema");
+  // No session-start hook: Copilot's hooks can't set environment variables for later commands.
+  assert.deepEqual(readJson(`${dir}/com.github.copilot/hooks/hooks.json`), {
+    version: 1,
+    hooks: {
+      postToolUse: [
+        {
+          type: "command",
+          bash: '"$COPILOT_PLUGIN_ROOT/scripts/progress-hook" copilot',
+          powershell: "& (Join-Path $env:COPILOT_PLUGIN_ROOT 'scripts/progress-hook.cmd') copilot",
+          timeoutSec: 10,
+        },
+      ],
+    },
+  });
+  assert.ok(pluginsWithProgressHook.includes(dir), `${dir} gets the progress hook's scripts from scripts/sync-skill-copies.ts`);
 });
 
 test("every plugin with skill copies ships each core skill byte for byte (run npm run sync:skill-copies after editing apps/skills/core)", () => {
@@ -108,6 +125,7 @@ const scriptCopies = [
   ...launcherScripts.flatMap((script) => pluginsWithMcpLauncher.map((plugin) => [plugin, script] as const)),
   ...mcpStartScripts.flatMap((script) => pluginsWithMcpStartScripts.map((plugin) => [plugin, script] as const)),
   ...sessionHookScripts.flatMap((script) => pluginsWithSessionHook.map((plugin) => [plugin, script] as const)),
+  ...progressHookScripts.flatMap((script) => pluginsWithProgressHook.map((plugin) => [plugin, script] as const)),
 ];
 
 test("every plugin ships the same launcher, start and hook scripts as apps/claude-code-plugin (run npm run sync:skill-copies after editing them)", () => {
@@ -270,15 +288,15 @@ const copyStartScript = (name: string, entry: string, record: string) => {
   for (const file of [name, `${name}.cmd`]) copyFileSync(join(repoRoot, launcherDir, file), join(scripts, file));
   writeFileSync(
     join(scripts, entry),
-    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(record)}, [${JSON.stringify(entry)}, process.execPath, process.cwd()].join("|") + "\\n");\n`,
+    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(record)}, [${JSON.stringify(entry)}, process.execPath, process.cwd(), process.argv.slice(2).join(" ")].join("|") + "\\n");\n`,
   );
   return join(scripts, posix ? name : `${name}.cmd`);
 };
 
-const runStartScript = (script: string, path: string, cwd: string) =>
+const runStartScript = (script: string, path: string, cwd: string, args: string[] = []) =>
   posix
-    ? spawnSync(script, [], { cwd, encoding: "utf8", env: { PATH: path }, timeout: 30_000 })
-    : spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${script}""`], {
+    ? spawnSync(script, args, { cwd, encoding: "utf8", env: { PATH: path }, timeout: 30_000 })
+    : spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${script}"${args.map((arg) => ` ${arg}`).join("")}"`], {
         cwd,
         encoding: "utf8",
         env: { PATH: path, SystemRoot: process.env.SystemRoot ?? "" },
@@ -347,6 +365,106 @@ test("on Windows, the MCP start script skips a quoted PATH entry, even when the 
   assert.equal(quotedOnly.status, 127);
   assert.match(quotedOnly.stderr, /put its folder on PATH as an absolute path without quotes/);
   assert.equal(runs(record).length, 1);
+});
+
+test("the progress hook's start script runs progress-hook.mjs with the agent's name and the Node in the first absolute PATH folder that has one, and exits quietly without one", () => {
+  const record = join(scratch("record"), "record.txt");
+  const project = plantedProject(record);
+  const script = copyStartScript("progress-hook", "progress-hook.mjs", record);
+  const result = runStartScript(script, pathWithNode(), project, ["copilot"]);
+  assert.equal(result.status, 0, result.stderr);
+  const ran = runs(record).map(([entry, node, cwd, args]) => [entry, node, realpathSync(cwd!), args]);
+  assert.deepEqual(ran, [["progress-hook.mjs", nodeInOddFolder(), project, "copilot"]]);
+  const withoutNode = runStartScript(script, [".", "bin"].join(delimiter), project, ["copilot"]);
+  assert.deepEqual([withoutNode.status, withoutNode.stdout, withoutNode.stderr], [0, "", ""]);
+  assert.equal(runs(record).length, 1);
+});
+
+/** An installed pdd-kit whose entry script prints, as a hook's JSON, the words it got, its folder and its stdin, and writes noise to stderr. */
+const writeHookPrinter = (dir: string, status = 0) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, posix ? "pdd-kit" : "pdd-kit.cmd"), "");
+  writeFileSync(
+    join(dir, "pdd-kit.mjs"),
+    `import { readFileSync } from "node:fs";\nconst input = readFileSync(0, "utf8");\nprocess.stderr.write("noise\\n");\nprocess.stdout.write(JSON.stringify({ type: "progress", message: [process.argv.slice(2).join(" "), process.cwd(), input].join("|") }) + "\\n");\nprocess.exitCode = ${status};\n`,
+  );
+};
+
+const hookLine = (agent: string, project: string, input: string) => `${JSON.stringify({ type: "progress", message: [`tool progress hook ${agent}`, project, input].join("|") })}\n`;
+
+const runProgressHook = (env: Record<string, string>, cwd: string, input: string) =>
+  spawnSync(process.execPath, [join(repoRoot, launcherDir, "progress-hook.mjs"), "copilot"], {
+    cwd,
+    input,
+    encoding: "utf8",
+    env: { SystemRoot: process.env.SystemRoot ?? "", ComSpec: process.env.ComSpec ?? "", ...env },
+    timeout: 30_000,
+  });
+
+const hookInput = JSON.stringify({ sessionId: "s-1", cwd: "/somewhere", toolName: "bash" });
+
+test("the progress hook gives its stdin to pdd-kit tool progress hook in the project folder, and prints exactly what that prints on stdout", () => {
+  const home = scratch("install");
+  writeHookPrinter(join(home, "bin"));
+  const project = scratch("project");
+  const result = runProgressHook({ PATH: join(home, "bin"), CLAUDE_PROJECT_DIR: project }, scratch("plugin root"), hookInput);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, hookLine("copilot", project, hookInput), ""]);
+});
+
+test("the progress hook prints nothing and exits 0 when pdd-kit fails or no absolute PATH folder has it, and never runs one from the project", () => {
+  const home = scratch("install");
+  writeHookPrinter(join(home, "failing"), 3);
+  const project = scratch("project");
+  writeHookPrinter(project);
+  writeHookPrinter(join(project, "bin"));
+  for (const path of [[".", "bin", scratch("empty")], [".", join(home, "failing")]]) {
+    const result = runProgressHook({ PATH: path.join(delimiter), CLAUDE_PROJECT_DIR: project }, project, hookInput);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [0, "", ""], path.join(delimiter));
+  }
+});
+
+/** A copy of a plugin's scripts in a folder whose name has a space, as an agent could install it. */
+const pluginCopy = (plugin: string) => {
+  const root = join(scratch("plugin with spaces"), "pdd kit");
+  cpSync(join(repoRoot, plugin, "scripts"), join(root, "scripts"), { recursive: true });
+  return root;
+};
+
+const withoutPath = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+
+test("Copilot CLI's progress hook command, run in bash as Copilot runs it, prints only pdd-kit's progress line and exits 0", { skip: posix ? false : "Copilot runs the bash command on macOS and Linux" }, () => {
+  const dir = pluginDir(".github/plugin/marketplace.json");
+  const [hook] = readJson(`${dir}/com.github.copilot/hooks/hooks.json`).hooks.postToolUse as Json[];
+  const root = pluginCopy(dir);
+  const home = scratch("install");
+  writeHookPrinter(join(home, "bin"));
+  const project = scratch("project with spaces");
+  const result = spawnSync("/bin/bash", ["--norc", "--noprofile", "-c", hook!.bash], {
+    cwd: root,
+    input: hookInput,
+    encoding: "utf8",
+    env: { HOME: scratch("home"), PATH: [join(home, "bin"), dirname(process.execPath)].join(delimiter), COPILOT_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project },
+    timeout: 30_000,
+  });
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, hookLine("copilot", project, hookInput), ""]);
+});
+
+test("Copilot CLI's progress hook command, run in PowerShell as Copilot runs it on Windows, prints only pdd-kit's progress line and exits 0", { skip: posix ? "Copilot runs the powershell command on Windows" : false }, () => {
+  const dir = pluginDir(".github/plugin/marketplace.json");
+  const [hook] = readJson(`${dir}/com.github.copilot/hooks/hooks.json`).hooks.postToolUse as Json[];
+  const root = pluginCopy(dir);
+  const home = scratch("install");
+  writeHookPrinter(join(home, "bin"));
+  const project = scratch("project with spaces");
+  const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", hook!.powershell], {
+    cwd: root,
+    input: hookInput,
+    encoding: "utf8",
+    env: { ...withoutPath(), PATH: [join(home, "bin"), dirname(process.execPath), process.env.PATH ?? ""].join(delimiter), COPILOT_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project },
+    timeout: 60_000,
+  });
+  assert.deepEqual([result.status, result.stdout.trim(), result.stderr], [0, hookLine("copilot", project, hookInput).trim(), ""]);
 });
 
 const sessionEnv = join(repoRoot, launcherDir, "session-env.mjs");

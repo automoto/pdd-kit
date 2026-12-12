@@ -14,8 +14,9 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
-    "noUnusedLocals": true
+    "noUnusedLocals": true,
+    "jsx": "preserve"
   },
-  "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "apps/*/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
+  "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "apps/*/**/*.ts", "apps/*/**/*.tsx", "tests/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["**/node_modules/**", "apps/*/skills/**"]
 }

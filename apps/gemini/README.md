@@ -127,6 +127,27 @@ The report starts with the outcome. A **pass** means that each part is proven, a
 
 </details>
 
+## See the progress in the chat
+
+While PDD Kit works on a plan, Gemini CLI shows where it stands. After a tool call, if the step has changed, the chat gets one line:
+
+```text
+ℹ ⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan [pdd-kit-progress]
+```
+
+The line shows only in a project where a plan or a quick check is under way, and only when the step changes. A step shows once in each session. Gemini CLI has no status line that an extension can fill, so each line stays in the chat. With `gemini -p`, the line goes to the error output, as `Hook system message: ⊢ PDD …`.
+
+The extension's hook, `pdd-kit-progress`, writes the line. To turn it off:
+
+- **In one project:** in Gemini CLI, run `/hooks disable pdd-kit-progress`. Gemini CLI saves this in the project's `.gemini/settings.json`.
+- **Everywhere:** add the hook's name to `hooksConfig.disabled` in `~/.gemini/settings.json`:
+
+  ```json
+  { "hooksConfig": { "disabled": ["pdd-kit-progress"] } }
+  ```
+
+To turn it on again, remove the name from the list. Restart Gemini CLI after you edit a settings file.
+
 ## Update
 
 The extension reads PDD Kit's folder. Run the installer again, then start a new session.

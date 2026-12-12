@@ -7,6 +7,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Claude Code. 
 - **The PDD Kit skills**: instructions that Claude loads when your request needs them. Describe what you want, and Claude picks the skill.
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Claude uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it, and Claude Code lists it as `mcp__plugin_pdd-kit_pdd-kit__ast_grep`. An MCP server is a helper program that gives Claude tools.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+- **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
 
 <details>
 <summary>What each skill does</summary>
@@ -98,6 +99,37 @@ To install from a Git clone of PDD Kit instead, see [Install from a checkout](..
 1. Run `claude plugin details pdd-kit@pdd-kit`. It lists the PDD Kit skills and two MCP servers, `pdd-kit` and `pldb`.
 2. In your project folder, run `claude mcp list`. `plugin:pdd-kit:pldb` and `plugin:pdd-kit:pdd-kit` both show `✔ Connected`. If Claude Code has not opened this folder, run `claude` there once, and trust the folder.
 
+## Show progress in the status line
+
+Setup offers to set Claude Code's status line to PDD Kit's, which shows where verification stands in your project. It asks in a terminal. The installer runs setup without one, so after an install run:
+
+```bash
+pdd-kit setup --agents claude
+```
+
+Answer `y`. To add it without the question, run `pdd-kit setup --agents claude --status-line yes`. If you answer no, setup doesn't ask again.
+
+Setup changes only `statusLine` in `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json` if you set it:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "'/Users/you/.local/bin/pdd-kit' tool progress status-line claude",
+  "padding": 0,
+  "refreshInterval": 5
+}
+```
+
+Setup manages one of these files: once it set the status line in one profile, it leaves the others as they are and says why.
+
+Claude Code runs the command every 5 seconds, and after each message. The line is empty in a project with no verification run. Claude Code shows the status line only in a folder that you trust.
+
+If you already have a status line, it keeps showing, above PDD Kit's line. Setup keeps its `padding`, and its `refreshInterval` if it is shorter. Setup saves your command in `~/.pdd-kit/statusline/claude.json`, and PDD Kit's command runs it first. Only you can read the saved command, and setup never prints it. On Windows, setup keeps your status line and adds nothing.
+
+On Windows, Claude Code runs the status line with Git Bash, or with PowerShell when Git Bash is missing. Setup writes the command so that both read it: a path from `~`, with forward slashes and no quotes, such as `~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude`. If the `pdd-kit` command is in a folder that no such path can name, setup changes nothing and says why.
+
+`pdd-kit uninstall` puts back the `statusLine` setting that was there, or removes the setting if there was none, and changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting. To remove PDD Kit's status line yourself, delete `statusLine` from the settings file.
+
 ## Try it
 
 In your project folder, start Claude Code with `claude`, and ask:
@@ -157,7 +189,7 @@ claude plugin uninstall pdd-kit@pdd-kit
 claude plugin marketplace remove pdd-kit
 ```
 
-Then `claude mcp list` no longer shows the `plugin:pdd-kit` servers.
+Then `claude mcp list` no longer shows the `plugin:pdd-kit` servers. If you added PDD Kit's status line, delete `statusLine` from `~/.claude/settings.json` too, or put back the status line that you had.
 
 PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to Claude Code again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
 

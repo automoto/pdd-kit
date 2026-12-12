@@ -7,6 +7,11 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
 - **The PDD Kit skills**: instructions that Amp loads when your request needs them. Describe what you want, and Amp picks the skill.
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Amp uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as Amp's own tool. It searches the folder where you run Amp.
 - **`pldb`**: an MCP server, a helper program that gives Amp tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+- **Verification progress on screen**: one item in Amp's status line, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
+  - **When it changes**: when a thread starts, after each tool and each turn, and within a second of any change to the record.
+  - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item shows only while your project has one. Progress stays on your machine, and CI's trust gate decides what is proven.
+  - **An experimental Amp feature**: the item uses Amp's status items, which Amp marks experimental. If your Amp has none, the plugin works the same without it.
+  - **The whole checklist**: run `pdd-kit tool progress show --format checklist` in a shell.
 
 <details>
 <summary>What each skill does</summary>
@@ -167,6 +172,7 @@ To remove PDD Kit everywhere, run `pdd-kit uninstall`.
 
 | Problem | Fix |
 | --- | --- |
+| The status line shows no PDD Kit progress. | The item shows only in a project with a progress record: run `pdd-kit tool progress show` in your project folder to check. If it prints progress, run **thread: reload configuration** in Amp. |
 | `amp plugins list` does not show `pdd-kit`. | Sign in to Amp. If `~/.config/amp/plugins/pdd-kit` is missing, run `pdd-kit setup`. Then run **thread: reload configuration**. |
 
 ## For contributors

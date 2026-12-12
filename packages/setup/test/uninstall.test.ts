@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { recordCopy } from "../src/installed-copy.ts";
 import { apps, skip, world } from "./world.ts";
@@ -470,4 +471,252 @@ test("keeps a pipe someone made in the installer's copy, and never waits to read
   assert.ok(lstatSync(pipe).isFIFO());
   assert.ok(!existsSync(join(w.copy, "bin", "pdd-kit.mjs")));
   assert.match(out, new RegExp(`^  ${pipe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+});
+
+test("puts back the statusLine setting each agent had, byte for byte in a file laid out as setup writes JSON, and keeps no copy of the file", { skip }, async () => {
+  const w = world(["claude", "copilot", "droid"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const droid = join(w.home, ".factory", "settings.json");
+  const copilot = join(w.home, ".copilot", "settings.json");
+  const claudeBefore = '{\n  "env": {\n    "API_KEY": "secret-value"\n  },\n  "statusLine": {\n    "type": "command",\n    "command": "~/bin/mine.sh"\n  },\n  "model": "opus"\n}\n';
+  const copilotBefore = '{\r\n\t"theme": "dark"\r\n}\r\n';
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, claudeBefore);
+  mkdirSync(dirname(copilot), { recursive: true });
+  writeFileSync(copilot, copilotBefore);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  assert.notEqual(readFileSync(claude, "utf8"), claudeBefore);
+  const kept = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  assert.ok(existsSync(kept));
+  assert.ok(!readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8").includes("secret-value"), "setup's record holds no copy of the settings");
+
+  const dry = await w.uninstall(["--dry-run"]);
+  assert.equal(dry.status, 0, dry.out);
+  assert.ok(dry.out.includes(`  PDD Kit's status line in ${claude}, putting back what Claude Code had\n`), dry.out);
+  assert.ok(dry.out.includes(`  would put back the statusLine setting in ${claude} as it was before setup\n`), dry.out);
+  assert.ok(dry.out.includes(`  would remove ${droid}, which setup made\n`), dry.out);
+  assert.ok(dry.out.includes(`  would remove ${kept}\n`), dry.out);
+  assert.ok(existsSync(kept) && existsSync(droid));
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(claude, "utf8"), claudeBefore);
+  assert.equal(readFileSync(copilot, "utf8"), copilotBefore);
+  assert.ok(!existsSync(droid), "setup made Droid's settings file, and nothing else went in it, so it goes");
+  assert.ok(!existsSync(dirname(kept)), "and the original command's folder, once empty");
+  assert.ok(out.includes(`Putting back Claude Code's status line\n  putting back the statusLine setting in ${claude} as it was before setup\n  removing ${kept}\n  put back the status line setting as it was\n`), out);
+  assert.ok(!("statusLine" in (JSON.parse(readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8")) as object)));
+});
+
+test("puts back only the statusLine setting when other settings changed since setup, and keeps a settings file setup made once something else went in it", { skip }, async () => {
+  const w = world(["claude", "droid"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const droid = join(w.home, ".factory", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, '{"model":"opus",   "statusLine": {"type":"command","command":"mine.sh"}}');
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const edited = (path: string, change: (settings: Record<string, unknown>) => void) => {
+    const settings = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    change(settings);
+    writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  };
+  edited(claude, settings => (settings.model = "sonnet"));
+  edited(droid, settings => (settings.trustedFolders = { "/work": {} }));
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), { model: "sonnet", statusLine: { type: "command", command: "mine.sh" } });
+  assert.equal(readFileSync(droid, "utf8"), '{\n  "trustedFolders": {\n    "/work": {}\n  }\n}\n');
+});
+
+test("keeps a status line setting changed since setup set it, and names it; puts back only the setting when others changed", { skip }, async () => {
+  const w = world(["claude", "copilot"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const copilot = join(w.home, ".copilot", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, `${JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }, null, 2)}\n`);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const kept = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  const changed = `${JSON.stringify({ statusLine: { type: "command", command: "theirs.sh" } }, null, 2)}\n`;
+  writeFileSync(claude, changed);
+  writeFileSync(kept, '{"command":"edited.sh"}\n');
+  const added = JSON.parse(readFileSync(copilot, "utf8")) as Record<string, unknown>;
+  writeFileSync(copilot, `${JSON.stringify({ ...added, theme: "dark" }, null, 2)}\n`);
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(claude, "utf8"), changed);
+  assert.equal(readFileSync(kept, "utf8"), '{"command":"edited.sh"}\n');
+  assert.ok(out.includes(`  kept the statusLine setting in ${claude}: it changed since setup set it; kept ${kept}: it changed since setup wrote it\n`), out);
+  assert.equal(readFileSync(copilot, "utf8"), '{\n  "theme": "dark"\n}\n');
+});
+
+test("removes PDD Kit's plugin from OpenCode's tui.json too, and from the cli.json OpenCode 2 moves that list to, and keeps the rest of each", { skip }, async () => {
+  const w = world(["opencode"]);
+  const tui = join(w.home, ".config", "opencode", "tui.json");
+  mkdirSync(dirname(tui), { recursive: true });
+  writeFileSync(tui, '{\n  "theme": { "name": "x" },\n  "plugin": ["mine"]\n}\n');
+  assert.equal((await w.setup()).status, 0);
+  assert.deepEqual((JSON.parse(readFileSync(tui, "utf8")) as { plugin: string[] }).plugin.length, 2);
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.deepEqual(JSON.parse(readFileSync(tui, "utf8")), { theme: { name: "x" }, plugin: ["mine"] });
+
+  const moved = world(["opencode"]);
+  assert.equal((await moved.setup()).status, 0);
+  // What OpenCode 2.5.1 writes on its first start from tui.json's list.
+  const cli = join(moved.home, ".config", "opencode", "cli.json");
+  writeFileSync(cli, JSON.stringify({ $schema: "https://opencode.ai/v2/cli.json", plugins: [pathToFileURL(apps("opencode-plugin")).href, "theirs"] }));
+  assert.equal((await moved.uninstall(["--yes"])).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(cli, "utf8")), { $schema: "https://opencode.ai/v2/cli.json", plugins: ["theirs"] });
+});
+
+test("restores only the status line it listed: a record or a settings link changed while it asked stays as it is, and is named", { skip }, async () => {
+  const w = world(["claude"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const real = join(w.root, "dotfiles", "claude.json");
+  const other = join(w.root, "dotfiles", "other.json");
+  mkdirSync(dirname(real), { recursive: true });
+  writeFileSync(real, "{}\n");
+  mkdirSync(dirname(claude), { recursive: true });
+  symlinkSync(real, claude);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const written = readFileSync(real, "utf8");
+  writeFileSync(other, written);
+  const relinked = await w.uninstall([], () => {
+    rmSync(claude);
+    symlinkSync(other, claude);
+    return "yes";
+  });
+  assert.equal(relinked.status, 0, relinked.out);
+  assert.equal(readFileSync(other, "utf8"), written);
+  assert.equal(readFileSync(real, "utf8"), written);
+  assert.ok(relinked.out.includes(`  kept ${claude} as it is: setup's record of it, or the file it names, changed after uninstall listed it\n`), relinked.out);
+
+  const v = world(["claude"]);
+  const settings = join(v.home, ".claude", "settings.json");
+  assert.equal((await v.setup("--status-line", "yes")).status, 0);
+  const after = readFileSync(settings, "utf8");
+  const record = join(v.home, ".pdd-kit", "setup.json");
+  const recorded = await v.uninstall([], () => {
+    const state = JSON.parse(readFileSync(record, "utf8")) as { statusLine: { claude: { settings: string } } };
+    state.statusLine.claude.settings = join(v.root, "another-profile", "settings.json");
+    writeFileSync(record, JSON.stringify(state));
+    return "yes";
+  });
+  assert.equal(recorded.status, 0, recorded.out);
+  assert.equal(readFileSync(settings, "utf8"), after);
+  assert.ok(recorded.out.includes("changed after uninstall listed it"), recorded.out);
+});
+
+test("removes the saved command only from PDD Kit's own folder, whatever setup's record names", { skip }, async () => {
+  const w = world(["claude"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }));
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const record = join(w.home, ".pdd-kit", "setup.json");
+  const state = JSON.parse(readFileSync(record, "utf8")) as { statusLine: { claude: Record<string, unknown> } };
+  assert.match(String(state.statusLine.claude.original), /^[0-9a-f]{64}$/, "the record holds a hash of the saved command's file, not its path or its text");
+  const elsewhere = join(w.root, "elsewhere.json");
+  writeFileSync(elsewhere, '{"command":"mine.sh"}\n');
+  state.statusLine.claude.original = { file: elsewhere, text: '{"command":"mine.sh"}\n' };
+  writeFileSync(record, JSON.stringify(state));
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.ok(existsSync(elsewhere));
+  assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), { statusLine: { type: "command", command: "mine.sh" } });
+  assert.ok(out.includes(`kept ${join(w.home, ".pdd-kit", "statusline", "claude.json")}: it changed since setup wrote it`), out);
+});
+
+test("leaves a second Claude Code profile alone while setup manages the first, which uninstall then puts back", { skip }, async () => {
+  const w = world(["claude"]);
+  const first = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(first), { recursive: true });
+  const mine = `${JSON.stringify({ statusLine: { type: "command", command: "echo old-line" } }, null, 2)}\n`;
+  writeFileSync(first, mine);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const saved = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  const record = readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8");
+
+  const profile = join(w.root, "profile-b");
+  mkdirSync(profile);
+  w.env.CLAUDE_CONFIG_DIR = profile;
+  const second = await w.setup("--status-line", "yes");
+  assert.equal(second.status, 0, second.out);
+  assert.match(second.out, new RegExp(`^Claude Code +installed; kept your status line: setup already manages ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} for Claude Code `, "m"));
+  assert.deepEqual(readdirSync(profile), [], "the second profile isn't changed");
+  const asked = await w.setupAnswering(["n"]);
+  assert.deepEqual(asked.questions, [], "setup doesn't ask, so a no can't replace the first profile's record");
+  assert.equal(readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8"), record);
+  assert.equal(readFileSync(saved, "utf8"), '{"command":"echo old-line"}\n');
+
+  delete w.env.CLAUDE_CONFIG_DIR;
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(first, "utf8"), mine);
+  assert.ok(!existsSync(saved));
+});
+
+test("after the setting is cleared by hand, opting in again in the same profile keeps things as they are while the saved command is there, and uninstall leaves nothing of its own behind", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, `${JSON.stringify({ statusLine: { type: "command", command: "echo old-line" } }, null, 2)}\n`);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const saved = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  writeFileSync(settings, "{}\n");
+
+  const again = await w.setup("--status-line", "yes");
+  assert.equal(again.status, 0, again.out);
+  assert.ok(again.out.includes(`kept your status line: setup won't reuse or replace the saved command in ${saved}`), again.out);
+  assert.equal(readFileSync(settings, "utf8"), "{}\n", "no PDD Kit status line that would run the stale old-line");
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(settings, "utf8"), "{}\n");
+  assert.ok(!existsSync(saved) && !existsSync(dirname(saved)), "the saved command and its folder go");
+  assert.ok(out.includes(`kept the statusLine setting in ${settings}: it changed since setup set it`), out);
+});
+
+test("an interactive no keeps a record of what setup changed, so uninstall still finds it", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = join(w.home, ".claude", "settings.json");
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const record = join(w.home, ".pdd-kit", "setup.json");
+  const before = JSON.parse(readFileSync(record, "utf8")) as { statusLine: Record<string, unknown> };
+  writeFileSync(settings, "{}\n");
+  const asked = await w.setupAnswering(["n"]);
+  assert.equal(asked.questions.length, 1, asked.out);
+  assert.match(asked.out, /^Claude Code +installed; no status line, as you chose /m);
+  assert.deepEqual((JSON.parse(readFileSync(record, "utf8")) as { statusLine: Record<string, unknown> }).statusLine, before.statusLine);
+});
+
+test("writes OpenCode's opencode.json, tui.json and cli.json through a link to a dotfile, keeping the link and the dotfile's other settings", { skip }, async () => {
+  const w = world(["opencode"]);
+  const folder = join(w.home, ".config", "opencode");
+  const dotfiles = join(w.root, "dotfiles");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(dotfiles);
+  const entry = pathToFileURL(apps("opencode-plugin")).href;
+  for (const name of ["tui.json", "opencode.json"]) {
+    writeFileSync(join(dotfiles, name), '{\n  "theme": "mine"\n}\n');
+    symlinkSync(join(dotfiles, name), join(folder, name));
+  }
+  assert.equal((await w.setup()).status, 0);
+  for (const name of ["tui.json", "opencode.json"]) {
+    assert.equal(readlinkSync(join(folder, name)), join(dotfiles, name), name);
+    assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, name), "utf8")), { theme: "mine", plugin: [entry] }, name);
+  }
+  // OpenCode 2 copies tui.json's list into cli.json.
+  writeFileSync(join(dotfiles, "cli.json"), JSON.stringify({ theme: "mine", plugins: [entry, "theirs"] }));
+  symlinkSync(join(dotfiles, "cli.json"), join(folder, "cli.json"));
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  for (const name of ["tui.json", "opencode.json"]) {
+    assert.equal(readlinkSync(join(folder, name)), join(dotfiles, name), name);
+    assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, name), "utf8")), { theme: "mine", plugin: [] }, name);
+  }
+  assert.equal(readlinkSync(join(folder, "cli.json")), join(dotfiles, "cli.json"));
+  assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, "cli.json"), "utf8")), { theme: "mine", plugins: ["theirs"] });
 });

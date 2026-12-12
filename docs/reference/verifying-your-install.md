@@ -132,7 +132,7 @@ For each agent that it configured, setup printed a check command. The following 
 | Droid | `droid plugin list` | The plugin, `Enabled` |
 | Gemini CLI | `gemini extensions list` | `pdd-kit`, with the `pdd-kit` and `pldb` MCP servers and the PDD Kit skills |
 | Kiro CLI | `ls ~/.kiro/powers/installed/pdd-kit` | The installed power |
-| OpenCode | Open `~/.config/opencode/opencode.json` | The `file://` URL of `PDD_KIT_DIR/apps/opencode-plugin` in the `plugin` list |
+| OpenCode | Open `~/.config/opencode/opencode.json` and `~/.config/opencode/tui.json` | The `file://` URL of `PDD_KIT_DIR/apps/opencode-plugin` in the `plugin` list of each |
 | Amp | `amp plugins list` | `pdd-kit`, with the tool `ast_grep`. Amp lists plugins only when you are signed in. |
 
 The PDD Kit skills are `pdd-kit-manual`, `pdd-setup`, `pdd-plan`, `pdd-prove` and `pdd-ship`, plus one skill for each proof backend. For more checks in an agent, open its section.
@@ -172,6 +172,27 @@ The output shows `plugin:pdd-kit:pldb` and `plugin:pdd-kit:pdd-kit` as `✔ Conn
 <summary>Droid</summary>
 
 In your project folder, run `droid mcp list`. The output shows `pldb` and `pdd-kit` as `connected`.
+
+</details>
+
+<details>
+<summary>The status line in Claude Code, Copilot CLI and Droid</summary>
+
+If you agreed to [PDD Kit's status line](../getting-started/installation.md#show-verification-progress-in-the-status-line), the agent's settings file holds it. For Claude Code, run:
+
+```bash
+grep -A 3 '"statusLine"' ~/.claude/settings.json
+```
+
+The output shows `"type": "command"` and a command that ends with `tool progress status-line claude`. For Copilot CLI, the file is `~/.copilot/settings.json`, and for Droid, `~/.factory/settings.json`.
+
+To see the line that the agent shows, run the command in a project where a verification runs:
+
+```bash
+pdd-kit tool progress status-line claude < /dev/null
+```
+
+The output is one line, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. Above it is the output of the status line that you had before setup, if any. Claude Code and Droid run the status line only in a folder that you trust.
 
 </details>
 

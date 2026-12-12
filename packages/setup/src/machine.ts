@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ownerOnly, writeAtomically } from "./json-file.ts";
 import { runProgram, type Ran } from "./programs.ts";
 import { printedPath, printedTail } from "./printed-path.ts";
 
@@ -23,7 +24,33 @@ export interface SetupState {
   ampPldb?: boolean;
   /** As kiroPending, around `amp mcp add pldb` and `amp mcp remove pldb`. */
   ampPending?: boolean;
+  /** Each agent's status line, by the agent's id: a no the person gave, or what setup changed to add PDD Kit's. */
+  statusLine?: Record<string, StatusLineRecord>;
 }
+
+/**
+ * A no the person gave to PDD Kit's status line in one agent, so setup doesn't ask again; or what setup changed to add
+ * it, so uninstall can put back what was there.
+ */
+export type StatusLineRecord =
+  | { declined: true }
+  | {
+      /** The settings file setup edited; through a link, setup edits the file the link names. */
+      settings: string;
+      /** Whether setup made the settings file, which had none. */
+      created: boolean;
+      /** The statusLine setting the file had before setup's edit; absent when it had none. */
+      before?: unknown;
+      /** The statusLine setting setup wrote. */
+      wrote: Record<string, unknown>;
+      /** The SHA-256 of the file's text as setup wrote it: no copy of the text, which can hold the person's secrets. */
+      written: string;
+      /**
+       * The SHA-256 of the file setup wrote, in its own folder, with the command of the status line the agent had, which
+       * PDD Kit's status line runs first; absent when the agent had none.
+       */
+      original?: string;
+    };
 
 /** The machine setup works on: where things go, and whether it changes them or only says what it would change. */
 export interface Machine {
@@ -90,14 +117,13 @@ export function saveState(machine: Machine, state: SetupState): void {
   else writeState(machine, state);
 }
 
-/** Saves setup's record, replacing the file in one step so a crash never leaves half of it. */
+/**
+ * Saves setup's record, replacing the file in one step so a crash never leaves half of it. Only its owner reads it: it
+ * holds the status line setting each agent had, whose command can hold a credential.
+ */
 export function writeState(machine: Machine, state: SetupState): void {
   if (machine.dryRun) return;
-  const path = statePath(machine);
-  mkdirSync(dirname(path), { recursive: true });
-  const staged = `${path}.${process.pid}.tmp`;
-  writeFileSync(staged, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(staged, path);
+  writeAtomically(statePath(machine), `${JSON.stringify(state, null, 2)}\n`, ownerOnly);
 }
 
 export const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");

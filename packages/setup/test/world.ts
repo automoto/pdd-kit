@@ -109,6 +109,18 @@ export function world(names = Object.keys(fakes)) {
     const status = await runSetup(args, { out: text => (out += text), err: text => (out += text) }, env, "linux");
     return { status, out };
   };
+  /** Runs setup with a person at the terminal who gives `answers` in order; the questions setup asked them. */
+  const setupAnswering = async (answers: (string | (() => string | Promise<string>))[], ...args: string[]) => {
+    let out = "";
+    const questions: string[] = [];
+    const ask = async (question: string) => {
+      questions.push(question);
+      const answer = answers.shift();
+      return typeof answer === "function" ? answer() : answer ?? "";
+    };
+    const status = await runSetup(args, { out: text => (out += text), err: text => (out += text), ask }, env, "linux");
+    return { status, out, questions };
+  };
   /**
    * Runs uninstall; `answer` is what the person types at its question (or a function that returns it, run while the
    * question waits), or undefined when no one is there to ask.
@@ -127,6 +139,6 @@ export function world(names = Object.keys(fakes)) {
     const ran = spawnSync(process.execPath, [driver, command, ...args], { env: { ...process.env, PDD_KIT_TEST_ENV: JSON.stringify(env) }, encoding: "utf8" });
     return { status: ran.status, signal: ran.signal, out: `${ran.stdout}${ran.stderr}` };
   };
-  return { root, home, bin, state, env, calls, setup, uninstall, killAfter, inChild };
+  return { root, home, bin, state, env, calls, setup, setupAnswering, uninstall, killAfter, inChild };
 }
 

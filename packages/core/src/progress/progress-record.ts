@@ -5,7 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../backends/contained-writes.ts";
-import { repositoryRoot } from "../plans/plan-tests.ts";
+import { repositoryRoot } from "../plans/repository-root.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
 import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
 import { openBelow } from "./project-files.ts";
@@ -228,7 +228,7 @@ async function openLock(lock: string): Promise<number> {
  * takes, and one a stopped pdd-kit held never holds a record up. The file is made once through the project's folder
  * handle and never removed, so no pdd-kit removes another's lock, and what it holds says nothing.
  */
-async function holdingLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
+export async function holdingProgressLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
   const lock = lockFile(root);
   await files.writeNew(lock, "");
   if (await files.kind(lock) !== "file") throw new Error(`${printedPath(lock)} isn't a regular file, so the record can't be locked`);
@@ -274,7 +274,7 @@ export async function changeProgress(root: string, change: (record: ProgressReco
   const files = await containedFolder(root);
   try {
     await ensureIgnored(files, root);
-    return await holdingLock(files, root, async () => {
+    return await holdingProgressLock(files, root, async () => {
       const found = await files.read(progressFile(root));
       const record = found === undefined ? emptyRecord() : parseRecord(found.text, progressFile(root));
       const result = await change(record);

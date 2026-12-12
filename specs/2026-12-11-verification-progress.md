@@ -123,11 +123,11 @@ The airlock is `record_step`. Everything after it trusts the record because ever
 | `packages/core/src/mcp/server.ts` | change | Advertise a status-line provider for Codex (experimental entrypoint). |
 | `packages/core/src/index.ts` | change | Export `readProgress`, `progressLine`, `progressChecklist`, `watchProgress`. |
 | `apps/atomic-extension/index.ts`, `apps/pi-extension/index.ts` | change | `setStatus("pdd-kit", line)`, `setWidget("pdd-kit", checklist)`; refresh on `session_start`, `tool_result` and file change. |
-| `apps/opencode-plugin/tui.ts` (new), `index.ts`, `server.ts` | add / change | 1.x `api.slots.register` and 2.x `ui.slot({ append: "prompt.footer.status" })`. |
+| `apps/opencode-plugin/tui.tsx` (new), `package.json` | add / change | `exports["./tui"]`: 1.x `api.slots.register` and 2.x `ui.slot({ append: "prompt.footer.status" })`. |
 | `apps/amp-plugin/.plugin-root/index.ts` | change | `amp.experimental?.createStatusItem()`, when present. |
-| `packages/setup/src/statusline.ts` | add | Offer, install and restore the status line for Claude Code, Droid, Copilot CLI and Codex. |
+| `packages/setup/src/statusline.ts` | add | Offer, install and restore the status line for Claude Code, Droid and Copilot CLI. Codex's provider is turned on by the user. |
 | `packages/setup/src/agents.ts`, `machine.ts` | change | Per-agent status-line offer; `SetupState.statusLine` records the original value. |
-| `apps/gemini/.plugin-root/hooks/hooks.json`, `apps/copilot/.plugin-root/hooks/…` | add | After a tool runs: `pdd-kit tool progress show --if-changed --format hook-<agent>`. |
+| `apps/gemini/.plugin-root/hooks/hooks.json`, `apps/copilot/.plugin-root/com.github.copilot/hooks/hooks.json` | add | After a tool runs: `pdd-kit tool progress hook <agent>`. |
 | `apps/skills/core/{pdd-kit-manual,pdd-setup,pdd-plan,pdd-prove,pdd-ship}/SKILL.md` | change | One `progress record` line at each step; then `npm run sync:skill-copies`. |
 | `packages/core/test/progress/*.test.ts`, `apps/*/test/*` | add | Vertical slices from §8. |
 | `docs/agent-guides/core.md`, `agent-integrations.md`, `apps/*/README.md` | change | The progress record, the status line per agent, how to turn it off, and the single-user limitation. |
@@ -154,8 +154,11 @@ record_step(project: ProjectRoot, claim: StepClaim): Result<Progress, StepRefuse
 
 show_progress(project: ProjectRoot, format: Line | Checklist | Json | Hook(agent), width?: number): string
 // Guarantee: renders the recorded progress without changing it.
-// CLI:  pdd-kit tool progress show [--format line|checklist|json|hook-gemini|hook-copilot] [--width N] [--if-changed]
-//       Status-line mode: reads the agent's JSON from stdin when present, takes the project from its cwd field.
+// CLI:  pdd-kit tool progress show [--format line|checklist|json] [--width N]
+//       pdd-kit tool progress status-line <claude|copilot|droid>: an agent's statusLine command. Reads the agent's JSON
+//         from stdin, takes the project from it, runs the status line setup found first, then prints PDD Kit's line.
+//       pdd-kit tool progress hook <gemini|copilot>: an after-tool hook. Prints the agent's message only when the line
+//         changed in that session.
 
 watch_progress(project: ProjectRoot, onChange: (p: Progress) => void): Disposable
 // Guarantee: calls onChange after each committed write to the record (for Atomic, Pi, OpenCode, Amp).
@@ -212,8 +215,9 @@ WaitingOn = "agent" | "reviewers" | "attackers" | "you" | "tools"   -- derived f
 ```text
 pdd-kit tool progress record refunds plan.review --try 2     # record_step   → 0 | 1 refused | 2 usage
 pdd-kit tool progress show --format line                     # show_progress → 0
-pdd-kit tool progress show --format hook-gemini --if-changed # show_progress → JSON {systemMessage} or nothing
-MCP (pdd-kit mcp, Codex only): tool "progress_status" with _meta["openai/ui"].entrypoints[{type:"statusline", resourceUri:"ui://pdd-kit/progress"}]
+pdd-kit tool progress status-line claude                     # show_progress → the original status line, then PDD Kit's
+pdd-kit tool progress hook gemini                            # show_progress → {"systemMessage": line} or {}
+MCP (pdd-kit mcp): tool "pdd_status" with _meta["openai/ui"].entrypoints[{type:"statusline", resourceUri:"ui://pdd-kit/statusline"}]
 ```
 
 ### 5.3 Data Model / Schema
@@ -283,14 +287,14 @@ The checklist opens on what's happening now and what's next, and every step carr
 | --- | --- | --- |
 | Atomic, Pi | `setStatus` in the footer, with the eight-mark stepper; `/pdd-status` opens the checklist as an overlay (`ctx.ui.custom`, `overlay: true`) that says "Esc to close" | `watch_progress` + `tool_execution_end` + `session_start` (statuses reset on reload) |
 | OpenCode 2.x / 1.x | `ui.slot({ append: "prompt.footer.status" })` / `api.slots.register` | reactive signal fed by `watch_progress` |
-| Amp | `amp.experimental?.createStatusItem().update({ text })` | `tool.result`, `session.start` |
-| Claude Code, Copilot CLI | user `statusLine` → `pdd-kit tool progress show --format line` | per assistant message; `refreshInterval: 5` |
-| Droid | user `statusLine` (no timer) | on its snapshot changes; may lag while idle |
-| Codex | experimental MCP status-line provider (user turns on the flag, then picks it in `/statusline`) | 1 s |
-| Gemini CLI, Copilot CLI | hook after a tool → `show --if-changed` | only when the step changed, keyed by session id |
-| Kiro, any other | `record_step`'s stdout in the chat; `show` on demand | each record |
+| Amp | `amp.experimental?.createStatusItem().update({ text })` | `watch_progress`, `session.start`, `tool.result`, `agent.end` |
+| Claude Code, Copilot CLI | user `statusLine` → `pdd-kit tool progress status-line <agent>` | per event; `refreshInterval: 5` (seconds) |
+| Droid | user `statusLine` → `pdd-kit tool progress status-line droid` (no timer) | on its snapshot changes, after each model response; lags while idle |
+| Codex | experimental MCP status-line provider `pdd_status` (user turns on `tui_extensions_statusline`, restarts, then picks it in `/statusline`; it replaces Codex's built-in footer items) | 1 s |
+| Gemini CLI, Copilot CLI | after-tool hook → `pdd-kit tool progress hook <agent>`: Gemini `systemMessage`, Copilot `{"type":"progress"}` line | only when the line changed, keyed by session id |
+| Kiro, any other | `record_step`'s stdout in the chat; `show` on demand (a Kiro power hook's output reaches only the model) | each record |
 
-**Status-line coexistence:** if the agent already has a status line, setup writes `~/.pdd-kit/statusline/<agent>.mjs`. That script reads stdin once, runs the original command and PDD Kit's, and prints PDD Kit's line under theirs. It starts the original command only through `program-launch.ts` (bash with `--norc --noprofile`, AGENTS.md). Setup records the original setting in `SetupState.statusLine[agent]`.
+**Status-line coexistence:** if the agent already has a status line, setup writes its command to `~/.pdd-kit/statusline/<agent>.json`. `pdd-kit tool progress status-line <agent>` reads stdin once, runs that command with the same stdin, and prints PDD Kit's line under its output. It starts the original command only through `program-launch.ts` (bash with `--norc --noprofile`, AGENTS.md). Setup records the original setting in `SetupState.statusLine[agent]`.
 
 ## 6. Alternatives Considered
 
@@ -340,15 +344,15 @@ Each item is one vertical red-green-refactor slice through a public door.
 
 **Phase 4: opt-in status lines (Claude Code, Droid, Copilot CLI).**
 15. Setup asks; "no" writes nothing; `--dry-run` prints the edit.
-16. Existing status line → wrapper prints both; uninstall restores the original byte for byte.
-17. Checked against each agent at a named release (AGENTS.md, "Check each agent's format against the agent"): Claude Code statusLine JSON, Droid `statusLine` (v1.31.0), Copilot CLI `statusLine` (1.0.109, `copilot help config`).
+16. Existing status line → wrapper prints both; uninstall restores the original statusLine value.
+17. Checked against each agent at a named release (AGENTS.md, "Check each agent's format against the agent"): Claude Code 2.1.341 `statusLine` (a plugin can't set it), Droid 1.32.4 `statusLine` (`droid statusline-probe`), Copilot CLI 1.0.125 `statusLine` (`copilot help config`).
 
 **Phase 5: OpenCode, Amp, Codex, Gemini and Copilot hooks.**
-18. OpenCode 2.x slot and 1.x slot draw the line; checked against v2.5.1 and v1.19.6.
+18. OpenCode 2.x slot and 1.x slot draw the line; checked against v2.5.1 and v1.19.6. OpenCode 1.x reads TUI plugins only from `tui.json`, so setup adds the plugin there too.
 19. Amp: with `createStatusItem` the line updates; without it, nothing breaks.
 20. Codex: `pdd-kit mcp` advertises the provider; with the feature flag off, Codex behaves as before.
 21. Gemini: the after-tool hook prints a `systemMessage` only when the step changed in this session.
-22. Copilot: the hook prints a temporary progress line when the step changes.
+22. Copilot: the hook prints a progress line when the step changes. Copilot 1.0.125 reads an Agent Plugins plugin's hooks only from `com.github.copilot/hooks/hooks.json`, and drops a `temporary` line at the next reply, so the line stays.
 
 **Interactive check:** in Atomic, run a plan on `packages/core/src/null-file.ts` in a scratch copy of the repository. The footer moves through each step, the widget ticks, the approval step reads "Waiting for you", and a `/reload` keeps it all.
 

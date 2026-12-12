@@ -13,6 +13,7 @@ export const agentVariablesScript = "agent-variables.mjs";
 export const launcherScripts = ["pdd-kit.mjs", "pdd-kit-mcp.mjs", agentVariablesScript];
 export const mcpStartScripts = ["pdd-kit-mcp", "pdd-kit-mcp.cmd"];
 export const sessionHookScripts = ["session-env", "session-env.cmd", "session-env.mjs"];
+export const progressHookScripts = ["progress-hook", "progress-hook.cmd", "progress-hook.mjs"];
 /** A plugin that carries copies of the core skills, what else it carries from the launcher's folder, and its agent's variables. */
 export interface Plugin {
   readonly root: string;
@@ -22,6 +23,8 @@ export interface Plugin {
   readonly mcpStartScripts?: boolean;
   /** Runs the session-start hook. */
   readonly sessionHook?: boolean;
+  /** Runs the after-tool hook that shows the person verification progress, through `pdd-kit tool progress hook`. */
+  readonly progressHook?: boolean;
   /** The variable in which the agent names the project folder, for an agent that starts the MCP server in another folder. */
   readonly projectDirVariable?: string;
   /** The variable that names the file the agent reads the session's environment from. */
@@ -32,9 +35,9 @@ export const plugins: readonly Plugin[] = [
   { root: "apps/amp-plugin/.plugin-root" },
   { root: "apps/claude-code-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, projectDirVariable: "CLAUDE_PROJECT_DIR", envFileVariable: "CLAUDE_ENV_FILE" },
   { root: "apps/codex/.plugin-root" },
-  { root: "apps/copilot/.plugin-root", mcpLauncher: true, projectDirVariable: "COPILOT_SESSION_CWD" },
+  { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD" },
   { root: "apps/droid-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, envFileVariable: "CLAUDE_ENV_FILE" },
-  { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true },
+  { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true, progressHook: true },
   { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true },
 ];
 
@@ -42,6 +45,7 @@ export const pluginsWithSkillCopies = plugins.map((plugin) => plugin.root);
 export const pluginsWithMcpLauncher = plugins.filter((plugin) => plugin.mcpLauncher).map((plugin) => plugin.root);
 export const pluginsWithMcpStartScripts = plugins.filter((plugin) => plugin.mcpStartScripts).map((plugin) => plugin.root);
 export const pluginsWithSessionHook = plugins.filter((plugin) => plugin.sessionHook).map((plugin) => plugin.root);
+export const pluginsWithProgressHook = plugins.filter((plugin) => plugin.progressHook).map((plugin) => plugin.root);
 
 const variables = (names: (string | undefined)[]) => `[${distinctNames(names.filter((name): name is string => name !== undefined)).map((name) => JSON.stringify(name)).join(", ")}]`;
 
@@ -88,9 +92,12 @@ export function syncSkillCopies(): void {
   for (const plugin of pluginsWithSessionHook) {
     for (const script of sessionHookScripts) copyScript(plugin, script);
   }
+  for (const plugin of pluginsWithProgressHook) {
+    for (const script of progressHookScripts) copyScript(plugin, script);
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   syncSkillCopies();
-  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.map(printedPath).join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.map(printedPath).join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.map(printedPath).join(", ")}, and the session-start hook into ${pluginsWithSessionHook.map(printedPath).join(", ")}.`);
+  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.map(printedPath).join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.map(printedPath).join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.map(printedPath).join(", ")}, the session-start hook into ${pluginsWithSessionHook.map(printedPath).join(", ")}, and the progress hook into ${pluginsWithProgressHook.map(printedPath).join(", ")}.`);
 }

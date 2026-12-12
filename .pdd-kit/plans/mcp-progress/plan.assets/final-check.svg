@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="770" height="195" viewBox="0 0 770 195" role="img" aria-labelledby="title desc">
+  <title id="title">A withdrawal before the final check causes a retry</title>
+  <desc id="desc">Top row: the client withdraws A before the server checks the request number. It retries and writes the neutral line. Bottom row: after the check, a withdrawal does not change the reply.</desc>
+  <rect width="770" height="195" fill="white"/>
+  <g font-family="sans-serif" font-size="16" fill="#222">
+    <text x="16" y="25" font-weight="bold">The client withdraws A before the final check</text>
+    <text x="16" y="119" font-weight="bold">The client withdraws A after the final check</text>
+    <g fill="#e5eef9" stroke="#294f77">
+      <rect x="16" y="39" width="130" height="46" rx="6"/><rect x="180" y="39" width="142" height="46" rx="6"/><rect x="356" y="39" width="172" height="46" rx="6"/><rect x="562" y="39" width="192" height="46" rx="6"/>
+      <rect x="16" y="133" width="130" height="46" rx="6"/><rect x="180" y="133" width="142" height="46" rx="6"/><rect x="356" y="133" width="172" height="46" rx="6"/><rect x="562" y="133" width="192" height="46" rx="6"/>
+    </g>
+    <g text-anchor="middle">
+      <text x="81" y="68">Read A</text><text x="251" y="68">Withdraw A</text><text x="442" y="68">Check: retry</text><text x="658" y="68">Write neutral line</text>
+      <text x="81" y="162">Read A</text><text x="251" y="162">Check: accept</text><text x="442" y="162">Withdraw A</text><text x="658" y="162">Write A’s line</text>
+      <text x="163" y="68">→</text><text x="339" y="68">→</text><text x="545" y="68">→</text>
+      <text x="163" y="162">→</text><text x="339" y="162">→</text><text x="545" y="162">→</text>
+    </g>
+  </g>
+</svg>

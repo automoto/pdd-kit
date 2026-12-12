@@ -212,10 +212,18 @@ PDD Kit proves these languages in-place, directly in the code you already have:
 | **Droid** | Adds the PDD Kit marketplace and installs the `pdd-kit` plugin for your user. | `droid plugin list` | [README](apps/droid-plugin/README.md) |
 | **Gemini CLI** | Links the PDD Kit extension. | `gemini extensions list` | [README](apps/gemini/README.md) |
 | **Kiro CLI** | On macOS and Linux, installs the PDD Kit power. | `ls ~/.kiro/powers/installed/pdd-kit` | [README](apps/kiro-cli/README.md) |
-| **OpenCode** | Adds the PDD Kit plugin to the `plugin` list in `~/.config/opencode/opencode.json`. | That `plugin` list | [README](apps/opencode-plugin/README.md) |
+| **OpenCode** | Adds the PDD Kit plugin to the `plugin` lists in `~/.config/opencode/opencode.json` and `tui.json`. | Those `plugin` lists | [README](apps/opencode-plugin/README.md) |
 | **Amp** | Links the PDD Kit plugin into `~/.config/amp/plugins/pdd-kit`, and adds the `pldb` MCP server unless Amp already has one. | `amp plugins list` | [README](apps/amp-plugin/README.md) |
 
 In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout.
+
+While a verification runs, each agent shows where it stands, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts`:
+
+- **Atomic, Pi, OpenCode and Amp** show it under the prompt by themselves.
+- **Claude Code, Copilot CLI and Droid** show it in their status line, which `pdd-kit setup` adds to your settings only after you say yes. In a script, pass `--status-line yes`.
+- **Codex** shows it once you turn on its experimental status line and pick PDD Kit in `/statusline`; see the [Codex guide](apps/codex/README.md).
+- **Gemini CLI and Copilot CLI** also print it in the chat each time it changes.
+- **Kiro CLI** prints it in the chat at each step.
 
 ## How it works
 

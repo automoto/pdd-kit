@@ -8,15 +8,17 @@ import { Value } from "typebox/value";
 import { resolveProjectRoot } from "../project-root.ts";
 import { astGrepParams, astGrepTool, globBase, runAstGrep, ToolError, type AstGrepParams } from "../tools/ast-grep.ts";
 import { insideFolder, negotiateVersion } from "./protocol-rules.ts";
+import { codexFolder, progressReader, statusLineUri, statusResource, statusText, statusTool, statusTree } from "./status-line.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * `pdd-kit mcp`: a Model Context Protocol server on stdin and stdout that serves `ast_grep` to an agent that has no
- * extension API, with the parameters and text the native tool has.
+ * extension API, with the parameters and text the native tool has, and PDD Kit's status line to Codex's footer.
  *
- * Hand-written rather than built on the MCP SDK: it serves one tool over one transport, so it needs initialize and
- * version negotiation, ping, tools/list, tools/call, cancellation and roots, and nothing the SDK's 10 MB of schema,
- * telemetry and HTTP code adds to every agent session's startup. The SDK's own client checks it in the tests.
+ * Hand-written rather than built on the MCP SDK: it serves two tools and one resource over one transport, so it needs
+ * initialize and version negotiation, ping, tools/list, tools/call, resources/list and resources/read, cancellation and
+ * roots, and nothing the SDK's 10 MB of schema, telemetry and HTTP code adds to every agent session's startup. The SDK's
+ * own client checks it in the tests.
  */
 
 /** The protocol versions this server speaks, newest first: a client asking for one gets it, any other gets the newest. */
@@ -161,6 +163,7 @@ export async function runMcpServer({
   const awaitingClient = new Map<Id, { resolve: (result: any) => void; reject: (error: Error) => void }>();
   const running = new Map<Id, AbortController>();
   const handling = new Set<Promise<void>>();
+  const progressOf = progressReader(log);
 
   /** Sends a request to the client and settles with its answer, or rejects when none comes within `waitMs`. */
   const ask = (method: string, params: unknown, waitMs: number): Promise<any> => {
@@ -210,7 +213,54 @@ export async function runMcpServer({
     );
   };
 
+  /**
+   * Runs `check` against the client's latest roots: the fence it gets is undefined for a client without the roots
+   * capability, and empty for one that has listed no local folder. It waits for the latest roots request's answer first,
+   * and checks again when a roots request began while it ran, since that request withdrew the roots it checked against.
+   */
+  async function withLatestRoots<T>(check: (fenced: string[] | undefined) => Promise<T>): Promise<T> {
+    if (clientCapabilities.roots && !roots) refreshRoots();
+    for (;;) {
+      const pending = roots;
+      if (pending) await pending;
+      // Waiting for the latest roots request means waiting again when a newer one replaced it meanwhile.
+      if (pending !== roots) continue;
+      const asked = rootsAsked;
+      const result = await check(fence);
+      if (asked === rootsAsked) return result;
+    }
+  }
+
+  /** Both the folder and its progress file are literal paths, not ast_grep search patterns. */
+  const progressIn = (folderOf: () => string | undefined) => !initialized ? undefined : withLatestRoots(async fenced => {
+    const folder = folderOf();
+    if (folder === undefined || fenced?.length === 0) return undefined;
+    return progressOf(folder, async path => {
+      if (fenced === undefined) return true;
+      const real = await realPathOf(resolve(path));
+      return real !== undefined && fenced.some(root => isWithin(real, root));
+    });
+  });
+
+  /** The status line of the workspace: the client's first root, else the folder the server started in outside a plugin. */
+  async function statusCall(id: Id): Promise<Response> {
+    return ok(id, { content: [{ type: "text", text: statusText(await progressIn(() => workspace)) }] });
+  }
+
+  /**
+   * The status line as the one resource Codex accepts, for the thread's project folder, else the workspace. It never
+   * answers with an error, which would stop Codex reading until the person picks the line again; another resource is
+   * simply not there.
+   */
+  async function readResource(id: Id, params: any): Promise<Response> {
+    if (params?.uri !== statusLineUri) return ok(id, { contents: [] });
+    const thread = codexFolder(params);
+    const view = await progressIn(() => thread ?? workspace);
+    return ok(id, { contents: [{ uri: statusLineUri, mimeType: "application/json", text: JSON.stringify(statusTree(view)) }] });
+  }
+
   async function callTool(id: Id, params: any): Promise<Response | undefined> {
+    if (params?.name === statusTool.name) return statusCall(id);
     if (params?.name !== astGrepTool.name) return failure(id, errorCodes.invalidParams, `Unknown tool: ${String(params?.name)}`);
     const args = params.arguments ?? {};
     if (!Value.Check(astGrepParams, args)) {
@@ -221,27 +271,17 @@ export async function runMcpServer({
     running.set(id, controller);
     const refused = (text: string) => controller.signal.aborted ? undefined : toolFailure(id, text);
     try {
-      if (clientCapabilities.roots && !roots) refreshRoots();
       const call = args as AstGrepParams;
-      let admitted: { fenced: string[] | undefined; base: string } | undefined;
-      while (admitted === undefined) {
-        const pending = roots;
-        if (pending) await pending;
-        // Waiting for the latest roots request means waiting again when a newer one replaced it meanwhile.
-        if (pending !== roots) continue;
-        const asked = rootsAsked;
-        const fenced = fence;
-        if (fenced?.length === 0) {
-          return refused("ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one.");
-        }
+      const admitted = await withLatestRoots(async fenced => {
+        if (fenced?.length === 0) return { refusal: "ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one." };
         const base = workspace ?? await folderOfAbsolutePaths(call.paths, cwd);
         const outside = fenced && await pathOutside(call.paths, base, fenced);
         if (fenced && outside !== undefined) {
-          return refused(`ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.`);
+          return { refusal: `ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.` };
         }
-        // A roots request that began while the paths were checked withdrew the roots they were checked against.
-        if (asked === rootsAsked) admitted = { fenced, base };
-      }
+        return { fenced, base };
+      });
+      if (admitted.refusal !== undefined) return refused(admitted.refusal);
       const { fenced, base } = admitted;
       const result = await runAstGrep(call, { cwd: base, signal: controller.signal, ...fenced ? { roots: fenced } : {} });
       return controller.signal.aborted ? undefined : ok(id, { content: result.content });
@@ -285,7 +325,7 @@ export async function runMcpServer({
         const requested = message.params?.protocolVersion;
         return ok(id, {
           protocolVersion: typeof requested === "string" ? negotiateVersion(protocolVersions, requested) : protocolVersions[0],
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: "pdd-kit", title: "PDD Kit", version: serverVersion },
           instructions: [astGrepTool.promptSnippet, ...astGrepTool.promptGuidelines].join("\n"),
         });
@@ -300,10 +340,16 @@ export async function runMcpServer({
             description: astGrepTool.description,
             inputSchema: astGrepTool.parameters,
             annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-          }],
+          }, statusTool],
         });
       case "tools/call":
         return callTool(id, message.params);
+      case "resources/list":
+        return ok(id, { resources: [statusResource] });
+      case "resources/templates/list":
+        return ok(id, { resourceTemplates: [] });
+      case "resources/read":
+        return readResource(id, message.params);
       default:
         return failure(id, errorCodes.methodNotFound, `Method not found: ${message.method}`);
     }

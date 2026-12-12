@@ -9,6 +9,7 @@ import { AgentProgram, machineFor, readState, writeState, type Machine } from ".
 import { findProgram, present, readRegularFile, realPathAsStored, runProgram } from "./programs.ts";
 import { foldersBetween, isMarkFor, safeFolder } from "./removal-rules.ts";
 import { printedPath } from "./printed-path.ts";
+import { listedStatusLine, restoreStatusLine } from "./status-line.ts";
 
 /** Where a command prints, and how it asks the person a question: undefined when no one is there to answer. */
 export interface UninstallIo {
@@ -254,8 +255,15 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   const shownCopy = copy === undefined ? undefined : identity(mine.app!, recordFile(mine.app!));
   const purged = purge && safeToRemove(data, machine) ? purgePlan(data, mine.app !== undefined) : { remove: [], keep: [] };
   const shownPurge = new Map(purged.remove.map(path => [path, purgedIdentity(path)]));
+  const listedState = readState(machine);
+  // Each status line uninstall lists, bound to setup's record of it and the settings file it names, as they are now.
+  const listedStatusLines = new Map(agents.flatMap(agent => {
+    const listed = listedStatusLine(agent, listedState);
+    return listed === undefined ? [] : [[agent.id, listed] as const];
+  }));
   io.out("Uninstall removes:\n");
   for (const { agent, file } of found) if (file) io.out(`  PDD Kit's ${agent.label} integration, if setup made it\n`);
+  for (const listed of listedStatusLines.values()) io.out(`  ${listed.line}\n`);
   for (const file of mine.files) io.out(`  ${file}\n`);
   if (mine.pathEntry) io.out(`  ${mine.pathEntry} from your PATH\n`);
   if (copy) io.out(`  the files PDD Kit's installer put in ${mine.app} (${sized(copy.bytes)})\n`);
@@ -276,7 +284,12 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
     for (const { agent, file } of found) {
       if (file === undefined) continue;
       io.out(`${agent.label}:\n`);
-      agent.uninstall(new AgentProgram(machine, file, agent.program), machine, readState(machine));
+      agent.uninstall(new AgentProgram(machine, file, agent.program), machine, listedState);
+    }
+    for (const agent of agents) {
+      if (!listedStatusLines.has(agent.id)) continue;
+      io.out(`${agent.label}'s status line:\n`);
+      restoreStatusLine(agent, machine, listedState, listedStatusLines.get(agent.id)?.binding);
     }
     io.out("\nDry run: nothing changed.\n");
     return 0;
@@ -331,6 +344,20 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
     save();
   }
   save();
+  // The status lines setup added are put back after the integrations, whether or not each agent's command is still here.
+  for (const agent of agents) {
+    if (listedStatusLine(agent, state) === undefined) continue;
+    io.out(`Putting back ${agent.label}'s status line\n`);
+    let outcome: Outcome;
+    try {
+      outcome = restoreStatusLine(agent, machine, state, listedStatusLines.get(agent.id)?.binding)!;
+    } catch (error) {
+      outcome = { ok: false, why: (error as Error).message };
+    }
+    if (outcome.ok) io.out(`  ${outcome.done}\n`);
+    else problems.push(`${agent.label}: ${outcome.why}`);
+    save();
+  }
   // A command or folder stays when an agent still holds PDD Kit, so the person can run uninstall again after fixing it.
   if (problems.length) {
     io.err(`\nUninstall stopped before removing the pdd-kit command:\n${problems.map(problem => `  ${problem}`).join("\n")}\nFix these, then run pdd-kit uninstall again.\n`);

@@ -252,7 +252,7 @@ export function toolUsage(backends: readonly ProofBackend[] = registry, singleBa
     { term: "backend <file>…", description: whichSummary },
     { term: "plan check <plan.md>…", description: planCheckHelp.summary },
     { term: "env [--shell sh|powershell]", description: envHelp.summary },
-    { term: "progress {record|plans|show}", description: progressSummary },
+    { term: "progress {record|plans|show|status-line|hook}", description: progressSummary },
   ];
 
   const backendLines: string[] = [];

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { astGrepTool } from "@githubnext/pdd-kit-core";
 
 import { temporary } from "../../../packages/core/test/support/hermetic.ts";
+import { eventually } from "../../../packages/core/test/support/eventually.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { bundledSkills, description } from "../.plugin-root/index.ts";
 
@@ -20,10 +21,12 @@ const coreSkillNames = readdirSync(coreSkills, { withFileTypes: true })
 const workspace = temporary("pdd-kit-amp-");
 after(() => rmSync(workspace, { recursive: true, force: true }));
 
-/** A stand-in for Amp's plugin API: it records what the plugin registers. */
-function fakeAmp(workspaceRoot: string | null) {
+/** A stand-in for Amp's plugin API: it records what the plugin registers, and keeps its status items when `statusItems` is given. */
+function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; removed: boolean }[]) {
   const tools: any[] = [];
   const skills: string[] = [];
+  const handlers = new Map<string, () => void>();
+  const disposers: (() => void)[] = [];
   const subscription = { unsubscribe() {} };
   const amp = {
     system: { workspaceRoot: workspaceRoot === null ? null : { fsPath: workspaceRoot }, cacheDirectory: join(workspace, "never-written") },
@@ -31,8 +34,31 @@ function fakeAmp(workspaceRoot: string | null) {
     logger: { log() {} },
     registerTool: (definition: any) => { tools.push(definition); return subscription; },
     registerSkill: async ({ path }: { path: string }) => { skills.push(path); return subscription; },
+    on: (event: string, handler: () => void) => { handlers.set(event, handler); return subscription; },
+    onDispose: (callback: () => void) => { disposers.push(callback); return subscription; },
+    ...statusItems === undefined ? {} : {
+      experimental: {
+        createStatusItem: () => {
+          const item: { text?: string; removed: boolean } = { removed: false };
+          statusItems.push(item);
+          return { update: ({ text }: { text: string }) => { item.text = text; }, unsubscribe: () => { item.removed = true; } };
+        },
+      },
+    },
   };
-  return { amp, tools, skills };
+  return { amp, tools, skills, events: () => [...handlers.keys()], fire: (event: string) => handlers.get(event)!(), dispose: () => { for (const callback of disposers) callback(); } };
+}
+
+/** A project folder with a progress record of one plan at `step`. */
+function projectAt(name: string, step?: string): { folder: string; record(step: string): void } {
+  const folder = join(workspace, name);
+  mkdirSync(join(folder, ".pdd-kit", "state"), { recursive: true });
+  const record = (at: string) => writeFileSync(join(folder, ".pdd-kit", "state", "progress.json"), JSON.stringify({
+    version: 1, setup: [], active: { kind: "plan", slug: "refunds" },
+    plans: [{ slug: "refunds", step: at, tries: { review: 0, attack: 0 }, backends: [], history: [{ step: at, at: "2026-12-11T10:00:00.000Z" }] }],
+  }));
+  if (step !== undefined) record(step);
+  return { folder, record };
 }
 
 test("the description is a static string Amp can show: at most 300 characters", () => {
@@ -64,4 +90,40 @@ test("ast_grep searches the workspace Amp has open", { skip: needsNativeAddon },
   await pddKit(host.amp as never);
   const text = await host.tools[0].execute({ pat: "export function $NAME($$$): $RET { $$$ }", paths: ["lib.ts"] }, { signal: new AbortController().signal });
   assert.match(text, /first/);
+});
+
+test("the status line shows the project's verification progress, follows its record after a tool runs, and goes at unload", async t => {
+  const project = projectAt("progress", "plan.spec");
+  const items: { text?: string; removed: boolean }[] = [];
+  const host = fakeAmp(project.folder, items);
+  await pddKit(host.amp as never);
+  assert.deepEqual(items, [{ text: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", removed: false }]);
+  project.record("plan.check");
+  host.fire("tool.result");
+  await eventually(() => items[0]!.text?.includes("Checking the contracts"), { signal: t.signal });
+  assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
+  host.dispose();
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.removed, true, "unloading the plugin removes its status item");
+});
+
+test("a project with no progress record shows no status item until a record appears", async t => {
+  const project = projectAt("progress-later");
+  const items: { text?: string; removed: boolean }[] = [];
+  const host = fakeAmp(project.folder, items);
+  t.after(host.dispose);
+  await pddKit(host.amp as never);
+  host.fire("session.start");
+  host.fire("agent.end");
+  assert.equal(items.length, 0);
+  project.record("plan.spec");
+  await eventually(() => items[0]?.text, { signal: t.signal });
+  assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", "the record's watch draws it with no event from Amp");
+});
+
+test("an Amp without the experimental status items still loads the plugin and listens for nothing", async () => {
+  const host = fakeAmp(projectAt("progress-no-api", "plan.spec").folder);
+  await pddKit(host.amp as never);
+  assert.equal(host.tools.length, 1);
+  assert.deepEqual(host.events(), []);
 });

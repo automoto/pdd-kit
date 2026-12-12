@@ -1,11 +1,13 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { jsonLike, writeAtomically } from "./json-file.ts";
 import { AgentProgram, type Machine, saveState, type SetupState, sha256 } from "./machine.ts";
 import { addStep, type Holder, keptPlugins, listsOurPlugin, namedHolder, removeStep } from "./marketplace-rules.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
 import { printedPath } from "./printed-path.ts";
+import type { StatusLine } from "./status-line.ts";
 
 /** How one agent's step ended: done, with what changed, or failed, with why. */
 export type Outcome = { ok: true; done: string } | { ok: false; why: string };
@@ -30,6 +32,8 @@ export interface Agent {
   readonly afterwards?: string;
   /** For an agent that installs PDD Kit's plugin from a marketplace: how setup reads, adds and refreshes it. */
   readonly marketplace?: Marketplace;
+  /** For an agent whose own settings take a status line command: how setup adds PDD Kit's, after a yes. */
+  readonly statusLine?: StatusLine;
   install(program: AgentProgram, machine: Machine, state: SetupState): Outcome;
   uninstall(program: AgentProgram, machine: Machine, state: SetupState): Outcome;
 }
@@ -280,43 +284,64 @@ function kiroHolder(machine: Machine, state: SetupState): Holder | "stopped" {
 /** What setup and uninstall say of a power a run stopped around a Kiro CLI command may have left. */
 const kiroStopped = "an earlier setup or uninstall stopped while it changed Kiro CLI's power named pdd-kit, so setup can't tell whether this one is PDD Kit's. If it is, remove it with `kiro-cli powers uninstall pdd-kit`";
 
-/** A JSON file's text with its own indentation, line endings and final newline, so an edit changes only what it must. */
-function jsonLike(original: string, value: unknown): string {
-  const indent = /^[ \t]+(?=")/m.exec(original)?.[0] ?? "  ";
-  const newline = original.includes("\r\n") ? "\r\n" : "\n";
-  const text = JSON.stringify(value, null, indent).replace(/\n/g, newline);
-  return original === "" || /\r?\n$/.test(original) ? `${text}${newline}` : text;
-}
+type OpenCodeFile = { path: string; text: string; config: Record<string, unknown>; key: "plugin" | "plugins" };
 
-function writeAtomically(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const staged = `${path}.${process.pid}.tmp`;
-  writeFileSync(staged, text);
-  renameSync(staged, path);
-}
+const openCodeEntry = (machine: Machine) => pathToFileURL(integration(machine, "opencode-plugin")).href;
 
-/** OpenCode loads a plugin from a folder named by a file URL in the plugin list of its global config. */
-function openCodeConfig(machine: Machine): { path: string; text: string; config: Record<string, unknown> } | Outcome {
+/**
+ * OpenCode loads a plugin from a folder named by a file URL in the plugin list of its global config, opencode.json.
+ * OpenCode 1.x's terminal UI reads its own plugin list, in tui.json, so the plugin's part that draws in it is listed
+ * there too. OpenCode 2 moves tui.json's list into its own cli.json, under plugins, so uninstall removes the URL from
+ * there as well. Setup edits no file's .jsonc form: for opencode.json that fails the step, and for tui.json setup names
+ * the URL to add.
+ */
+function openCodeConfig(machine: Machine, name: "opencode" | "tui" | "cli"): OpenCodeFile | { jsonc: string } | Failure {
   const folder = join(machine.configHome, "opencode");
-  const path = join(folder, "opencode.json");
+  const path = join(folder, `${name}.json`);
+  const key = name === "cli" ? "plugins" : "plugin";
   let text = "";
   try {
     text = readFileSync(path, "utf8");
-  } catch {
-    if (present(join(folder, "opencode.jsonc"))) {
-      return failed(`OpenCode's settings are in ${join(folder, "opencode.jsonc")}, which setup doesn't edit; add ${pathToFileURL(integration(machine, "opencode-plugin")).href} to its plugin list`);
+  } catch (error) {
+    // Only a file that isn't there gets a new one: setup never writes over one it can't read.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return failed(`couldn't read ${printedPath(path)}: ${(error as Error).message}`);
+    const jsonc = join(folder, `${name}.jsonc`);
+    if (present(jsonc)) {
+      if (name !== "opencode") return { jsonc };
+      return failed(`OpenCode's settings are in ${jsonc}, which setup doesn't edit; add ${openCodeEntry(machine)} to its plugin list`);
     }
-    return { path, text: "", config: { $schema: "https://opencode.ai/config.json" } };
+    return { path, text: "", config: { $schema: `https://opencode.ai/${name === "tui" ? "tui" : "config"}.json` }, key };
   }
   try {
     const config = JSON.parse(text) as unknown;
     if (typeof config !== "object" || config === null || Array.isArray(config)) return failed(`${path} doesn't hold a JSON object`);
-    const plugins = (config as Record<string, unknown>).plugin;
-    if (plugins !== undefined && !Array.isArray(plugins)) return failed(`the plugin entry in ${path} isn't a list`);
-    return { path, text, config: config as Record<string, unknown> };
+    const plugins = (config as Record<string, unknown>)[key];
+    if (plugins !== undefined && !Array.isArray(plugins)) return failed(`the ${key} entry in ${path} isn't a list`);
+    return { path: realPath(path), text, config: config as Record<string, unknown>, key };
   } catch {
     return failed(`${path} isn't valid JSON; fix it, then run setup again`);
   }
+}
+
+/** Adds PDD Kit's plugin to the plugin list in `file` unless it is there; whether it wasn't. */
+function addOpenCodePlugin(machine: Machine, file: OpenCodeFile): boolean {
+  const entry = openCodeEntry(machine);
+  const plugins = (file.config[file.key] as unknown[] | undefined) ?? [];
+  if (listsOurPlugin(plugins.map(plugin => plugin === entry))) return false;
+  machine.say(`  ${machine.dryRun ? "would add" : "adding"} ${entry} to the plugin list in ${printedPath(file.path)}`);
+  if (!machine.dryRun) writeAtomically(file.path, jsonLike(file.text, { ...file.config, [file.key]: [...plugins, entry] }));
+  return true;
+}
+
+/** Removes PDD Kit's plugin from the plugin list in `file`; whether it was there. */
+function removeOpenCodePlugin(machine: Machine, file: OpenCodeFile): boolean {
+  const entry = openCodeEntry(machine);
+  const plugins = (file.config[file.key] as unknown[] | undefined) ?? [];
+  const ours = plugins.map(plugin => plugin === entry);
+  if (!listsOurPlugin(ours)) return false;
+  machine.say(`  ${machine.dryRun ? "would remove" : "removing"} ${entry} from the plugin list in ${printedPath(file.path)}`);
+  if (!machine.dryRun) writeAtomically(file.path, jsonLike(file.text, { ...file.config, [file.key]: keptPlugins(ours).map(at => plugins[at]) }));
+  return true;
 }
 
 const ampLink = (machine: Machine) => join(machine.configHome, "amp", "plugins", "pdd-kit");
@@ -344,6 +369,10 @@ function ampPldb(machine: Machine): unknown {
   }
 }
 
+/** Every 5 seconds, or as often as the status line the agent had: its refresh interval, in seconds. */
+const refreshEvery = (original: Record<string, unknown> | undefined) =>
+  typeof original?.refreshInterval === "number" ? Math.min(original.refreshInterval, 5) : 5;
+
 /** Every agent setup knows, in the order it sets them up. */
 export const agents: readonly Agent[] = [
   {
@@ -369,6 +398,13 @@ export const agents: readonly Agent[] = [
     check: "claude plugin details pdd-kit@pdd-kit",
     afterwards: "Restart Claude Code.",
     marketplace: namedMarketplace(jsonListing(market => (market.source === "directory" && typeof market.path === "string" ? market.path : undefined))),
+    // Claude Code runs the command with its shell, in the project's folder, and re-runs it every refreshInterval seconds.
+    statusLine: {
+      settings: machine => join(machine.env.CLAUDE_CONFIG_DIR ? resolve(machine.env.CLAUDE_CONFIG_DIR) : join(machine.home, ".claude"), "settings.json"),
+      // On Windows, Git Bash when it is installed, else PowerShell (https://code.claude.com/docs/en/statusline#windows-configuration).
+      shell: platform => (platform === "win32" ? "bash-or-powershell" : "sh"),
+      setting: (command, original) => ({ ...original, type: "command", command, padding: original?.padding ?? 0, refreshInterval: refreshEvery(original) }),
+    },
     install(program, machine) {
       const market = addMarketplace(program, machine, this);
       if (!("name" in market)) return market;
@@ -425,6 +461,12 @@ export const agents: readonly Agent[] = [
     check: "copilot plugin list",
     afterwards: "Restart Copilot CLI.",
     marketplace: namedMarketplace(jsonListing(market => /^Local: (.+)$/.exec(String(market.source))?.[1])),
+    // Copilot CLI runs the command with Node's shell: /bin/sh, or cmd.exe on Windows.
+    statusLine: {
+      settings: machine => join(machine.env.COPILOT_HOME ? resolve(machine.env.COPILOT_HOME) : join(machine.home, ".copilot"), "settings.json"),
+      shell: platform => (platform === "win32" ? "cmd" : "sh"),
+      setting: (command, original) => ({ ...original, type: "command", command, refreshInterval: refreshEvery(original) }),
+    },
     install(program, machine) {
       const market = addMarketplace(program, machine, this);
       if (!("name" in market)) return market;
@@ -444,6 +486,18 @@ export const agents: readonly Agent[] = [
     check: "droid plugin list",
     afterwards: "Restart Droid.",
     marketplace: droidMarketplace,
+    // Droid runs the command with sh -c and has no timer; beside the agent's own status line it shows one row more.
+    statusLine: {
+      settings: machine => join(machine.home, ".factory", "settings.json"),
+      shell: () => "sh",
+      setting: (command, original) => ({
+        ...original,
+        type: "command",
+        command,
+        padding: original?.padding ?? 0,
+        ...(original ? { maxRows: Math.min(3, (typeof original.maxRows === "number" ? original.maxRows : 1) + 1) } : {}),
+      }),
+    },
     install(program, machine) {
       const market = addMarketplace(program, machine, this);
       if (!("name" in market)) return market;
@@ -548,28 +602,24 @@ export const agents: readonly Agent[] = [
     id: "opencode",
     label: "OpenCode",
     program: "opencode",
-    check: "the plugin list in ~/.config/opencode/opencode.json",
+    check: "the plugin lists in ~/.config/opencode/opencode.json and tui.json",
     afterwards: "Restart OpenCode.",
     install(_program, machine) {
-      const config = openCodeConfig(machine);
-      if ("ok" in config) return config;
-      const entry = pathToFileURL(integration(machine, "opencode-plugin")).href;
-      const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
-      if (listsOurPlugin(plugins.map(plugin => plugin === entry))) return done("already in the plugin list");
-      machine.say(`  ${machine.dryRun ? "would add" : "adding"} ${entry} to the plugin list in ${printedPath(config.path)}`);
-      if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: [...plugins, entry] }));
-      return done("installed");
+      const files = [openCodeConfig(machine, "opencode"), openCodeConfig(machine, "tui")];
+      const problem = files.find(file => "ok" in file);
+      if (problem) return problem as Failure;
+      for (const file of files) {
+        if ("jsonc" in file) machine.say(`  OpenCode's terminal settings are in ${printedPath(file.jsonc)}, which setup doesn't edit; add ${openCodeEntry(machine)} to its plugin list to see verification progress there`);
+      }
+      const added = files.map(file => "path" in file && addOpenCodePlugin(machine, file));
+      return done(added.includes(true) ? "installed" : "already in the plugin list");
     },
     uninstall(_program, machine) {
-      const config = openCodeConfig(machine);
-      if ("ok" in config) return config;
-      const entry = pathToFileURL(integration(machine, "opencode-plugin")).href;
-      const plugins = (config.config.plugin as unknown[] | undefined) ?? [];
-      const ours = plugins.map(plugin => plugin === entry);
-      if (!listsOurPlugin(ours)) return done("nothing to remove");
-      machine.say(`  ${machine.dryRun ? "would remove" : "removing"} ${entry} from the plugin list in ${printedPath(config.path)}`);
-      if (!machine.dryRun) writeAtomically(config.path, jsonLike(config.text, { ...config.config, plugin: keptPlugins(ours).map(at => plugins[at]) }));
-      return done("removed");
+      const files = [openCodeConfig(machine, "opencode"), openCodeConfig(machine, "tui"), openCodeConfig(machine, "cli")];
+      const problem = files.find(file => "ok" in file);
+      if (problem) return problem as Failure;
+      const removed = files.map(file => "path" in file && removeOpenCodePlugin(machine, file));
+      return done(removed.includes(true) ? "removed" : "nothing to remove");
     },
   },
   {

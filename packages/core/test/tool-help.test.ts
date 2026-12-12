@@ -110,6 +110,8 @@ test("every pdd-kit tool command and every backend tool renders the uniform A6 h
     ["progress", "record", ["--try", "--help"], "pdd-kit tool progress record "],
     ["progress", "plans", ["-h"], "pdd-kit tool progress plans "],
     ["progress", "show", ["--help"], "pdd-kit tool progress show "],
+    ["progress", "status-line", ["--help"], "pdd-kit tool progress status-line "],
+    ["progress", "hook", ["-h"], "pdd-kit tool progress hook "],
   ];
   for (const [cmd, name, args, prefix] of topLevel) {
     const result = await helpFor(cmd, name, args);

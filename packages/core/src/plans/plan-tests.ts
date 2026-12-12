@@ -30,7 +30,6 @@ import { tmpdir } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
 
 import { containedWrites, type ContainedWrites } from "../backends/contained-writes.ts";
-import { execProgram, notOnPath, resolveProgram } from "../program-launch.ts";
 import { nodesOfKinds } from "../tools/ast-grep.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
 import { ranTags, testMarkers, testName } from "./fold-shape.ts";
@@ -39,13 +38,9 @@ import {
   canState, commentSyntax, firstPlace, holdsOne, hostedTail, isMarkedAbove, isMissingTest, isTestsFile, isUnknownTest, lastPart, nextPlace,
 } from "./plan-test-rules.ts";
 import { commentsOf, holds, isNote, sentence } from "./promise-comments.ts";
+import { git } from "./repository-root.ts";
 
-/** git's output for `args`, run by the path PATH's absolute folders give it; rejects when git fails or there is none. */
-const git = (args: readonly string[], options: { signal: AbortSignal; maxBuffer?: number }) => new Promise<string>((done, fail) => {
-  const program = resolveProgram("git");
-  if (program === undefined) fail(new Error(notOnPath("git")));
-  else execProgram(program, args, options, (error, stdout) => error ? fail(error) : done(stdout));
-});
+export { repositoryRoot } from "./repository-root.ts";
 
 /** Where a plan's tests are read: its repository, and the folder its relative links start from. */
 export interface TestsPlace {
@@ -404,15 +399,4 @@ async function unannotatedContracts(
     const where = firstPlace(names.map(name => contracted.get(name) ?? ""));
     return where ? [`"${at}": \`${where}\` has a contract with no invariant comments; does it state this invariant? If it does, write the invariant's sentence above the clause that states it, and show the contract in this invariant's fold.`] : [];
   });
-}
-
-/** The root of the git repository a folder is in, or nothing when it is in none. */
-export async function repositoryRoot(dir: string, signal: AbortSignal = new AbortController().signal): Promise<string | undefined> {
-  try {
-    const stdout = await git(["-C", dir, "rev-parse", "--show-toplevel"], { signal });
-    return stdout.trim() || undefined;
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return undefined;
-  }
 }

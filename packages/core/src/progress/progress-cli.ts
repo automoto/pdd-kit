@@ -1,3 +1,4 @@
+import { progressHookHelp, progressStatusLineHelp, runAgentProgress } from "./agent-cli.ts";
 import { evidenceRefusal } from "./evidence.ts";
 import { applyClaim, changeProgress, claimRefusal, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
@@ -83,10 +84,11 @@ export const progressSummary = "Records and shows where the project's verificati
 
 const progressHelp: ToolHelp = {
   summary: progressSummary,
-  usage: "pdd-kit tool progress {record|plans|show} [args…]",
+  usage: "pdd-kit tool progress {record|plans|show|status-line|hook} [args…]",
   details: [
     "record: the skills record each step, and a step the project's files contradict is refused.",
     "plans: the plans a request needs, in order. show: the status line, checklist or JSON for people and agent integrations.",
+    "status-line: what an agent's statusLine setting runs (Claude Code, Copilot CLI, Droid). hook: what a plugin's after-tool hook runs (Gemini CLI, Copilot CLI).",
   ],
   options: [],
   exitCodes: exitCodes("The command ran."),
@@ -225,10 +227,13 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
   }
 }
 
-const helps: Record<string, ToolHelp> = { record: progressRecordHelp, plans: progressPlansHelp, show: progressShowHelp };
+const helps: Record<string, ToolHelp> = { record: progressRecordHelp, plans: progressPlansHelp, show: progressShowHelp, "status-line": progressStatusLineHelp, hook: progressHookHelp };
 
-/** `pdd-kit tool progress <command> [args…]`: records or shows the project's verification progress. */
-export async function runProgress(name: string | undefined, args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal): Promise<number> {
+/**
+ * `pdd-kit tool progress <command> [args…]`: records or shows the project's verification progress. `stdin` is what an
+ * agent's status line or hook writes to.
+ */
+export async function runProgress(name: string | undefined, args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal, stdin: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin): Promise<number> {
   if (name === undefined || asksForHelp(name)) {
     io.out(`${formatToolHelp(progressHelp)}\n`);
     return 0;
@@ -236,7 +241,7 @@ export async function runProgress(name: string | undefined, args: readonly strin
   // Only the commands' own entries: a name like constructor or toString, which every object has, is no command.
   const help = Object.hasOwn(helps, name) ? helps[name] : undefined;
   if (help === undefined) {
-    io.err(`pdd-kit tool progress has no command "${name}": its commands are record, plans and show.\nRun pdd-kit tool progress --help for what each does.\n`);
+    io.err(`pdd-kit tool progress has no command "${name}": its commands are record, plans, show, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
     return 2;
   }
   if (args.some(asksForHelp)) {
@@ -245,5 +250,6 @@ export async function runProgress(name: string | undefined, args: readonly strin
   }
   if (name === "record") return await record(args, io, titles, new Set(Object.keys(titles)), signal);
   if (name === "plans") return await plans(args, io, titles);
+  if (name === "status-line" || name === "hook") return await runAgentProgress(name, args, io, stdin, signal);
   return await show(args, io, titles);
 }

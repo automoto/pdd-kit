@@ -2,8 +2,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { PluginAPI } from "@ampcode/plugin";
-import { astGrepTool, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
+import type { PluginAPI, StatusItem } from "@ampcode/plugin";
+import { astGrepTool, progressDisplay, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
 
 export const description = "PDD Kit: plan a spec with you, prove your code against it, and search code by its syntax tree with ast_grep.";
 
@@ -19,8 +19,36 @@ export function bundledSkills(): string[] {
 }
 
 /**
- * PDD Kit for Amp: `ast_grep` as a plugin tool, searching the workspace Amp has open, and the PDD Kit skills, registered
- * from the plugin's own `skills/` folder.
+ * The verification progress of the project `cwd` is in, as a status item in Amp's status line: shown while the project
+ * has a progress record, redrawn when a session starts, after each tool and turn, and whenever the record changes.
+ * Status items are an experimental Amp API, so an Amp without it shows nothing.
+ */
+async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
+  const experimental = amp.experimental;
+  if (experimental === undefined) return;
+  let item: StatusItem | undefined;
+  const display = progressDisplay();
+  const refresh = () => void display.refresh();
+  amp.on("session.start", refresh);
+  amp.on("tool.result", refresh);
+  amp.on("agent.end", refresh);
+  amp.onDispose(() => display.stop());
+  await display.start(cwd, {
+    setStatus(_key, text) {
+      if (text === undefined) {
+        item?.unsubscribe();
+        item = undefined;
+      } else {
+        item ??= experimental.createStatusItem();
+        item.update({ text });
+      }
+    },
+  });
+}
+
+/**
+ * PDD Kit for Amp: `ast_grep` as a plugin tool, searching the workspace Amp has open, the PDD Kit skills, registered
+ * from the plugin's own `skills/` folder, and the project's verification progress in the status line.
  */
 export default async function pddKit(amp: PluginAPI): Promise<void> {
   const workspace = amp.system.workspaceRoot;
@@ -42,4 +70,5 @@ export default async function pddKit(amp: PluginAPI): Promise<void> {
       amp.logger.log(`PDD Kit: Amp refused the ${name} skill: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  await showProgress(amp, cwd);
 }

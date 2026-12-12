@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { astGrepTool, runAstGrep } from "../src/index.ts";
 import { protocolVersions } from "../src/mcp/server.ts";
+import { git } from "../src/plans/repository-root.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -17,7 +18,29 @@ const pddKit = resolve(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
 const scratch = temporary("pdd-kit-mcp-");
 const project = join(scratch, "project");
 const elsewhere = join(scratch, "elsewhere");
-for (const folder of [project, elsewhere]) mkdirSync(folder);
+const tracked = join(scratch, "tracked");
+const waiting = join(scratch, "waiting");
+for (const folder of [project, elsewhere, tracked, waiting]) mkdirSync(folder);
+/** A project whose progress record has the plan `refunds` at `step`. */
+function recordProgress(folder: string, step: string, tries = { review: 0, attack: 0 }, note?: string) {
+  mkdirSync(join(folder, ".pdd-kit", "state"), { recursive: true });
+  const record = { version: 1, setup: [], plans: [{ slug: "refunds", step, tries, backends: [], history: [], ...note === undefined ? {} : { note } }], active: { kind: "plan", slug: "refunds" } };
+  writeFileSync(join(folder, ".pdd-kit", "state", "progress.json"), JSON.stringify(record));
+}
+recordProgress(tracked, "plan.review", { review: 2, attack: 0 });
+recordProgress(waiting, "plan.ready");
+const reviewing = "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan";
+const nothing = "⊢ PDD · No verification in progress";
+const statusLineUri = "ui://pdd-kit/statusline";
+/** The thread state Codex sends with each read of the footer, as its TUI builds it, for a thread in `cwd`. */
+const codexState = (cwd: string) => ({
+  "com.openai/codex-statusline-state": {
+    account: { rate_limits: [] },
+    app: { cli_version: "0.177.1", display_mode: "standard" },
+    config: { statusline_items: ["model"] },
+    thread: { id: "019b0000-0000-7000-8000-000000000000", name: null, agent: { state: "ready" }, model: { display_name: "gpt-5", provider: "openai" }, workspace: { cwd }, usage: { context: {} } },
+  },
+});
 writeFileSync(join(project, "lib.rs"), "pub fn add(a: u32, b: u32) -> u32 { a + b }\nfn helper() {}\n");
 writeFileSync(join(elsewhere, "secret.rs"), "pub fn secret() -> u32 { 1 }\n");
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -85,8 +108,7 @@ describe("pdd-kit mcp", () => {
     const client = await connect(project);
     try {
       const { tools } = await client.listTools();
-      assert.equal(tools.length, 1);
-      assert.equal(tools[0]?.name, "ast_grep");
+      assert.deepEqual(tools.map(tool => tool.name), ["ast_grep", "pdd_status"]);
       assert.equal(tools[0]?.description, astGrepTool.description);
       assert.deepEqual(tools[0]?.inputSchema, JSON.parse(JSON.stringify(astGrepTool.parameters)));
       assert.equal(tools[0]?.annotations?.readOnlyHint, true);
@@ -95,6 +117,227 @@ describe("pdd-kit mcp", () => {
     } finally {
       await client.close();
     }
+  });
+
+  test("offers Codex one status-line entrypoint, titled PDD Kit progress, and declares the resource it reads", async () => {
+    const client = await connect(project);
+    try {
+      const status = (await client.listTools()).tools.find(tool => tool.name === "pdd_status");
+      assert.equal(status?.title, "PDD Kit progress", "the label Codex's /statusline picker shows");
+      assert.deepEqual(status?._meta?.["openai/ui"], { entrypoints: [{ type: "statusline", resourceUri: statusLineUri }] });
+      assert.deepEqual(status?._meta?.ui, { visibility: ["app"] }, "Codex leaves it out of the model's tools and keeps it in the picker");
+      assert.deepEqual(status?.inputSchema, { type: "object", properties: {} });
+      assert.equal(status?.annotations?.readOnlyHint, true);
+      assert.deepEqual(client.getServerCapabilities()?.resources, {});
+      assert.deepEqual((await client.listResources()).resources, [{ name: "statusline", title: "PDD Kit progress", uri: statusLineUri, mimeType: "application/json" }]);
+      assert.deepEqual((await client.listResourceTemplates()).resourceTemplates, []);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("draws the footer for the project of the thread Codex names, as one clamped line of a UI tree", async () => {
+    const client = await connect(project);
+    try {
+      const read = await client.readResource({ uri: statusLineUri, _meta: codexState(tracked) });
+      assert.deepEqual(read.contents.map(({ uri, mimeType }) => ({ uri, mimeType })), [{ uri: statusLineUri, mimeType: "application/json" }]);
+      assert.deepEqual(JSON.parse((read.contents[0] as { text: string }).text), { type: "text", props: { maxLines: 1, color: "status-progress" }, children: [reviewing] });
+      const elsewhereRead = await client.readResource({ uri: statusLineUri, _meta: codexState(elsewhere) });
+      assert.deepEqual(JSON.parse((elsewhereRead.contents[0] as { text: string }).text).children, [nothing], "a project without a record still gets a line, never an error");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("colours what waits on the person in the footer, and reads the folder it started in when Codex names no thread", async () => {
+    const client = await connect(waiting);
+    try {
+      const read = await client.readResource({ uri: statusLineUri });
+      assert.deepEqual(JSON.parse((read.contents[0] as { text: string }).text), {
+        type: "text",
+        props: { maxLines: 1, color: "status-progress" },
+        children: ["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"] }],
+      });
+      const relative = await client.readResource({ uri: statusLineUri, _meta: codexState("tracked") });
+      assert.match(JSON.stringify(JSON.parse((relative.contents[0] as { text: string }).text).children), /Waiting for you/, "a folder that isn't absolute is no thread folder");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("answers pdd_status with the status line as plain text", async () => {
+    for (const [folder, line] of [[tracked, reviewing], [project, nothing]] as const) {
+      const client = await connect(folder);
+      try {
+        const result = await client.callTool({ name: "pdd_status", arguments: {} });
+        assert.equal(result.isError, undefined);
+        assert.deepEqual(result.content, [{ type: "text", text: line }]);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  test("draws a stopped run in red, and keeps a line with an endless note inside Codex's limits on leaf text and tree size", async () => {
+    const blocked = join(scratch, "blocked");
+    const endless = join(scratch, "endless");
+    recordProgress(blocked, "blocked", undefined, "the solver ran out of memory");
+    recordProgress(endless, "blocked", undefined, "𝔸\u0001".repeat(20_000));
+    const client = await connect(project);
+    try {
+      const tree = async (folder: string) => (await client.readResource({ uri: statusLineUri, _meta: codexState(folder) })).contents[0] as { text: string };
+      assert.deepEqual(JSON.parse((await tree(blocked)).text).children, [
+        "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · ",
+        { type: "text", props: { color: "red" }, children: ["Blocked: the solver ran out of memory"] },
+      ]);
+      const long = (await tree(endless)).text;
+      const leaves = (JSON.parse(long).children as unknown[]).map(child => typeof child === "string" ? child : (child as { children: string[] }).children.join("")).join("");
+      assert.ok(Buffer.byteLength(leaves) <= 16 * 1024, `${Buffer.byteLength(leaves)} bytes of leaf text`);
+      assert.ok(Buffer.byteLength(long) <= 64 * 1024, `${Buffer.byteLength(long)} bytes of tree`);
+      assert.match(leaves, /^⊢ PDD refunds .* · Blocked: 𝔸\\u\{1\}.*…$/su, "the line is cut with an ellipsis, and the note's control character is shown, not sent");
+      assert.doesNotMatch(leaves, /[\u0000-\u001f\u007f-\u009f]/u, "no control character reaches the footer's text");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("answers a read of any other resource with no contents, never an error that would stop Codex's footer", async () => {
+    const server = rawServer(tracked);
+    server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {} } });
+    await server.reply(1);
+    server.send(
+      { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "ui://pdd-kit/other" } },
+      { jsonrpc: "2.0", id: 3, method: "resources/read", params: {} },
+      { jsonrpc: "2.0", id: 4, method: "resources/read", params: { uri: statusLineUri, _meta: { "com.openai/codex-statusline-state": { thread: { workspace: { cwd: 7 } } } } } },
+    );
+    assert.deepEqual((await server.reply(2)).result, { contents: [] });
+    assert.deepEqual((await server.reply(3)).result, { contents: [] });
+    assert.deepEqual(JSON.parse((await server.reply(4)).result.contents[0].text).children, [reviewing], "a malformed thread state reads the folder the server started in");
+    assert.equal(await server.close(), 0);
+  });
+
+  describe("keeps the status reads inside the client's roots", () => {
+    /** The footer's text for a thread in `folder`, or for no thread, and what pdd_status answers. */
+    const footer = async (client: Client, folder?: string) => {
+      const read = await client.readResource({ uri: statusLineUri, ...folder === undefined ? {} : { _meta: codexState(folder) } });
+      return JSON.stringify(JSON.parse((read.contents[0] as { text: string }).text).children);
+    };
+    const status = async (client: Client) => text(await client.callTool({ name: "pdd_status", arguments: {} }));
+    /** A git checkout whose record sits at its top, with a folder `sub` below it. */
+    const checkout = join(scratch, "checkout");
+    const below = join(checkout, "sub");
+    mkdirSync(below, { recursive: true });
+    spawnSync("git", ["init", "-q", checkout]);
+    recordProgress(checkout, "plan.review", { review: 2, attack: 0 });
+
+    test("returns neutral status before initialize and serves the same requests after negotiating no roots capability", async () => {
+      const server = rawServer(tracked);
+      const tool = { jsonrpc: "2.0", method: "tools/call", params: { name: "pdd_status" } };
+      const resource = { jsonrpc: "2.0", method: "resources/read", params: { uri: statusLineUri, _meta: codexState(waiting) } };
+      server.send({ ...tool, id: 1 }, { ...resource, id: 2 });
+      assert.equal((await server.reply(1)).result.content[0].text, nothing);
+      assert.deepEqual(JSON.parse((await server.reply(2)).result.contents[0].text).children, [nothing]);
+      server.send({ jsonrpc: "2.0", id: 3, method: "initialize", params: { capabilities: {} } });
+      await server.reply(3);
+      server.send({ ...tool, id: 4 }, { ...resource, id: 5 });
+      assert.equal((await server.reply(4)).result.content[0].text, reviewing);
+      assert.match((await server.reply(5)).result.contents[0].text, /Waiting for you/);
+      assert.equal(await server.close(), 0);
+    });
+
+    test("a client that lists no roots sees no project's progress, not even the folder the server started in", async () => {
+      const client = await connect(tracked, { roots: [] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([nothing]));
+        assert.equal(await footer(client), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("reads a thread inside a root, and shows nothing for a sibling project outside it", async () => {
+      const client = await connect(project, { roots: [tracked] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
+        assert.equal(await footer(client, waiting), JSON.stringify([nothing]), "a sibling project with its own record");
+        assert.equal(await footer(client), JSON.stringify([reviewing]), "no thread reads the first root");
+        assert.equal(await status(client), reviewing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("treats brackets in project names literally when checking both the folder and its record", async () => {
+      const shared = join(scratch, "shared");
+      const active = join(shared, "[active]");
+      const archived = join(shared, "[archive]");
+      const redirected = join(shared, "[redirected]");
+      recordProgress(active, "plan.review", { review: 2, attack: 0 });
+      recordProgress(join(elsewhere, "old"), "plan.review", { review: 2, attack: 0 });
+      symlinkSync(elsewhere, archived, folderLink);
+      mkdirSync(redirected);
+      symlinkSync(join(tracked, ".pdd-kit"), join(redirected, ".pdd-kit"), folderLink);
+      const client = await connect(project, { roots: async asked => asked === 1 ? [shared] : [active] });
+      try {
+        assert.equal(await footer(client, join(archived, "old")), JSON.stringify([nothing]), "the folder resolves outside the shared root");
+        assert.equal(await footer(client, redirected), JSON.stringify([nothing]), "only the record resolves outside the shared root");
+        await client.sendRootsListChanged();
+        assert.equal(await footer(client, active), JSON.stringify([reviewing]));
+        assert.equal(await status(client), reviewing, "the literal project itself can be the root");
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("keeps trailing whitespace in a shared git root and its progress path", async t => {
+      const folder = join(scratch, "project\u00a0");
+      await git(["init", "-q", folder], { signal: t.signal });
+      recordProgress(folder, "plan.review", { review: 2, attack: 0 });
+      const client = await connect(project, { roots: [folder] });
+      try {
+        assert.equal(await footer(client, folder), JSON.stringify([reviewing]));
+        assert.equal(await status(client), reviewing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("shows nothing once the client withdraws the root", async () => {
+      const client = await connect(project, { roots: async asked => asked === 1 ? [tracked] : [] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
+        await client.sendRootsListChanged();
+        assert.equal(await footer(client, tracked), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("shows nothing when the record is at a project root above the folder the client shared", async () => {
+      const granted = await connect(project, { roots: [checkout] });
+      const narrower = await connect(project, { roots: [below] });
+      try {
+        assert.equal(await footer(granted, below), JSON.stringify([reviewing]), "the record at the checkout's top is the folder's progress");
+        assert.equal(await footer(narrower, below), JSON.stringify([nothing]));
+        assert.equal(await status(narrower), nothing);
+      } finally {
+        await granted.close();
+        await narrower.close();
+      }
+    });
+
+    test("a client without the roots capability, such as Codex, gets the thread's folder; a server started in its plugin folder has no workspace", async () => {
+      const client = await connect(tracked, { env: { PLUGIN_ROOT: tracked } });
+      try {
+        assert.equal(await footer(client, waiting), JSON.stringify(["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"] }]));
+        assert.equal(await footer(client), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
   });
 
   test("answers a call with the same text the native tool gives", { skip: needsNativeAddon }, async () => {
@@ -384,7 +627,7 @@ describe("pdd-kit mcp", () => {
     server.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     server.send({ jsonrpc: "2.0", id: "p", method: "ping" });
     assert.deepEqual((await server.reply("p")).result, {});
-    server.send({ jsonrpc: "2.0", id: 3, method: "resources/list" });
+    server.send({ jsonrpc: "2.0", id: 3, method: "prompts/list" });
     assert.equal((await server.reply(3)).error.code, -32601);
     assert.equal(await server.close(), 0);
     for (const line of server.lines) assert.equal(JSON.parse(line).jsonrpc, "2.0", line);

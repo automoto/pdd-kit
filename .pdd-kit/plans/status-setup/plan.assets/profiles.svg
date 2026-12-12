@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="804" height="174" viewBox="0 0 804 174" role="img" aria-labelledby="title description">
+  <title id="title">A second Claude profile cannot take the first profile's record</title>
+  <desc id="description">Setup manages A. An offer for B stops before the prompt. B stays empty and A keeps its restore record and saved command.</desc>
+  <rect width="804" height="174" fill="white"/>
+  <g fill="none" stroke="#173b6a" stroke-width="2">
+    <rect x="12" y="25" width="214" height="124" rx="9"/>
+    <rect x="295" y="25" width="214" height="124" rx="9"/>
+    <rect x="578" y="25" width="214" height="124" rx="9"/>
+    <path d="M226 87 H291 m-11 -7 11 7 -11 7 M509 87 H574 m-11 -7 11 7 -11 7"/>
+  </g>
+  <g fill="#173b6a" font-family="sans-serif" text-anchor="middle" font-size="16">
+    <text x="119" y="59" font-weight="bold">Setup manages A</text>
+    <text x="119" y="91">Saved command:</text><text x="119" y="116">echo sky</text>
+    <text x="402" y="59" font-weight="bold">Offer for B</text>
+    <text x="402" y="91">Different settings file</text><text x="402" y="116">No question</text>
+    <text x="685" y="59" font-weight="bold">B stays empty</text>
+    <text x="685" y="91">A keeps its record</text><text x="685" y="116">and saved command</text>
+  </g>
+</svg>

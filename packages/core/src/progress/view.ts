@@ -1,13 +1,21 @@
 import { unwatchFile, watchFile } from "node:fs";
 
-import { registry } from "../backends/registry.ts";
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
 import { checklistRows, focusPlan, layoutRows, linePrefix, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, type BackendTitles, type ChecklistRow, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
-export const backendTitles = (backends: readonly ProofBackend[] = registry): BackendTitles =>
+export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
   Object.fromEntries(backends.map(backend => [backend.id, backend.title.split(",")[0]!.trim()]));
+
+/**
+ * The titles of pdd-kit's own backends. The registry is loaded only when this is called, since it loads every backend,
+ * which an agent's status line command, run every few seconds, would wait for on each run.
+ */
+async function registryTitles(): Promise<BackendTitles> {
+  const { registry } = await import("../backends/registry.ts");
+  return backendTitles(registry);
+}
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
 export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string }
@@ -25,7 +33,8 @@ export async function progressViewAt(root: string, width?: number, style: Render
   try {
     const record = await readProgress(root);
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
-    const titles = backendTitles();
+    // Only a backend's setup names it, so a record with none needs no titles.
+    const titles = record.setup.length === 0 ? {} : await registryTitles();
     const plan = focusPlan(record);
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);

@@ -187,3 +187,16 @@ test("uninstall takes the command's folder off the user's PATH only when the ins
     write(original);
   }
 });
+
+test("Claude Code's status line runs a bare path from ~ with forward slashes, which PowerShell parses as one command and its arguments", { skip }, async () => {
+  const w = world();
+  assert.equal(await w.setup("--agents", "claude", "--status-line", "yes"), 0, w.out.text);
+  const settings = JSON.parse(readFileSync(join(w.home, ".claude", "settings.json"), "utf8")) as { statusLine: { command: string } };
+  assert.equal(settings.statusLine.command, "~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude");
+  const parsed = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-Command", "$e = $null; $ast = [System.Management.Automation.Language.Parser]::ParseInput($env:LINE, [ref]$null, [ref]$e); [Console]::Out.Write(\"$($e.Count)|$($ast.EndBlock.Statements[0].PipelineElements[0].CommandElements.Count)\")"],
+    { env: { ...process.env, LINE: settings.statusLine.command }, encoding: "utf8" },
+  );
+  assert.equal(parsed.stdout, "0|5", parsed.stderr);
+});

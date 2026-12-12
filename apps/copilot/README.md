@@ -134,6 +134,37 @@ The report starts with the outcome. A **pass** means that each part is proven, a
 
 </details>
 
+## See the progress
+
+While PDD Kit works on a plan, Copilot CLI can show where it stands in two places. Both show only in a project where a plan or a quick check is under way.
+
+- **In the chat.** After a tool call, if the step has changed, the plugin adds one line. A step shows once in each session. This needs no setup:
+
+  ```text
+  ● ⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
+  ```
+
+- **In the status line under the prompt.** It refreshes every 5 seconds, in color. `pdd-kit setup` offers it after it installs the plugin, and adds it only after you say yes:
+
+  ```text
+  Show PDD Kit's verification progress in Copilot CLI's status line? Setup sets statusLine in ~/.copilot/settings.json. [y/N]
+  ```
+
+  Setup asks only in a terminal. In a script, pass `--status-line yes` or `--status-line no`. Without a terminal or the option, as when the installer runs setup, it changes nothing and says how to add the line. Setup remembers a no and doesn't ask again, but `pdd-kit setup --status-line yes` still adds the line. To see the change first, add `--dry-run`.
+
+  Setup changes only the `statusLine` setting in `$COPILOT_HOME/settings.json`, or `~/.copilot/settings.json` without `COPILOT_HOME`:
+
+  ```json
+  "statusLine": { "type": "command", "command": "'/home/you/.local/bin/pdd-kit' tool progress status-line copilot", "refreshInterval": 5 }
+  ```
+
+  If you already have a status line, its output still shows, above PDD Kit's line. Setup saves its command in `~/.pdd-kit/statusline/copilot.json`, which only you can read, and never prints it. On Windows, setup keeps your status line as it is and adds nothing. Copilot CLI shows the status line only while `footer.showCustom` is on, as it is unless you turned it off.
+
+To turn them off:
+
+- **The status line:** run `/settings unset statusLine` in Copilot CLI, or remove `statusLine` from the settings file. `pdd-kit uninstall` puts back the status line that you had before setup.
+- **The line in the chat:** Copilot CLI has no setting that turns off one plugin's hook. To turn off hooks in one project, add `"disableAllHooks": true` to the project's `.github/copilot/settings.local.json`. This also stops the project's other hooks and your own hooks there. Copilot CLI reads this file only in a folder that you trust.
+
 ## Update
 
 Run the installer again, then start a new session. If you installed the plugin by hand from GitHub, run these commands instead:

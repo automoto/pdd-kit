@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/progress-hook\" copilot",
+        "powershell": "& (Join-Path $env:COPILOT_PLUGIN_ROOT 'scripts/progress-hook.cmd') copilot",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

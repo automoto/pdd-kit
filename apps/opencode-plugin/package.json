@@ -15,10 +15,11 @@
     "pdd-kit",
     "formal-verification"
   ],
-  "//": "OpenCode 1 loads main (a Plugin function); OpenCode 2 loads exports[\".\"] (a { id, setup } plugin). Add no other export key: OpenCode 1 would try it before main.",
+  "//": "OpenCode 1 loads main (a Plugin function); OpenCode 2 loads exports[\".\"] (a { id, setup } plugin). Both load the TUI plugin from exports[\"./tui\"]. Add no \"./server\" key: OpenCode 1 would try it before main.",
   "main": "./index.ts",
   "exports": {
-    ".": "./server.ts"
+    ".": "./server.ts",
+    "./tui": "./tui.tsx"
   },
   "dependencies": {
     "@githubnext/pdd-kit-core": "0.0.0",

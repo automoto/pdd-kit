@@ -41,7 +41,25 @@ The marketplace plugins have a marketplace file at the repository root:
   - `pdd-kit-mcp.mjs` starts the MCP server. It calls `pdd-kit.mjs`, which runs `pdd-kit mcp` in the project folder. `pdd-kit.mjs` takes that folder from the first of `projectDirVariables` that holds a value: `CLAUDE_PROJECT_DIR`, then `COPILOT_SESSION_CWD`. An empty variable counts as not set. Without either, it uses the folder that the agent starts it in.
   - `pdd-kit-mcp` (for `sh`) and `pdd-kit-mcp.cmd` (for Windows) start `pdd-kit-mcp.mjs`. They take Node from the first absolute folder on `PATH` that has it, and skip relative entries such as `.`. The `.cmd` script also skips entries in quotes. The Claude Code, Droid, Gemini CLI and Kiro CLI manifests name these scripts by path, never a bare `node`. Claude Code, Droid and Gemini CLI start the server in the project folder, where a bare `node` could run a program that the project ships.
   - `session-env`, `session-env.cmd` and `session-env.mjs` are the session-start hook, a script that the agent runs when a session starts. The hook runs `pdd-kit tool env --shell sh` in the project folder. It appends the exports to a file, which the first of `envFileVariables` that holds a value names. Today that variable is `CLAUDE_ENV_FILE`. The agent applies the exports to its later shell commands. When `pdd-kit` is missing or fails, the hook writes nothing.
+- **One progress hook.** `progress-hook` (for `sh`), `progress-hook.cmd` (for Windows) and `progress-hook.mjs`, in the same folder, are the after-tool hook for agents that show a hook's output to the person. The hook runs `pdd-kit tool progress hook <agent>` in the project folder that `pdd-kit.mjs` finds, passes the agent's stdin through, and prints only what `pdd-kit` printed to stdout. It always exits `0`, and prints nothing when Node or `pdd-kit` is missing, so it never stops a tool call. `progress-hook.cmd` starts with one line that bash runs when it sources the file and cmd.exe skips as a label, so one command works in Gemini CLI's bash and PowerShell.
 - **One version.** Keep each plugin's `version` at `0.0.0`, like the root `package.json`. The [release workflow](releasing.md) sets it to the tag in the release archives.
+
+## Where each agent shows progress
+
+Every integration draws the same status line from `.pdd-kit/state/progress.json`, rendered by `packages/core/src/progress/render.ts`. Each agent offers a different place to put it:
+
+| Agent | Where the line shows | How it refreshes | Code |
+| --- | --- | --- | --- |
+| Atomic, Pi | The footer, and `/pdd-status` for the checklist | When the record changes, and after each tool | `progressDisplay()` in the extension |
+| Claude Code, Copilot CLI | The agent's own status line, which `pdd-kit setup` adds after a yes | Each event, and every 5 seconds (`refreshInterval`) | `pdd-kit tool progress status-line <agent>` |
+| Droid | The agent's own status line, which `pdd-kit setup` adds after a yes | After each model response; it has no timer | `pdd-kit tool progress status-line droid` |
+| Codex | The footer, once the person turns on Codex's experimental status line and picks PDD Kit in `/statusline` | Every second | The `pdd_status` provider in `pdd-kit mcp` |
+| Gemini CLI, Copilot CLI | A message in the chat after a tool runs, only when the line changed in that session | After each tool | The progress hook, `pdd-kit tool progress hook <agent>` |
+| OpenCode | Beside the prompt (1.x), or in the prompt's footer (2.x) | When the record changes | `tui.tsx` and `tui-plugin.ts` |
+| Amp | Amp's CLI status line, through an experimental API | When the record changes, and on `session.start`, `tool.result` and `agent.end` | `index.ts` |
+| Kiro CLI | Only in the chat: the line `pdd-kit tool progress record` prints | Each recorded step | None: a power's hook output reaches only the model |
+
+A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setup edits the person's own settings, and only after a yes (see [Claude Code](#claude-code)).
 
 ## Atomic
 
@@ -65,6 +83,9 @@ The marketplace plugins have a marketplace file at the repository root:
 - Its `plugins` entry in `scripts/sync-skill-copies.ts` names `CLAUDE_PROJECT_DIR` and `CLAUDE_ENV_FILE`. So `scripts/pdd-kit.mjs` takes the project folder from `CLAUDE_PROJECT_DIR`, and the hook writes to the file in `CLAUDE_ENV_FILE`.
 - `hooks/hooks.json` runs the session-start hook through `scripts/session-env`. On Windows, Claude Code runs `session-env` in Git Bash. Without Git Bash, Claude Code runs hooks in PowerShell, which prints the path of `session-env`, and the session starts as usual.
 - Claude Code offers an update to an install from GitHub only when the plugin's `version` changes.
+- **Status line.** A plugin's settings can't set `statusLine` (Claude Code 2.1.341 keeps only `agent` from them). So the agent's entry in `packages/setup/src/agents.ts` has a `statusLine` field, and `packages/setup/src/status-line.ts` offers it after the plugin installs. Setup asks in a terminal, takes `--status-line yes|no` otherwise, and remembers a no. After a yes it writes `statusLine` to `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`: `{"type":"command","command":"<pdd-kit> tool progress status-line claude","padding":0,"refreshInterval":5}`.
+- **A status line already there.** Setup writes its command to `~/.pdd-kit/statusline/claude.json`, and `pdd-kit tool progress status-line` runs it first, with the same stdin, and prints PDD Kit's line under its output. Uninstall puts the original value back while `statusLine` is still the one setup wrote, and names a setting that changed since. On Windows, setup keeps an existing status line and adds nothing, because `pdd-kit` can't run another command line there.
+- Claude Code sets `COLUMNS`, so the line fits the terminal. It runs the status line only in a trusted folder.
 
 ## Codex
 
@@ -73,6 +94,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `mcp.json` declares `pldb` only. Codex starts a plugin's local server in the plugin's cache folder, the copy of the plugin that Codex keeps for itself. There, `ast_grep` would search the plugin and not the project. So setup adds `pdd-kit mcp` as one of Codex's own servers, with `codex mcp add pdd-kit -- <absolute path of pdd-kit> mcp`.
 - Setup runs `codex plugin marketplace add` with PDD Kit's folder, and `codex plugin add pdd-kit@pdd-kit`. Then it adds the `pdd-kit` server, only when Codex has none with that name.
 - Setup counts a server named `pdd-kit` as its own only when the server's command resolves to this install's `pdd-kit` command. The server must also have the one argument `mcp`, and no environment or folder of its own.
+- **Status line.** `pdd-kit mcp` serves an MCP status-line provider for Codex's experimental `tui_extensions_statusline` feature (`packages/core/src/mcp/status-line.ts`). The `pdd_status` tool names the resource `ui://pdd-kit/statusline` in `_meta["openai/ui"].entrypoints`. Codex reads that resource about once a second, with its state in `_meta["com.openai/codex-statusline-state"]`, and the server answers with a UI tree that holds the line. The tool is hidden from the model (`_meta.ui.visibility: ["app"]`), and still listed in `/statusline`. Codex 0.177.1 declares no MCP `roots`, so the server reads the folder Codex names; for a client that declares them, status reads stay inside its roots ([The Codex status line](ast-grep.md#the-codex-status-line)). Only the person can turn the feature on and pick the provider, so setup leaves Codex's `config.toml` alone. The provider replaces Codex's own footer items.
 
 ## Copilot CLI
 
@@ -80,6 +102,8 @@ The marketplace plugins have a marketplace file at the repository root:
 - `mcp.json` runs `node` with `${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs`. `PLUGIN_ROOT` is the plugin's installation folder.
 - Copilot CLI starts a plugin's MCP server in the plugin folder. Its `plugins` entry names `COPILOT_SESSION_CWD`, which `copilot help environment` describes as the session's working directory. So `scripts/pdd-kit.mjs` takes the project folder from it.
 - The plugin has no session-start hook, because Copilot CLI hooks cannot set environment variables for later commands. To put the pinned Verus and `lsc` on the `PATH` of a Copilot session, start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`.
+- **Progress hook.** `com.github.copilot/hooks/hooks.json` runs the progress hook after each tool (`postToolUse`). Copilot CLI 1.0.125 reads an Agent Plugins plugin's hooks only from that path, not from `hooks/hooks.json`. The hook runs in the plugin folder, so `pdd-kit` takes the project from the hook's stdin `cwd`. It prints `{"type":"progress","message":"<line>"}`, which stays in the chat, only when the line changed in that session.
+- **Status line.** As for Claude Code, setup offers `statusLine` in `$COPILOT_HOME/settings.json`, else `~/.copilot/settings.json`: `{"type":"command","command":"<pdd-kit> tool progress status-line copilot","refreshInterval":5}`. On Windows, Copilot runs the command with cmd.exe, so the path is in double quotes.
 
 ## Droid
 
@@ -89,6 +113,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - On Windows, Droid runs `session-env.cmd`, which does nothing.
 - Droid names a local marketplace after its folder, so the plugin is `pdd-kit@app` for `~/.pdd-kit/app`. Setup finds the marketplace by its source, and updates Droid's copy on each run.
 - Droid tracks installs by commit.
+- **Status line.** As for Claude Code, setup offers `statusLine` at the root of `~/.factory/settings.json`: `{"type":"command","command":"<pdd-kit> tool progress status-line droid","padding":0}`. Droid has no refresh timer, so the line changes after the next model response. Droid shows an error for a status line that prints nothing, so with no record it prints `⊢ PDD · No verification in progress`. Droid flags a command slower than half its 5-second limit, which is why `bin/pdd-kit.mjs` starts `status-line` and `hook` without loading the rest of `pdd-kit tool`. To check it without a login, run `droid statusline-probe` in a trusted folder.
 
 ## Gemini CLI
 
@@ -96,6 +121,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `gemini-extension.json` names the extension, its context file and its MCP servers. It names `scripts/pdd-kit-mcp` through `${extensionPath}`, which Gemini CLI fills in with the extension's absolute path. Gemini CLI starts the server in the project folder, and on Windows its command search looks in the current folder first.
 - `GEMINI.md` is the context file. Keep it short, because Gemini CLI loads it into every session.
 - Setup links the extension from the extension folder, because Gemini CLI records the folder that it runs in as trusted. A linked extension follows the folder, so a later run has nothing to do.
+- **Progress hook.** `hooks/hooks.json` runs the progress hook after each tool (`AfterTool`), under the name `pdd-kit-progress`, with the command `. "${env:0}" gemini`. Gemini CLI runs a hook's command in bash, or in PowerShell on Windows. It fills in `${extensionPath}` without escaping, so a path in the command would run as code if the extension's folder name held a quote or `$(...)`. So the path reaches the shell only as data: the hook's `env` sets the variables `env` and `0` to `${extensionPath}${/}scripts${/}progress-hook.cmd`, and `"${env:0}"` reads `env` in bash and the environment variable `0` in PowerShell. Only `.`, with a quoted path, runs a file in both shells. `tests/config-agents.test.ts` fills in the variables as Gemini CLI 0.73.0 does, and runs the hook from a folder with such a name. The hook prints `{"systemMessage":"<line>"}`, which stays in the chat, with the percentage but not the bar's cells, which a screen reader would read out one by one, only when the line changed in that session, and `{}` otherwise. Gemini CLI shows a hook's stderr when its stdout is empty, so the hook never writes to stderr. A person turns it off with `/hooks disable pdd-kit-progress`.
 
 ## Kiro CLI
 
@@ -104,6 +130,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `mcp.json` declares `pdd-kit` and `pldb`. It names `./scripts/pdd-kit-mcp`, which Kiro resolves in the power's folder. Kiro adds a prefix to the server names when it installs the power.
 - Kiro starts a power's MCP servers in the power's folder, and its MCP client names no project folder. So `dev.kiro/INSTRUCTIONS.md`, the overview that Kiro gives the agent, tells it to give `ast_grep` absolute paths.
 - Kiro copies a power, so setup installs it again on each run. Setup records a fingerprint of the installed power, and removes only a power that matches it.
+- **No progress display.** Kiro CLI 3.10.2 has no status line that a power can reach, and a power hook's output goes only to the model. So the person sees progress only in the chat, as the line that `pdd-kit tool progress record` prints.
 
 ## OpenCode
 
@@ -112,6 +139,9 @@ The marketplace plugins have a marketplace file at the repository root:
 - `shared.ts` finds the skills and reads their frontmatter. It converts the core's `ast_grep` parameters to the zod shape that OpenCode 1's `tool()` takes, so the parameters are written once, in `packages/core`.
 - A `file://` URL names the folder, not a file. OpenCode 1 loads the package's `main` (`index.ts`), and OpenCode 2 loads its `exports["."]` (`server.ts`).
 - Setup does not edit an `opencode.jsonc`. It prints the URL to add instead.
+- **Status line.** `tui.tsx`, the package's `exports["./tui"]`, is the TUI plugin for both versions; `tui-plugin.ts` holds its logic, which the tests drive. Its default export is `{ id, tui, setup }`. OpenCode 1 calls `tui` and registers the `session_prompt_right` and `home_bottom` slots. OpenCode 2 calls `setup` and claims `prompt.footer.status` (in a session) and `home.footer.status`. `lineRoom` in `tui-plugin.ts` holds each place's room, measured live so that OpenCode's own labels stay whole. Under 20 columns the line is hidden, rather than cut to the plan's name. The line is drawn in the theme's muted colour, never with ANSI codes. What waits on the person is in the theme's warning colour, bold, and a stopped run in its error colour: only the phrase when the line fits whole, and the whole line when it is cut.
+- OpenCode 1's TUI reads plugins only from `tui.json`, so setup adds the same URL to the `plugin` list in `~/.config/opencode/tui.json` too, and never edits a `tui.jsonc`. OpenCode 2.5.1 copies `tui.json` into `cli.json` (its `plugins` list) on its first start, so uninstall removes the URL from `cli.json` as well. With the URL in both files, each version loads the TUI plugin once.
+- `opentui-jsx.d.ts` types only the JSX that `tui.tsx` uses, because OpenCode provides `@opentui/solid` and `solid-js` at run time. The root `tsconfig.json` includes `apps/*/**/*.tsx`, so the type check covers it.
 
 ## Amp
 
@@ -120,6 +150,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - A plugin cannot add an MCP server. So setup adds `pldb` to Amp's settings with `amp mcp add`, only when Amp has no `pldb`. Setup removes `pldb` only when it added it.
 - Setup links `~/.config/amp/plugins/pdd-kit` (or the same path under `$XDG_CONFIG_HOME`) to the plugin folder. On Windows, the link is a directory junction.
 - `package.json` and `test/` are for development. Amp does not load them.
+- **Status line.** `index.ts` shows the line with `amp.experimental?.createStatusItem()`, through the core's `progressDisplay()`. It creates the item only once a line exists, so a project with no record shows nothing. It redraws on `session.start`, `tool.result` and `agent.end`, and when the record changes. Without the experimental API, the plugin adds no handlers. The person approved this experimental API; if Amp removes it, the plugin shows nothing.
 
 ## Add an agent integration
 
@@ -188,6 +219,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    - `afterwards`: the line in setup's `What's left` list, such as `Restart Copilot CLI.`
    - `platforms`: optional. The Node.js platform names that setup covers, such as `["linux", "darwin"]` for Kiro CLI. Without it, setup covers every platform.
    - `marketplace`: only for an agent that installs from a marketplace. It says how setup reads, adds and refreshes the agent's marketplace, as the next folded section shows. Mark such an entry `satisfies MarketplaceAgent`.
+   - `statusLine`: only for an agent whose own settings take a status-line command that a plugin can't set, as Claude Code's, Copilot CLI's and Droid's do. It names the settings file, the shell the agent runs the command with, and the setting to write (see `StatusLine` in `packages/setup/src/status-line.ts`). Setup then offers PDD Kit's status line after the install, and uninstall puts back what was there. Add the agent to `pdd-kit tool progress status-line` in `packages/core/src/progress/agent-progress.ts` too.
    - `install()` and `uninstall()`: the agent's own commands. A marketplace agent's entry calls `addMarketplace()` and `removeMarketplace()`, which use its `marketplace`. Remove only what setup installed. When the agent keeps no record of where something came from, record it in setup's state, as the Kiro CLI and Amp entries do. That state is the `state` argument of `install()` and `uninstall()`, a `SetupState` that setup saves in `~/.pdd-kit/setup.json`. Add a field for the agent to `SetupState` in [`packages/setup/src/machine.ts`](../../packages/setup/src/machine.ts).
 
    <details>
@@ -242,6 +274,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    - `mcpLauncher: true`: the plugin starts `pdd-kit mcp`, or runs the session-start hook. It gets `pdd-kit.mjs`, `pdd-kit-mcp.mjs` and `agent-variables.mjs`.
    - `mcpStartScripts: true`: the MCP file names `scripts/pdd-kit-mcp`. It gets `pdd-kit-mcp` and `pdd-kit-mcp.cmd`. These scripts start `pdd-kit-mcp.mjs`, so set `mcpLauncher` too.
    - `sessionHook: true`: the plugin has `hooks/hooks.json`. The hook uses `pdd-kit.mjs`, so set `mcpLauncher` too.
+   - `progressHook: true`: the plugin runs the progress hook after each tool, for an agent that shows a hook's output to the person. It gets `progress-hook`, `progress-hook.cmd` and `progress-hook.mjs`, which use `pdd-kit.mjs`, so set `mcpLauncher` too. Add the agent's output shape to `pdd-kit tool progress hook` in `packages/core/src/progress/agent-progress.ts`.
    - `projectDirVariable`: the variable in which the agent names the project folder, such as `"COPILOT_SESSION_CWD"`.
    - `envFileVariable`: the variable that names the file for the hook's exports, such as `"CLAUDE_ENV_FILE"`.
 
@@ -328,9 +361,11 @@ node --test --test-force-exit --test-name-pattern="every plugin|launcher|hook|st
 
 | Test | What it checks |
 | --- | --- |
-| [`tests/plugins.test.ts`](../../tests/plugins.test.ts) | The Claude Code, Copilot CLI and Droid marketplaces and manifests, the skill and script copies in every plugin, and the launcher, start and hook scripts with their `PATH` rules |
-| [`tests/config-agents.test.ts`](../../tests/config-agents.test.ts) | The Codex, Gemini CLI and Kiro CLI manifests and copies, and the `codex mcp add` command in the Codex guide |
+| [`tests/plugins.test.ts`](../../tests/plugins.test.ts) | The Claude Code, Copilot CLI and Droid marketplaces and manifests, the skill and script copies in every plugin, the launcher, start and hook scripts with their `PATH` rules, and Copilot CLI's progress hook |
+| [`tests/config-agents.test.ts`](../../tests/config-agents.test.ts) | The Codex, Gemini CLI and Kiro CLI manifests and copies, Gemini CLI's progress hook, and the `codex mcp add` command in the Codex guide |
 | [`packages/setup/test/setup.test.ts`](../../packages/setup/test/setup.test.ts) | What `pdd-kit setup` runs for each agent |
 | [`packages/setup/test/uninstall.test.ts`](../../packages/setup/test/uninstall.test.ts) | What `pdd-kit uninstall` removes and keeps |
 | [`packages/setup/test/setup-windows.test.ts`](../../packages/setup/test/setup-windows.test.ts) | Setup and uninstall on Windows CI |
 | `apps/<agent>/test/` | The Atomic, Pi, OpenCode and Amp packages' own tests |
+| [`packages/core/test/progress-agents.test.ts`](../../packages/core/test/progress-agents.test.ts) | `pdd-kit tool progress status-line` and `hook`, with each agent's stdin fields |
+| [`packages/core/test/mcp.test.ts`](../../packages/core/test/mcp.test.ts) | `pdd-kit mcp`, with Codex's status-line provider |

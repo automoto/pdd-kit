@@ -157,13 +157,13 @@ In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. A m
 | --- | --- | --- | --- |
 | **Atomic** | Runs `atomic install PDD_KIT_DIR/apps/atomic-extension`. | Start a new Atomic session. | [README](../../apps/atomic-extension/README.md) |
 | **Pi** | Runs `pi install PDD_KIT_DIR/apps/pi-extension`. | Start a new Pi session. | [README](../../apps/pi-extension/README.md) |
-| **Claude Code** | Adds `PDD_KIT_DIR` as the `pdd-kit` plugin marketplace. Installs the `pdd-kit` plugin for your user. | Restart Claude Code. | [README](../../apps/claude-code-plugin/README.md) |
+| **Claude Code** | Adds `PDD_KIT_DIR` as the `pdd-kit` plugin marketplace. Installs the `pdd-kit` plugin for your user. If you agree, adds [PDD Kit's status line](#show-verification-progress-in-the-status-line). | Restart Claude Code. | [README](../../apps/claude-code-plugin/README.md) |
 | **Codex** | Adds the `pdd-kit` marketplace and plugin. Adds the `pdd-kit` MCP server, which serves `ast_grep`. | Restart Codex. | [README](../../apps/codex/README.md) |
-| **Copilot CLI** | Adds the `pdd-kit` marketplace and installs the `pdd-kit` plugin. | Restart Copilot CLI. | [README](../../apps/copilot/README.md) |
-| **Droid** | Adds `PDD_KIT_DIR` as a marketplace. Installs the `pdd-kit` plugin for your user. | Restart Droid. | [README](../../apps/droid-plugin/README.md) |
+| **Copilot CLI** | Adds the `pdd-kit` marketplace and installs the `pdd-kit` plugin. If you agree, adds [PDD Kit's status line](#show-verification-progress-in-the-status-line). | Restart Copilot CLI. | [README](../../apps/copilot/README.md) |
+| **Droid** | Adds `PDD_KIT_DIR` as a marketplace. Installs the `pdd-kit` plugin for your user. If you agree, adds [PDD Kit's status line](#show-verification-progress-in-the-status-line). | Restart Droid. | [README](../../apps/droid-plugin/README.md) |
 | **Gemini CLI** | Links the extension with `gemini extensions link --consent`. | Restart Gemini CLI. | [README](../../apps/gemini/README.md) |
 | **Kiro CLI** | On macOS and Linux, installs the power with `kiro-cli powers install`. On Windows, setup skips Kiro CLI. | Start a new Kiro CLI chat. | [README](../../apps/kiro-cli/README.md) |
-| **OpenCode** | Adds the plugin's `file://` URL to the `plugin` list in `~/.config/opencode/opencode.json`. | Restart OpenCode. | [README](../../apps/opencode-plugin/README.md) |
+| **OpenCode** | Adds the plugin's `file://` URL to the `plugin` list in `~/.config/opencode/opencode.json`, and in `~/.config/opencode/tui.json`. | Restart OpenCode. | [README](../../apps/opencode-plugin/README.md) |
 | **Amp** | Links the plugin into `~/.config/amp/plugins/pdd-kit`. Adds the `pldb` MCP server, unless Amp already has a server with that name. | Run **thread: reload configuration**, or restart Amp. | [README](../../apps/amp-plugin/README.md) |
 
 <details>
@@ -179,11 +179,40 @@ In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. A m
 - **Droid.** Droid names a local marketplace after its folder. So the plugin is `pdd-kit@app` for `~/.pdd-kit/app`, and takes the folder name for a checkout. Setup updates the plugin copy on each run.
 - **Gemini CLI.** The linked extension reads its folder in `PDD_KIT_DIR`. An update reaches Gemini CLI at the next session.
 - **Kiro CLI.** Setup installs the power again on each run. Kiro starts the power's servers in its own folder, so give `ast_grep` absolute paths.
-- **OpenCode.** Setup keeps the other entries in `opencode.json`. If your settings are in `opencode.jsonc`, setup does not edit them. Its row gives the URL to add.
+- **OpenCode.** Setup keeps the other entries in `opencode.json` and `tui.json`. OpenCode 1 loads the part of the plugin that shows verification progress only from the list in `tui.json`; OpenCode 2 needs only `opencode.json`. OpenCode 2 copies the list in `tui.json` to `~/.config/opencode/cli.json`, under `plugins`, and uninstall removes the URL from there too. If your settings are in `opencode.jsonc`, setup does not edit them. Its row gives the URL to add. If your terminal settings are in `tui.jsonc`, setup does not edit them either, and prints the URL to add.
 - **Amp.** On Windows, the link is a directory junction.
 - **OpenCode and Amp.** Their settings are in `~/.config`, or in `$XDG_CONFIG_HOME` if you set it.
 
 </details>
+
+### Show verification progress in the status line
+
+Claude Code, Copilot CLI and Droid can run a command for their status line, the line under the prompt. Setup offers to set that command to PDD Kit's, which shows where verification stands in the project, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. In a project with no verification run, the line is empty in Claude Code and Copilot CLI. Droid shows `⊢ PDD · No verification in progress`, since it treats an empty line as an error.
+
+Setup asks first, because the status line is in your own settings. In a terminal, it asks once for each agent. It changes only the `statusLine` setting in the agent's settings file, and keeps your other settings and the file's layout:
+
+| Agent | Settings file | What setup sets |
+| --- | --- | --- |
+| **Claude Code** | `~/.claude/settings.json`, or `settings.json` in `$CLAUDE_CONFIG_DIR` | A command status line that runs every 5 seconds, with `padding` 0. |
+| **Copilot CLI** | `~/.copilot/settings.json`, or `settings.json` in `$COPILOT_HOME` | A command status line that runs every 5 seconds. |
+| **Droid** | `~/.factory/settings.json` | A command status line with `padding` 0. Droid runs it again after each model response. |
+
+The command is `pdd-kit tool progress status-line AGENT`, with the full path of the `pdd-kit` command. On Windows, Claude Code runs it with Git Bash, or with PowerShell when Git Bash is missing, and the two read quotes differently. So for Claude Code on Windows, setup writes the path without quotes, from `~` and with forward slashes, which both read: `~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude`. If the `pdd-kit` command is in a folder that no such path can name, such as one with a space outside your home folder, setup changes nothing and says why.
+
+- **If you say no**, setup changes nothing, and does not ask again in a later run. To add the status line later, run `pdd-kit setup --status-line yes`.
+- **If you already have a status line**, it keeps showing, above PDD Kit's line. Setup saves its command in `~/.pdd-kit/statusline/AGENT.json`, such as `claude.json`, and PDD Kit's command runs it first. Only you can read that file, since a command can hold a key or a password. Setup never prints the command. Setup keeps its other settings, such as `padding`. On Windows, setup keeps your status line and adds nothing, because PDD Kit cannot run your command beside its own there.
+- **If the settings file is not a JSON object**, or your status line is not a command, setup changes nothing. The agent's row says why.
+- **Setup manages one settings file for each agent.** If it already set the status line in another file, such as another Claude Code profile in `$CLAUDE_CONFIG_DIR`, or the command it saved from before is still in `~/.pdd-kit/statusline`, setup changes nothing and says why. Run `pdd-kit uninstall` first to move PDD Kit's status line to another profile.
+- **The installer runs setup without a terminal to ask in**, so it adds no status line. Setup's output ends with the command to run.
+- **Uninstall puts back the `statusLine` setting that was there**, or removes the setting if there was none. It changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting and names it. If setup made the settings file and nothing else went in it, uninstall removes the file. Setup keeps no copy of the file, which can hold keys and other secrets: it records the setting that was there, the one it wrote, and a SHA-256 hash of the file it wrote, in `~/.pdd-kit/setup.json`, which only you can read. Uninstall changes only the settings file it listed: if setup's record or the file changes while uninstall asks, uninstall keeps it as it is and says so.
+
+Setup takes these options for the status line:
+
+| Option | What it does |
+| --- | --- |
+| `--status-line yes` | Adds PDD Kit's status line without asking. |
+| `--status-line no` | Does not add PDD Kit's status line, and does not ask. |
+| `--dry-run` | Prints the edit to each settings file, and changes nothing. |
 
 ## Run setup again
 
@@ -192,6 +221,7 @@ Setup updates what it added before. Run `pdd-kit setup` again in these cases:
 - You installed another agent.
 - Setup stopped partway, for example because you closed the terminal. The next run finishes what it started.
 - You want to add or update PDD Kit in some agents only. Run `pdd-kit setup --agents claude,codex`. Setup then changes only those agents, and leaves the others as they are.
+- You want PDD Kit's status line in Claude Code, Copilot CLI or Droid. Run `pdd-kit setup` in a terminal, or `pdd-kit setup --status-line yes`.
 
 To see what setup would change, run `pdd-kit setup --dry-run`.
 
@@ -221,6 +251,7 @@ If uninstall stops partway, for example because you closed the terminal, run `pd
 Uninstall removes these items:
 
 - Each agent's integration that points to this copy of PDD Kit, also one that you added by hand.
+- PDD Kit's status line in Claude Code, Copilot CLI and Droid. Uninstall puts back the setting that was there, and removes `~/.pdd-kit/statusline/AGENT.json`.
 - The `pdd-kit` command.
 - The files that the installer recorded in `~/.pdd-kit/app`, if they did not change, and then the empty folders.
 - On Windows, the folder that the installer added to your user `PATH`.
@@ -236,6 +267,7 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - Files that the installer did not put in `~/.pdd-kit/app`, or that changed.
 - A checkout that you installed from, or a copy that an older installer made without a file record.
 - Plugins, extensions, servers and settings from other sources.
+- A status line setting that you changed after setup set it, and a `~/.pdd-kit/statusline/AGENT.json` file that you changed.
 - Kiro CLI's power and Amp's `pldb` server, if uninstall cannot first update `~/.pdd-kit/setup.json`. This happens when the file changed while uninstall asked, or when `~/.pdd-kit` is a link. Uninstall says which, and stops before it removes the `pdd-kit` command. Run it again. If `~/.pdd-kit` is a link, make it a folder first.
 - Your plans, which stay in your projects.
 

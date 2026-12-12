@@ -5,6 +5,7 @@
 *.bat text eol=crlf
 pdd-kit-mcp text eol=lf
 session-env text eol=lf
+progress-hook text eol=lf
 
 # Binary files: never converted or diffed as text.
 *.png binary

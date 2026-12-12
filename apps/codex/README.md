@@ -126,6 +126,24 @@ The report starts with the outcome. A **pass** means that each part is proven, a
 
 </details>
 
+## See the progress under the chat box
+
+Codex can show where PDD Kit's work stands in the line under the chat box, and update it each second:
+
+```text
+⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
+```
+
+This line is an experimental Codex feature, so you turn it on yourself:
+
+1. Run `codex features enable tui_extensions_statusline`. In Codex, `/experimental` and then **Custom status line** does the same.
+2. Restart Codex: quit it, then run `codex` again.
+3. Type `/statusline`, choose **Choose a status line provider**, then **PDD Kit progress**.
+
+The PDD Kit line replaces Codex's own items in that line, such as the model and the folder. To get them back, choose **Default status line** in the same menu. When no plan is running, the line says `No verification in progress`.
+
+The `pdd-kit` MCP server draws the line, so `codex mcp list` must show it. If the line says `Status line unavailable`, check that your project's `.codex/config.toml` does not define its own server named `pdd-kit`. If it says `Status line failed`, choose **PDD Kit progress** in `/statusline` again.
+
 ## Update
 
 Run the installer again, then start a new session. If you added the marketplace by hand from GitHub, run these commands instead:

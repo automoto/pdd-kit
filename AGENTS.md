@@ -48,3 +48,4 @@ Replace `FILE` with a test file's path, such as `tests/skills.test.ts`. A passin
 | The `ast_grep` tool, its native module, or `pdd-kit mcp` | [ast-grep.md](docs/agent-guides/ast-grep.md) |
 | The installers (`scripts/install.*`), `pdd-kit setup` or `pdd-kit uninstall` | [installing.md](docs/agent-guides/installing.md) |
 | Versions, tags or the release workflow | [releasing.md](docs/agent-guides/releasing.md) |
+| Anything, before you push or open a pull request | [review-lessons.md](docs/agent-guides/review-lessons.md) |
