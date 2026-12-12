@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-light.png" />
-    <img src=".github/assets/hero-light.png" alt="PDD Kit: Proof infrastructure to make agent code trustable." width="100%" />
+    <img src=".github/assets/hero-light.png" alt="PDD Kit: Your agent wrote the code. Ask for proof." width="100%" />
   </picture>
 </p>
 
@@ -35,7 +35,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks you when it needs more context." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="You ask PDD Kit to verify your codebase. In src/cache.rs, insert must respect the capacity limit. You choose to evict the oldest entry, not the least recently used. Reading A in ABC, then inserting D, should leave BCD. Two reviewers have approved the plan. PDD Kit asks for your approval." width="600" />
   </picture>
 </p>
 
@@ -46,7 +46,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-prove-dark.webp" />
-    <img src=".github/assets/feature-prove-light.webp" alt="Two grids of 72 squares, one square per input. Tests, 6 of 72 inputs: six squares are green, the rest were never checked, and the bug at len = capacity slips past. Proof, all 72: 71 squares are green and the same bug is caught in red. Caption: Tests check some inputs. A proof checks the property for every input the spec covers, so the case nobody thought of is caught too." width="600" />
+    <img src=".github/assets/feature-prove-light.webp" alt="For a cache of size 3, the grids pair four starting states (empty, A, AB, ABC) with six keys (A to F). All six tests pass. The proof check finds three failures: adding D, E or F to ABC gives four entries. Evicting A before inserting D leaves BCD." width="600" />
   </picture>
 </p>
 
@@ -57,7 +57,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of six steps. Proof passed, round 1: the proof checker ran and passed. Adversary A, from another model family: Vacuous spec: every output meets evict's ensures, so the proof promises nothing, marked spec broken. lavaman131, you: Approved the stronger spec your agent brought back: evict removes the oldest entry, marked approved. Adversary B, round 2: Counterexample: the proof trusts the clock never goes back. When it does, evict removes the newest entry, marked trust broken. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock, marked prove again. Round 3, both adversaries: Neither could break it, so the proof stands, marked stands. Caption: Security testing looks for what a proof can't show. Your agent fixes the code or the proof. A spec fix comes back to you to approve." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="The initial proof checks size but allows any eviction. You approve a stronger spec: evict the first key inserted. A second adversary inserts A at 10:02, then B at 10:01 after the clock rolls back. The cache evicts B. The agent switches to an insertion counter and proves the fix. Neither adversary finds another failure." width="600" />
   </picture>
 </p>
 
@@ -66,10 +66,12 @@ A proof is a certificate that the code does what its spec says. It can't show th
 PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
-    <img src=".github/assets/feature-ci-light.webp" alt="A passing GitHub Actions workflow run for githubnext/pdd-kit test.yml on main at commit c3a2835. Four passing checks are listed with green checkmarks: proofs (Verus) for packages/natives/kernel with trust account: justified in 12m 40s, proofs (LemmaScript) across 24 runners with trust account: justified in 13m 56s, proofs (TLA+) for models/tla with no error has been found in 9m 10s, and test (ubuntu-latest) across 8 runners in 5m 53s. Footer reads GitHub Actions, Verus, LemmaScript and TLA+, All checks passed. Caption: Proofs run in Continuous Integration (CI). A change that breaks a proof or drops a TRUSTED reason fails CI before it merges." width="600" />
-  </picture>
+  <a href="https://github.com/githubnext/pdd-kit/actions/runs/48673272036">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
+      <img src=".github/assets/feature-ci-light.webp" alt="View the passing GitHub Actions run for githubnext/pdd-kit at c3a2835: Verus checked the native kernel, 24 LemmaScript shards checked Lean proofs and trust, TLC checked TLA+ models, and 8 Ubuntu shards ran tests." width="600" />
+    </picture>
+  </a>
 </p>
 
 PDD Kit never overstates what is proven. For any code it ships, it returns one of four labels to understand the guarantees in your code:
@@ -84,7 +86,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="An example report for src/cache.rs in three groups. Proven for every input: cache::insert keeps len() ≤ capacity, and cache::evict removes the oldest entry. Tested, or trusted with a reason: eviction order under concurrent inserts is tested; the hash function and the allocator are trusted, std, not modeled. Not applicable: how fast it runs, and anything nobody specified. Caption: Proven means the proof checker ran and passed. Every other claim is marked tested, trusted with its reason, or not applicable." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the oldest entry. Eviction order under concurrent inserts is tested. The standard library hash function and allocator are trusted because the model excludes them. Runtime and unspecified behavior are outside the proof." width="600" />
   </picture>
 </p>
 
