@@ -100,6 +100,21 @@ describe("PDD Kit for Pi", () => {
     assert.equal(status.get("pdd-kit"), undefined);
   });
 
+  test("a blocked run's note reaches the footer with its control characters and line breaks written as \\u{…}, never as they are", async () => {
+    const project = join(scratch, "progress-project-note");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    const note = "the spec \u001b[2Jneeds\na decision";
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "blocked", note, tries: { review: 0, attack: 1 }, backends: [], history: [{ step: "blocked", at: "2026-12-11T10:00:00.000Z", note }] }] }));
+    const status = new Map<string, string | undefined>();
+    const ui = { setStatus: (key: string, text: string | undefined) => status.set(key, text), setWidget: () => {} };
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: true, ui });
+    });
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec \\u{1b}[2Jneeds\\u{a}a decision");
+    await extension.fire("session_shutdown", {});
+  });
+
   test("/pdd-status opens the checklist over the chat in the theme's colours, each status also named in words, and Esc closes it", async () => {
     const project = join(scratch, "progress-project-panel");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });

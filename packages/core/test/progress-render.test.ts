@@ -43,6 +43,23 @@ test("the checklist opens on what is happening now and next, then names each ste
   ]);
 });
 
+test("a note's control characters and line breaks reach no surface as they are: each is written as \\u{…}, so a note can't drive the terminal or add a line", () => {
+  const note = "red \u001b[31mtext\u0007, a CSI \u009b2J,\nthen a line it never had";
+  const shown = "red \\u{1b}[31mtext\\u{7}, a CSI \\u{9b}2J,\\u{a}then a line it never had";
+  const stopped = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note }, at);
+  assert.equal(progressLine(stopped), `⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: ${shown}`);
+  assert.equal(progressNowNext(stopped).now, `Blocked: ${shown}`);
+  const failed = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "failed", note }, at);
+  assert.equal(progressNowNext(failed).now, `Couldn't prove it: ${shown}`);
+  const quick = applyClaim(emptyRecord(), { target: { kind: "quick" }, step: "quick.checking", note }, at);
+  assert.equal(progressLine(quick), `⊢ PDD · quick check · ${shown}`);
+  assert.equal(progressNowNext(quick).now, `Quick check: ${shown}`);
+  assert.ok(progressGroups(quick).some(group => group.items.some(item => item.label === shown)), JSON.stringify(progressGroups(quick)));
+  for (const lines of [progressChecklist(stopped), progressChecklist(stopped, {}, { width: 40 }), progressChecklist(quick)]) {
+    assert.ok(lines.every(line => !/[\u0000-\u001f\u0080-\u009f]/.test(line)), JSON.stringify(lines));
+  }
+});
+
 test("a stopped run says so in words, and the status line keeps its stop mark and percentage", () => {
   const lines = progressChecklist(blocked());
   assert.equal(lines[1], "Now:  Blocked: the spec needs a decision");

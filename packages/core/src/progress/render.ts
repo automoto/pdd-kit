@@ -1,3 +1,4 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
 import { finishesMilestone, milestoneOf, milestones, stages, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
 import type { PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
 
@@ -55,6 +56,12 @@ export function terminalStyle(env: Readonly<Record<string, string | undefined>>,
 
 const paintWith = (style: RenderStyle) => (tone: Tone | undefined, text: string) => tone === undefined || style.paint === undefined || text === "" ? text : style.paint(tone, text);
 
+/**
+ * A note the record holds, which the skills or a person wrote, as every surface shows it: each control character and
+ * line break as `\u{…}` (printedText), so a note can't drive the terminal or add a line; `missing` when there is none.
+ */
+const noteOf = (note: string | undefined, missing: string) => note === undefined ? missing : printedText(note);
+
 /** What `plan`'s current step says, and what comes after it. Plain words: no stage, round or adversary. */
 function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: string } {
   switch (step) {
@@ -71,8 +78,8 @@ function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: st
     case "prove.attack": return { now: `Security testing (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };
     case "prove.repair": return { now: "Fixing what the last try found", next: "security testing again" };
     case "proved": return { now: "Proven", next: "make the build and CI check the proof" };
-    case "blocked": return { now: `Blocked: ${plan.note ?? "see the chat"}` };
-    case "failed": return { now: `Couldn't prove it: ${plan.note ?? "see the chat"}` };
+    case "blocked": return { now: `Blocked: ${noteOf(plan.note, "see the chat")}` };
+    case "failed": return { now: `Couldn't prove it: ${noteOf(plan.note, "see the chat")}` };
     case "ship.build": return { now: "Wiring the proof into the build", next: "add it to CI" };
     case "ship.ci": return { now: "Adding the proof to CI", next: "check that CI runs it" };
     case "ship.done": return { now: "Done: CI checks the proof" };
@@ -135,7 +142,7 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   const fit = (text: string, room: number | undefined) => fitText(plainDots(text, style), room, style);
   const prefix = prefixOf(style);
   const active = record.active;
-  if (active?.kind === "quick" && record.quick !== undefined) return fit(`${prefix} · quick check · ${record.quick.note ?? "checking"}`, width);
+  if (active?.kind === "quick" && record.quick !== undefined) return fit(`${prefix} · quick check · ${noteOf(record.quick.note, "checking")}`, width);
   if (active?.kind === "setup") {
     const setup = record.setup.find(entry => entry.backend === active.backend);
     if (setup !== undefined) return fit(`${prefix} · ${setupWords(setup, titles)}`, width);
@@ -169,7 +176,7 @@ function nowTone(step: PlanStep | undefined): Tone | undefined {
 /** What is happening now and what comes next, in plain words, for the top of a checklist. */
 export function progressNowNext(record: ProgressRecord, titles: BackendTitles = {}): { now: string; next?: string; tone?: Tone } {
   const active = record.active;
-  if (active?.kind === "quick" && record.quick !== undefined) return { now: `Quick check: ${record.quick.note ?? "checking"}` };
+  if (active?.kind === "quick" && record.quick !== undefined) return { now: `Quick check: ${noteOf(record.quick.note, "checking")}` };
   if (active?.kind === "setup") {
     const setup = record.setup.find(entry => entry.backend === active.backend);
     if (setup !== undefined) return { now: setupWords(setup, titles) };
@@ -265,7 +272,7 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
     ? item("done", titleOf(titles, entry.backend))
     : item("now", setupWords(entry, titles).replace(/^Setting up /, "")));
   const setup: ProgressGroup[] = setupItems.length === 0 ? [] : [group("Set up", setupItems, false)];
-  if (record.active?.kind === "quick" && record.quick !== undefined) return [...setup, group("Quick check", [item("now", record.quick.note ?? "Checking")], false)];
+  if (record.active?.kind === "quick" && record.quick !== undefined) return [...setup, group("Quick check", [item("now", noteOf(record.quick.note, "Checking"))], false)];
   const plan = focusPlan(record);
   if (plan === undefined) return setup;
   const statuses = milestoneStatuses(plan.step);
