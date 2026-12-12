@@ -28,6 +28,8 @@ PDD Kit lets you write correct and secure code with the agent you already use. I
 
 ## What it does
 
+Imagine you’re adding free shipping to an online store. The cutoff is $50.
+
 ### Plan a spec with you
 
 Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it annotates your code with a formal spec, a more precise version of a natural language spec, or a formal model that mirrors your code. Formal specs are validated using small proof-oriented tests (SPOTs) which check the spec for inconsistencies.
@@ -35,7 +37,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="You ask PDD Kit to verify your codebase. In src/cache.rs, insert must respect the capacity limit. You choose to evict the oldest entry, not the least recently used. Reading A in ABC, then inserting D, should leave BCD. Two reviewers have approved the plan. PDD Kit asks for your approval." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="Shipping costs $5. PDD Kit asks whether an order of exactly $50 should ship free. You approve free shipping for orders of $50 or more." width="600" />
   </picture>
 </p>
 
@@ -46,7 +48,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-prove-dark.webp" />
-    <img src=".github/assets/feature-prove-light.webp" alt="For a cache of size 3, the grids pair four starting states (empty, A, AB, ABC) with six keys (A to F). All six tests pass. The proof check finds three failures: adding D, E or F to ABC gives four entries. Evicting A before inserting D leaves BCD." width="600" />
+    <img src=".github/assets/feature-prove-light.webp" alt="Tests pass at $49.99 and $50.01, but the proof finds a $5 fee at exactly $50. Changing the comparison from greater than to greater than or equal to fixes the rule." width="600" />
   </picture>
 </p>
 
@@ -57,21 +59,19 @@ A proof is a certificate that the code does what its spec says. It can't show th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="The initial proof checks size but allows any eviction. You approve a stronger spec: evict the first key inserted. A second adversary inserts A at 10:02, then B at 10:01 after the clock rolls back. The cache evicts B. The agent switches to an insertion counter and proves the fix. Neither adversary finds another failure." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="The fee calculation is correct, but checkout passes $50 even after a $10 coupon reduces the order to $40. You confirm the cutoff applies after discounts. The agent passes the discounted total and proves the $40 order costs $5 to ship." width="600" />
   </picture>
 </p>
 
 ### Ship it
 
-PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
+PDD Kit wires formal methods into your existing build and [GitHub Actions CI](https://github.com/githubnext/pdd-kit/actions/runs/48673272036), so a change that breaks a proof fails CI before your change merges.
 
 <p align="center">
-  <a href="https://github.com/githubnext/pdd-kit/actions/runs/48673272036">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
-      <img src=".github/assets/feature-ci-light.webp" alt="View the passing GitHub Actions run for githubnext/pdd-kit at c3a2835: Verus checked the native kernel, 24 LemmaScript shards checked Lean proofs and trust, TLC checked TLA+ models, and 8 Ubuntu shards ran tests." width="600" />
-    </picture>
-  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
+    <img src=".github/assets/feature-ci-light.webp" alt="A later pull request removes the discount from the shipping fee calculation. Two unit tests still pass because they call the fee function directly. The checkout proof fails on the $10 coupon, blocking the merge." width="600" />
+  </picture>
 </p>
 
 PDD Kit never overstates what is proven. For any code it ships, it returns one of four labels to understand the guarantees in your code:
@@ -86,7 +86,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the oldest entry. Eviction order under concurrent inserts is tested. The standard library hash function and allocator are trusted because the model excludes them. Runtime and unspecified behavior are outside the proof." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="src/shipping.rs: The proof covers the $50 cutoff after discounts. A browser test checks the displayed fee. The coupon service is trusted to return a valid discount. Page load time is outside the spec." width="600" />
   </picture>
 </p>
 
