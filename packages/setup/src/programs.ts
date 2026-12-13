@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
 
 /** What a program printed, and how it exited. */
@@ -152,6 +152,15 @@ export function realPath(path: string): string {
 
 /** Whether anything is at `path`: a file, a folder, or a link, even one whose target is gone. */
 export const present = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/**
+ * The target `path` names, as the link holds it, when `path` is a link (or a junction, on Windows) whose target is gone;
+ * undefined otherwise. Writing a new file in its place would replace the person's link rather than follow it.
+ */
+export function danglingTarget(path: string): string | undefined {
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() !== true || existsSync(path)) return undefined;
+  return readlinkSync(path);
+}
 
 /**
  * The bytes of `path` when it is a regular file of its own: not a link, nor a junction on Windows. The bytes come from the

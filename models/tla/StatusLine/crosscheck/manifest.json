@@ -1,5 +1,6 @@
 {
   "replay": ["node", "replay.mjs"],
+  "coverage": ["node", "coverage.mjs"],
   "files": [
     "packages/setup/src/status-line.ts",
     "packages/setup/src/agents.ts",
@@ -9,6 +10,8 @@
     "models/tla/StatusLine/StatusLine.tla",
     "models/tla/StatusLine/crosscheck/TraceStatusLine.tla",
     "models/tla/StatusLine/crosscheck/TraceStatusLine.cfg",
-    "models/tla/StatusLine/crosscheck/replay.mjs"
+    "models/tla/StatusLine/crosscheck/replay.mjs",
+    "models/tla/StatusLine/crosscheck/coverage.mjs",
+    "models/tla/McpRoots/crosscheck/coverage.mjs"
   ]
 }

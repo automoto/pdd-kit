@@ -6,9 +6,9 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { addMarketplace, agents, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
-import { AgentProgram, machineFor } from "../src/machine.ts";
+import { AgentProgram, machineFor, type SetupState } from "../src/machine.ts";
 import { trustedEnv } from "../src/programs.ts";
-import { offerStatusLine, type StatusLineAgent } from "../src/status-line.ts";
+import { listedStatusLine, offerStatusLine, restoreStatusLine, type StatusLineAgent } from "../src/status-line.ts";
 import { app, apps, pluginRoot, skip, world } from "./world.ts";
 
 test("sets up PDD Kit for every agent on PATH with each agent's own commands", { skip }, async () => {
@@ -714,4 +714,136 @@ test("fails OpenCode's row and writes nothing when its tui.json or opencode.json
     assert.ok(out.includes(`OpenCode     failed: couldn't read ${join(folder, name)}: `), out);
     assert.deepEqual(readdirSync(folder), [name], "no other file is written");
   }
+});
+
+test("refuses a settings file that is a link whose target is gone, and leaves the link as it is", { skip }, async () => {
+  const w = world(["claude", "opencode"]);
+  const settings = statusLineSettings(w).claude;
+  const gone = join(w.root, "dotfiles", "claude-settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  symlinkSync(gone, settings);
+  const tui = join(w.home, ".config", "opencode", "tui.json");
+  const goneTui = join(w.root, "dotfiles", "tui.json");
+  mkdirSync(dirname(tui), { recursive: true });
+  symlinkSync(goneTui, tui);
+  const { status, out } = await w.setup("--status-line", "yes");
+  assert.equal(status, 1, out);
+  assert.ok(out.includes(`Claude Code  failed: installed, but the status line wasn't added: ${settings} is a link to ${gone}, which isn't there; fix or remove the link, then run setup again`), out);
+  assert.ok(out.includes(`OpenCode     failed: ${tui} is a link to ${goneTui}, which isn't there; fix or remove the link, then run setup again`), out);
+  const links: [string, string][] = [[settings, gone], [tui, goneTui]];
+  for (const [link, target] of links) {
+    assert.ok(lstatSync(link).isSymbolicLink(), `${link} is still a link`);
+    assert.equal(readlinkSync(link), target);
+    assert.ok(!existsSync(target), "nothing was written through it either");
+  }
+});
+
+test("on Windows, writes no status line for Copilot CLI when the pdd-kit path holds a %, which cmd.exe expands even inside quotes", async () => {
+  const w = world([]);
+  const home = join(w.root, "home");
+  const machine = { ...machineFor({ env: { USERPROFILE: home }, platform: "win32", dryRun: false, say: () => {} }), command: "C:\\Users\\ann%USERNAME%\\AppData\\Local\\pdd-kit\\bin\\pdd-kit.cmd" };
+  const copilot = agents.find(entry => entry.id === "copilot") as StatusLineAgent;
+  assert.deepEqual(await offerStatusLine(copilot, machine, {}, "yes", undefined), {
+    ok: true,
+    done: "kept things as they are: the pdd-kit command's path holds a %, which cmd.exe reads as a variable even inside quotes",
+  });
+  assert.ok(!existsSync(join(home, ".copilot")), "nothing is written");
+});
+
+test("a later setup from another pdd-kit path renews setup's own status line and keeps what the person had, so uninstall still puts it back", { skip }, async () => {
+  const w = world([]);
+  const config = join(w.root, "claude-config");
+  const settings = join(config, "settings.json");
+  const lines: string[] = [];
+  const machine = (command: string, dryRun = false) => ({
+    ...machineFor({ env: { CLAUDE_CONFIG_DIR: config }, platform: "linux", dryRun, say: line => lines.push(line) }),
+    home: join(w.root, "home"),
+    command,
+    dataHome: join(w.root, "data"),
+  });
+  const claude = agents.find(entry => entry.id === "claude") as StatusLineAgent;
+  const saved = join(w.root, "data", "statusline", "claude.json");
+
+  mkdirSync(config, { recursive: true });
+  const theirs = `${JSON.stringify({ model: "opus", statusLine: { type: "command", command: "echo old-line", padding: 2 } }, null, 2)}\n`;
+  writeFileSync(settings, theirs);
+  const state: SetupState = {};
+  assert.deepEqual(await offerStatusLine(claude, machine("/first/pdd-kit"), state, "yes", undefined), { ok: true, done: "status line added" });
+  const first = structuredClone(state.statusLine!.claude);
+  const savedBytes = readFileSync(saved, "utf8");
+
+  // Another install, as from another HOME or LOCALAPPDATA, with no terminal to ask in: the installer's own run.
+  assert.deepEqual(await offerStatusLine(claude, machine("/second/pdd-kit", true), state, undefined, undefined), { ok: true, done: "status line would be updated" });
+  assert.equal(readFileSync(settings, "utf8").includes("/second/"), false, "a dry run writes nothing");
+  assert.deepEqual(await offerStatusLine(claude, machine("/second/pdd-kit"), state, undefined, undefined), { ok: true, done: "status line updated for this pdd-kit" });
+  assert.deepEqual(readJson(settings).statusLine, { type: "command", command: "'/second/pdd-kit' tool progress status-line claude", padding: 2, refreshInterval: 5 });
+  const renewed = state.statusLine!.claude as Record<string, unknown>;
+  const kept = first as Record<string, unknown>;
+  for (const key of ["settings", "created", "before", "original"]) assert.deepEqual(renewed[key], kept[key], `${key} carries over`);
+  assert.notDeepEqual(renewed.wrote, kept.wrote);
+  assert.equal(readFileSync(saved, "utf8"), savedBytes, "the saved command stays as it is");
+  assert.ok(!lines.some(line => line.includes("old-line")), "the command it keeps is never printed");
+
+  const listed = listedStatusLine(claude, state)!;
+  assert.deepEqual(restoreStatusLine(claude, machine("/second/pdd-kit"), state, listed.binding), { ok: true, done: "put back the status line setting as it was" });
+  assert.equal(readFileSync(settings, "utf8"), theirs, "uninstall puts back what the person had, not PDD Kit's earlier setting");
+  assert.ok(!existsSync(saved));
+});
+
+async function freshStatusLine() {
+  const { home } = world([]);
+  const first = machineFor({ env: { HOME: home }, platform: "linux", dryRun: false, say() {} });
+  const claude = agents.find(entry => entry.id === "claude") as StatusLineAgent;
+  const state: SetupState = {};
+  const settings = claude.statusLine.settings(first);
+  assert.equal(existsSync(settings), false);
+  assert.equal((await offerStatusLine(claude, first, state, "yes", undefined)).ok, true);
+  return { claude, settings, state, second: { ...first, command: join(home, "other", "pdd-kit") } };
+}
+
+test("uninstall keeps settings added to a setup-created file before renewal", { skip }, async () => {
+  const { claude, settings, state, second } = await freshStatusLine();
+  writeFileSync(settings, JSON.stringify({ ...readJson(settings), theme: "night" }));
+  assert.deepEqual(await offerStatusLine(claude, second, state, undefined, undefined), { ok: true, done: "status line updated for this pdd-kit" });
+  const listed = listedStatusLine(claude, state)!;
+  assert.equal(restoreStatusLine(claude, second, state, listed.binding)?.ok, true);
+  assert.deepEqual(readJson(settings), { theme: "night" });
+});
+
+test("renewal leaves the line and its record unchanged when an unowned saved command appears", { skip }, async () => {
+  const { claude, settings, state, second } = await freshStatusLine();
+  const saved = join(second.dataHome, "statusline", "claude.json");
+  mkdirSync(dirname(saved), { recursive: true });
+  writeFileSync(saved, JSON.stringify({ command: "echo other" }));
+  const before = readFileSync(settings, "utf8");
+  const record = structuredClone(state);
+  assert.equal((await offerStatusLine(claude, second, state, "yes", undefined)).ok, true);
+  assert.equal(readFileSync(settings, "utf8"), before);
+  assert.deepEqual(state, record);
+  assert.deepEqual(readJson(saved), { command: "echo other" });
+});
+
+test("renews nothing when the command setup saved changed since, and keeps the setting as it is", { skip }, async () => {
+  const w = world([]);
+  const config = join(w.root, "claude-config");
+  const settings = join(config, "settings.json");
+  const machine = (command: string) => ({
+    ...machineFor({ env: { CLAUDE_CONFIG_DIR: config }, platform: "linux", dryRun: false, say: () => {} }),
+    home: join(w.root, "home"),
+    command,
+    dataHome: join(w.root, "data"),
+  });
+  const claude = agents.find(entry => entry.id === "claude") as StatusLineAgent;
+  mkdirSync(config, { recursive: true });
+  writeFileSync(settings, JSON.stringify({ statusLine: { type: "command", command: "echo old-line" } }));
+  const state: SetupState = {};
+  assert.deepEqual(await offerStatusLine(claude, machine("/first/pdd-kit"), state, "yes", undefined), { ok: true, done: "status line added" });
+  const saved = join(w.root, "data", "statusline", "claude.json");
+  writeFileSync(saved, JSON.stringify({ command: "echo something-else" }));
+  const before = readFileSync(settings, "utf8");
+  assert.deepEqual(await offerStatusLine(claude, machine("/second/pdd-kit"), state, "yes", undefined), {
+    ok: true,
+    done: `kept your status line: the saved command in ${saved} changed since setup wrote it`,
+  });
+  assert.equal(readFileSync(settings, "utf8"), before);
 });

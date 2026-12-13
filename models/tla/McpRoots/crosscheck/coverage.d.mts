@@ -2,8 +2,8 @@
 export interface RunFolder {
   folder: string;
   real: string;
-  dev: number;
-  ino: number;
+  dev: string;
+  ino: string;
 }
 
 export function makeRunFolder(): RunFolder;

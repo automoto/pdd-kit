@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const uid = process.getuid?.();
-const ownedByUs = found => uid === undefined || found.uid === uid;
+const ownedByUs = found => uid === undefined || Number(found.uid) === uid;
 
 /**
  * The text of `path`, a regular file of this user, never through a link; undefined for anything else. It opens the
@@ -43,14 +43,15 @@ function readOwn(path, noFollow) {
 /** A fresh private run folder in tmpdir, with the real path, device and inode it was made with. */
 export function makeRunFolder() {
   const folder = mkdtempSync(join(tmpdir(), "mcp-roots-coverage-"));
-  const found = lstatSync(folder);
-  return { folder, real: realpathSync(folder), dev: found.dev, ino: found.ino };
+  // NTFS file IDs can round to the same JS number. Decimal strings keep all the bits across JSON, too.
+  const found = lstatSync(folder, { bigint: true });
+  return { folder, real: realpathSync(folder), dev: String(found.dev), ino: String(found.ino) };
 }
 
 /** Throws unless `run`'s path is still the directory makeRunFolder made. */
 function checkRunFolder(run) {
-  const found = lstatSync(run.folder);
-  if (found.isSymbolicLink() || !found.isDirectory() || found.dev !== run.dev || found.ino !== run.ino || !ownedByUs(found)
+  const found = lstatSync(run.folder, { bigint: true });
+  if (found.isSymbolicLink() || !found.isDirectory() || String(found.dev) !== run.dev || String(found.ino) !== run.ino || !ownedByUs(found)
       || realpathSync(run.folder) !== run.real) {
     throw new Error(`${run.folder} is no longer the run folder this script made; nothing was read or removed`);
   }
