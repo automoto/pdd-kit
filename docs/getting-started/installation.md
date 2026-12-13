@@ -18,7 +18,7 @@ The installer installs the command, then runs `pdd-kit setup`. Setup adds the in
 
 You need the following:
 
-- macOS, Linux, or Windows on an x64 or arm64 processor. The release archives include the native module, so you need no compiler. For the historical alpha's platforms, see [Choose options](#choose-options).
+- macOS, Linux, or Windows on an x64 or arm64 processor. The release archives include the native module, so you need no compiler.
 - [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
@@ -88,8 +88,6 @@ $url = 'https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/instal
 ```
 
 To install, remove `--dry-run` or `-DryRun`. Run `pdd-kit --version` to confirm the version.
-
-For the historical alpha, keep the `v`: use `--version v0.1.0-alpha.3` or `-Version v0.1.0-alpha.3`. That release has no builds for Linux with musl or Windows arm64. It has no attestation bundle, so sign in with `gh auth login` to verify its build provenance.
 
 ### Install with your GitHub sign-in
 
@@ -227,7 +225,7 @@ To see what setup would change, run `pdd-kit setup --dry-run`.
 
 ## Update
 
-To update to the latest stable release, [run the installer](#run-the-installer) from `main` without a version or prerelease option. If you installed the historical alpha, don't reuse the commands from its release notes: they install that exact version.
+To update to the latest stable release, [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
 
 The installer removes only the files that it installed earlier. A file that you added or changed stays in `~/.pdd-kit/app.old-…/app`. The installer prints the folder name.
 

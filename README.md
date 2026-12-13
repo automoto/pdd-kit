@@ -141,7 +141,7 @@ The installer takes these options:
 
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
-| `--version TAG` | `-Version TAG` | Installs the exact release tag, such as `0.0.1` (no `v`), instead of the latest stable release. For the historical alpha, use `v0.1.0-alpha.3`. |
+| `--version TAG` | `-Version TAG` | Installs the exact release tag, such as `0.0.1` (no `v`), instead of the latest stable release. |
 | `--prerelease` | `-Prerelease` | Installs the newest release, even if it's a prerelease. |
 | `--minimal` | `-Minimal` | Installs PDD Kit and the `pdd-kit` command, and adds PDD Kit to no agent. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to these agents, comma-separated, such as `claude,codex`. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode` and `amp`. |
@@ -216,14 +216,6 @@ PDD Kit proves these languages in-place, directly in the code you already have:
 | **Amp** | Links the PDD Kit plugin into `~/.config/amp/plugins/pdd-kit`, and adds the `pldb` MCP server unless Amp already has one. | `amp plugins list` | [README](apps/amp-plugin/README.md) |
 
 In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout.
-
-While a verification runs, each agent shows where it stands, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts`:
-
-- **Atomic, Pi, OpenCode and Amp** show it under the prompt by themselves.
-- **Claude Code, Copilot CLI and Droid** show it in their status line, which `pdd-kit setup` adds to your settings only after you say yes. In a script, pass `--status-line yes`.
-- **Codex** shows it once you turn on its experimental status line and pick PDD Kit in `/statusline`; see the [Codex guide](apps/codex/README.md).
-- **Gemini CLI and Copilot CLI** also print it in the chat each time it changes.
-- **Kiro CLI** prints it in the chat at each step.
 
 ## How it works
 

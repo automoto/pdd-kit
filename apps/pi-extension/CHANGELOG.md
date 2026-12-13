@@ -1,0 +1,10 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-13
+
+### Added
+
+- Atomic and Pi show verification progress in the footer and highlight when a plan needs your approval. Type `/pdd-status` to see the checklist. ([#508](https://github.com/githubnext/pdd-kit/pull/508), [#627](https://github.com/githubnext/pdd-kit/pull/627) by [@disamhembere](https://github.com/disamhembere))
+- In Atomic or Pi, select a step or an answer in `/pdd-status` and press Enter to read the linked messages. Press `p` to put the link in your prompt. ([#652](https://github.com/githubnext/pdd-kit/pull/652) by [@disamhembere](https://github.com/disamhembere))

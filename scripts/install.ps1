@@ -16,7 +16,7 @@ To remove PDD Kit, run: pdd-kit uninstall
 It installs the latest stable release, or the newest prerelease while there is no stable release.
 
 .PARAMETER Version
-Installs this exact tag, such as 0.0.1 or v0.1.0-alpha.3, instead of the latest.
+Installs this exact tag, such as 0.0.1, instead of the latest.
 
 .PARAMETER Prerelease
 Installs the newest release, even when it is a prerelease.

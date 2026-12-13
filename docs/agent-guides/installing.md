@@ -6,7 +6,7 @@ Setup's steps for each agent are in [`packages/setup/src/agents.ts`](../../packa
 
 ## Release tags and filenames
 
-Keep the exact GitHub release tag in download URLs, `gh release download`, and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity. The historical alpha keeps `@refs/tags/v0.1.0-alpha.3`. For asset filenames, omit a legacy `v`, as in `pdd-kit-0.1.0-alpha.3-linux-x64.tar.gz`.
+Keep the exact GitHub release tag in download URLs, `gh release download`, and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity and `pdd-kit-0.0.1-linux-x64.tar.gz` for the Linux x64 archive. When parsing a legacy tag, omit its leading `v` only from the asset filename.
 
 The installer must not add a `v` to a tag or try a different tag when a download fails. `0.0.0` is the checkout version, not a release. See [Choose options](../getting-started/installation.md#choose-options) and [Check a release download](../reference/verifying-your-install.md#check-a-release-download).
 

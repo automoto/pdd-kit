@@ -21,6 +21,9 @@
   },
   "scripts": {
     "build:native": "npm run build -w @githubnext/pdd-kit-natives",
+    "changelog:check": "node scripts/changelog-fragments.ts check",
+    "changelog:collect": "node scripts/changelog-fragments.ts collect",
+    "changelog:remind": "node scripts/changelog-fragments.ts remind",
     "test": "node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit --test-timeout=120000 \"tests/**/*.test.ts\" \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"packages/*/src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "sync:skill-copies": "node scripts/sync-skill-copies.ts"

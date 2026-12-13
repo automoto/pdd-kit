@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ const coreSkillNames = readdirSync(coreSkills, { withFileTypes: true })
   .sort();
 
 const workspace = temporary("pdd-kit-amp-");
-after(() => rmSync(workspace, { recursive: true, force: true }));
+after(() => rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 /** A stand-in for Amp's plugin API: it records what the plugin registers, and keeps its status items when `statusItems` is given. */
 function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; removed: boolean }[]) {

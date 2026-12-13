@@ -65,9 +65,7 @@ jobs:
           TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '0.0.1' }}
         run: node scripts/release-version.mjs "$TAG" >> "$GITHUB_OUTPUT"
 
-      # Every run writes the notes' Install section, so a pull request or a manual run shows, as an artifact, what a tag
-      # would publish; tests/release-notes.test.ts checks what the script writes.
-      - name: Write the release notes' Install section
+      - name: Write the release notes for this tag
         env:
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
@@ -566,8 +564,6 @@ jobs:
           TAG: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          # The notes start with the Install section the version job wrote for this tag; GitHub puts the generated notes
-          # after it.
-          flags=(--verify-tag --title "$TAG" --notes-file notes/release-notes.md --generate-notes)
+          flags=(--verify-tag --title "$TAG" --notes-file notes/release-notes.md)
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
           gh release create "$TAG" "${flags[@]}" dist/pdd-kit-* dist/SHA256SUMS

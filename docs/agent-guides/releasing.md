@@ -4,6 +4,25 @@ This guide is for maintainers who publish PDD Kit on [GitHub Releases](https://g
 
 Keep PDD Kit's version at `0.0.0` on `main`. Don't open a pull request to bump it. Only the release workflow sets the version in the build. For example, at tag `0.0.1`, `pdd-kit --version` prints `pdd-kit 0.0.0` if you installed from source and `pdd-kit 0.0.1` if you installed from a release archive.
 
+## Prepare the changelogs
+
+Before you tag a release, prepare its notes in a pull request. [Prepare a checkout](../../CONTRIBUTING.md#prepare-a-checkout) with Node.js 24.20 or later, including `npm run build:native` for collection. Run the commands from the repository root.
+
+1. Run `npm run changelog:check` to validate the [fragments](../../AGENTS.md#changelog) without writing files.
+1. Run `npm run changelog:collect`. It appends entries in filename order to the matching subsections of `## [Unreleased]` in each `CHANGELOG.md` and deletes the collected fragments. Review the entries and deletions together.
+1. For a stable release, copy in all the entries from its prereleases, even if an app or package has no further changes. Include each change once under its original subsection. Never change a released section.
+1. Insert a dated heading such as `## [0.0.1] - 2026-12-13` before the entries in the root changelog and in each app or package with changes. Use the exact tag and the UTC release date. Leave `## [Unreleased]` empty at the top.
+1. Write one [release summary](../../AGENTS.md#changelog) in the [root changelog](../../CHANGELOG.md), immediately under the version heading. Include the highlights from all the apps and packages, not a separate summary for each one.
+1. Preview the notes for the exact version. For example, to preview the first stable version, run:
+
+   ```bash
+   node scripts/release-notes.mjs 0.0.1 false
+   ```
+
+   Replace `0.0.1` with the tag and `false` with `true` for a prerelease. Check that **Install** names the tag and **What's changed** shows the summary. If the version has detailed entries, expand **Full changelog** in the rendered Markdown to check them. If **What's changed** shows only a link to the tag's commits, check that the version heading matches the tag. The preview keeps contributor profile links but drops the `@` from their labels. Put literal names such as `@scope/package` in backticks.
+
+1. Include the changelog edits and fragment deletions in the pull request. After it merges and CI passes, use that reviewed commit to publish the release.
+
 ## Publish a release
 
 Use a fresh clone of `githubnext/pdd-kit` with that repository as `origin`. Remotes in the same clone share local tags. You need permission to push a release tag, Node.js 24.20 or later, and a Git signing key for this example.
@@ -87,12 +106,12 @@ The job saves that tree before it builds the native module. It packs the saved t
 
 | Job | What it does |
 | --- | --- |
-| `version` | Checks the `0.0.0` versions and the tag. Writes the notes' **Install** section (`scripts/release-notes.mjs`) as the `release-notes` artifact. The commands fetch the installer at that tag and request that exact release. |
+| `version` | Checks the `0.0.0` versions and the tag. Writes the [notes preview](#prepare-the-changelogs) (`scripts/release-notes.mjs`) as the `release-notes` artifact. The commands fetch the installer at that tag and request that exact release. |
 | `build` | Sets the version before building the native module per platform: glibc Linux with napi-rs's cross toolchain, musl Linux with zig (pinned by version and SHA-256), and Windows arm64 on its own runner. Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container, and musl Linux in Alpine containers. |
 | `checksums` | Writes `SHA256SUMS`, and checks that each musl and Windows arm64 archive holds what its glibc or x64 sibling holds, but its own native module. |
 | `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. Adds the attestation's bundle, `pdd-kit-VERSION-provenance.sigstore.json`, to the release and lists it in `SHA256SUMS`. |
 | `install-check` | Runs `tests/release-install.test.ts` with the commit's installers in a temporary home: `install.sh` on Linux and macOS, and in Alpine containers on x64 and arm64; and `install.ps1` on Windows x64 and arm64, as a file and a script block in Windows PowerShell and PowerShell 7. Every install must run, pass and print the version, and the installed `pdd-kit mcp` must answer an `ast_grep` call; a skip fails. A `gh` stand-in first on `PATH` answers `gh release download` with the built archives, and sends other commands to the real `gh`. On a tag, each install needs `gh` to verify the run's attestation. |
-| `release` | Creates the GitHub Release. Only this job has `contents: write`. The notes start with **Install**, followed by GitHub's generated notes. The job marks a stable release as **Latest** and a tag with a suffix such as `-rc.1` as a prerelease, never **Latest**. |
+| `release` | Creates the GitHub Release. Only this job has `contents: write`. The job publishes the preview unchanged: **Install**, then **What's changed** from the changelogs or a link to the tag's commits. It doesn't append pull request titles or author mentions. The job marks a stable release as **Latest** and a tag with a suffix such as `-rc.1` as a prerelease, never **Latest**. |
 
 </details>
 
@@ -100,13 +119,13 @@ The job saves that tree before it builds the native module. It packs the saved t
 
 To test the release on a branch, select **Actions** > **release** > **Run workflow** and choose the branch. Pull requests that change the [workflow's listed paths](../../.github/workflows/release.yml), including the installers and release scripts, also run this check.
 
-Both runs use `0.0.1` as a test version. They build and install the archives without creating a tag, attesting, or publishing. The installers check SHA-256 only. The run's artifacts include the archives, `SHA256SUMS`, and a preview of the **Install** section. The preview commands point to tag `0.0.1`, not the branch's artifacts. A manual run on a tag fails.
+Both runs use `0.0.1` as a test version. They build and install the archives without creating a tag, attesting, or publishing. The installers check SHA-256 only. The run's artifacts include the archives, `SHA256SUMS`, and a preview of the release notes for that test version. The preview commands point to tag `0.0.1`, not the branch's artifacts. A manual run on a tag fails.
 
 ## Fix a bad release
 
 If a job failed for a short-lived reason, such as a network error, open the original tag push run and select **Re-run failed jobs**.
 
-If the fix needs a code change, merge it into `main` and publish the next version, such as `0.0.2` after `0.0.1`. Don't move or delete a tag or replace a release. Leave the historical prerelease `v0.1.0-alpha.3` under its original tag so [explicit installs](../getting-started/installation.md#choose-options) still work.
+If the fix needs a code change, merge it into `main` and publish the next version, such as `0.0.2` after `0.0.1`. Don't move or delete a tag or replace a release.
 
 ## Verify a downloaded archive
 

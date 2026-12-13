@@ -35,6 +35,39 @@ Replace `FILE` with a test file's path, such as `tests/skills.test.ts`. A passin
 - **Tests never touch the real home.** Tests use a temporary `HOME`, `PDD_KIT_TOOLS_HOME` and agent configuration folders, and never install into a real agent.
 - **No AI attribution** in commits, tags, release notes or pull request bodies.
 
+## Changelog
+
+Record what people who install PDD Kit can notice. Keep one `CHANGELOG.md` per shipped package or app (`packages/*`, `apps/*`) and [one at the root](CHANGELOG.md) for the installer and other changes outside those folders. Skip version bumps, CI, publishing, automation, maintainer scripts and agent instructions unless they change what people get.
+
+For each change, add `changelog.d/<name>.md` beside the affected changelog. Use a unique filename that doesn't start with a dot. Don't edit `## [Unreleased]` directly. If your branch already does, move the entry to a fragment when you rebase. For example, `packages/core/changelog.d/check-refutations.md` could contain:
+
+```markdown
+### Fixed
+
+- LemmaScript checks `pdd_refute` examples even in a `.test.ts` file with no
+  `pdd_spot` marker. ([#641](https://github.com/githubnext/pdd-kit/pull/641))
+```
+
+A fragment contains only subsection headings and `- ` entries. Include each heading at most once, with at least one entry. Keep continuation lines with the entry, without a blank line. Use these subsections, in this order:
+
+- `### Breaking Changes`: changes that require migration. Say what to do instead.
+- `### Added`: new features.
+- `### Changed`: changes to existing behavior.
+- `### Fixed`: bug fixes.
+- `### Removed`: removed features.
+- `### Security`: security fixes.
+
+End each entry with a link to the issue or pull request. Credit external contributors by GitHub handle. Use these formats:
+
+- Issue: `([#645](https://github.com/githubnext/pdd-kit/issues/645))`
+- External contribution: `([#627](https://github.com/githubnext/pdd-kit/pull/627) by [@disamhembere](https://github.com/disamhembere))`
+
+Run `npm run changelog:check` before opening a pull request. CI runs it too. Before a release, maintainers run `npm run changelog:collect` to move the fragments into `## [Unreleased]` in one pull request. See [Prepare the changelogs](docs/agent-guides/releasing.md#prepare-the-changelogs).
+
+Never edit, append to, or delete a released section. A stable release must include every entry from its preceding prereleases under the same subsections, without repeating changes.
+
+Write one summary per release, only in the root `CHANGELOG.md`, between the version heading and the first `###` heading, never under `## [Unreleased]`. Open with one sentence naming the theme. Cover all packages and apps without repeating changes. Group bullets by theme, with one change per bullet, a bold lead, the benefit and links to the main pull requests or issues at the end. If any changelog has `### Breaking Changes` for that version, add a `**Breaking change:**` line. Omit prerelease preambles and don't send readers to earlier notes.
+
 ## Topic guides
 
 | You change | Read |

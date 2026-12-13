@@ -1,12 +1,8 @@
 #!/usr/bin/env node
-// The start of a GitHub Release's notes: the install commands for that version, each fetching the installer as the
-// release's own tag holds it, so a release's commands stay the same however the installer changes later. GitHub puts
-// the generated notes after them.
-//
-//   node scripts/release-notes.mjs <tag> <prerelease>   prints the Install section for <tag>, such as 0.0.1, where
-//                                                       <prerelease> is true or false as release-version.mjs prints it
+import { join } from "node:path";
 
 import { isReleaseTag } from "../packages/core/src/release-rules.ts";
+import { buildReleaseNotes, changelogDirectories, readChangelogFile } from "./build-release-notes.ts";
 
 const [tag, prerelease] = process.argv.slice(2);
 if (!isReleaseTag(tag ?? "") || (prerelease !== "true" && prerelease !== "false")) {
@@ -46,3 +42,8 @@ On Windows, in PowerShell:
 
 The installer checks the archive for your machine against this release's \`SHA256SUMS\`, and its build provenance when the GitHub CLI is signed in. To check an archive yourself, see [Check a release download](https://github.com/githubnext/pdd-kit/blob/main/docs/reference/verifying-your-install.md#check-a-release-download). For the installer's other options, see [Install](https://github.com/githubnext/pdd-kit#install).
 `);
+
+const root = join(import.meta.dirname, "..");
+const changelogs = changelogDirectories(root).map(directory => readChangelogFile(join(root, directory, "CHANGELOG.md")) ?? "");
+const changes = buildReleaseNotes(tag, changelogs) || `[View commits through ${tag}](https://github.com/githubnext/pdd-kit/commits/${tag}/)`;
+process.stdout.write(`\n## What's changed\n\n${changes}`);

@@ -66,6 +66,13 @@ jobs:
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
+      - name: Check changelog fragments
+        run: npm run changelog:check
+
+      - name: Remind about changes without a changelog fragment
+        if: github.event_name == 'pull_request'
+        run: npm run changelog:remind -- --base HEAD^1
+
       # The plan reads whether a changed TypeScript file declares globally with the pinned lsc's TypeScript compiler, as
       # the LemmaScript runners do. Without it, every changed TypeScript or JavaScript file counts as global.
       - &lemmascript-lsc

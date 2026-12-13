@@ -41,7 +41,7 @@ PDD Kit for each coding agent on this machine. Running it again updates PDD Kit.
 release, or the newest prerelease while there is no stable release.
 
 Options:
-  --version TAG  Installs this exact tag, such as 0.0.1 or v0.1.0-alpha.3, instead of the latest.
+  --version TAG  Installs this exact tag, such as 0.0.1, instead of the latest.
   --prerelease   Installs the newest release, even when it is a prerelease.
   --minimal      Installs only PDD Kit and the pdd-kit command, and sets up no agent.
   --agents LIST  Sets up only these agents, comma-separated (pdd-kit setup --help lists them).

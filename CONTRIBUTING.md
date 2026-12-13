@@ -38,6 +38,7 @@ Keep PDD Kit's version at `0.0.0` in the checkout. Run `node scripts/release-ver
 Run the same checks as continuous integration (CI):
 
 ```bash
+npm run changelog:check
 npm run typecheck
 npm test
 shellcheck scripts/*.sh   # when you change a shell script
@@ -97,7 +98,8 @@ Find your task in this table:
 | Add an agent integration | [Add an agent integration](docs/agent-guides/agent-integrations.md#add-an-agent-integration) |
 | Change a pinned proof tool | [Change a pinned tool](docs/agent-guides/core.md#change-a-pinned-tool) |
 | Change the installer, setup or uninstall | [Installing and removing](docs/agent-guides/installing.md) |
-| Cut a release | [Publish a release](docs/agent-guides/releasing.md#publish-a-release) |
+| Describe a change for the next release | [Add a changelog entry](#add-a-changelog-entry) |
+| Cut a release | [Prepare the changelogs](docs/agent-guides/releasing.md#prepare-the-changelogs), then [publish a release](docs/agent-guides/releasing.md#publish-a-release) |
 | Fix a failed check on a pull request | [Debug a failing check](#debug-a-failing-check) |
 | Run mutation testing on a proven unit | [Run mutation testing in CI](#run-mutation-testing-in-ci) |
 
@@ -137,7 +139,7 @@ Find the check's name on the pull request, and open its **Details** to read the 
 
 A pull request runs only the test files that its change can affect. Those are files that import a changed file, directly or transitively, or name one such as a script or skill. Tests that list a folder's files always run. A change that no test reaches runs every test file.
 
-Changes to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module, or test support files run every test file. Pushes to `main`, the merge queue, and nightly runs execute every file before any change reaches `main`. The `plan the test runs` job lists the chosen files.
+Changes to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module, or test support files run every test file. Pushes to `main`, the merge queue, and nightly runs execute every file before any change reaches `main`. The `plan the test runs` job lists the chosen files. It also runs `npm run changelog:check`. If a fragment fails, see [Add a changelog entry](#add-a-changelog-entry).
 
 A pull request runs these checks:
 
@@ -170,9 +172,19 @@ node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-
 
 </details>
 
+## Add a changelog entry
+
+If someone who uses PDD Kit can notice your change, include a changelog fragment in your pull request. Each fragment has its own filename, so contributors don't have to edit the same lines of `CHANGELOG.md`.
+
+1. Create a uniquely named `.md` file in the `changelog.d/` folder beside the affected changelog. For example, use `packages/core/changelog.d/check-refutations.md` for the command or `changelog.d/install-tag.md` for the installer. For a change specific to one agent, use that agent's folder under `apps/`. For a shared skill, use `apps/skills/changelog.d/`, not each plugin's copy.
+1. Describe what changes for the reader and what to do, if anything. Use the [headings, example and attribution rules](AGENTS.md#changelog). Leave version headings and summaries to the release maintainer.
+1. From the repository root, run `npm run changelog:check`. It validates the fragments without writing any files. Fix any error it reports and commit the fragment with your change.
+
+Optional: run `npm run changelog:remind -- --base origin/main` to compare your committed changes with `origin/main`. CI also warns about changes that might need a fragment. If the change is internal, you don't need one.
+
 ## Open a pull request
 
-1. Keep it to one change, with tests for each behavior that it adds or fixes.
+1. Keep it to one change, with tests for each behavior that it adds or fixes and a [changelog entry](#add-a-changelog-entry) if the behavior ships.
 1. Write the title in [Conventional Commits](https://www.conventionalcommits.org) form, for example `fix(install): keep an existing PATH entry`.
 1. Complete the pull request template: what changed, why, and how you tested it.
 1. Make sure that every required check passes, and resolve each review thread.

@@ -1,0 +1,27 @@
+initialize:
+  - name: Node.js 24.20 or later, a C compiler, and stable Rust
+    run: |
+      node --version
+      cc --version
+      rustup toolchain install stable --profile minimal --no-self-update
+maintenance:
+  - name: Install workspace dependencies and build the native module
+    run: |
+      npm install
+      npm run build:native
+knowledge:
+  - name: lint
+    contents: npm run typecheck
+  - name: test
+    contents: |
+      npm test
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit --test-timeout=120000 packages/core/test/chat-links.test.ts
+  - name: build
+    contents: npm run build:native
+  - name: plan
+    contents: node bin/pdd-kit.mjs tool plan check .pdd-kit/plans/pdd-kit/plan.md
+  - name: changelog
+    contents: |
+      npm run changelog:check
+      npm run changelog:remind -- --base origin/main
+      After the native build, npm run changelog:collect moves validated fragments into Unreleased and deletes the collected fragments.

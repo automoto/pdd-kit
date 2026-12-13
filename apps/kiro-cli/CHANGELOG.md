@@ -1,0 +1,9 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-13
+
+### Added
+
+- You can revisit a question and its answer in a local Kiro CLI chat. Find the answer's number with `pdd-kit tool progress show --format checklist --links`, then pass it to `pdd-kit tool progress open`. ([#652](https://github.com/githubnext/pdd-kit/pull/652) by [@disamhembere](https://github.com/disamhembere))

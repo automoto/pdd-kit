@@ -1,0 +1,17 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-13
+
+With PDD Kit 0.0.1, the first stable release, you can turn a requirement into a formal spec with your coding agent and follow the proof step by step.
+
+- **Follow the work.** See the current step, what comes next, and when your agent needs your approval. Depending on the agent, progress appears in the status line or in chat. ([#627](https://github.com/githubnext/pdd-kit/pull/627), [#651](https://github.com/githubnext/pdd-kit/pull/651) by [@disamhembere](https://github.com/disamhembere))
+- **Revisit a decision.** In Atomic, Pi, or OpenCode 1, choose a step or an answered question in `/pdd-status` to read the conversation behind it. In a shell, run `pdd-kit tool progress show --format checklist --links` to find the same entries. ([#652](https://github.com/githubnext/pdd-kit/pull/652) by [@disamhembere](https://github.com/disamhembere))
+- **Match a proof to the code you have.** PDD Kit only marks a proof complete when passing checks cover the current files in the plan, even if you check several Rust crates or TLA+ models separately. ([#508](https://github.com/githubnext/pdd-kit/pull/508) by [@disamhembere](https://github.com/disamhembere), [#597](https://github.com/githubnext/pdd-kit/pull/597))
+- **Check what a TypeScript spec rules out.** LemmaScript checks examples marked `pdd_refute` even when they're the only tests in the adjacent `.test.ts` file. That catches a spec that accepts an answer you meant to exclude. ([#641](https://github.com/githubnext/pdd-kit/pull/641))
+- **Install without a compiler.** The installer selects a prebuilt archive for macOS, Linux, or Windows on x64 or arm64. You can choose the latest stable release or request an exact tag. ([#192](https://github.com/githubnext/pdd-kit/pull/192), [#650](https://github.com/githubnext/pdd-kit/pull/650))
+
+### Changed
+
+- The installer prefers the latest stable release. Use `--version 0.0.1` on macOS or Linux, or `-Version 0.0.1` in PowerShell, to select this version. ([#650](https://github.com/githubnext/pdd-kit/pull/650))
