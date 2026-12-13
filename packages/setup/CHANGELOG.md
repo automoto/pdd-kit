@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-13
+
+### Fixed
+
+- Uninstall keeps other settings you added before the status line moved to a new command path. Setup also leaves an unexpected saved command untouched. ([#654](https://github.com/githubnext/pdd-kit/pull/654))
+- Setup preserves a settings link if its target is missing. OpenCode also checks `cli.json` before removing the plugin. ([#645](https://github.com/githubnext/pdd-kit/issues/645))
+- On Windows, `pdd-kit setup` skips the Copilot CLI status line if the command path contains `%`. The message explains how `cmd.exe` interprets the path. ([#645](https://github.com/githubnext/pdd-kit/issues/645))
+- If only the `pdd-kit` command path changes, setup updates its own unchanged status line in the same profile without asking again. Uninstall restores your original setting instead of the previous PDD Kit command. ([#645](https://github.com/githubnext/pdd-kit/issues/645))
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

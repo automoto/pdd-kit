@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-13
+
+PDD Kit 0.0.2 protects your other settings when it updates or removes its status line.
+
+- **Status line updates.** If only the command path changes in the same profile, setup updates its own unchanged line without asking again. Uninstall restores your original setting and keeps unrelated edits. ([#654](https://github.com/githubnext/pdd-kit/pull/654) by [@disamhembere](https://github.com/disamhembere))
+- **Settings links.** Setup leaves links with missing targets intact. ([#645](https://github.com/githubnext/pdd-kit/issues/645))
+- **Copilot CLI on Windows.** Setup skips the status line if the command path contains `%`. ([#645](https://github.com/githubnext/pdd-kit/issues/645))
+
 ## [0.0.1] - 2026-12-13
 
 With PDD Kit 0.0.1, the first stable release, you can turn a requirement into a formal spec with your coding agent and follow the proof step by step.
