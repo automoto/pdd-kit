@@ -1,17 +1,17 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { temporary } from "../../../test/support/hermetic.ts";
+import { pinnedTools, temporary } from "../../../test/support/hermetic.ts";
 import { seeded } from "../../../test/support/seeded.ts";
+import { programAt, resolveProgram, type ResolvedProgram, spawnProgramSync } from "../../program-launch.ts";
 import { auditedFStarCommits, blankFStar } from "./fstar-lexer.ts";
 import { isEscapeName, isHarmlessOption, isHiddenChar, isSolverOverride, isSpace, optionNames } from "./fstar-scan-rules.ts";
 import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
 import { escapeNames, scanFStarSource, scanMarks, solverOverrides } from "./report.ts";
 import { fstarPin } from "../pulse-c/toolchain.ts";
-import { palcsFStar } from "../pulse-csharp/setup.ts";
+import { palcsNightly } from "../pulse-csharp/nightly.ts";
 
 test("code F* reads after a string holding (* or //, a character literal holding a quote, // IN F*: or a carriage return is scanned", () => {
   const marked = (source: string) => scanMarks(source).map(mark => [mark.line, mark.marker]);
@@ -61,7 +61,7 @@ test("a mark comes from the token F* reads: a name right after a character liter
 });
 
 test("the scan follows the F* both pins name, and sorts characters outside ASCII by its Unicode tables, whatever Unicode Node has", t => {
-  for (const [pin, commit] of [["pulse-c's F* release", fstarPin.commit], ["pal-csharp's F* build", palcsFStar.commit]]) {
+  for (const [pin, commit] of [["pulse-c's F* release", fstarPin.commit], ["pal-csharp's F* nightly", palcsNightly.commit]]) {
     assert.ok(auditedFStarCommits.includes(commit!), `${pin} moved to ${commit}: compare F*'s lexer, Unicode tables and code point reading there with the audited commits, port what changed, and name the commit in auditedFStarCommits`);
   }
   const tables = { Ll: lowercaseLetters, Lu: uppercaseLetters, Lt: titlecaseLetters, Lo: otherLetters, Lm: modifierLetters, Zs: spaceSeparators, Sm: mathSymbols };
@@ -192,7 +192,20 @@ test("the name and option rules are the lists report.ts names, and the space and
 
 const realFStar = process.env.PDD_KIT_REAL_PAL === "1" ? false : "set PDD_KIT_REAL_PAL=1, with the pinned F* on PATH, to check the scan against what F* itself reads as code";
 
-test("every admit and admitting option the pinned F* reads as code is marked by the scan, wherever an earlier scan lost track of F*'s tokens", { skip: realFStar }, t => {
+test("every admit and admitting option pulse-c's F* release reads as code is marked by the scan", { skip: realFStar }, t => {
+  const fstar = resolveProgram("fstar.exe");
+  assert.ok(fstar, "put pulse-c's pinned fstar.exe on PATH");
+  checkScan(t, fstar, fstarPin.version, fstarPin.commit);
+});
+
+const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : "set PDD_KIT_REAL_PALCS=1 with the pinned F* nightly in the tools folder";
+
+test("every admit and admitting option pal-csharp's F* nightly reads as code is marked by the scan", { skip: realPalcs }, t => {
+  const fstar = programAt(join(pinnedTools, "fstar", palcsNightly.commit, "bin", "fstar.exe"));
+  checkScan(t, fstar, palcsNightly.tag, palcsNightly.commit);
+});
+
+function checkScan(t: TestContext, fstar: ResolvedProgram, tag: string, commit: string) {
   const folder = temporary("pdd-kit-fstar-scan-");
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const source = [
@@ -220,17 +233,21 @@ test("every admit and admitting option the pinned F* reads as code is marked by 
     "#pop-options",
     "",
   ].join("\n");
-  writeFileSync(join(folder, "Hide.fst"), source);
-  const version = spawnSync("fstar.exe", ["--version"], { encoding: "utf8" });
-  assert.ok(version.stdout.split(/\r?\n/).includes(`F* ${fstarPin.version}`), `the fstar.exe on PATH is the release pulse-c pins: ${version.stdout}`);
-  const run = spawnSync("fstar.exe", ["--report_assumes", "warn", "--message_format", "json", "Hide.fst"], { cwd: folder, encoding: "utf8" });
+  const file = join(realpathSync(folder), "Hide.fst");
+  writeFileSync(file, source);
+  const version = spawnProgramSync(fstar, ["--version"], { encoding: "utf8" });
+  assert.ifError(version.error);
+  assert.equal(version.status, 0, version.stdout + version.stderr);
+  const info = version.stdout.split(/\r?\n/);
+  assert.ok(info.includes(`F* ${tag}`) && info.includes(`commit=${commit}`), `expected F* ${tag} at ${commit}, got ${version.stdout}`);
+  const run = spawnProgramSync(fstar, ["--report_assumes", "warn", "--message_format", "json", "Hide.fst"], { cwd: folder, encoding: "utf8" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const admits = new Set<number>();
   const options = new Set<number>();
   for (const line of `${run.stdout}\n${run.stderr}`.split("\n")) {
     if (!line.startsWith("{")) continue;
     const message = JSON.parse(line) as { msg?: string[]; range?: { use?: { file_name?: string; start_pos?: { line?: number } } } };
-    if (message.range?.use?.file_name !== "Hide.fst") continue;
+    if (message.range?.use?.file_name !== "Hide.fst" && message.range?.use?.file_name !== file) continue;
     if (message.msg?.[0]?.includes("Prims.admit")) admits.add(message.range.use.start_pos!.line!);
     if (message.msg?.[0]?.includes("option triggers a warning: admit_smt_queries")) options.add(message.range.use.start_pos!.line!);
   }
@@ -239,4 +256,4 @@ test("every admit and admitting option the pinned F* reads as code is marked by 
   const marks = scanFStarSource(source);
   for (const line of admits) assert.ok(marks.some(mark => mark.line === line && mark.marker === "admit"), `F* reads an admit on line ${line} as code, and the scan must mark it`);
   assert.ok(marks.some(mark => mark.line === 20 && mark.marker === "option --admit_smt_queries"), "F* admits queries from line 20, and the scan must mark it");
-});
+}

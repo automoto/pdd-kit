@@ -7,6 +7,7 @@ import { posixSh } from "../sh.ts";
 import { toolsHome } from "../tools-home.ts";
 import { buildGuardLine, platformsText, systemLine, systemProgramLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
+import { palcsNightly, palcsPulseCommit } from "./nightly.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
 export const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" } as const satisfies ToolPin;
@@ -228,13 +229,9 @@ export const palcsPackages = [
     { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
 ] as const;
 
-/**
- * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
- * (see palcsFStar), such as a Linux whose C library is musl.
- */
-const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
+const palcsPlatforms = Object.keys(palcsSdkPin.archives).filter(platform => platform in palcsNightly.artifacts);
+const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsNightly.z3}`, palcsPlatforms)];
 
-/** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 
 /**
@@ -275,7 +272,31 @@ const macosBuildToolsLine = [
 export const opamSwitch = "pal-csharp";
 const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
 
+const archivePins = { translator: palcsPin.version, pulse: palcsPulseCommit, fstar: palcsNightly.commit, sdk: palcsSdkPin.version, runtime: dotnetRuntimePin.version };
+
+function matchesArchive(text: string, pins: typeof archivePins): boolean {
+    let build;
+    try { build = JSON.parse(text); } catch { return false; }
+    if (build?.tool !== "pal-csharp" || build.version !== pins.translator || build.builtWith?.["dotnet-sdk"] !== pins.sdk) return false;
+    const one = (entries: Record<string, string>[], key: string, value: string) => {
+        const matches = Array.isArray(entries) && entries.filter(entry => entry?.[key] === value);
+        return matches && matches.length === 1 ? matches[0] : undefined;
+    };
+    return one(build.inputs, "name", "FStarLang/pal-csharp")?.commit === pins.translator
+        && one(build.inputs, "name", "FStarLang/pal-csharp/pulse")?.commit === pins.pulse
+        && one(build.uses, "tool", "fstar")?.version === pins.fstar
+        && one(build.uses, "tool", "dotnet-runtime")?.version === pins.runtime;
+}
+
+export const palcsArchiveBuild = (text: string) => matchesArchive(text, archivePins);
+const checkArchive = [
+    matchesArchive.toString(),
+    'const text = require("node:fs").readFileSync(process.argv[1], "utf8");',
+    'if (!matchesArchive(text, JSON.parse(process.argv[2]))) process.exit(1);',
+].join("\n");
+
 export const palcsRunLines = [
+    ...absolutePathLines,
     'd="${PDD_KIT_PALCS_HOME:-}"',
     sh`[ -n "$d" ] || d=${palcsCheckout}`.text,
     ...palcsLines,
@@ -286,20 +307,22 @@ export const palcsRunLines = [
     sh`    if built "$cache/"${palcsCheckout}; then d="$cache/"${palcsCheckout}; else d="$cache"; fi`.text,
     'fi',
     'if [ -f "$d/pdd-kit-build.json" ]; then',
+    sh`    node -e ${checkArchive} -- "$d/pdd-kit-build.json" ${JSON.stringify(archivePins)} || { echo "The pal-csharp archive does not match the pinned tools. Run pdd-setup." >&2; exit 1; }`.text,
     '    dll="$d/palcs/palcs.dll"',
-    sh`    fs="$tools/fstar/"${palcsFStar.commit}`.text,
+    sh`    fs="$tools/fstar/"${palcsNightly.commit}`.text,
+    sh`    z3="$fs/lib/fstar/z3-"${palcsNightly.z3}/bin/z3`.text,
     'else',
     '    built "$d" || { echo "The pinned pal-csharp is not installed. Run pdd-setup." >&2; exit 1; }',
     '    dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
     '    fs="$d/tools/fstar"',
+    sh`    z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
     'fi',
     'fstar="$fs/bin/fstar.exe"',
-    sh`z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
 ];
 
 export const palcsPaths = (home: string, archive = existsSync(join(home, "pdd-kit-build.json"))) => {
     const bin = archive ? join(home, "palcs") : join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
-    const fs = archive ? resolve(toolsHome(), "fstar", palcsFStar.commit) : join(home, "tools", "fstar");
+    const fs = archive ? resolve(toolsHome(), "fstar", palcsNightly.commit) : join(home, "tools", "fstar");
     return {
         palcs: join(bin, "palcs"),
         palcsDll: join(bin, "palcs.dll"),
@@ -308,11 +331,21 @@ export const palcsPaths = (home: string, archive = existsSync(join(home, "pdd-ki
         libraryCache: join(home, "pulse", "_cache"),
         fstar: join(fs, "bin", "fstar.exe"),
         fstarVersion: join(fs, "version.txt"),
-        z3: join(fs, "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+        z3: join(fs, "lib", "fstar", `z3-${archive ? palcsNightly.z3 : palcsFStar.z3}`, "bin", "z3"),
     };
 };
 
+export const palcsPulsePin = { tool: "pal-csharp-pulse", version: palcsPulseCommit, source: palcsPin.source } as const satisfies ToolPin;
+
 export const pins: readonly ToolPin[] = [
+    palcsPin,
+    palcsSdkPin,
+    palcsPulsePin,
+    { tool: "fstar", version: palcsNightly.commit, source: `FStarLang/fstar-nightly ${palcsNightly.tag}` },
+    { tool: "z3", version: palcsNightly.z3, source: "PDD Kit's F* archive" },
+];
+
+export const checkoutPins: readonly ToolPin[] = [
     palcsPin,
     palcsSdkPin,
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: F* PR #4798 merged with master, with its own libraries' proofs admitted as in F* releases" },

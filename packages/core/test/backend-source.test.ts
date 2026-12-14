@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { leanToolchainSource, parseToolchain } from "../src/backends/lean-kit/toolchain.ts";
@@ -17,7 +17,8 @@ import { lemmascriptSources } from "../src/backends/lemmascript/sources.ts";
 import { palPin } from "../src/backends/pulse-c/pal.ts";
 import { pulseCSources } from "../src/backends/pulse-c/sources.ts";
 import { fstarPin } from "../src/backends/pulse-c/toolchain.ts";
-import { palcsFStar, palcsPin } from "../src/backends/pulse-csharp/setup.ts";
+import { palcsNightly, palcsPulseCommit } from "../src/backends/pulse-csharp/nightly.ts";
+import { palcsPin } from "../src/backends/pulse-csharp/setup.ts";
 import { pulseCsharpSources } from "../src/backends/pulse-csharp/sources.ts";
 import { registry } from "../src/backends/registry.ts";
 import { checkoutCommands, describeSource, isFolderName, repositoryHost, sourceCheckout, sourceTool, type ToolSource } from "../src/backends/source.ts";
@@ -274,7 +275,8 @@ test("describeSource marks each place the checkout lacks", async t => {
   assert.equal(lines[4], "Where it refuses a construct, each with the message it prints, run in that folder: `git grep -n unsupported_err`");
 });
 
-test("every backend has a source tool, and each source is the repository and exact commit of the version pdd-kit installs", async () => {
+test("every backend has a source tool, and each source is the repository and exact commit of the version pdd-kit installs", async t => {
+  setVariables(t, { PDD_KIT_PALCS_HOME: temporary("pdd-kit-no-checkout-") });
   for (const backend of registry) assert.ok("source" in backend.tools, `${backend.id} has pdd-kit tool ${backend.id} source`);
   const hex = /^[0-9a-f]{40}$/;
   const [verus] = await verusSources();
@@ -287,8 +289,13 @@ test("every backend has a source tool, and each source is the repository and exa
   const pulseC = await pulseCSources();
   assert.deepEqual(pulseC.map(source => [source.name, source.version, source.commit]), [["pal", palPin.version, palPin.version], ["fstar", fstarPin.version, fstarPin.commit]]);
   const pulseCsharp = await pulseCsharpSources();
-  assert.deepEqual(pulseCsharp.map(source => [source.name, source.commit]), [["pal-csharp", palcsPin.version], ["fstar", palcsFStar.commit]]);
-  assert.deepEqual(pulseCsharp[1]!.merge, { head: palcsFStar.head, other: palcsFStar.merged, name: "pal-csharp", email: "pal-csharp@invalid", date: "2000-01-01T00:00:00Z" });
+  assert.deepEqual(pulseCsharp.map(source => [source.name, source.version, source.commit]), [
+    ["pal-csharp", palcsPin.version, palcsPin.version],
+    ["pal-csharp-pulse", palcsPulseCommit, palcsPulseCommit],
+    ["fstar", palcsNightly.tag, palcsNightly.commit],
+  ]);
+  assert.deepEqual(pulseCsharp.filter(source => source.places.some(place => place.path === "pulse")).map(source => source.commit), [palcsPulseCommit]);
+  assert.equal(pulseCsharp[2]!.merge, undefined);
   const tla = await tlaSources();
   assert.deepEqual(tla.map(source => [source.name, source.version, source.commit]), [["tla2tools", tlaToolsPin.version, tlaToolsPin.commit], ["apalache", apalachePin.version, apalachePin.commit]]);
   for (const source of [verus!, ...lemmascript, ...pulseC, ...pulseCsharp, ...tla]) {

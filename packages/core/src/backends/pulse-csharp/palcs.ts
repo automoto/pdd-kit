@@ -6,8 +6,9 @@ import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { installRemedy, isBuiltCheckout, sessionOffline, setupCommand, ToolInstallStop, toolsHome } from "../install.ts";
 import type { Unit } from "../types.ts";
+import { verifierText } from "../verifier-archives.ts";
 import { dotnetEnv, dotnetSdkHome, pinnedDotnetProgram } from "./dotnet.ts";
-import { dotnetInstall, palcsCheckout, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
+import { dotnetInstall, palcsArchiveBuild, palcsCheckout, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
 
 export function configuredArchive(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
     if (!env.PDD_KIT_PALCS_HOME) return;
@@ -16,6 +17,7 @@ export function configuredArchive(cwd: string, env: NodeJS.ProcessEnv = process.
 }
 
 export function checkoutHome(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    if (configuredArchive(cwd, env)) return;
     const cache = resolve(toolsHome(env), palcsPin.tool, palcsPin.version);
     return [resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout), join(cache, palcsCheckout), cache].find(dir =>
         !existsSync(join(dir, "pdd-kit-build.json")) && isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir, false).palcsDll, false));
@@ -67,8 +69,12 @@ export async function palcsDotnet(cwd: string, signal: AbortSignal): Promise<str
  * are warnings, so a reader looks at every diagnostic, not the exit code.
  */
 export async function runPalcs(home: string, files: readonly string[], out: string, cwd: string, signal: AbortSignal): Promise<PalcsRun> {
+    const archive = existsSync(join(home, "pdd-kit-build.json"));
+    if (archive && !palcsArchiveBuild(await verifierText(home, "pdd-kit-build.json"))) {
+        throw new ToolInstallStop(palcsPin.tool, palcsPin.version, `The pal-csharp archive in ${printedPath(home)} does not match the pinned tools. Run pdd-setup.`);
+    }
     const dotnet = await palcsDotnet(cwd, signal);
-    const argv = [dotnet, palcsPaths(home).palcsDll, "-o", out, ...files];
+    const argv = [dotnet, palcsPaths(home, archive).palcsDll, "-o", out, ...files];
     const run = await runProcess(argv, { cwd, signal, maxStdoutBytes: 1024 * 1024, env: { ...process.env, ...dotnetEnv(dotnet) } });
     const problems: string[] = [];
     // palcs exits 1 when it reports an error; that is read from its diagnostics, so only a crash is a problem here.

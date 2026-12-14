@@ -19,14 +19,15 @@ import { dotnetInstall, dotnetRuntimePin, palcsCheckout, palcsInstall, palcsPath
 import { dotnetEnv, dotnetSdk, dotnetSdkHome } from "../src/backends/pulse-csharp/dotnet.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { sourceCheckout } from "../src/backends/source.ts";
-import { palcsSource } from "../src/backends/pulse-csharp/sources.ts";
+import { palcsSource, pulseCsharpSources } from "../src/backends/pulse-csharp/sources.ts";
+import { palcsNightly, palcsPulseCommit } from "../src/backends/pulse-csharp/nightly.ts";
 import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -139,35 +140,44 @@ test("a palcs that isn't built at the pinned commit is installed with pdd-setup'
     assert.deepEqual(palcsTool.install("x"), []);
 });
 
-test("an archived palcs requires its own checked library and F* merge with the pinned solver", { skip: skipOnWindows }, async t => {
+test("an archived palcs requires its own checked library and F* nightly with the pinned solver", { skip: skipOnWindows }, async t => {
     const tools = await offlineWithNoTools(t);
     const { project, home: stale } = await fakes(t);
     await writeFile(join(stale, ".git", "HEAD"), "another commit\n");
     const home = join(tools, "pal-csharp", palcsPin.version);
-    const fstar = join(tools, "fstar", palcsFStar.commit);
+    const fstar = join(tools, "fstar", palcsNightly.commit);
     const put = async (dir: string, name: string, text = "") => {
         const file = join(dir, name);
         await mkdir(dirname(file), { recursive: true });
         await writeFile(file, text, { mode: 0o755 });
     };
-    const build = { tool: "pal-csharp", version: palcsPin.version, platform: platformOf(), builtWith: { "dotnet-sdk": palcsSdkPin.version } };
-    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }] }));
+    const translator = { name: "FStarLang/pal-csharp", commit: palcsPin.version };
+    const pulse = { name: "FStarLang/pal-csharp/pulse", commit: palcsPulseCommit };
+    const build = { tool: "pal-csharp", version: palcsPin.version, platform: platformOf(), builtWith: { "dotnet-sdk": palcsSdkPin.version }, inputs: [translator, pulse] };
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsNightly.commit }] }));
     await put(home, "palcs/palcs.dll", await readFile(palcsPaths(stale).palcsDll, "utf8"));
     for (const name of ["Pal.Annotations.dll", "Pal.Compiler.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll", "palcs.runtimeconfig.json", "palcs.deps.json"]) await put(home, `palcs/${name}`);
     await put(home, "pulse/Pulse.Lib.CSharp.Arith.fst");
     assert.equal(await palcsTool.installed(home, signal()), false);
     await put(home, "pulse/_cache/Pulse.Lib.CSharp.Arith.fst.checked");
     assert.equal(await palcsTool.installed(home, signal()), false, "the archive must identify the runtime supplied by the SDK");
-    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }, { tool: dotnetRuntimePin.tool, version: dotnetRuntimePin.version }] }));
+    const runtime = { tool: dotnetRuntimePin.tool, version: dotnetRuntimePin.version };
+    const uses = [{ tool: "fstar", version: palcsNightly.commit }, runtime];
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }, runtime] }));
+    assert.equal(await palcsTool.installed(home, signal()), false, "the old F* merge cannot satisfy the nightly pin");
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses, inputs: [translator, { ...pulse, commit: palcsPin.version }] }));
+    assert.equal(await palcsTool.installed(home, signal()), false, "the translator commit is not the checked Pulse library commit");
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses }));
     assert.equal(await palcsTool.installed(home, signal()), true);
+    assert.equal(palcsPaths(home).fstar, join(fstar, "bin", "fstar.exe"));
     assert.equal(palcsBin(home), join(home, "palcs"));
     const source = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")] });
     assert.ok((await pulseCsharp.supports(unit("Inc", source), signal())).ok, "translation needs no F* installation");
-    await put(fstar, "pdd-kit-build.json", JSON.stringify({ tool: "fstar", version: palcsFStar.commit, platform: platformOf() }));
-    await put(fstar, "version.txt", `${palcsFStar.commit}\n`);
-    await put(fstar, "bin/fstar.exe", `#!/bin/sh\necho commit=${palcsFStar.commit}\n`);
-    await put(fstar, `lib/fstar/z3-${palcsFStar.z3}/bin/z3`, "#!/bin/sh\necho wrong solver\n");
-    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "fstar", version: palcsFStar.commit });
+    await put(fstar, "pdd-kit-build.json", JSON.stringify({ tool: "fstar", version: palcsNightly.commit, platform: platformOf() }));
+    await put(fstar, "version.txt", `${palcsNightly.commit}\n`);
+    await put(fstar, "bin/fstar.exe", `#!/bin/sh\necho 'F* ${palcsNightly.tag}'\necho commit=${palcsNightly.commit}\n`);
+    await put(fstar, `lib/fstar/z3-${palcsNightly.z3}/bin/z3`, "#!/bin/sh\necho wrong solver\n");
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "fstar", version: palcsNightly.commit });
 
     const external = join(project, "unpacked palcs");
     await cp(home, external, { recursive: true });
@@ -178,6 +188,10 @@ test("an archived palcs requires its own checked library and F* merge with the p
     assert.equal(pulseCsharp.translators[0]!.run(inc, "out").argv[1], join(external, "palcs", "palcs.dll"));
     const check = csharp.commands.check(inc);
     await execFileAsync(check.argv[0]!, check.argv.slice(1), { cwd: project });
+    await put(external, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }, runtime] }));
+    await assert.rejects(execFileAsync(check.argv[0]!, check.argv.slice(1), { cwd: project }), /pal-csharp archive/);
+    await assert.rejects(runPalcs(external, [source], join(project, "out"), project, signal()), { name: "ToolInstallStop", tool: "pal-csharp" });
+    await put(external, "pdd-kit-build.json", JSON.stringify({ ...build, uses }));
     await rm(join(external, "pulse", "_cache", "Pulse.Lib.CSharp.Arith.fst.checked"));
     await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
 
@@ -186,13 +200,35 @@ test("an archived palcs requires its own checked library and F* merge with the p
     await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
 });
 
-test("setup and CI install the verifier archives and the pinned SDK through the same command", () => {
-    assert.deepEqual(csharp.setup.pins.map(pin => pin.tool), ["pal-csharp", "dotnet-sdk", "fstar", "z3"]);
+test("setup and CI install the verifier archives and the pinned SDK through the same command", t => {
+    setVariables(t, { PDD_KIT_PALCS_HOME: temporary("pdd-kit-no-checkout-") });
+    assert.deepEqual(csharp.setup.pins.map(pin => [pin.tool, pin.version]), [
+        ["pal-csharp", palcsPin.version], ["dotnet-sdk", palcsSdkPin.version],
+        ["pal-csharp-pulse", "4b608feb6801cba3412ef6ff0fe33178c9a47b88"],
+        ["fstar", "c095e34473bef93c632c80b6db7111b3075626c8"], ["z3", "5.3.0"],
+    ]);
+    assert.ok(csharp.setup.pins.find(pin => pin.tool === "fstar")!.source.includes("nightly-2026-12-10"));
     assert.equal(palcsPin.version, "b569258c78f65366a5591f75f82b558d6f3f52db");
-    assert.equal(palcsFStar.commit, "b6b10e72d9cd42a56e5b09c25208de61119bf484");
     assert.deepEqual(csharp.setup.install.map(step => step.argv), [["pdd-kit", "tool", "pulse-csharp", "install"]]);
     assert.deepEqual(csharp.ci.install.map(step => step.run), csharp.setup.install);
     assert.equal(csharp.setup.ready, palcsSmoke);
+});
+
+test("an offline source checkout reports its own F* merge unless an explicit archive takes precedence", { skip: skipOnWindows }, async t => {
+    const tools = await offlineWithNoTools(t);
+    const { home, project } = await fakes(t);
+    const cached = join(tools, palcsPin.tool, palcsPin.version, palcsCheckout);
+    await cp(home, cached, { recursive: true });
+    delete process.env.PDD_KIT_PALCS_HOME;
+    const sources = await pulseCsharpSources();
+    assert.deepEqual(sources.map(source => [source.name, source.commit]), [["pal-csharp", palcsPin.version], ["fstar", palcsFStar.commit]]);
+    assert.deepEqual(sources[1]!.merge, { head: palcsFStar.head, other: palcsFStar.merged, name: "pal-csharp", email: "pal-csharp@invalid", date: "2000-01-01T00:00:00Z" });
+    assert.equal(csharp.setup.pins.find(pin => pin.tool === "fstar")!.version, "b6b10e72d9cd42a56e5b09c25208de61119bf484");
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "fstar", version: palcsFStar.commit });
+    await writeFile(join(home, "pdd-kit-build.json"), "{}");
+    process.env.PDD_KIT_PALCS_HOME = home;
+    assert.equal(csharp.setup.pins.find(pin => pin.tool === "fstar")!.version, palcsNightly.commit);
+    assert.equal((await pulseCsharpSources()).find(source => source.name === "fstar")!.commit, palcsNightly.commit);
 });
 
 test("the source bootstrap builds pal-csharp and its F* from the pinned commits", () => {

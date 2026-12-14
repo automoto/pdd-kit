@@ -8,8 +8,8 @@ import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts
 import { ensurePalcs, installPalcs, palcsTool } from "./install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
-import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
-import { palcsFStar, palcsRunLines, palcsPaths, palcsPin, palcsSmoke, pins } from "./setup.ts";
+import { checkoutHome, csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
+import { checkoutPins, palcsFStar, palcsRunLines, palcsPaths, palcsPin, palcsSmoke, pins } from "./setup.ts";
 import { lemmaConditionalAwk } from "./markers.ts";
 import { pulseCsharpTerms } from "./terms.ts";
 import { pulseCsharpTools } from "./tools.ts";
@@ -188,7 +188,10 @@ export const pulseCsharp = {
     languages: ["csharp"],
     supports,
     ensureTool: async (cwd, signal) => { await ensurePalcs(cwd, signal); },
-    setup: { pins, layout: pulseCsharpLayout, install: [install], ready: palcsSmoke },
+    setup: {
+        get pins() { return checkoutHome(process.cwd()) ? checkoutPins : pins; },
+        layout: pulseCsharpLayout, install: [install], ready: palcsSmoke,
+    },
     translators: [{
         id: "palcs",
         tool: "palcs",
@@ -239,7 +242,9 @@ export const pulseCsharp = {
         }],
     },
     skills: ["pulse-csharp", ...fstarSkills],
-    tools: { install: verifierInstall("pulse-csharp", installPalcs), ...pulseCsharpTools, ...specQualityTools("in-place", pins), source: sourceTool("pulse-csharp", pulseCsharpSources) },
+    get tools() {
+        return { install: verifierInstall("pulse-csharp", installPalcs), ...pulseCsharpTools, ...specQualityTools("in-place", this.setup.pins), source: sourceTool("pulse-csharp", pulseCsharpSources) };
+    },
     terms: pulseCsharpTerms,
 } satisfies ProofBackend;
 

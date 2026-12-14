@@ -40,11 +40,12 @@ import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSepa
 
 /**
  * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
- * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
- * build pal-csharp pins. The three files are the same at both. fstar-lexer.test.ts fails when either pin moves
- * to a commit not named here: compare those files there, and port what changed.
+ * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: pulse-c's release and pal-csharp's
+ * nightly. The nightly rejects malformed UTF-8 and surrogate escapes, and changes file-name token values and how
+ * string_of_char encodes a character. Neither the Unicode tables nor token boundaries on accepted input changed.
+ * When fstar-lexer.test.ts flags a new pin, compare those files and port any changes to the scan.
  */
-export const auditedFStarCommits: readonly string[] = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
+export const auditedFStarCommits: readonly string[] = ["362e792b3aa882f1766b95c7450e3fe63081163d", "c095e34473bef93c632c80b6db7111b3075626c8"];
 
 /** A pragma that sets options, where its text starts in the source, and the value of the string F* reads after it, if any. */
 export interface Pragma {

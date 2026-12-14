@@ -15054,11 +15054,12 @@ const { isFieldName } = module_backends_fstar_kit_fstar_scan_rules;
 const { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } = module_backends_fstar_kit_fstar_unicode;
 /**
  * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
- * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
- * build pal-csharp pins. The three files are the same at both. fstar-lexer.test.ts fails when either pin moves
- * to a commit not named here: compare those files there, and port what changed.
+ * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: pulse-c's release and pal-csharp's
+ * nightly. The nightly rejects malformed UTF-8 and surrogate escapes, and changes file-name token values and how
+ * string_of_char encodes a character. Neither the Unicode tables nor token boundaries on accepted input changed.
+ * When fstar-lexer.test.ts flags a new pin, compare those files and port any changes to the scan.
  */
-const auditedFStarCommits = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
+const auditedFStarCommits = ["362e792b3aa882f1766b95c7450e3fe63081163d", "c095e34473bef93c632c80b6db7111b3075626c8"];
 /** The code point at `i` in `text`, a surrogate pair read as one, or -1 past the end. */
 function codePointAt(text, i) {
     return i >= 0 && i < text.length ? text.codePointAt(i) : -1;
@@ -21137,6 +21138,28 @@ function readDotnetSdks(listing) {
 return { readDotnetSdks };
 })();
 
+// backends/pulse-csharp/nightly.ts
+const module_backends_pulse_csharp_nightly = (() => {
+const palcsNightly = {
+    commit: "c095e34473bef93c632c80b6db7111b3075626c8",
+    tag: "nightly-2026-12-10",
+    z3: "5.3.0",
+    karamel: "b661e7f4e34ce1d28afe89391c275e687afd1e14",
+    artifacts: {
+        "linux-x64": { file: "fstar-Linux-x86_64.tar.gz", sha256: "8a9455600dfbc3b39a6c60ecae6f742fcff2ebfd489d8be1f8799974f006a00c" },
+        "linux-arm64": { file: "fstar-Linux-aarch64.tar.gz", sha256: "850415afd92be947f805001584234853d19a8dffd15e55767f8d8ef7fa213d92" },
+        "darwin-arm64": {
+            file: "fstar-Darwin-arm64.tar.gz",
+            sha256: "042570a61d57fb80ec623701781b6278576736946d1f62cfbfa03ffb29c8229f",
+            bundledZ3Sha256: "bbdc878cb2bc9858284f3be6279166e1fbe431dec9e81cfc03bade32e4a131ca",
+        },
+        "darwin-x64": { file: "fstar-Darwin-x86_64.tar.gz", sha256: "68f2afc76b3a120c2994bda924d881b444f04940533e8c7291487db8eb0e5dc1" },
+    },
+};
+const palcsPulseCommit = "4b608feb6801cba3412ef6ff0fe33178c9a47b88";
+return { palcsNightly, palcsPulseCommit };
+})();
+
 // backends/pulse-csharp/setup.ts
 const module_backends_pulse_csharp_setup = (() => {
 const { sh } = module_shell_lines;
@@ -21144,6 +21167,7 @@ const { absolutePathLines } = module_backends_path_program;
 const { posixSh } = module_backends_sh;
 const { toolsHome } = module_backends_tools_home;
 const { buildGuardLine, platformsText, systemLine, systemProgramLine } = module_backends_system;
+const { palcsNightly, palcsPulseCommit } = module_backends_pulse_csharp_nightly;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
@@ -21351,12 +21375,8 @@ const palcsPackages = [
     { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
     { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
 ];
-/**
- * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
- * (see palcsFStar), such as a Linux whose C library is musl.
- */
-const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
-/** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
+const palcsPlatforms = Object.keys(palcsSdkPin.archives).filter(platform => platform in palcsNightly.artifacts);
+const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsNightly.z3}`, palcsPlatforms)];
 const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 /**
  * The Homebrew formulae F*'s source build needs on macOS, as F*'s own macOS build installs them
@@ -21393,7 +21413,34 @@ const macosBuildToolsLine = [
 /** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
 const opamSwitch = "pal-csharp";
 const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
+const archivePins = { translator: palcsPin.version, pulse: palcsPulseCommit, fstar: palcsNightly.commit, sdk: palcsSdkPin.version, runtime: dotnetRuntimePin.version };
+function matchesArchive(text, pins) {
+    let build;
+    try {
+        build = JSON.parse(text);
+    }
+    catch {
+        return false;
+    }
+    if (build?.tool !== "pal-csharp" || build.version !== pins.translator || build.builtWith?.["dotnet-sdk"] !== pins.sdk)
+        return false;
+    const one = (entries, key, value) => {
+        const matches = Array.isArray(entries) && entries.filter(entry => entry?.[key] === value);
+        return matches && matches.length === 1 ? matches[0] : undefined;
+    };
+    return one(build.inputs, "name", "FStarLang/pal-csharp")?.commit === pins.translator
+        && one(build.inputs, "name", "FStarLang/pal-csharp/pulse")?.commit === pins.pulse
+        && one(build.uses, "tool", "fstar")?.version === pins.fstar
+        && one(build.uses, "tool", "dotnet-runtime")?.version === pins.runtime;
+}
+const palcsArchiveBuild = (text) => matchesArchive(text, archivePins);
+const checkArchive = [
+    matchesArchive.toString(),
+    'const text = require("node:fs").readFileSync(process.argv[1], "utf8");',
+    'if (!matchesArchive(text, JSON.parse(process.argv[2]))) process.exit(1);',
+].join("\n");
 const palcsRunLines = [
+    ...absolutePathLines,
     'd="${PDD_KIT_PALCS_HOME:-}"',
     sh `[ -n "$d" ] || d=${palcsCheckout}`.text,
     ...palcsLines,
@@ -21404,19 +21451,21 @@ const palcsRunLines = [
     sh `    if built "$cache/"${palcsCheckout}; then d="$cache/"${palcsCheckout}; else d="$cache"; fi`.text,
     'fi',
     'if [ -f "$d/pdd-kit-build.json" ]; then',
+    sh `    node -e ${checkArchive} -- "$d/pdd-kit-build.json" ${JSON.stringify(archivePins)} || { echo "The pal-csharp archive does not match the pinned tools. Run pdd-setup." >&2; exit 1; }`.text,
     '    dll="$d/palcs/palcs.dll"',
-    sh `    fs="$tools/fstar/"${palcsFStar.commit}`.text,
+    sh `    fs="$tools/fstar/"${palcsNightly.commit}`.text,
+    sh `    z3="$fs/lib/fstar/z3-"${palcsNightly.z3}/bin/z3`.text,
     'else',
     '    built "$d" || { echo "The pinned pal-csharp is not installed. Run pdd-setup." >&2; exit 1; }',
     '    dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
     '    fs="$d/tools/fstar"',
+    sh `    z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
     'fi',
     'fstar="$fs/bin/fstar.exe"',
-    sh `z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
 ];
 const palcsPaths = (home, archive = existsSync(join(home, "pdd-kit-build.json"))) => {
     const bin = archive ? join(home, "palcs") : join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
-    const fs = archive ? resolve(toolsHome(), "fstar", palcsFStar.commit) : join(home, "tools", "fstar");
+    const fs = archive ? resolve(toolsHome(), "fstar", palcsNightly.commit) : join(home, "tools", "fstar");
     return {
         palcs: join(bin, "palcs"),
         palcsDll: join(bin, "palcs.dll"),
@@ -21425,10 +21474,18 @@ const palcsPaths = (home, archive = existsSync(join(home, "pdd-kit-build.json"))
         libraryCache: join(home, "pulse", "_cache"),
         fstar: join(fs, "bin", "fstar.exe"),
         fstarVersion: join(fs, "version.txt"),
-        z3: join(fs, "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+        z3: join(fs, "lib", "fstar", `z3-${archive ? palcsNightly.z3 : palcsFStar.z3}`, "bin", "z3"),
     };
 };
+const palcsPulsePin = { tool: "pal-csharp-pulse", version: palcsPulseCommit, source: palcsPin.source };
 const pins = [
+    palcsPin,
+    palcsSdkPin,
+    palcsPulsePin,
+    { tool: "fstar", version: palcsNightly.commit, source: `FStarLang/fstar-nightly ${palcsNightly.tag}` },
+    { tool: "z3", version: palcsNightly.z3, source: "PDD Kit's F* archive" },
+];
+const checkoutPins = [
     palcsPin,
     palcsSdkPin,
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: F* PR #4798 merged with master, with its own libraries' proofs admitted as in F* releases" },
@@ -21693,7 +21750,7 @@ const palcsSmoke = {
             '[ "$checked" = 1 ] || { echo "palcs generated no module for the smoke test." >&2; exit 1; }',
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, sdkCliHome, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsRunLines, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, sdkCliHome, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsArchiveBuild, palcsRunLines, palcsPaths, palcsPulsePin, pins, checkoutPins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts

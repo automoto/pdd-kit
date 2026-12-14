@@ -11,17 +11,15 @@ import { pinnedToolHome, platformOf, ToolInstallStop, toolsHome } from "../insta
 import { writeNewFile } from "../new-file.ts";
 import { fstarReleases, type FStarPlatform } from "../pulse-c/toolchain.ts";
 import { fileSha256, verifierText, verifierTool } from "../verifier-archives.ts";
+import { palcsNightly } from "./nightly.ts";
 import { checkoutHome, configuredArchive, palcsDotnet } from "./palcs.ts";
-import { dotnetRuntimePin, palcsCheckout, palcsFStar, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
+import { palcsArchiveBuild, palcsCheckout, palcsFStar, palcsPaths, palcsPin } from "./setup.ts";
 
 const file = (path: string) => lstat(path).then(info => info.isFile(), () => false);
 
 export const palcsTool = verifierTool(palcsPin.tool, palcsPin.version, async dir => {
     const paths = palcsPaths(dir, true);
-    const build = JSON.parse(await verifierText(dir, "pdd-kit-build.json"));
-    if (build.builtWith?.[palcsSdkPin.tool] !== palcsSdkPin.version || !Array.isArray(build.uses)) return false;
-    const requires = (tool: string, version: string) => build.uses.some((use: { tool?: string; version?: string }) => use?.tool === tool && use.version === version);
-    if (!requires("fstar", palcsFStar.commit) || !requires(dotnetRuntimePin.tool, dotnetRuntimePin.version)) return false;
+    if (!palcsArchiveBuild(await verifierText(dir, "pdd-kit-build.json"))) return false;
     const files = [
         paths.palcsDll, paths.annotations,
         ...["Pal.Compiler.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll", "palcs.runtimeconfig.json", "palcs.deps.json"].map(name => join(dir, "palcs", name)),
@@ -30,12 +28,12 @@ export const palcsTool = verifierTool(palcsPin.tool, palcsPin.version, async dir
     return (await Promise.all(files.map(file))).every(Boolean);
 });
 
-async function checkedFStar(dir: string, digest: string | undefined, signal: AbortSignal): Promise<boolean> {
+async function checkedFStar(dir: string, pin: typeof palcsNightly | typeof palcsFStar, digest: string | undefined, signal: AbortSignal): Promise<boolean> {
     const fstar = resolve(dir, "bin", "fstar.exe");
-    const z3 = join(dir, "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3");
+    const z3 = join(dir, "lib", "fstar", `z3-${pin.z3}`, "bin", "z3");
     if (!digest || !await file(fstar) || !await file(z3)) return false;
     try {
-        if ((await verifierText(dir, "version.txt")).trimEnd() !== palcsFStar.commit) return false;
+        if ((await verifierText(dir, "version.txt")).trimEnd() !== pin.commit) return false;
         await access(z3, constants.X_OK);
         if (await fileSha256(z3) !== digest) return false;
     } catch {
@@ -43,11 +41,11 @@ async function checkedFStar(dir: string, digest: string | undefined, signal: Abo
     }
     const version = await runProcess([fstar, "--version"], { cwd: dir, signal, timeoutMs: 60_000, env: { ...process.env, LC_ALL: "C" } });
     signal.throwIfAborted();
-    return version.exit_code === 0 && splitOutput(version.stdout).includes(`commit=${palcsFStar.commit}`);
+    return version.exit_code === 0 && splitOutput(version.stdout).includes(`commit=${pin.commit}`);
 }
 
-const fstarTool = verifierTool("fstar", palcsFStar.commit, (dir, signal) =>
-    checkedFStar(dir, fstarReleases[platformOf() as FStarPlatform]?.checksums.z3, signal));
+const fstarTool = verifierTool("fstar", palcsNightly.commit, (dir, signal) =>
+    checkedFStar(dir, palcsNightly, fstarReleases[platformOf() as FStarPlatform]?.checksums.z3, signal));
 
 export async function ensurePalcs(cwd: string, signal: AbortSignal, translateOnly = false): Promise<string> {
     const archive = configuredArchive(cwd);
@@ -60,8 +58,8 @@ export async function ensurePalcs(cwd: string, signal: AbortSignal, translateOnl
     if (translateOnly) return home;
     if (!checkout) await pinnedToolHome(fstarTool, signal);
     else {
-        const pin = palcsFStar.z3Builds[platformOf() as keyof typeof palcsFStar.z3Builds];
-        if (!await checkedFStar(join(home, "tools", "fstar"), pin?.z3, signal)) {
+        const solver = palcsFStar.z3Builds[platformOf() as keyof typeof palcsFStar.z3Builds];
+        if (!await checkedFStar(join(home, "tools", "fstar"), palcsFStar, solver?.z3, signal)) {
             throw new ToolInstallStop("fstar", palcsFStar.commit, `${printedPath(home)} does not have pal-csharp's pinned F* ${palcsFStar.commit} with Z3 ${palcsFStar.z3}.`);
         }
     }
