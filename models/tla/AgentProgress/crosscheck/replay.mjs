@@ -19,9 +19,9 @@ delete process.env.COLUMNS;
 const lines = new Map([
   ["original", "original"],
   ["⊢ PDD · No verification in progress", "idle"],
-  ["⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", "writingBar"],
+  ["⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "writingBar"],
   ["⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them", "checkingBar"],
-  ["⊢ PDD refunds 19% · Writing the contracts · Next: check them", "writing"],
+  ["⊢ PDD refunds 19% · Writing and checking the contracts · Next: reviewers check them", "writing"],
   ["⊢ PDD refunds 19% · Checking the contracts · Next: reviewers check them", "checking"],
   ["⊢ PDD · quick check · blue", "blue"],
   ["⊢ PDD · quick check · green", "green"],

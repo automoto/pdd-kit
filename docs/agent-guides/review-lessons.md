@@ -49,3 +49,7 @@ A refusal names the line that caused it, which may be in another package.
 
 - **Draw a status line or checklist only through `render.ts`.** A project's record holds free text, such as a blocked run's note, which can contain control characters and line breaks. `render.ts` makes that text safe before it fits, paints or builds anything. Code that assembles its own text bypasses that.
 - **Keep reads inside what the client granted.** In `pdd-kit mcp`, a read that a client asks for, such as Codex's status line, goes through `withLatestRoots` like `ast_grep` does. A folder outside the client's latest roots gets the neutral answer, never a fallback to the server's own folder.
+
+## Checks that refuse
+
+- **Test that a check can pass, not only that it refuses.** A check that refuses everything passes every test of its refusals. `ship.done`'s evidence gave `trustGateState` the project's top where it takes the gate's folder, so it refused every project, and its one test, of a missing gate, still passed. Pair each refusal test with one where the evidence holds, made the way a person makes it, such as by running `pdd-kit tool verus trust-gate`.

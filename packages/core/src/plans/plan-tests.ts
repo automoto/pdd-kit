@@ -220,10 +220,10 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
 
 /**
  * The repository's files that `links` name, each resolved as plan check resolves a plan's links: from the plan's folder
- * or the repository's top, or by a hosted link's path, as a file the repository has. Undefined when the repository's
- * files can't be listed.
+ * or the repository's top, or by a hosted link's path, as a file the repository has. Report the first unresolved link
+ * rather than dropping a proof obligation. Undefined when the repository's files can't be listed.
  */
-export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<string[] | undefined> {
+export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<string[] | { missing: string } | undefined> {
   let files: ContainedWrites;
   try {
     files = await containedWrites(place.repo);
@@ -232,7 +232,13 @@ export async function linkedFiles(links: readonly string[], place: Required<Pick
   }
   try {
     const known = new Set(await repositoryFiles(place.repo, files, signal));
-    return [...new Set(links.flatMap(target => linkedFile(target, place, known) ?? []))];
+    const linked = new Set<string>();
+    for (const target of links) {
+      const file = linkedFile(target, place, known);
+      if (file === undefined) return { missing: target };
+      linked.add(file);
+    }
+    return [...linked];
   } catch (error) {
     if (signal.aborted) throw error;
     return undefined;

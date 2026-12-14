@@ -5,16 +5,20 @@ import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp }
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
+import { repositoryPath } from "../workflows/lib/repository-paths.ts";
 import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
-import { progressRoot } from "../progress/progress-record.ts";
-import { inFingerprint, issueReceipt, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
+import { isSlug, keepsProgress, progressRoot } from "../progress/progress-record.ts";
+import { crateBoundary, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { backendGate, covers } from "../progress/step-rules.ts";
+import { trustGateFolderOf } from "./trust-kit/file.ts";
+import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
 
@@ -86,7 +90,7 @@ const readyHelp = (backend: ProofBackend): ToolHelp => ({
   summary: readySummary,
   usage: `pdd-kit tool ${backend.id} ready`,
   details: [
-    `It runs the ready check pdd-kit tool ${backend.id} knowledge prints, in the project, and prints what the check printed. When the project keeps a progress record (.pdd-kit/state), it leaves a receipt there, which pdd-kit tool progress record --setup ${backend.id} setup.ready needs.`,
+    `It runs the ready check pdd-kit tool ${backend.id} knowledge prints, in the project, and prints what the check printed. When the project keeps a progress record (.pdd-kit/state), it leaves a receipt there, which pdd-kit tool progress record --setup ${backend.id} setup.ready needs, and once the check passes it records setup.ready itself.`,
   ],
   options: [],
   exitCodes: [
@@ -113,43 +117,73 @@ function operands(args: readonly string[], help: ToolHelp): string[] {
   return found;
 }
 
-/**
- * What a gate tool's run was given to check, from the project's top at `root`: Verus's crate folder (`--crate`, else
- * the folder it ran in), the folder of TLC's spec (whose modules TLC reads from there), and for any other the files
- * it was given. A path outside the project is none of its targets.
- */
-export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
-  const fromTop = (word: string) => {
-    const from = relative(root, resolve(cwd, word));
+/** Git may name the real top while the working folder is reached through a junction. Match the top only: a link
+ * below it must keep its own name for the fingerprint check, never the name of its target. */
+function projectPaths(root: string, cwd: string): (word: string) => string | undefined {
+  const below = (top: string, path: string) => {
+    const from = relative(top, path);
     return fromRelative(from, isAbsolute(from), sep);
   };
+  let alias: string | undefined;
+  if (below(root, cwd) === undefined) {
+    const folders: string[] = [];
+    for (let dir = resolve(cwd); dirname(dir) !== dir; dir = dirname(dir)) folders.unshift(dir);
+    alias = folders.find(dir => repositoryPath(root, dir) === ".");
+  }
+  return word => {
+    const path = resolve(cwd, word);
+    return below(root, path) ?? (alias === undefined ? undefined : below(alias, path));
+  };
+}
+
+/**
+ * What a gate tool's run was given to check, from the project's top at `root`: Verus's crate or its --files within
+ * the crate, TLC's spec and configuration, or the source files of another backend. Never a path outside the project.
+ */
+export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
+  const fromTop = projectPaths(root, cwd);
   if (tool === "tlc") {
     // The spec and the configuration tla tlc reads, as it reads its arguments: bound only when both are the project's, so
     // the files' fingerprint can cover what TLC checked.
     const read = tlcReads(args, fromTop);
-    return read === undefined ? [] : [{ path: read.folder === "." ? "" : read.folder, folder: true }];
+    return read === undefined ? [] : [{ path: read.spec, folder: false }, { path: read.config, folder: false }];
   }
-  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
-  const named = backend === "verus" ? [{ word: crate ?? ".", folder: true }] : operands(args, help).map(word => ({ word, folder: false }));
-  return named.flatMap(({ word, folder }) => {
+  if (backend === "verus") {
+    const at = args.indexOf("--crate");
+    const crate = at < 0 ? "." : args[at + 1];
+    if (!crate) return [];
+    const top = fromTop(crate);
+    if (top === undefined) return [];
+    if (!args.includes("--files")) return [{ path: top === "." ? "" : top, folder: true }];
+    const files = args.flatMap((word, index) => word === "--files" ? (args[index + 1] ?? "").split(",") : []).map(file => file.trim()).filter(Boolean);
+    const targets: ReceiptTarget[] = [];
+    for (const file of files) {
+      const path = fromTop(resolve(cwd, crate, file));
+      const folder = /[\\/]$/.test(file);
+      if (path === undefined || (top !== "." && path !== top && !path.startsWith(`${top}/`)) || (!folder && !path.endsWith(".rs"))) return [];
+      targets.push({ path: path === "." ? "" : path, folder });
+    }
+    return targets;
+  }
+  const sources = operands(args, help);
+  if (backend === "pulse-c") sources.push(...args.filter((_, index) => args[index - 1] === "--spec"));
+  return sources.flatMap(word => {
     const path = fromTop(word);
-    if (path === undefined || (path === "." && !folder)) return [];
-    return [{ path: path === "." ? "" : path, folder }];
+    return path === undefined || path === "." ? [] : [{ path, folder: false }];
   });
 }
 
-/** The spec tla tlc checks, its folder and the configuration it reads, from the project's top, as tla tlc reads its arguments; undefined when one is outside the project. */
-function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { folder: string; spec: string; config: string } | undefined {
+/** The exact spec and configuration read by tla tlc, from the project top, or no unambiguous pair in the project. */
+function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { spec: string; config: string } | undefined {
   // TLC's own -config, which tla tlc refuses, would name another configuration than --config: then nothing is bound.
-  if (args.some(word => word === "-config" || word.startsWith("-config="))) return undefined;
+  if (args.some(word => word === "-config" || word.startsWith("-config=")) || args.indexOf("--config") !== args.lastIndexOf("--config")) return undefined;
   const at = specIndex([...args], "--config");
   if (at < 0) return undefined;
   const config = optionValue([...args], "--config");
   const spec = fromTop(args[at]!);
   const configPath = fromTop(config.given ? config.value : configFileOf(args[at]!));
-  const folder = fromTop(dirname(args[at]!));
-  if (spec === undefined || spec === "." || folder === undefined || configPath === undefined || configPath === ".") return undefined;
-  return { folder, spec, config: configPath };
+  if (!spec?.endsWith(".tla") || !configPath?.endsWith(".cfg")) return undefined;
+  return { spec, config: configPath };
 }
 
 /**
@@ -159,26 +193,82 @@ function tlcReads(args: readonly string[], fromTop: (word: string) => string | u
  */
 export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string, signal?: AbortSignal): Promise<ReceiptTarget[]> {
   const targets = checkedTargets(backend, tool, args, help, cwd, root);
-  if (tool === "tlc") {
-    const read = tlcReads(args, word => {
-      const from = relative(root, resolve(cwd, word));
-      return fromRelative(from, isAbsolute(from), sep);
-    });
-    return read !== undefined && await inFingerprint(root, [read.spec, read.config], signal) ? targets : [];
+  if (tool === "tlc") return await inFingerprint(root, targets.map(target => target.path), signal) ? targets : [];
+  if (backend === "verus") {
+    const at = args.indexOf("--crate");
+    if (at !== args.lastIndexOf("--crate")) return [];
+    const crate = at < 0 ? cwd : resolve(cwd, args[at + 1] ?? "");
+    const top = projectPaths(root, cwd)(crate);
+    if (top === undefined || repositoryPath(root, crate) !== top) return [];
+    for (const target of targets) {
+      if (target.folder && repositoryPath(root, resolve(root, target.path)) !== (target.path || ".")) return [];
+      if (args.includes("--files")) {
+        const boundary = await crateBoundary(root, target.folder ? target.path : posix.dirname(target.path));
+        if (!covers(boundary, true, "", top === "." ? "" : top)) return [];
+      }
+    }
   }
   const kept = await Promise.all(targets.map(async target => target.folder || await inFingerprint(root, [target.path], signal)));
   return targets.filter((_, at) => kept[at]);
 }
 
 /** Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't. */
-async function leaveReceipt(backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp }): Promise<void> {
+async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }): Promise<boolean> {
   try {
-    const root = await progressRoot(process.cwd(), signal);
     const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
-    await issueReceipt(root, backend, tool, exitCode, targets, signal);
+    if (check !== undefined && targets.length === 0) return false;
+    return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+    return false;
   }
+}
+
+/**
+ * Records in the project's progress record, at `root`, the steps a gate's passing run shows (see recordGateSteps),
+ * warning in one line when the record can't be read or written. It prints nothing else, so the gate's output and exit
+ * code stay its own.
+ */
+async function recordGateRun(root: string, run: GateRun, io: Io, signal: AbortSignal): Promise<void> {
+  try {
+    await recordGateSteps(root, run, signal);
+  } catch (error) {
+    io.err(`pdd-kit couldn't record the step this run shows in the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+}
+
+/** A check of another folder must not supply evidence for this project, even if both have identical files. */
+function checksProject(root: string, tool: string, args: readonly string[]): boolean {
+  const option = tool === "trust-gate" ? "--dir" : "--root";
+  const at = args.indexOf(option);
+  if (at < 0) return true;
+  const value = args[at + 1];
+  if (value === undefined || at !== args.lastIndexOf(option)) return false;
+  const folder = tool === "trust-gate" ? trustGateFolderOf(root) : root;
+  return repositoryPath(folder, resolve(value)) === ".";
+}
+
+/** Observe the project before the tool runs, without making the check depend on progress being readable. */
+async function gateProject(tool: string, args: readonly string[], io: Io, signal: AbortSignal) {
+  if (!receiptTools.has(tool) && tool !== "trust-gate") return undefined;
+  try {
+    const root = await progressRoot(process.cwd(), signal);
+    if (!await keepsProgress(root)) return undefined;
+    const local = checksProject(root, tool, args);
+    const before = local && receiptTools.has(tool) ? await worktreeState(root, signal) ?? "" : undefined;
+    return { root, local, before };
+  } catch (error) {
+    io.err(`pdd-kit couldn't read the project for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  }
+}
+
+/** The slug of the plan at `file`, when it is the plan.md of a plan folder in the project at `root`: .pdd-kit/plans/SLUG/plan.md. */
+function planSlugOf(root: string, file: string): string | undefined {
+  const fromTop = projectPaths(root, dirname(file));
+  const parts = fromTop(file)?.split("/");
+  if (parts?.length !== 4 || parts[0] !== ".pdd-kit" || parts[1] !== "plans" || parts[3] !== "plan.md" || !isSlug(parts[2]!)) return undefined;
+  return parts[2];
 }
 
 /** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
@@ -200,7 +290,9 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   const exitCode = run.exit_code === 0 ? 0 : 1;
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
-  await leaveReceipt(backend.id, "ready", exitCode, io, signal);
+  const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal);
+  const gate = backendGate(backend.id, "ready", read.args, exitCode, true, recorded);
+  if (gate === "ready") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
   return exitCode;
 }
 
@@ -382,6 +474,7 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     return 2;
   }
   try {
+    const progress = await gateProject(name, read.args, io, signal);
     const result = await tool.run(read.args, signal, {
       command: (name, files, project, spots) => {
         const command = (name === "prove" ? proveCommand : checkCommand)(backend, files, project, spots);
@@ -393,7 +486,12 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     });
     io.out(`${typeof result === "string" ? result : result.text}\n`);
     const exitCode = typeof result === "string" ? 0 : result.exitCode;
-    if (receiptTools.has(name)) await leaveReceipt(backend.id, name, exitCode, io, signal, { args: read.args, help });
+    if (progress !== undefined && Number.isSafeInteger(exitCode)) {
+      const { root, local, before } = progress;
+      const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before });
+      const gate = backendGate(backend.id, name, read.args, exitCode, local, recorded);
+      if (gate === "trust" || gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
+    }
     return exitCode;
   } catch (error) {
     if (error instanceof UsageError) {
@@ -470,23 +568,34 @@ async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal):
     io.err(`Name the plans to check: pdd-kit tool plan check [--repo <dir>] <plan.md>…\n${planCheckHint}\n`);
     return 2;
   }
-  const repo = call.hasRepo ? call.repo : undefined;
+  const repo = call.hasRepo ? resolve(call.repo) : undefined;
+  const passed: { root: string; run: GateRun }[] = [];
   let failed = false;
   for (const file of call.files) {
     try {
-      const tests = { repo: repo === undefined ? await repositoryRoot(dirname(resolve(file)), signal) : resolve(repo), planDir: dirname(resolve(file)) };
-      const check = await checkPlan(await readFile(file, "utf8"), signal, { tests });
+      const planDir = dirname(resolve(file));
+      const root = await repositoryRoot(planDir, signal) ?? repo;
+      const text = await readFile(file, "utf8");
+      const check = await checkPlan(text, signal, { tests: { repo: repo ?? root, planDir } });
       // Contracts or tests it couldn't read leave the plan unchecked, never passed.
       const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
       if (verdict !== "passes") {
         failed = true;
         io.out(`${file}\n${planCheckMessage(check)}\n`);
-      } else io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);
+      } else {
+        io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);
+        if (root !== undefined && (repo === undefined || repositoryPath(root, repo) === ".")) {
+          const slug = planSlugOf(root, resolve(file));
+          if (slug !== undefined) passed.push({ root, run: { gate: "plan check", slug, text } });
+        }
+      }
     } catch (error) {
       failed = true;
       const reason = error instanceof Error ? error.message : String(error);
       io.err(`pdd-kit tool plan check couldn't check ${file}: ${reason}\n`);
     }
   }
-  return failed ? 1 : 0;
+  if (failed) return 1;
+  for (const { root, run } of passed) await recordGateRun(root, run, io, signal);
+  return 0;
 }

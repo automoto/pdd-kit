@@ -253,6 +253,96 @@ def covers (target : String) (folder : Bool) (stem : String) (unit : String) : B
     else
       stem ≠ "" ∧ JSString.slice unit 0 (stem.length + 1) = stem ++ "." ∧ JSString.indexOf (JSString.slice unit (stem.length + 1) (unit.length : Int)) "/" < 0
 
+def gateStep (gate : String) (current : String) : String :=
+  if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then
+    "plan.check"
+  else
+    if gate = "trust" ∧ isProvingStep current then
+      "proved"
+    else
+      if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then
+        "ship.done"
+      else
+        if gate = "ready" ∧ current ≠ "setup.ready" then
+          "setup.ready"
+        else
+          ""
+
+def currentProof (exitCode : Int) (saved : String) (now : String) : Bool :=
+  if saved = "" then
+    false
+  else
+    recordedWorktree exitCode now = saved
+
+def proofToolOf (backend : String) : String :=
+  if backend = "tla" then
+    "tlc"
+  else
+    "trust"
+
+def backendGate (backend : String) (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) : String :=
+  if exitCode ≠ 0 ∨ ¬(inProject) then
+    ""
+  else
+    if tool = "trust-gate" ∧ args.contains "--check" then
+      tool
+    else
+      if ¬(recorded) then
+        ""
+      else
+        if tool = "ready" then
+          tool
+        else
+          if tool = proofToolOf backend then
+            "trust"
+          else
+            ""
+
+def planGate (gate : String) (subject : String) (slug : String) (backends : Array String) : Bool :=
+  if gate = "plan check" then
+    subject = slug
+  else
+    if gate = "trust" ∨ gate = "trust-gate" then
+      backends.contains subject
+    else
+      false
+
+def sourceCovers (backend : String) (target : String) (folder : Bool) (stem : String) (unit : String) (crate : String) (lean : String) : Bool :=
+  if backend = "verus" then
+    if unit.length < 3 ∨ JSString.slice unit (unit.length - 3) unit.length ≠ ".rs" then
+      false
+    else
+      if ¬(folder) then
+        unit = target
+      else
+        covers crate true "" target ∧ covers target true "" unit
+  else
+    if folder ∨ stem = "" then
+      false
+    else
+      if backend = "pulse-c" then
+        unit = target ∧ (target = stem ++ ".c" ∨ target = stem ++ ".h")
+      else
+        if backend = "pulse-csharp" then
+          unit = target ∧ target = stem ++ ".cs"
+        else
+          if backend ≠ "lemmascript" then
+            false
+          else
+            if target ≠ stem ++ ".ts" ∧ target ≠ stem ++ ".mts" ∧ target ≠ stem ++ ".cts" then
+              false
+            else
+              unit = target ∨ lean ≠ "" ∧ (unit = lean ++ ".types.lean" ∨ unit = lean ++ ".def.lean" ∨ unit = lean ++ ".spec.lean" ∨ unit = lean ++ ".proof.lean")
+
+def checkedConfig (spec : String) (config : String) (stem : String) : String :=
+  if stem = "" ∨ spec ≠ stem ++ ".tla" then
+    ""
+  else
+    if config ≠ stem ++ ".cfg" then
+      ""
+    else
+      config
+
 def spotProvingBeforeApproval  : String :=
   transitionRefusal "plan.write" "prove.implement"
 
@@ -408,5 +498,74 @@ def spotFolderMissesSibling  : Bool :=
 
 def spotTopCoversAll  : Bool :=
   covers "" true "" "crates/a/src/lib.rs"
+
+def spotGatePlanCheck  : String :=
+  gateStep "plan check" "plan.spec"
+
+def spotGatePlanCheckKeepsProving  : String :=
+  gateStep "plan check" "prove.implement"
+
+def spotGateTrustProves  : String :=
+  gateStep "trust" "prove.repair"
+
+def spotGateTrustBeforeApproval  : String :=
+  gateStep "trust" "plan.ready"
+
+def spotGateShips  : String :=
+  gateStep "trust-gate" "ship.ci"
+
+def spotGateReadyOnce  : String :=
+  gateStep "ready" "setup.ready"
+
+def spotGateRepeat  : String :=
+  gateStep "trust" (gateStep "trust" "prove.attack")
+
+def spotProofCurrent  : Bool :=
+  currentProof 0 "ab12" "ab12"
+
+def spotProofChanged  : Bool :=
+  currentProof 0 "ab12" "ab13"
+
+def spotProofUnreadable  : Bool :=
+  currentProof 0 "" ""
+
+def spotTlcCounts  : String :=
+  backendGate "tla" "tlc" #["Safety.tla"] 0 true true
+
+def spotReadyCounts  : String :=
+  backendGate "verus" "ready" #[] 0 true true
+
+def spotNoReceipt  : String :=
+  backendGate "verus" "trust" #[] 0 true false
+
+def spotGateWrite  : String :=
+  backendGate "verus" "trust-gate" #[] 0 true false
+
+def spotPlanBackend  : Bool :=
+  planGate "trust" "tla" "refunds" #["verus", "tla"]
+
+def spotWrongPlan  : Bool :=
+  planGate "plan check" "verus" "refunds" #["verus"]
+
+def spotCrateRust  : Bool :=
+  sourceCovers "verus" "crate" true "" "crate/src/lib.rs" "crate" ""
+
+def spotCrateOtherLanguage  : Bool :=
+  sourceCovers "verus" "" true "" "lib.ts" "" ""
+
+def spotNestedCrate  : Bool :=
+  sourceCovers "verus" "" true "" "nested/lib.rs" "nested" ""
+
+def spotScopedRust  : Bool :=
+  sourceCovers "verus" "src/a.rs" false "src/a" "src/a.test.rs" "" ""
+
+def spotLeanModule  : Bool :=
+  sourceCovers "lemmascript" "src/file.ts" false "src/file" "src/Sum.proof.lean" "" "src/Sum"
+
+def spotMatchingConfig  : String :=
+  checkedConfig "model/Full.tla" "model/Full.cfg" "model/Full"
+
+def spotDifferentConfig  : String :=
+  checkedConfig "model/Tiny.tla" "model/Full.cfg" "model/Tiny"
 
 end Pure

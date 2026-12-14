@@ -25,7 +25,7 @@ export const progressStatusLineHelp: ToolHelp = {
   options: [],
   exitCodes: agentExitCodes("even when the agent's own status line fails or the record can't be read"),
   example: "echo '{\"cwd\":\"/work/shop\"}' | pdd-kit tool progress status-line claude",
-  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them",
+  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them",
 };
 
 export const progressHookHelp: ToolHelp = {
@@ -40,7 +40,7 @@ export const progressHookHelp: ToolHelp = {
   options: [],
   exitCodes: agentExitCodes("even when the record can't be read or the line shown can't be kept"),
   example: "echo '{\"session_id\":\"6338fc5c\",\"cwd\":\"/work/shop\"}' | pdd-kit tool progress hook gemini",
-  expectedOutput: "{\"systemMessage\":\"⊢ PDD refunds 19% · Writing the contracts · Next: check them\"}",
+  expectedOutput: "{\"systemMessage\":\"⊢ PDD refunds 19% · Checking the contracts · Next: reviewers check them\"}",
 };
 
 /** `pdd-kit tool progress status-line <agent>` or `hook <agent>`: reads the agent's stdin and prints what the agent shows. */

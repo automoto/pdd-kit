@@ -22,6 +22,32 @@ import {
   spotFileMissesOther,
   spotFolderCoversFileIn,
   spotFolderMissesSibling,
+  spotCrateRust,
+  spotCrateOtherLanguage,
+  spotNestedCrate,
+  spotScopedRust,
+  spotLeanModule,
+  spotMatchingConfig,
+  spotDifferentConfig,
+  spotGateRepeat,
+  spotProofCurrent,
+  spotProofChanged,
+  spotProofUnreadable,
+  spotCoverageTogether,
+  spotCoverageGap,
+  spotCoverageEmpty,
+  spotTlcCounts,
+  spotReadyCounts,
+  spotNoReceipt,
+  spotGateWrite,
+  spotPlanBackend,
+  spotWrongPlan,
+  spotGatePlanCheck,
+  spotGatePlanCheckKeepsProving,
+  spotGateReadyOnce,
+  spotGateShips,
+  spotGateTrustBeforeApproval,
+  spotGateTrustProves,
   spotIsStep,
   spotMilestoneNotAStep,
   spotMilestoneResult,
@@ -159,6 +185,90 @@ export function refuteUncoveredRunPasses(): string {
   return spotReceiptUncovered();
 }
 
+// pdd_refute: plan_check_moves_proving_back
+//@ skip
+//@ ensures \result === "plan.check"
+export function refutePlanCheckMovesProvingBack(): string {
+  return spotGatePlanCheckKeepsProving();
+}
+
+// pdd_refute: trust_proves_before_approval
+//@ skip
+//@ ensures \result === "proved"
+export function refuteTrustProvesBeforeApproval(): string {
+  return spotGateTrustBeforeApproval();
+}
+
+// pdd_refute: repeated_trust_records_twice
+//@ skip
+//@ ensures \result === "proved"
+export function refuteGateRepeat(): string {
+  return spotGateRepeat();
+}
+
+// pdd_refute: changed_proof_counts
+//@ skip
+//@ ensures \result === true
+export function refuteProofChanged(): boolean {
+  return spotProofChanged();
+}
+
+// pdd_refute: duplicate_checks_cover_a_gap
+//@ skip
+//@ ensures \result === true
+export function refuteCoverageGap(): boolean {
+  return spotCoverageGap();
+}
+
+// pdd_refute: trust_without_receipt_counts
+//@ skip
+//@ ensures \result === "trust"
+export function refuteNoReceipt(): string {
+  return spotNoReceipt();
+}
+
+// pdd_refute: writing_a_gate_counts
+//@ skip
+//@ ensures \result === "trust-gate"
+export function refuteGateWrite(): string {
+  return spotGateWrite();
+}
+
+// pdd_refute: check_matches_backend_not_slug
+//@ skip
+//@ ensures \result === true
+export function refuteWrongPlan(): boolean {
+  return spotWrongPlan();
+}
+
+// pdd_refute: crate_checks_typescript
+//@ skip
+//@ ensures \result === true
+export function refuteCrateOtherLanguage(): boolean {
+  return spotCrateOtherLanguage();
+}
+
+// pdd_refute: crate_checks_nested_package
+//@ skip
+//@ ensures \result === true
+export function refuteNestedCrate(): boolean {
+  return spotNestedCrate();
+}
+
+// pdd_refute: scoped_file_checks_sibling
+//@ skip
+//@ ensures \result === true
+export function refuteScopedRust(): boolean {
+  return spotScopedRust();
+}
+
+// pdd_refute: other_module_checks_full
+//@ skip
+//@ ensures \result === "model/Full.cfg"
+export function refuteDifferentConfig(): string {
+  return spotDifferentConfig();
+}
+
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
@@ -210,3 +320,29 @@ test("spotFileMissesFolderLikeIt", () => assert.equal(spotFileMissesFolderLikeIt
 test("spotFolderCoversFileIn", () => assert.equal(spotFolderCoversFileIn(), true));
 test("spotFolderMissesSibling", () => assert.equal(spotFolderMissesSibling(), false));
 test("spotTopCoversAll", () => assert.equal(spotTopCoversAll(), true));
+test("spotGatePlanCheck", () => assert.equal(spotGatePlanCheck(), "plan.check"));
+test("spotGatePlanCheckKeepsProving", () => assert.equal(spotGatePlanCheckKeepsProving(), ""));
+test("spotGateTrustProves", () => assert.equal(spotGateTrustProves(), "proved"));
+test("spotGateTrustBeforeApproval", () => assert.equal(spotGateTrustBeforeApproval(), ""));
+test("spotGateShips", () => assert.equal(spotGateShips(), "ship.done"));
+test("spotGateReadyOnce", () => assert.equal(spotGateReadyOnce(), ""));
+test("spotGateRepeat", () => assert.equal(spotGateRepeat(), ""));
+test("spotProofCurrent", () => assert.equal(spotProofCurrent(), true));
+test("spotProofChanged", () => assert.equal(spotProofChanged(), false));
+test("spotProofUnreadable", () => assert.equal(spotProofUnreadable(), false));
+test("spotCoverageTogether", () => assert.equal(spotCoverageTogether(), true));
+test("spotCoverageGap", () => assert.equal(spotCoverageGap(), false));
+test("spotCoverageEmpty", () => assert.equal(spotCoverageEmpty(), false));
+test("spotTlcCounts", () => assert.equal(spotTlcCounts(), "trust"));
+test("spotReadyCounts", () => assert.equal(spotReadyCounts(), "ready"));
+test("spotNoReceipt", () => assert.equal(spotNoReceipt(), ""));
+test("spotGateWrite", () => assert.equal(spotGateWrite(), ""));
+test("spotPlanBackend", () => assert.equal(spotPlanBackend(), true));
+test("spotWrongPlan", () => assert.equal(spotWrongPlan(), false));
+test("spotCrateRust", () => assert.equal(spotCrateRust(), true));
+test("spotCrateOtherLanguage", () => assert.equal(spotCrateOtherLanguage(), false));
+test("spotNestedCrate", () => assert.equal(spotNestedCrate(), false));
+test("spotScopedRust", () => assert.equal(spotScopedRust(), false));
+test("spotLeanModule", () => assert.equal(spotLeanModule(), true));
+test("spotMatchingConfig", () => assert.equal(spotMatchingConfig(), "model/Full.cfg"));
+test("spotDifferentConfig", () => assert.equal(spotDifferentConfig(), ""));

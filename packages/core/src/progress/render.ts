@@ -69,7 +69,7 @@ function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: st
   switch (step) {
     case "plan.intent": return { now: "Working out what it should do", next: "choose how to check it" };
     case "plan.backend": return { now: "Choosing how to check it", next: "write the contracts" };
-    case "plan.spec": return { now: "Writing the contracts", next: "check them" };
+    case "plan.spec": return { now: "Writing and checking the contracts", next: "reviewers check them" };
     case "plan.check": return { now: "Checking the contracts", next: "reviewers check them" };
     case "plan.review": return { now: `Reviewers are checking the contracts (${tries(plan, "review")})`, next: "write the plan" };
     case "plan.write": return { now: "Writing the plan for you to read", next: "you check it says what you meant" };

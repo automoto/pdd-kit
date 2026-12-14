@@ -286,6 +286,107 @@ export function covers(target: string, folder: boolean, stem: string, unit: stri
   return stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0;
 }
 
+/**
+ * The step a gate's passing run records by itself, for a plan or a backend's setup at `current` ("" for none), or ""
+ * when it records none: `plan check` records plan.check while the contracts are being written, `trust` records proved
+ * while proving, `trust-gate` records ship.done while shipping, and `ready` records setup.ready for a setup that isn't
+ * ready yet. The step's evidence is still checked, as for any claim.
+ */
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  // Recording a gate's step once leaves the same gate no step to record again
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
+  if (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec")) return "plan.check";
+  if (gate === "trust" && isProvingStep(current)) return "proved";
+  if (gate === "trust-gate" && (current === "ship.build" || current === "ship.ci")) return "ship.done";
+  if (gate === "ready" && current !== "setup.ready") return "setup.ready";
+  return "";
+}
+
+/** Whether a proof passed on the same readable files, both across its run and when the receipt is used. */
+export function currentProof(exitCode: number, saved: string, now: string): boolean {
+  // A proof counts only when it passed and both fingerprints are present and equal
+  //@ ensures \result <==> (exitCode === 0 && saved === now && now !== "")
+  if (saved === "") return false;
+  return recordedWorktree(exitCode, now) === saved;
+}
+
+/** Applied both to the plan's backends that contributed a file and to the files their current runs covered together. */
+export function allCovered(required: readonly string[], checked: readonly string[]): boolean {
+  //@ type i nat
+  // Coverage needs a nonempty list and a match for every required name, not merely the same number of names
+  //@ ensures \result <==> (required.length > 0 && forall(k: nat, k < required.length ==> checked.includes(required[k])))
+  let i = 0;
+  while (i < required.length && checked.includes(required[i]!)) {
+    //@ invariant i <= required.length
+    //@ invariant forall(k: nat, k < i ==> checked.includes(required[k]))
+    //@ decreases required.length - i
+    i = i + 1;
+  }
+  return i > 0 && i === required.length;
+}
+
+/** The tool that writes a backend's proof receipt. */
+export function proofToolOf(backend: string): string {
+  // Note: the reader and the rule that credits the writer must agree on the tool.
+  //@ ensures \result === (backend === "tla" ? "tlc" : "trust")
+  return backend === "tla" ? "tlc" : "trust";
+}
+
+/** The gate a backend command passed for this project, or "". Proof and setup both need this run's receipt. */
+export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
+  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+  //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
+  //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
+  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+  if (exitCode !== 0 || !inProject) return "";
+  if (tool === "trust-gate" && args.includes("--check")) return tool;
+  if (!recorded) return "";
+  if (tool === "ready") return tool;
+  if (tool === proofToolOf(backend)) return "trust";
+  return "";
+}
+
+/** Whether this gate concerns this plan. Its subject is the checked plan's slug or the backend that ran. */
+export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
+  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+  if (gate === "plan check") return subject === slug;
+  if (gate === "trust" || gate === "trust-gate") return backends.includes(subject);
+  return false;
+}
+
+/** Credit a source target, given its stem, the module path lsc names and the closest Cargo package containing the linked file ("" at the top). */
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+  if (backend === "verus") {
+    if (unit.length < 3 || unit.slice(unit.length - 3, unit.length) !== ".rs") return false;
+    if (!folder) return unit === target;
+    return covers(crate, true, "", target) && covers(target, true, "", unit);
+  }
+  if (folder || stem === "") return false;
+  if (backend === "pulse-c") return unit === target && (target === stem + ".c" || target === stem + ".h");
+  if (backend === "pulse-csharp") return unit === target && target === stem + ".cs";
+  if (backend !== "lemmascript") return false;
+  if (target !== stem + ".ts" && target !== stem + ".mts" && target !== stem + ".cts") return false;
+  return unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean"));
+}
+
+/** The configuration proved by a current passing pair, given the spec path without its extension, or "". */
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
+  if (stem === "" || spec !== stem + ".tla") return "";
+  if (config !== stem + ".cfg") return "";
+  return config;
+}
+
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
 // tests module without those helpers, so a spot there couldn't build. step-rules.test.ts runs them in Node, and its
 // refuted spots claim a wrong answer from a spot's proved contract.
@@ -597,4 +698,160 @@ export function spotFolderMissesSibling(): boolean {
 //@ ensures \result === true
 export function spotTopCoversAll(): boolean {
   return covers("", true, "", "crates/a/src/lib.rs");
+}
+
+// pdd_spot: a passing plan check records plan.check while the contracts are written.
+//@ ensures \result === "plan.check"
+export function spotGatePlanCheck(): string {
+  return gateStep("plan check", "plan.spec");
+}
+
+// pdd_spot: a passing plan check never moves a plan that is proving back to planning.
+//@ ensures \result === ""
+export function spotGatePlanCheckKeepsProving(): string {
+  return gateStep("plan check", "prove.implement");
+}
+
+// pdd_spot: a passing trust account records proved after a repair.
+//@ ensures \result === "proved"
+export function spotGateTrustProves(): string {
+  return gateStep("trust", "prove.repair");
+}
+
+// pdd_spot: a passing trust account records nothing before the person approves the plan.
+//@ ensures \result === ""
+export function spotGateTrustBeforeApproval(): string {
+  return gateStep("trust", "plan.ready");
+}
+
+// pdd_spot: a current trust gate records ship.done while CI is wired.
+//@ ensures \result === "ship.done"
+export function spotGateShips(): string {
+  return gateStep("trust-gate", "ship.ci");
+}
+
+// pdd_spot: a passing ready check records setup.ready once.
+//@ ensures \result === ""
+export function spotGateReadyOnce(): string {
+  return gateStep("ready", "setup.ready");
+}
+
+// pdd_spot: another passing trust account after proved records no second step.
+//@ ensures \result === ""
+export function spotGateRepeat(): string {
+  return gateStep("trust", gateStep("trust", "prove.attack"));
+}
+
+// pdd_spot: a passing run on identical readable files counts.
+//@ ensures \result === true
+export function spotProofCurrent(): boolean {
+  return currentProof(0, "ab12", "ab12");
+}
+
+// pdd_spot: a passing run on changed files does not count.
+//@ ensures \result === false
+export function spotProofChanged(): boolean {
+  return currentProof(0, "ab12", "ab13");
+}
+
+// pdd_spot: two missing fingerprints cannot show a proof current.
+//@ ensures \result === false
+export function spotProofUnreadable(): boolean {
+  return currentProof(0, "", "");
+}
+
+// pdd_spot: separate runs cover both files in either order.
+//@ ensures \result === true
+export function spotCoverageTogether(): boolean {
+  return allCovered(["lib.rs", "app.ts"], ["app.ts", "lib.rs"]);
+}
+
+// pdd_spot: two checks of one file do not cover the other file.
+//@ ensures \result === false
+export function spotCoverageGap(): boolean {
+  return allCovered(["lib.rs", "app.ts"], ["lib.rs", "lib.rs"]);
+}
+
+// pdd_spot: an empty list is not evidence.
+//@ ensures \result === false
+export function spotCoverageEmpty(): boolean {
+  return allCovered([], ["lib.rs"]);
+}
+
+// pdd_spot: a passing TLC run with a receipt is a proof gate for TLA+.
+//@ ensures \result === "trust"
+export function spotTlcCounts(): string {
+  return backendGate("tla", "tlc", ["Safety.tla"], 0, true, true);
+}
+
+// pdd_spot: a passing ready check with a receipt is a setup gate.
+//@ ensures \result === "ready"
+export function spotReadyCounts(): string {
+  return backendGate("verus", "ready", [], 0, true, true);
+}
+
+// pdd_spot: a passing proof without a new receipt cannot trigger progress.
+//@ ensures \result === ""
+export function spotNoReceipt(): string {
+  return backendGate("verus", "trust", [], 0, true, false);
+}
+
+// pdd_spot: writing a trust gate does not check it.
+//@ ensures \result === ""
+export function spotGateWrite(): string {
+  return backendGate("verus", "trust-gate", [], 0, true, false);
+}
+
+// pdd_spot: trust concerns a plan using the backend among several.
+//@ ensures \result === true
+export function spotPlanBackend(): boolean {
+  return planGate("trust", "tla", "refunds", ["verus", "tla"]);
+}
+
+// pdd_spot: checking a slug that names a backend does not check that backend’s plans.
+//@ ensures \result === false
+export function spotWrongPlan(): boolean {
+  return planGate("plan check", "verus", "refunds", ["verus"]);
+}
+
+// pdd_spot: a crate covers one of its Rust files.
+//@ ensures \result === true
+export function spotCrateRust(): boolean {
+  return sourceCovers("verus", "crate", true, "", "crate/src/lib.rs", "crate", "");
+}
+
+// pdd_spot: a root crate does not cover a TypeScript source.
+//@ ensures \result === false
+export function spotCrateOtherLanguage(): boolean {
+  return sourceCovers("verus", "", true, "", "lib.ts", "", "");
+}
+
+// pdd_spot: a root crate does not cover another package below it.
+//@ ensures \result === false
+export function spotNestedCrate(): boolean {
+  return sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "");
+}
+
+// pdd_spot: a named Rust file does not cover another file with its stem.
+//@ ensures \result === false
+export function spotScopedRust(): boolean {
+  return sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "");
+}
+
+// pdd_spot: a TypeScript source covers the proof of its named Lean module.
+//@ ensures \result === true
+export function spotLeanModule(): boolean {
+  return sourceCovers("lemmascript", "src/file.ts", false, "src/file", "src/Sum.proof.lean", "", "src/Sum");
+}
+
+// pdd_spot: TLC credits the matching module and configuration.
+//@ ensures \result === "model/Full.cfg"
+export function spotMatchingConfig(): string {
+  return checkedConfig("model/Full.tla", "model/Full.cfg", "model/Full");
+}
+
+// pdd_spot: checking another module with the same configuration does not count.
+//@ ensures \result === ""
+export function spotDifferentConfig(): string {
+  return checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny");
 }

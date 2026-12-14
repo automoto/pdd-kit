@@ -98,7 +98,7 @@ test("the status line shows the project's verification progress, follows its rec
   const items: { text?: string; removed: boolean }[] = [];
   const host = fakeAmp(project.folder, items);
   await pddKit(host.amp as never);
-  assert.deepEqual(items, [{ text: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", removed: false }]);
+  assert.deepEqual(items, [{ text: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", removed: false }]);
   project.record("plan.check");
   host.fire("tool.result");
   await eventually(() => items[0]!.text?.includes("Checking the contracts"), { signal: t.signal });
@@ -119,7 +119,7 @@ test("a project with no progress record shows no status item until a record appe
   assert.equal(items.length, 0);
   project.record("plan.spec");
   await eventually(() => items[0]?.text, { signal: t.signal });
-  assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", "the record's watch draws it with no event from Amp");
+  assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "the record's watch draws it with no event from Amp");
 });
 
 test("an Amp without the experimental status items still loads the plugin and listens for nothing", async () => {

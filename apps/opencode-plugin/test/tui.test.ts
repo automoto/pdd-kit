@@ -157,7 +157,7 @@ test("what needs the person is in the theme's warning colour, a stopped run in i
 
   project.record("plan.spec");
   await eventually(() => views[1]!.line?.tone === undefined, { signal: t.signal });
-  assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them", "every other step is all muted");
+  assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "every other step is all muted");
 });
 
 test("a project with no progress record shows no line until a record appears", async t => {

@@ -1,14 +1,18 @@
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
-import { gateBackends, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
+import { containedFolder } from "../backends/contained-writes.ts";
+import { leanBase } from "../backends/lemmascript/lean-modules.ts";
+import { isTypeScript } from "../backends/lemmascript/unit.ts";
+import { gateBackends, trustGateFolderOf, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
 import { checkPlan } from "../plans/plan-check.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 import { shownPath } from "../workflows/lib/repository-paths.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { inFingerprint, proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
-import { covers, evidenceNeeded, receiptProblem } from "./step-rules.ts";
+import { crateBoundary, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
@@ -44,8 +48,32 @@ async function provedFiles(root: string, slug: string, signal?: AbortSignal): Pr
   if (plan === undefined) return { refused: `pdd-kit can't read ${shown}, whose formal specs link the files the proof is of` };
   const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: folder }, signal);
   if (files === undefined) return { refused: `pdd-kit can't list the project's files to find the ones ${shown}'s formal specs link` };
+  if ("missing" in files) return { refused: `a formal spec in ${shown} links a file pdd-kit can't find in the project: ${printedPath(files.missing)}` };
   if (files.length === 0) return { refused: `${shown}'s formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves` };
   return { files };
+}
+
+/** Like the TLA+ prove command, require every *.cfg directly in each linked model folder with its sibling module. */
+async function proofInputs(root: string, linked: string[], signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
+  const models = linked.filter(file => file.endsWith(".tla") || file.endsWith(".cfg"));
+  if (models.length === 0) return { files: linked };
+  const files = linked.filter(file => !models.includes(file));
+  const project = await containedFolder(root);
+  try {
+    for (const dir of new Set(models.map(file => posix.dirname(file)))) {
+      const entries = await project.list(join(root, dir)).catch(() => undefined);
+      const configs = (entries ?? []).filter(entry => entry.name.endsWith(".cfg")).map(entry => posix.join(dir, entry.name));
+      if (configs.length === 0) return { refused: `no TLC configuration in ${printedPath(dir)} shows the model checked` };
+      for (const config of configs) {
+        const spec = `${stemOf(config)}.tla`;
+        if (!await inFingerprint(root, [config, spec], signal)) return { refused: `TLC needs both ${printedPath(spec)} and ${printedPath(config)} among the files whose fingerprint shows a run current` };
+        files.push(config);
+      }
+    }
+    return { files };
+  } finally {
+    project.close();
+  }
 }
 
 /**
@@ -60,26 +88,67 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
   const runs = await Promise.all(backends.map(async backend => {
     const tool = proofToolOf(backend);
-    return { command: `pdd-kit tool ${backend} ${tool}`, receipt: await readReceipt(root, backend, tool) };
+    const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
+    const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current };
   }));
-  // Every backend's passing runs on the files as they are now, each set of targets' last run, cover the plan's files together.
-  const passing = runs.flatMap(({ receipt }) => (receipt?.runs ?? []).flatMap(run => run.exitCode === 0 && run.worktree === now ? run.targets : []));
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
   if ("files" in proved) {
     const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal) ? [] : [file]))).flat();
-    if (unread.length > 0) return `${unread.join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
+    if (unread.length > 0) return `${unread.map(printedPath).join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
   }
-  const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
-  for (const { command, receipt } of runs) {
-    // A backend shows a pass when any of its runs passed, on the files as they are when one of those did; else its latest run failed.
-    const recorded = receipt?.runs ?? [];
-    const passed = recorded.filter(run => run.exitCode === 0);
-    const problem = receiptProblem(recorded.length > 0, passed.length > 0 ? 0 : recorded[0]?.exitCode ?? 0, passed.some(run => run.worktree === now), "files" in proved && uncovered.length === 0);
+  const inputs = "files" in proved && backends.includes("tla") ? await proofInputs(root, proved.files, signal) : proved;
+  const files = "files" in inputs ? inputs.files : [];
+  const checked: string[] = [];
+  const contributing: string[] = [];
+  for (const { backend, current } of runs) {
+    if (backend === "tla") {
+      const configs = new Set(current.map(({ targets }) => {
+        const [spec, config] = targets;
+        if (targets.length !== 2 || !spec || !config || spec.folder || config.folder) return "";
+        return checkedConfig(spec.path, config.path, stemOf(spec.path));
+      }));
+      const covered = files.filter(file => configs.has(file));
+      if (covered.length > 0) contributing.push(backend);
+      checked.push(...covered);
+      continue;
+    }
+    const targets = current.flatMap(run => run.targets);
+    const modules = new Map<string, string>();
+    if (backend === "lemmascript" && files.some(file => file.endsWith(".lean"))) {
+      for (const { path, folder } of targets) {
+        if (folder || !isTypeScript(path) || modules.has(path)) continue;
+        const text = await readText(root, join(root, path));
+        if (text === undefined) continue;
+        const { dir, name } = leanBase(path, text);
+        modules.set(path, dir === "." ? name : `${dir}/${name}`);
+      }
+    }
+    const covered: string[] = [];
+    for (const file of files) {
+      const crate = backend === "verus" && file.endsWith(".rs") ? await crateBoundary(root, posix.dirname(file)) : "";
+      if (targets.some(({ path, folder }) => sourceCovers(backend, path, folder, folder ? "" : stemOf(path), file, crate, modules.get(path) ?? ""))) covered.push(file);
+    }
+    if (covered.length > 0) contributing.push(backend);
+    checked.push(...covered);
+  }
+  const complete = allCovered(files, checked) && allCovered(backends, contributing);
+  for (const { command, recorded, current } of runs) {
+    const passed = recorded.some(run => run.exitCode === 0);
+    const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
+    if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
+    const problem = receiptProblem(recorded.length > 0, exitCode, current.length > 0, complete);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
-    if (problem === "uncovered") return "refused" in proved ? proved.refused : `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
+    if (problem === "uncovered") {
+      if ("refused" in inputs) return inputs.refused;
+      const uncovered = files.filter(file => !checked.includes(file));
+      if (uncovered.length > 0) return `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.map(printedPath).join(", ")}`;
+      const missing = runs.filter(run => !contributing.includes(run.backend));
+      return `proved needs a current passing run covering a file of this plan from each of: ${missing.map(run => run.command).join(", ")}`;
+    }
   }
   return undefined;
 }
@@ -89,7 +158,7 @@ const isGateBackend = (backend: string): backend is GateBackend => (gateBackends
 /** Why the project's CI doesn't check the plan's proof yet: a backend's trust gate isn't the one this pdd-kit writes. */
 async function shippedRefusal(root: string, plan: PlanProgress | undefined): Promise<string | undefined> {
   for (const backend of (plan?.backends ?? []).filter(isGateBackend)) {
-    const gate = await trustGateState(root, backend);
+    const gate = await trustGateState(trustGateFolderOf(root), backend);
     if (gate.state !== "current") return `the project's trust gate for ${backend} is ${gate.state}: run pdd-kit tool ${backend} trust-gate --check for what to do`;
   }
   return undefined;

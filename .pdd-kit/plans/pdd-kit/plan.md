@@ -28,7 +28,7 @@
   - `pdd-kit mcp`, `ast_grep`, native `astGrep` → `runMcpServer`, `runAstGrep`, `ast_grep`: The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
   - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`, `validSkip`, `nextPageSkip`, `limitLine`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
   - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode plugin → `sessionEnvironment`, `pddKit`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
-  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
+  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
   - The install lock, `takeInstallLock` → `takeInstallLock`, `jobRecordOf`, `takeover`, `took_lock`, `created`, `opened`, `live`, `ends`, `list_step`, `add`, `take`, `open_job`, `end_each`: Takes the lock of installing one tool at one version, and on Windows ends what a killed holder's commands left in its job, before an install runs its own commands.
   - `pdd-kit setup`, `pdd-kit uninstall` → `runSetup`, `runUninstall`, `SetupProtocolSpec`: Setup and uninstall, run again after a run stopped partway, finish from a true record and never touch an item another source put there.
   - `tools.yml` → `tools`, `knownPlatform`, `linksKept`, `entryKind`, `nameKept`, `entryMode`, `externalAttributes`, `entryBefore`, `nameFlags`, `relativeTarget`, `linkKept`, `keepsCompressed`, `entryZip64`, `directoryRecord`, `readBack`, `zip64End`, `versionNeeded`, `glibcVersions`, `floorIndex`, `platformOf`, `lastEndAt`, `endRecordAt`, `zip64End`, `blockAfter`, `zip64Block`, `centralEntries`, `entrySpans`, `partsOf`, `firstTooLarge`, `readyModules`, `missingSources`, `isToolsTag`, `isCommit`, `unlisted`, `eachOnce`, `missingParts`, `wrongSums`, `tripleOf`, `bundleOf`, `lookup`, `renamed`, `archiveOf`, `toolchainArchives`, `fetchTakesArguments`, `wrongDigests`, `copyAllowed`: Builds every proof tool the backends install from pinned inputs on each platform, smoke-tests it, and publishes the set, checksummed and attested, as one release.
@@ -73309,7 +73309,7 @@ Scenario: a session's shell finds the pdd-kit command after session start
 
 </details>
 
-## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/progress-cli.ts#L230-L249), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287)
+## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287), [`gateStep`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L307), [`currentProof`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L315), [`allCovered`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L330), [`backendGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L352), [`planGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L361), [`sourceCovers`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L378), [`checkedConfig`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L388)
 
 - **Description:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
@@ -73439,6 +73439,71 @@ export function recordedWorktree(exitCode: number, worktree: string): string {
 export function covers(target: string, folder: boolean, stem: string, unit: string): boolean {
   // A target covers a file when it is the file, a folder holding it, or a file it shares its name with up to a dot in the same folder, as x.ts covers x.spec.lean
   //@ ensures \result === (unit === target || (folder ? (target === "" || unit.slice(0, target.length + 1) === target + "/") : (stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0)))
+```
+
+[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  // Recording a gate's step once leaves the same gate no step to record again
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
+```
+
+[`step-rules.ts:310-312`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L312)
+
+```typescript
+export function currentProof(exitCode: number, saved: string, now: string): boolean {
+  // A proof counts only when it passed and both fingerprints are present and equal
+  //@ ensures \result <==> (exitCode === 0 && saved === now && now !== "")
+```
+
+[`step-rules.ts:318-321`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L321)
+
+```typescript
+export function allCovered(required: readonly string[], checked: readonly string[]): boolean {
+  //@ type i nat
+  // Coverage needs a nonempty list and a match for every required name, not merely the same number of names
+  //@ ensures \result <==> (required.length > 0 && forall(k: nat, k < required.length ==> checked.includes(required[k])))
+```
+
+[`step-rules.ts:340-345`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L345)
+
+```typescript
+export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
+  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+  //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
+  //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
+  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+```
+
+[`step-rules.ts:355-357`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L357)
+
+```typescript
+export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
+  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+```
+
+[`step-rules.ts:364-366`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L366)
+
+```typescript
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+```
+
+[`step-rules.ts:381-384`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L384)
+
+```typescript
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
 ```
 
 </details>
@@ -74698,7 +74763,7 @@ flowchart LR
   S -- no --> N
 ```
 
-**Caption:** src/a.ts covers src/a.ts and src/a.spec.lean; a crate or a spec folder covers the files in it.
+**Caption:** This rule compares names alone. The source rule below also checks the backend and the crate. A folder match alone never proves a file or a TLC model.
 
 **Formal spec**
 
@@ -74822,22 +74887,1000 @@ Scenario: other_file_covered
 ```gherkin
 @integration @passed
 Scenario: proved needs passing runs that checked each file the plan's formal specs link, and names the ones they didn't
-  Given a plan whose formal spec links lib.rs, lib.spec.lean and other.rs
-  When  proved is recorded after a passing run on lib.rs, on an unrelated file, then on the crate
+  Given a plan whose formal spec links lib.ts, lib.spec.lean and other.ts
+  When  proved is recorded after a passing run on lib.ts, on an unrelated file, then on both TypeScript files
   Then  the first two are refused naming the files left, and the third is recorded
 ```
 
 </details>
 
 <details>
-<summary>Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's spec's folder, and nothing outside the project</summary>
+<summary>Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's module and configuration, and nothing outside the project</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's spec's folder, and nothing outside the project
+Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's module and configuration, and nothing outside the project
   Given trust and tlc calls with files, options, a crate and a spec
   When  their targets are read
-  Then  each names its files, the crate's or spec's folder, and nothing outside the project
+  Then  only project files, the Verus scope, or the exact TLC pair count
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Each gate records only its own step, and only from the steps before it in its stage</summary>
+
+```mermaid
+flowchart LR
+  G["a gate passes"] --> P{"plan check, the plan at plan.intent, plan.backend or plan.spec?"}
+  P -- yes --> C["plan.check"]
+  G --> T{"trust, the plan proving?"}
+  T -- yes --> V["proved"]
+  G --> S{"trust-gate --check, the plan at ship.build or ship.ci?"}
+  S -- yes --> D["ship.done"]
+  G --> R{"ready, the setup not ready yet?"}
+  R -- yes --> Y["setup.ready"]
+```
+
+**Caption:** A passing plan check moves a plan at plan.spec to plan.check, a passing trust account moves a proving plan to proved, a current trust gate moves a plan at ship.ci to ship.done, and a passing ready check moves a setup to setup.ready once. The step's evidence is still checked, as for any claim.
+
+**Formal spec**
+
+[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing plan check records plan.check while the contracts are written.</summary>
+
+```gherkin
+@test @proved @spotGatePlanCheck
+Scenario: a passing plan check records plan.check while the contracts are written.
+  Given gateStep("plan check", "plan.spec")
+  When  the rule decides
+  Then  it gives "plan.check"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records proved after a repair.</summary>
+
+```gherkin
+@test @proved @spotGateTrustProves
+Scenario: a passing trust account records proved after a repair.
+  Given gateStep("trust", "prove.repair")
+  When  the rule decides
+  Then  it gives "proved"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a current trust gate records ship.done while CI is wired.</summary>
+
+```gherkin
+@test @proved @spotGateShips
+Scenario: a current trust gate records ship.done while CI is wired.
+  Given gateStep("trust-gate", "ship.ci")
+  When  the rule decides
+  Then  it gives "ship.done"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing ready check records setup.ready once.</summary>
+
+```gherkin
+@test @proved @spotGateReadyOnce
+Scenario: a passing ready check records setup.ready once.
+  Given gateStep("ready", "setup.ready")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing</summary>
+
+```gherkin
+@integration @passed
+Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing
+  Given a Rust plan and a plan linking both the Rust file and two TypeScript files
+  When  Verus fails, then passes, and LemmaScript checks one TypeScript file and then the other
+  Then  only the Rust plan advances with Verus, and the mixed plan waits for both TypeScript checks
+```
+
+</details>
+
+<details>
+<summary>Scenario: outside Git a passing plan check records its own plan with an explicit matching --repo</summary>
+
+```gherkin
+@integration @passed
+Scenario: outside Git a passing plan check records its own plan with an explicit matching --repo
+  Given an unversioned project with a plan at plan.spec
+  When  plan check passes with the project as --repo
+  Then  the plan reaches plan.check
+```
+
+</details>
+
+<details>
+<summary>Scenario: a successful ready preflight records setup without replacing the plan waiting for approval</summary>
+
+```gherkin
+@integration @passed
+Scenario: a successful ready preflight records setup without replacing the plan waiting for approval
+  Given a plan waiting for the person's approval
+  When  a ready check passes
+  Then  the backend reaches setup.ready and the plan still waits on the person
+```
+
+</details>
+
+<details>
+<summary>Scenario: in a project that keeps no progress record, the gates write nothing and print what they always have</summary>
+
+```gherkin
+@integration @passed
+Scenario: in a project that keeps no progress record, the gates write nothing and print what they always have
+  Given a project with no .pdd-kit/state folder
+  When  trust, ready and plan check pass in it
+  Then  each prints only its own output, exits as before, and no file changes
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone</summary>
+
+```mermaid
+flowchart LR
+  A["plan at prove.implement"] -- "plan check passes" --> A
+  B["plan at plan.ready"] -- "trust passes" --> B
+  C["plan at prove.repair"] -- "trust passes" --> D["proved, a later step"]
+```
+
+**Caption:** A plan that is proving stays where it is when its plan check passes, and a plan waiting for approval isn't proved by a passing trust account.
+
+**Formal spec**
+
+[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing plan check never moves a plan that is proving back to planning.</summary>
+
+```gherkin
+@test @proved @spotGatePlanCheckKeepsProving
+Scenario: a passing plan check never moves a plan that is proving back to planning.
+  Given gateStep("plan check", "prove.implement")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records nothing before the person approves the plan.</summary>
+
+```gherkin
+@test @proved @spotGateTrustBeforeApproval
+Scenario: a passing trust account records nothing before the person approves the plan.
+  Given gateStep("trust", "plan.ready")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: plan_check_moves_proving_back</summary>
+
+```gherkin
+@test @refuted @refutePlanCheckMovesProvingBack
+Scenario: plan_check_moves_proving_back
+  Given gateStep("plan check", "prove.implement")
+  When  the rule decides
+  Then  it gives "plan.check", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: trust_proves_before_approval</summary>
+
+```gherkin
+@test @refuted @refuteTrustProvesBeforeApproval
+Scenario: trust_proves_before_approval
+  Given gateStep("trust", "plan.ready")
+  When  the rule decides
+  Then  it gives "proved", which it can't
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Recording a gate's step once leaves the same gate no step to record again</summary>
+
+```mermaid
+flowchart LR
+  T["trust at prove.attack"] --> P["proved"]
+  P -- "trust again" --> P
+```
+
+**Caption:** Another passing trust account finds a plan that is already proved. It adds no second step.
+
+**Formal spec**
+
+[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  // Recording a gate's step once leaves the same gate no step to record again
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: another passing trust account after proved records no second step.</summary>
+
+```gherkin
+@test @proved @spotGateRepeat
+Scenario: another passing trust account after proved records no second step.
+  Given gateStep("trust", gateStep("trust", "prove.attack"))
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: repeated_trust_records_twice</summary>
+
+```gherkin
+@test @refuted @refuteGateRepeat
+Scenario: repeated_trust_records_twice
+  Given gateStep("trust", gateStep("trust", "prove.attack"))
+  When  the rule decides
+  Then  it gives "proved", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: only a successful TLC verdict on the plan's model advances it, and a repeat adds no history</summary>
+
+```gherkin
+@integration @passed
+Scenario: only a successful TLC verdict on the plan's model advances it, and a repeat adds no history
+  Given a proving TLA+ plan with a model and its configuration
+  When  TLC fails, passes and then passes again
+  Then  only the first pass changes the record
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A proof counts only when it passed and both fingerprints are present and equal</summary>
+
+```mermaid
+flowchart LR
+  F["fingerprint before the proof"] --> M{"same nonempty fingerprint at the end?"}
+  M -- yes --> E{"exit 0?"}
+  E -- yes --> R["receipt with fingerprint"]
+  M -- no --> N["no current proof"]
+  E -- no --> N
+```
+
+**Caption:** At issue time the two fingerprints bracket the tool run. At claim time the saved fingerprint must still match the project. An unreadable tree has no fingerprint.
+
+**Formal spec**
+
+[`step-rules.ts:310-312`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L312)
+
+```typescript
+export function currentProof(exitCode: number, saved: string, now: string): boolean {
+  // A proof counts only when it passed and both fingerprints are present and equal
+  //@ ensures \result <==> (exitCode === 0 && saved === now && now !== "")
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing run on identical readable files counts.</summary>
+
+```gherkin
+@test @proved @spotProofCurrent
+Scenario: a passing run on identical readable files counts.
+  Given currentProof(0, "ab12", "ab12")
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing run on changed files does not count.</summary>
+
+```gherkin
+@test @proved @spotProofChanged
+Scenario: a passing run on changed files does not count.
+  Given currentProof(0, "ab12", "ab13")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: changed_proof_counts</summary>
+
+```gherkin
+@test @refuted @refuteProofChanged
+Scenario: changed_proof_counts
+  Given currentProof(0, "ab12", "ab13")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: two missing fingerprints cannot show a proof current.</summary>
+
+```gherkin
+@test @proved @spotProofUnreadable
+Scenario: two missing fingerprints cannot show a proof current.
+  Given currentProof(0, "", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: a proof that finishes after its input changed cannot record proved or leave a current receipt</summary>
+
+```gherkin
+@integration @passed
+Scenario: a proof that finishes after its input changed cannot record proved or leave a current receipt
+  Given a proof of lib.rs in progress
+  When  the file changes before the check returns success
+  Then  the command still succeeds but neither an automatic nor a manual claim advances the plan
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Coverage needs a nonempty list and a match for every required name, not merely the same number of names</summary>
+
+```mermaid
+flowchart LR
+  P["current passing targets"] --> F{"every linked file covered?"}
+  F -- yes --> B{"every backend covers a file?"}
+  B -- yes --> Y["enough coverage"]
+  B -- no --> N["refuse proved"]
+  F -- no --> N
+```
+
+**Caption:** The same rule checks two lists: the required inputs against those covered together, and the required backends against those contributing a check. A TLA+ model requires all configurations directly beside it. A missing link, an empty list or a gap prevents the claim.
+
+**Formal spec**
+
+[`step-rules.ts:318-321`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L321)
+
+```typescript
+export function allCovered(required: readonly string[], checked: readonly string[]): boolean {
+  //@ type i nat
+  // Coverage needs a nonempty list and a match for every required name, not merely the same number of names
+  //@ ensures \result <==> (required.length > 0 && forall(k: nat, k < required.length ==> checked.includes(required[k])))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: separate runs cover both files in either order.</summary>
+
+```gherkin
+@test @proved @spotCoverageTogether
+Scenario: separate runs cover both files in either order.
+  Given allCovered(["lib.rs", "app.ts"], ["app.ts", "lib.rs"])
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: two checks of one file do not cover the other file.</summary>
+
+```gherkin
+@test @proved @spotCoverageGap
+Scenario: two checks of one file do not cover the other file.
+  Given allCovered(["lib.rs", "app.ts"], ["lib.rs", "lib.rs"])
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: duplicate_checks_cover_a_gap</summary>
+
+```gherkin
+@test @refuted @refuteCoverageGap
+Scenario: duplicate_checks_cover_a_gap
+  Given allCovered(["lib.rs", "app.ts"], ["lib.rs", "lib.rs"])
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: an empty list is not evidence.</summary>
+
+```gherkin
+@test @proved @spotCoverageEmpty
+Scenario: an empty list is not evidence.
+  Given allCovered([], ["lib.rs"])
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: every backend must cover a file of the plan, not just have a passing run in the project</summary>
+
+```gherkin
+@integration @passed
+Scenario: every backend must cover a file of the plan, not just have a passing run in the project
+  Given a plan using Verus and LemmaScript and a passing Verus run covering the Rust file
+  When  LemmaScript passes on an unrelated file, then on a file of the plan
+  Then  the plan is proved only after the second run
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing proof cannot ignore a missing file among the files the plan links</summary>
+
+```gherkin
+@integration @passed
+Scenario: a passing proof cannot ignore a missing file among the files the plan links
+  Given a plan linking lib.rs and missing.rs
+  When  a proof passes on the crate
+  Then  the record stays put and a manual claim names missing.rs
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write</summary>
+
+```mermaid
+flowchart LR
+  C["backend command"] --> L{"exit 0 in this project?"}
+  L -- no --> N["no claim"]
+  L -- yes --> W{"trust-gate --check?"}
+  W -- yes --> G["check shipping evidence"]
+  W -- no --> R{"new receipt?"}
+  R -- no --> N
+  R -- "ready" --> S["check setup evidence"]
+  R -- "trust or TLC for TLA+" --> P["check proof evidence"]
+```
+
+**Caption:** A nonzero exit never triggers a claim. Writing the trust gate is not checking it. A proof run or a ready check must have left its own receipt before the project checks the claim.
+
+**Formal spec**
+
+[`step-rules.ts:340-345`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L345)
+
+```typescript
+export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
+  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+  //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
+  //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
+  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing TLC run with a receipt is a proof gate for TLA+.</summary>
+
+```gherkin
+@test @proved @spotTlcCounts
+Scenario: a passing TLC run with a receipt is a proof gate for TLA+.
+  Given backendGate("tla", "tlc", ["Safety.tla"], 0, true, true)
+  When  the rule decides
+  Then  it gives "trust"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing ready check with a receipt is a setup gate.</summary>
+
+```gherkin
+@test @proved @spotReadyCounts
+Scenario: a passing ready check with a receipt is a setup gate.
+  Given backendGate("verus", "ready", [], 0, true, true)
+  When  the rule decides
+  Then  it gives "ready"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing proof without a new receipt cannot trigger progress.</summary>
+
+```gherkin
+@test @proved @spotNoReceipt
+Scenario: a passing proof without a new receipt cannot trigger progress.
+  Given backendGate("verus", "trust", [], 0, true, false)
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: trust_without_receipt_counts</summary>
+
+```gherkin
+@test @refuted @refuteNoReceipt
+Scenario: trust_without_receipt_counts
+  Given backendGate("verus", "trust", [], 0, true, false)
+  When  the rule decides
+  Then  it gives "trust", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: writing a trust gate does not check it.</summary>
+
+```gherkin
+@test @proved @spotGateWrite
+Scenario: writing a trust gate does not check it.
+  Given backendGate("verus", "trust-gate", [], 0, true, false)
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: writing_a_gate_counts</summary>
+
+```gherkin
+@test @refuted @refuteGateWrite
+Scenario: writing_a_gate_counts
+  Given backendGate("verus", "trust-gate", [], 0, true, false)
+  When  the rule decides
+  Then  it gives "trust-gate", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a current trust gate records ship.done for a plan whose CI is being wired, and only when its check passes</summary>
+
+```gherkin
+@integration @passed
+Scenario: a current trust gate records ship.done for a plan whose CI is being wired, and only when its check passes
+  Given a plan at ship.ci
+  When  the gate is written, another folder is checked, and then the project's own gate is checked
+  Then  only the last check advances the plan
+```
+
+</details>
+
+<details>
+<summary>Scenario: a receipt binds targets through a link above the project, never through one inside it</summary>
+
+```gherkin
+@integration @passed
+Scenario: a receipt binds targets through a link above the project, never through one inside it
+  Given a project reached through a directory alias
+  When  receipt targets resolve relative to the project top
+  Then  only aliases above the project identify the same targets
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan</summary>
+
+```mermaid
+flowchart LR
+  G["passing gate"] -- "plan check" --> S["same slug"]
+  G -- "trust or trust-gate" --> B["plans using the backend"]
+  G -- "ready" --> N["no plan"]
+```
+
+**Caption:** A plan named verus and a plan proved with Verus are not interchangeable. Setup is about the backend alone.
+
+**Formal spec**
+
+[`step-rules.ts:355-357`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L357)
+
+```typescript
+export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
+  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: trust concerns a plan using the backend among several.</summary>
+
+```gherkin
+@test @proved @spotPlanBackend
+Scenario: trust concerns a plan using the backend among several.
+  Given planGate("trust", "tla", "refunds", ["verus", "tla"])
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: checking a slug that names a backend does not check that backend’s plans.</summary>
+
+```gherkin
+@test @proved @spotWrongPlan
+Scenario: checking a slug that names a backend does not check that backend’s plans.
+  Given planGate("plan check", "verus", "refunds", ["verus"])
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: check_matches_backend_not_slug</summary>
+
+```gherkin
+@test @refuted @refuteWrongPlan
+Scenario: check_matches_backend_not_slug
+  Given planGate("plan check", "verus", "refunds", ["verus"])
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a plan check that fails on a later plan records none of them</summary>
+
+```gherkin
+@integration @passed
+Scenario: a plan check that fails on a later plan records none of them
+  Given two named plans at plan.spec and a third plan not named
+  When  the second fails, then both pass
+  Then  only the second command updates the two named plans
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing check of a linked plan or with another project's tests cannot advance the plan</summary>
+
+```gherkin
+@integration @passed
+Scenario: a passing check of a linked plan or with another project's tests cannot advance the plan
+  Given a plan at plan.spec
+  When  the checker uses another repository or the plan file is reached through a link inside the project
+  Then  the command succeeds but the record does not change
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files</summary>
+
+```mermaid
+flowchart LR
+  T["current receipt"] --> V{"Verus?"}
+  V -- yes --> R{"Rust in the checked scope and crate?"}
+  R -- yes --> Y["covered"]
+  V -- no --> E{"exact source or its own Lean module?"}
+  E -- yes --> Y
+  R -- no --> N["not covered"]
+  E -- no --> N
+```
+
+**Caption:** A crate cannot cover a nested package or a TypeScript file. Verus --files limits coverage to the listed Rust files and folders. LemmaScript companions use the module name the compiler reads. Unknown kinds get no credit.
+
+**Formal spec**
+
+[`step-rules.ts:364-366`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L366)
+
+```typescript
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a crate covers one of its Rust files.</summary>
+
+```gherkin
+@test @proved @spotCrateRust
+Scenario: a crate covers one of its Rust files.
+  Given sourceCovers("verus", "crate", true, "", "crate/src/lib.rs", "crate", "")
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: a root crate does not cover a TypeScript source.</summary>
+
+```gherkin
+@test @proved @spotCrateOtherLanguage
+Scenario: a root crate does not cover a TypeScript source.
+  Given sourceCovers("verus", "", true, "", "lib.ts", "", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: crate_checks_typescript</summary>
+
+```gherkin
+@test @refuted @refuteCrateOtherLanguage
+Scenario: crate_checks_typescript
+  Given sourceCovers("verus", "", true, "", "lib.ts", "", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a root crate does not cover another package below it.</summary>
+
+```gherkin
+@test @proved @spotNestedCrate
+Scenario: a root crate does not cover another package below it.
+  Given sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: crate_checks_nested_package</summary>
+
+```gherkin
+@test @refuted @refuteNestedCrate
+Scenario: crate_checks_nested_package
+  Given sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a named Rust file does not cover another file with its stem.</summary>
+
+```gherkin
+@test @proved @spotScopedRust
+Scenario: a named Rust file does not cover another file with its stem.
+  Given sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: scoped_file_checks_sibling</summary>
+
+```gherkin
+@test @refuted @refuteScopedRust
+Scenario: scoped_file_checks_sibling
+  Given sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a TypeScript source covers the proof of its named Lean module.</summary>
+
+```gherkin
+@test @proved @spotLeanModule
+Scenario: a TypeScript source covers the proof of its named Lean module.
+  Given sourceCovers("lemmascript", "src/file.ts", false, "src/file", "src/Sum.proof.lean", "", "src/Sum")
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file</summary>
+
+```gherkin
+@integration @passed
+Scenario: Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file
+  Given a plan linking three Rust sources and one test in a crate
+  When  an outside check passes, then a partial --files check and then one for the last file
+  Then  no outside receipt is written and only the last check advances the plan
+```
+
+</details>
+
+<details>
+<summary>Scenario: a parent crate never checks a nested crate, other languages, or files of unknown kind</summary>
+
+```gherkin
+@integration @passed
+Scenario: a parent crate never checks a nested crate, other languages, or files of unknown kind
+  Given plans linking a nested package and files of other kinds
+  When  a parent crate passes, then the nested crate passes
+  Then  only the nested crate's own check advances its Rust plan
+```
+
+</details>
+
+<details>
+<summary>Scenario: LemmaScript credits the checked module's own generated names, not arbitrary same-stem files</summary>
+
+```gherkin
+@integration @passed
+Scenario: LemmaScript credits the checked module's own generated names, not arbitrary same-stem files
+  Given a source with a lean-module directive and a second source with an mts suffix
+  When  the two source files pass
+  Then  only the plan naming their own Lean files advances
+```
+
+</details>
+
+<details>
+<summary>Scenario: a legacy whole-crate receipt cannot stand in for a scoped proof</summary>
+
+```gherkin
+@integration @passed
+Scenario: a legacy whole-crate receipt cannot stand in for a scoped proof
+  Given an old receipt giving the entire crate as its scope
+  When  the plan claims proved
+  Then  the claim is refused until the gate runs again
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder</summary>
+
+```mermaid
+flowchart LR
+  M["linked model folder"] --> A["each configuration directly beside it"]
+  A --> P{"current pass on Name.tla with Name.cfg?"}
+  P -- yes --> C["credit Name.cfg only"]
+  P -- no --> N["not proved"]
+```
+
+**Caption:** A fresh pass on a different module cannot overwrite or satisfy a failed check. The coverage rule requires a nonempty list of configurations and a match for each one.
+
+**Formal spec**
+
+[`step-rules.ts:381-384`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L384)
+
+```typescript
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: TLC credits the matching module and configuration.</summary>
+
+```gherkin
+@test @proved @spotMatchingConfig
+Scenario: TLC credits the matching module and configuration.
+  Given checkedConfig("model/Full.tla", "model/Full.cfg", "model/Full")
+  When  the rule decides
+  Then  it gives "model/Full.cfg"
+```
+
+</details>
+
+<details>
+<summary>Scenario: checking another module with the same configuration does not count.</summary>
+
+```gherkin
+@test @proved @spotDifferentConfig
+Scenario: checking another module with the same configuration does not count.
+  Given checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: other_module_checks_full</summary>
+
+```gherkin
+@test @refuted @refuteDifferentConfig
+Scenario: other_module_checks_full
+  Given checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny")
+  When  the rule decides
+  Then  it gives "model/Full.cfg", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: TLC needs every configuration beside a linked model to pass with its own module</summary>
+
+```gherkin
+@integration @passed
+Scenario: TLC needs every configuration beside a linked model to pass with its own module
+  Given a model with three sibling configurations and another under crosscheck
+  When  one passes, another fails, a mismatched pair passes and then the third passes
+  Then  the failed configuration is still required, and its own passing rerun proves the model
 ```
 
 </details>
@@ -87282,6 +88325,15 @@ The kind of try a step counts: tryKindOf("plan.review") is "review", tryKindOf("
 **transitionRefusal**:
 Why a plan can't move from its current step to the next, or "" when it can: transitionRefusal("plan.ready", "approved") is "", and transitionRefusal("plan.write", "prove.implement") says proving starts only after the person approves the plan.
 
+**covers**:
+A path relation, not a proof by itself. For example, covers("src", true, "", "src/lib.rs") holds, but covers("src", true, "", "src2/lib.rs") does not. Source coverage adds backend, file type and crate checks.
+
+**gateStep**:
+The step a matching gate can claim from the current step, or "" for none. For example, gateStep("trust", "prove.attack") is "proved" and gateStep("trust", "proved") is "".
+
+**milestoneOf**:
+The index of the milestone a plan's checklist shows a step under, 0 to 7 in the order a plan goes through them, or -1 for a word that isn't a plan's step: milestoneOf("plan.spec") is 1, milestoneOf("blocked") 6, and milestoneOf("setup.ready") -1.
+
 **tryRefusal**:
 Why a try of a kind can't follow the tries before it, or "" when it can: tryRefusal("review", 2, 3) is "", and tryRefusal("review", 5, 6) says reviewers get at most 5 tries, and this is try 6.
 
@@ -89176,10 +90228,13 @@ It keeps the steps' TypeScript types and lists, the eight milestones and the cap
 It reads and writes the record under its lock, checks the record's shape, finds the plan, trims a note, and passes the plan's step and tries to the rules. A claim's try is a whole number, as the CLI reads it (/^\d+$/ and a safe integer). → [`progress-record.ts:None-None`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/progress-record.ts#LNone-LNone)
 
 **evidence.ts and receipts.ts** *(assumed)*:
-They run the plan check, read decisions.md, the trust gates and the receipts, and fingerprint the project's files through git; the rules decide which evidence a step needs and what a recorded run shows. → [`evidence.ts:None-None`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/evidence.ts#LNone-LNone)
+They run the plan check, resolve formal links, read the trust gates and receipts, and fingerprint files through Git before and after a proof and at claim time. A matching fingerprint assumes the tools saw the same files; matching samples cannot detect a change reversed between samples. The rules check fingerprint equality, target coverage and the lists of covered files and contributing backends. → [`evidence.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/evidence.ts#L40-L192), [`receipts.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/receipts.ts#L37-L241)
+
+**tool-cli.ts and record-steps.ts** *(assumed)*:
+The command adapters supply the exit status, normalized options, project identity, receipt and subject to the rules. They wait for every named plan to pass, re-read the checked plan without following links, reselect candidates under the progress lock, apply the same claim and evidence checks as manual recording, and keep progress errors separate from gate results. These I/O and sequencing claims are integration-tested, not Lean theorems. The pinned backend rejects the command files, including closures capturing module bindings in record-steps.ts. → [`tool-cli.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/backends/tool-cli.ts#L119-L601), [`record-steps.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/record-steps.ts#L12-L57)
 
 **tool-cli.ts checkedTargets and evidence.ts provedFiles** *(assumed)*:
-checkedTargets reads what a gate run was given (the operands its help doesn't list as an option's value, Verus's --crate, TLC's spec) and names it from the project's top through fromRelative; provedFiles reads plan.md and resolves its formal specs' links with plan check's planFormalLinks and linkedFiles. The rules decide coverage and what a receipt shows. → [`tool-cli.ts:None-None`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-cli.ts#LNone-LNone)
+The adapters resolve contained paths, read Verus's crate and file limits, find Cargo package boundaries, obtain the Lean module name, and enumerate the configurations directly inside each linked TLA+ model folder. A model's published configurations are assumed to check the intended model; no proof of its dependency graph is claimed. The rules check backend-specific source coverage, an individual TLC pair and completeness of the supplied lists. → [`tool-cli.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/backends/tool-cli.ts#L119-L210), [`evidence.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/evidence.ts#L40-L147)
 
 **String.prototype.trim** *(assumed)*:
 The caller trims .git/HEAD with JavaScript's trim before the rule reads it; git writes HEAD as one line. → [`source.ts:91-93`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/source.ts#L91-L93)

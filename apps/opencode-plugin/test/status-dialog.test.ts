@@ -64,7 +64,7 @@ test("OpenCode 1's /pdd-status lists each recorded step under its stage and each
   commands[0]!.run();
   await eventually(() => dialogs.at(-1)?.kind === "select", t);
   const list = dialogs.at(-1)!.props;
-  assert.match(list.title, /^PDD Kit · refunds · 19% · Writing the contracts$/);
+  assert.match(list.title, /^PDD Kit · refunds · 19% · Writing and checking the contracts$/);
   assert.deepEqual(list.options.map((option: Record<string, string>) => [option.category, option.title, option.description]), [
     ["Plan", "✓ What it should do, and how to check it", "done"],
     ["Plan", "● Contracts written and checked", "now"],

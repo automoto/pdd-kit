@@ -13,7 +13,11 @@ A proof counts only when the spec it proves is the approved one, the checker rea
 code people run is the code that was proven. Each step below protects one of those.
 
 Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
-(`pdd-kit-manual`, Show the person where the run is):
+(`pdd-kit-manual`, Show the person where the run is). A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
+records `proved` when each backend has checked a file of the plan and their current runs cover all its files.
+A passing `trust-gate --check` records `ship.done` when every required gate is current. Check
+`pdd-kit tool progress show` first and skip a step the gate already recorded. A recorded step never replaces
+the review below:
 
 | When | Step |
 | --- | --- |
@@ -21,7 +25,7 @@ Record each step for the person as you reach it, with `pdd-kit tool progress rec
 | Step 2 starts | `prove.implement` |
 | Each round of step 3 | `prove.attack --try <round>` |
 | Step 4 fixes what a round found | `prove.repair` |
-| The proof passes | `proved`, after one run of `pdd-kit tool <backend> trust` (`tlc` for TLA+) passes on the code as it is, given every file the plan's formal specs link (for Verus, their crate). Each set of files keeps its last run, so separate runs (each crate, each TLA+ model's folder) count together. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
+| The proof passes | `proved`, once current passing runs of `pdd-kit tool <backend> trust` (`tlc` for TLA+) cover every file the plan's formal specs link. Use each Rust file's own crate; `--files` covers only the files or folders it lists. Run TLC on every `<Name>.cfg` directly in each model folder with its sibling `<Name>.tla`. Separate runs count together, each target set's last run. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
 | The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
 
 ## 1. Start from the approved spec

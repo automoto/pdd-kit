@@ -95,6 +95,68 @@ prove_correct covers by
   velvet_vcgen [covers] with (expose_names; try finish)
   all_goals (unfold Pure.covers; split_ifs <;> simp_all)
 
+prove_correct gateStep by
+  velvet_vcgen [gateStep] with (expose_names; try finish)
+  · unfold Pure.gateStep; rfl
+  · unfold Pure.gateStep
+    split_ifs with hCheck hTrust hGate hReady
+    · obtain ⟨-, hCurrent⟩ := hCheck
+      right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨-, hCurrent⟩ := hTrust
+      unfold Pure.isProvingStep at hCurrent
+      simp only [decide_eq_true_eq] at hCurrent
+      right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨-, hCurrent⟩ := hGate
+      right; right; rcases hCurrent with rfl | rfl <;> decide
+    · right; left; rfl
+    · left; rfl
+  · generalize h : Pure.gateStep gate current = step
+    unfold Pure.gateStep at h
+    split_ifs at h with hCheck hTrust hGate hReady <;> subst step
+    · obtain ⟨rfl, hCurrent⟩ := hCheck
+      rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨rfl, hCurrent⟩ := hTrust
+      unfold Pure.isProvingStep at hCurrent
+      simp only [decide_eq_true_eq] at hCurrent
+      rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨rfl, hCurrent⟩ := hGate
+      rcases hCurrent with rfl | rfl <;> decide
+    · obtain ⟨rfl, hCurrent⟩ := hReady
+      exact Or.inr ⟨Ne.symm hCurrent, by decide⟩
+    · left; rfl
+
+prove_correct currentProof by
+  velvet_vcgen [currentProof] with (expose_names; try finish)
+  all_goals (unfold Pure.currentProof Pure.recordedWorktree; split_ifs <;> simp_all; grind)
+
+prove_correct allCovered by
+  velvet_vcgen [allCovered] with finish
+
+prove_correct proofToolOf by
+  velvet_vcgen [proofToolOf] with (expose_names; try finish)
+  all_goals rfl
+
+prove_correct backendGate by
+  velvet_vcgen [backendGate] with (expose_names; try finish)
+  all_goals (unfold Pure.backendGate Pure.proofToolOf; split_ifs <;> simp_all <;> grind)
+
+prove_correct planGate by
+  velvet_vcgen [planGate] with (expose_names; try finish)
+  have hc : backends.contains subject ↔ ∃ i : Nat, i < backends.size ∧ backends[i]! = subject := by
+    rw [Array.contains_iff_mem, Array.mem_iff_getElem]
+    exact ⟨fun ⟨i, hi, he⟩ => ⟨i, hi, by rwa [getElem!_pos backends i hi]⟩, fun ⟨i, hi, he⟩ => ⟨i, hi, by rwa [getElem!_pos backends i hi] at he⟩⟩
+  unfold Pure.planGate
+  split_ifs <;> simp_all
+
+prove_correct sourceCovers by
+  velvet_vcgen [sourceCovers] with (expose_names; try finish)
+  unfold Pure.sourceCovers
+  split_ifs <;> simp_all <;> grind
+
+prove_correct checkedConfig by
+  velvet_vcgen [checkedConfig] with (expose_names; try finish)
+  all_goals (unfold Pure.checkedConfig; split_ifs <;> simp_all <;> grind)
+
 prove_correct spotProvingBeforeApproval by
   velvet_vcgen [spotProvingBeforeApproval] with (expose_names; try finish)
   all_goals decide
@@ -297,4 +359,109 @@ prove_correct spotFolderMissesSibling by
 
 prove_correct spotTopCoversAll by
   velvet_vcgen [spotTopCoversAll] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGatePlanCheck by
+  velvet_vcgen [spotGatePlanCheck] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGatePlanCheckKeepsProving by
+  velvet_vcgen [spotGatePlanCheckKeepsProving] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateTrustProves by
+  velvet_vcgen [spotGateTrustProves] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateTrustBeforeApproval by
+  velvet_vcgen [spotGateTrustBeforeApproval] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateShips by
+  velvet_vcgen [spotGateShips] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateReadyOnce by
+  velvet_vcgen [spotGateReadyOnce] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateRepeat by
+  velvet_vcgen [spotGateRepeat] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotProofCurrent by
+  velvet_vcgen [spotProofCurrent] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotProofChanged by
+  velvet_vcgen [spotProofChanged] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotProofUnreadable by
+  velvet_vcgen [spotProofUnreadable] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotCoverageTogether by
+  velvet_vcgen [spotCoverageTogether] with finish
+
+prove_correct spotCoverageGap by
+  velvet_vcgen [spotCoverageGap] with (expose_names; try finish)
+  rw [Bool.eq_false_iff]
+  intro covered
+  have missing := (ensures_1.mp covered).2 1 (by decide)
+  simp at missing
+
+prove_correct spotCoverageEmpty by
+  velvet_vcgen [spotCoverageEmpty] with finish
+
+prove_correct spotTlcCounts by
+  velvet_vcgen [spotTlcCounts] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotReadyCounts by
+  velvet_vcgen [spotReadyCounts] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotNoReceipt by
+  velvet_vcgen [spotNoReceipt] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateWrite by
+  velvet_vcgen [spotGateWrite] with (expose_names; try finish)
+  simp [Pure.spotGateWrite, Pure.backendGate]
+
+prove_correct spotPlanBackend by
+  velvet_vcgen [spotPlanBackend] with (expose_names; try finish)
+  simp [Pure.spotPlanBackend, Pure.planGate]
+
+prove_correct spotWrongPlan by
+  velvet_vcgen [spotWrongPlan] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotCrateRust by
+  velvet_vcgen [spotCrateRust] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotCrateOtherLanguage by
+  velvet_vcgen [spotCrateOtherLanguage] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotNestedCrate by
+  velvet_vcgen [spotNestedCrate] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotScopedRust by
+  velvet_vcgen [spotScopedRust] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotLeanModule by
+  velvet_vcgen [spotLeanModule] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotMatchingConfig by
+  velvet_vcgen [spotMatchingConfig] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotDifferentConfig by
+  velvet_vcgen [spotDifferentConfig] with (expose_names; try finish)
   all_goals decide

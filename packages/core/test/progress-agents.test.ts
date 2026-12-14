@@ -77,8 +77,8 @@ const copilotHookPayload = (session: string, cwd: string) => ({
   toolResult: { resultType: "success", textResultForLlm: "hi" },
 });
 
-const specLine = "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them";
-const specMessage = "⊢ PDD refunds 19% · Writing the contracts · Next: check them";
+const specLine = "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them";
+const specMessage = "⊢ PDD refunds 19% · Writing and checking the contracts · Next: reviewers check them";
 
 test("each agent's status line finds the project where its stdin names it, and prints the line plain under NO_COLOR", async t => {
   const root = await folder(t);
@@ -101,10 +101,10 @@ test("a status line is coloured in a terminal, with ASCII marks for a dumb one o
     "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · \x1b[1;33mWaiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)\x1b[22;39m\n",
   );
   await seed(root, planAt("plan.spec"));
-  assert.equal(await statusLine("droid", call(payload, terminal(homeFolder, { TERM: "dumb" }), root)), "PDD refunds ##---------- 19% - Writing the contracts - Next: check them\n");
-  assert.equal(await statusLine("droid", call(payload, terminal(homeFolder, { LANG: "C", NO_COLOR: "1" }), root)), "PDD refunds ##---------- 19% - Writing the contracts - Next: check them\n");
-  const fitted = await statusLine("claude", call(payload, terminal(homeFolder, { COLUMNS: "50" }), root));
-  assert.equal(fitted, "⊢ PDD refunds 19% · Writing the contracts\n", "48 columns: what comes next and the bar go first");
+  assert.equal(await statusLine("droid", call(payload, terminal(homeFolder, { TERM: "dumb" }), root)), "PDD refunds ##---------- 19% - Writing and checking the contracts - Next: reviewers check them\n");
+  assert.equal(await statusLine("droid", call(payload, terminal(homeFolder, { LANG: "C", NO_COLOR: "1" }), root)), "PDD refunds ##---------- 19% - Writing and checking the contracts - Next: reviewers check them\n");
+  const fitted = await statusLine("claude", call(payload, terminal(homeFolder, { COLUMNS: "56" }), root));
+  assert.equal(fitted, "⊢ PDD refunds 19% · Writing and checking the contracts\n", "54 columns: what comes next and the bar go first");
   assert.equal(await statusLine("claude", call(payload, terminal(homeFolder, { COLUMNS: "wide" }), root)), `${specLine}\n`, "a COLUMNS that isn't a whole number sets no width");
 });
 
@@ -260,7 +260,7 @@ test("pdd-kit tool progress status-line reads its stdin from the agent's pipe", 
 });
 
 test("a chat message carries the plan's percentage without the bar's cells, keeps a stopped run's mark, and leaves lines with no bar as they are", () => {
-  assert.equal(chatLine("⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them"), "⊢ PDD refunds 19% · Writing the contracts · Next: check them");
+  assert.equal(chatLine("⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them"), "⊢ PDD refunds 19% · Writing and checking the contracts · Next: reviewers check them");
   assert.equal(chatLine("⊢ PDD refunds (1 of 3) ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5)"), "⊢ PDD refunds (1 of 3) 31% · Reviewers are checking the contracts (try 2 of 5)");
   assert.equal(chatLine("⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision"), "⊢ PDD refunds ✗ 81% · Blocked: the spec needs a decision");
   for (const plain of ["⊢ PDD · quick check · ▓░ looks like a bar", "⊢ PDD · Setting up Verus: installing it", "⊢ PDD · No verification in progress"]) assert.equal(chatLine(plain), plain);

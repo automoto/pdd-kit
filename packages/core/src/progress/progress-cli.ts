@@ -3,8 +3,8 @@ import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-p
 import { coreReaders, findChatPlace, readerContext } from "./chat-find.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
 import { planDecisions } from "./decisions.ts";
-import { evidenceRefusal } from "./evidence.ts";
-import { applyClaim, changeProgress, claimRefusal, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { changeProgress, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
 import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles } from "./render.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
@@ -29,6 +29,7 @@ export const progressRecordHelp: ToolHelp = {
   details: [
     "The skills run it at each step; people read progress with pdd-kit tool progress show. It writes .pdd-kit/state/progress.json, which ignores itself in git, under a lock, and prints the new status line.",
     "A plan's steps: plan.intent, plan.backend, plan.spec, plan.check, plan.review, plan.write, plan.intent-review, plan.ready, approved, prove.implement, prove.attack, prove.repair, proved, blocked, failed, ship.build, ship.ci, ship.done. A backend's setup: setup.install, setup.connect, setup.ready. Inline work: quick.checking, quick.done.",
+    "pdd-kit's gates record the steps their own result shows when they pass: pdd-kit tool plan check records plan.check, BACKEND trust (tlc for tla) proved, BACKEND trust-gate --check ship.done, and BACKEND ready setup.ready, each only where the step follows the plan's or setup's and its evidence holds. Repeating the gate does not record that step twice. Use progress show before recording a step yourself.",
     "Some steps need evidence. plan.ready: the plan passes pdd-kit tool plan check and decisions.md starts with Status: ready to prove. approved: the plan is at plan.ready. proved: each of the plan's backends passed pdd-kit tool BACKEND trust (tlc for tla) on the files as they are now. ship.done: each backend's trust gate is current. setup.ready: pdd-kit tool BACKEND ready passed.",
   ],
   arguments: [
@@ -95,7 +96,7 @@ export const progressShowHelp: ToolHelp = {
     { term: "2", description: "An argument or option wasn't recognized." },
   ],
   example: "pdd-kit tool progress show --format checklist",
-  expectedOutput: "refunds · 19% done\nNow:  Writing the contracts\nNext: Check them\n\n✓ Set up                                     done\n  ✓ Verus                                    done\n● Plan                                       1 of 5 done\n  ✓ What it should do, and how to check it   done\n  ● Contracts written and checked            now\n  ○ Reviewers agree with the contracts       to do\n…",
+  expectedOutput: "refunds · 19% done\nNow:  Writing and checking the contracts\nNext: Reviewers check them\n\n✓ Set up                                     done\n  ✓ Verus                                    done\n● Plan                                       1 of 5 done\n  ✓ What it should do, and how to check it   done\n  ● Contracts written and checked            now\n  ○ Reviewers agree with the contracts       to do\n…",
 };
 
 export const progressOpenHelp: ToolHelp = {
@@ -134,7 +135,7 @@ const progressHelp: ToolHelp = {
   options: [],
   exitCodes: exitCodes("The command ran."),
   example: "pdd-kit tool progress show",
-  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them",
+  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them",
 };
 
 const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help";
@@ -200,10 +201,7 @@ async function record(args: readonly string[], io: Io, titles: BackendTitles, ba
   const claim: StepClaim = { target, step, ...count === undefined ? {} : { try: count }, ...backend === undefined ? {} : { backend }, ...note === undefined ? {} : { note }, chat };
   try {
     const root = await rootOf(options);
-    const result = await changeProgress(root, async current => {
-      const refused = claimRefusal(current, claim) ?? await evidenceRefusal(root, current, claim, signal);
-      return refused === undefined ? applyClaim(current, claim, now.toISOString()) : { refused };
-    });
+    const result = await changeProgress(root, current => withClaim(root, current, claim, now.toISOString(), signal));
     if ("refused" in result) {
       io.err(`${step} wasn't recorded: ${result.refused}.\n`);
       return 1;

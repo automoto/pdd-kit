@@ -91,7 +91,7 @@ describe("PDD Kit for Pi", () => {
     await inScratchHome(["/usr/bin"], async () => {
       await extension.fire("session_start", { cwd: project, hasUI: true, ui });
     });
-    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them");
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them");
     assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
     await extension.fire("tool_execution_end", {});
@@ -139,8 +139,8 @@ describe("PDD Kit for Pi", () => {
     const lines: string[] = panel.render(80);
     const plain = lines.map(line => line.replace(/<\/?(?:b|success|accent|muted|error)>/g, ""));
     assert.match(plain[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
-    assert.match(plain[1]!, /^│ Now:  Writing the contracts +│$/);
-    assert.match(plain[2]!, /^│ Next: Check them +│$/);
+    assert.match(plain[1]!, /^│ Now:  Writing and checking the contracts +│$/);
+    assert.match(plain[2]!, /^│ Next: Reviewers check them +│$/);
     assert.ok(plain.some(line => /^│ ▸ ● Contracts written and checked +now +│$/.test(line)), `the pointer starts on the step under way: ${plain.join("\n")}`);
     assert.ok(plain.some(line => /^│ {3}○ You approve the plan +to do +│$/.test(line)), plain.join("\n"));
     assert.match(plain.at(-1)!, /^╰─ ↑↓ choose · Enter open · Esc close ─+╯$/);

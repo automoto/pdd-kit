@@ -41,7 +41,7 @@ ones from a guide or memory.
 Record setup for the person (`pdd-kit-manual`, Show the person where the run is): before the installs,
 `pdd-kit tool progress record --setup <backend> setup.install`; while you connect the code in steps 2 and 3,
 `setup.connect`. Run the ready check as `pdd-kit tool <backend> ready`, which records its result, and once it
-passes, record `setup.ready`.
+passes records `setup.ready` too; recording it again is harmless.
 
 | Backend | Checks | Where the proof lives | How the host uses the verified code |
 | --- | --- | --- | --- |
