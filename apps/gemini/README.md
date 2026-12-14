@@ -8,6 +8,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Gemini CLI. Y
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Gemini uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it. An MCP server is a helper program that gives Gemini tools.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 - **`GEMINI.md`**: a short file that sends verification requests to the skills.
+- **`/pdd-status`**: Gemini shows the checklist of where verification stands. See [See the checklist](#see-the-checklist).
 
 <details>
 <summary>What each skill does</summary>
@@ -147,6 +148,29 @@ The extension's hook, `pdd-kit-progress`, writes the line. To turn it off:
   ```
 
 To turn it on again, remove the name from the list. Restart Gemini CLI after you edit a settings file.
+
+## See the checklist
+
+Type `/pdd-status` in Gemini CLI. The list shows it as `pdd-status  [pdd-kit] Show where PDD Kit's verification run stands`. Gemini runs `pdd-kit tool progress show --format checklist` in the project folder and replies with its output in a code block:
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+- `/pdd-status links` numbers each step and answer that opens part of the chat.
+- `/pdd-status 3` shows what number 3 opens: what happened at that step, and the chat around it.
+
+Gemini CLI gives a plugin no way to show text without the model, so the model runs the command and repeats what it prints. That costs a model turn, the command may ask for your approval like any shell command, and the model could change the text, though the command tells it not to. If the command fails or prints nothing, the reply is one line that says so. If you have your own command named `pdd-status`, Gemini CLI renames this one `/pdd-kit:pdd-status`. Gemini CLI loads an extension's commands only in a folder that you trust, when folder trust is on.
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Gemini CLI, in the project folder.
 
 ## Update
 

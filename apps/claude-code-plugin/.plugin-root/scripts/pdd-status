@@ -1,0 +1,11 @@
+#!/bin/sh
+set -f
+script="${0%/*}/pdd-status.mjs"
+IFS=:
+for dir in $PATH; do
+  case $dir in
+    /*) if [ -f "$dir/node" ] && [ -x "$dir/node" ]; then exec "$dir/node" "$script" "$@"; fi ;;
+  esac
+done
+echo "PDD Kit can't show progress: Node.js isn't in an absolute folder on PATH."
+exit 0

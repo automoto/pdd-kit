@@ -117,6 +117,19 @@ test("Codex, Gemini CLI and Kiro: each folder carries committed skill copies, an
   assert.ok(!pluginsWithMcpLauncher.includes("apps/codex/.plugin-root"), "the Codex plugin starts no pdd-kit server");
 });
 
+test("Gemini CLI: commands/pdd-status.toml gives /pdd-status, which asks the model for pdd-kit's output with the words typed after it, and no skill shares the name", () => {
+  const command = readFileSync(join(repoRoot, "apps/gemini/.plugin-root/commands/pdd-status.toml"), "utf8");
+  // Gemini CLI 0.73.0 reads only `description` and `prompt` from a command file, and names it after the file.
+  const fields = /^description = "([^"\n]+)"\nprompt = """\n([^]*)"""\n$/.exec(command);
+  assert.ok(fields, "the file holds a description and a multi-line prompt, and nothing else");
+  assert.equal(fields[1], "Show where PDD Kit's verification run stands");
+  assert.match(fields[2]!, /"\{\{args\}\}"/);
+  // !{...} would run the command before the model, behind a confirmation the extension can't lift.
+  assert.equal(fields[2]!.includes("!{"), false);
+  // Gemini CLI names an extension's skills pdd-kit:<name>, so a pdd-status skill would sit beside the command.
+  assert.equal(existsSync(join(repoRoot, "apps/gemini/.plugin-root/skills/pdd-status")), false);
+});
+
 test("Gemini CLI: the extension's one hook shows verification progress after each tool call, under a name the person can turn off", () => {
   assert.deepEqual(readJson("apps/gemini/.plugin-root/hooks/hooks.json"), {
     hooks: {

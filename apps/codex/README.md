@@ -7,6 +7,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Codex. You as
 - **The PDD Kit skills**: instructions that Codex loads when your request needs them. Describe what you want, and Codex picks the skill.
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Codex uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it, in the folder where you run Codex. An MCP server is a helper program that gives Codex tools.
 - **`pldb`**: an MCP server in the plugin that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+- **`$pdd-status`**: Codex shows the checklist of where verification stands. See [See the checklist](#see-the-checklist).
 
 <details>
 <summary>What each skill does</summary>
@@ -18,6 +19,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Codex. You as
 | `pdd-prove` | Proves the code, and two adversaries test for what the proof can't show. |
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
+| `pdd-status` | Shows the checklist of where verification stands, only when you run it. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
@@ -143,6 +145,29 @@ This line is an experimental Codex feature, so you turn it on yourself:
 The PDD Kit line replaces Codex's own items in that line, such as the model and the folder. To get them back, choose **Default status line** in the same menu. When no plan is running, the line says `No verification in progress`.
 
 The `pdd-kit` MCP server draws the line, so `codex mcp list` must show it. If the line says `Status line unavailable`, check that your project's `.codex/config.toml` does not define its own server named `pdd-kit`. If it says `Status line failed`, choose **PDD Kit progress** in `/statusline` again.
+
+## See the checklist
+
+Codex has no slash commands for plugins, so the checklist is a skill. Type `$pdd-status`, pick **pdd-status (pdd-kit)**, and press Enter: Codex inserts `$pdd-kit:pdd-status`. The model runs `pdd-kit tool progress show --format checklist` in the project folder and replies with its output in a code block:
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+- Add `links`, as in `$pdd-kit:pdd-status links`, to number each step and answer that opens part of the chat.
+- Add a number, as in `$pdd-kit:pdd-status 3`, to see what number 3 opens: what happened at that step, and the chat around it.
+
+Codex gives a plugin no way to show text without the model, so the model runs the command and repeats what it prints. That costs a model turn, the command may ask for your approval like any shell command, and the model could change the text, though the command tells it not to. If the command fails or prints nothing, the reply is one line that says so. The model doesn't start this skill on its own.
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Codex, in the project folder.
 
 ## Update
 

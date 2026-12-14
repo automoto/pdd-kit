@@ -11,7 +11,8 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
   - **When it changes**: when a thread starts, after each tool and each turn, and within a second of any change to the record.
   - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item shows only while your project has one. Progress stays on your machine, and CI's trust gate decides what is proven.
   - **An experimental Amp feature**: the item uses Amp's status items, which Amp marks experimental. If your Amp has none, the plugin works the same without it.
-  - **The whole checklist**: run `pdd-kit tool progress show --format checklist --links` in a shell. It also lists your plan's answered questions, and numbers each step and answer. Amp keeps its chats online, so `pdd-kit tool progress open <number>` shows an Amp step's card, its time and the command that reopens its thread, not the messages.
+  - **The whole checklist**: press `Ctrl+O` to open Amp's command palette, type `pdd-status`, and choose **PDD Kit: pdd-status**. A dialog shows the same checklist as `pdd-kit tool progress show --format checklist`: what is happening now and next, then each step of your plan under its stage, with its status. It runs no model turn. Choose **Close** when you are done. Without a progress record, it says that no verification is in progress. Amp's CLI has no slash commands for plugins, so use the palette.
+  - **In a shell**: `pdd-kit tool progress show --format checklist --links` also lists your plan's answered questions, and numbers each step and answer. Amp keeps its chats online, so `pdd-kit tool progress open <number>` shows an Amp step's card, its time and the command that reopens its thread, not the messages. To keep the full panel open beside Amp, run `pdd-kit tool progress watch` in a terminal pane of its own.
 
 <details>
 <summary>What each skill does</summary>

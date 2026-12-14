@@ -458,7 +458,7 @@ test("a command or a backend named like one of every object's own properties is 
     for (const args of [[name], [name, "--help"]]) {
       const ran = await progress(root, ...args);
       assert.equal(ran.code, 2, `${args.join(" ")}: ${ran.out}${ran.err}`);
-      assert.equal(ran.err, `pdd-kit tool progress has no command "${name}": its commands are record, ref, plans, show, open, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
+      assert.equal(ran.err, `pdd-kit tool progress has no command "${name}": its commands are record, ref, plans, show, watch, open, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
     }
   }
   await seed(root, { version: 1, setup: [{ backend: "constructor", step: "setup.install", at }], plans: [], active: { kind: "setup", backend: "constructor" } });

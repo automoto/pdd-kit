@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { coreReaders } from "@githubnext/pdd-kit-core";
 import { eventually } from "../../../packages/core/test/support/eventually.ts";
 import { temporary } from "../../../packages/core/test/support/hermetic.ts";
-import { registerStatusDialog } from "../tui-plugin.ts";
+import { registerStatusCommand, registerStatusDialog } from "../tui-plugin.ts";
 
 /** A project with the plan `refunds` past its contracts, and one answered question in its decisions.md. */
 function project(linked = false): string {
@@ -145,4 +145,107 @@ test("a selection from a dismissed list cannot open a card", async t => {
 
 test("without OpenCode's command layer or dialogs, /pdd-status registers nothing", () => {
   assert.equal(registerStatusDialog({ state: { path: { directory: temporary() } } } as never), undefined);
+});
+
+/**
+ * OpenCode 2's keymap and dialogs as fakes, as packages/tui/src/plugin/api.tsx and ui/dialog.tsx behave at v2.5.1: each
+ * dialog replaces the one shown at the medium size, and its promise settles once, with the choice or, when it closes
+ * any other way, undefined.
+ */
+function fakeContext(directory: string, columns = 200) {
+  const commands: Record<string, any>[] = [];
+  const layers: Record<string, any>[] = [];
+  const dialogs: { kind: "select" | "confirm" | "alert"; options: Record<string, any>; size: string; answer(value?: unknown): void }[] = [];
+  let close: (() => void) | undefined;
+  const show = <T>(kind: "select" | "confirm" | "alert", options: Record<string, any>) => new Promise<T | undefined>(resolve => {
+    close?.();
+    let settled = false;
+    const answer = (value?: unknown) => {
+      if (settled) return;
+      settled = true;
+      resolve(value as T);
+    };
+    close = () => answer(undefined);
+    dialogs.push({ kind, options, size: "medium", answer });
+  });
+  const ctx = {
+    location: { directory },
+    renderer: { width: columns },
+    keymap: { layer(factory: () => Record<string, any>) { const layer = factory(); layers.push(layer); commands.push(...layer.commands); } },
+    ui: {
+      dialog: {
+        set({ size }: { size: string }) { dialogs.at(-1)!.size = size; },
+        alert: (options: Record<string, any>) => show<void>("alert", options),
+        confirm: (options: Record<string, any>) => show<boolean>("confirm", options),
+        select: (options: Record<string, any>) => show<unknown>("select", options),
+      },
+    },
+  };
+  return { ctx: ctx as never, commands, layers, dialogs, escape: () => close?.() };
+}
+
+test("OpenCode 2's /pdd-status, in its slash list and palette, shows the same list in a large dialog, and Back on a card returns to it", async t => {
+  const { ctx, commands, layers, dialogs } = fakeContext(project());
+  t.after(registerStatusCommand(ctx));
+  assert.deepEqual(layers.map(layer => layer.mode), ["global"]);
+  assert.deepEqual(commands.map(command => [command.id, command.slash, command.palette]), [["pdd-kit.status", { name: "pdd-status" }, true]]);
+  commands[0]!.run();
+  await eventually(() => dialogs.at(-1)?.kind === "select", t);
+  const list = dialogs.at(-1)!;
+  assert.equal(list.size, "large");
+  assert.equal(list.options.title, "PDD Kit · refunds · 19% · Writing and checking the contracts");
+  assert.deepEqual(list.options.options.map((option: Record<string, string>) => [option.category, option.title, option.footer]), [
+    ["Plan", "✓ What it should do, and how to check it", "done"],
+    ["Plan", "● Contracts written and checked", "now"],
+    ["Decisions", "Rounding", ""],
+  ]);
+  list.answer(list.options.options[1].value);
+  await eventually(() => dialogs.at(-1)?.kind === "confirm", t);
+  const card = dialogs.at(-1)!;
+  assert.equal(card.size, "large");
+  assert.equal(card.options.title, "Contracts written and checked");
+  assert.equal(card.options.message, "Wrote the contracts · 11 Dec 10:05 UTC\n\nThis step was recorded before pdd-kit kept links to the chat.", "82 columns, the large dialog's text");
+  assert.deepEqual(card.options.label, { confirm: "back", cancel: "close" });
+  card.answer(true);
+  await eventually(() => dialogs.filter(dialog => dialog.kind === "select").length === 2, t);
+});
+
+test("OpenCode 2: a card shows the chat once it is read, and a card closed while it is read stays closed", async t => {
+  type ChatFound = Awaited<ReturnType<typeof coreReaders.opencode.find>>;
+  const reads: PromiseWithResolvers<ChatFound>[] = [];
+  t.mock.method(coreReaders.opencode, "find", () => {
+    const read = Promise.withResolvers<ChatFound>();
+    reads.push(read);
+    return read.promise;
+  });
+  const { ctx, commands, dialogs, escape } = fakeContext(project(true), 60);
+  t.after(registerStatusCommand(ctx));
+  const choose = async (row: number) => {
+    commands[0]!.run();
+    await eventually(() => dialogs.at(-1)?.kind === "select", t);
+    const list = dialogs.at(-1)!;
+    list.answer(list.options.options[row].value);
+    await eventually(() => dialogs.at(-1)?.kind === "confirm" && reads.length > 0, t);
+    assert.match(dialogs.at(-1)!.options.message, /Reading the chat/);
+  };
+  await choose(1);
+  reads[0]!.resolve({ excerpt: { agent: "opencode", messages: [{ who: "tool", text: "the result" }], marked: 0 } });
+  await eventually(() => /the result/.test(dialogs.at(-1)!.options.message), t);
+  assert.equal(dialogs.at(-1)!.size, "large");
+
+  escape();
+  await choose(0);
+  const shown = dialogs.length;
+  escape();
+  reads[1]!.resolve({ excerpt: { agent: "opencode", messages: [{ who: "tool", text: "late result" }], marked: 0 } });
+  await setImmediate();
+  assert.equal(dialogs.length, shown);
+});
+
+test("OpenCode 2: a project with no progress record says so", async t => {
+  const { ctx, commands, dialogs } = fakeContext(temporary("pdd-kit-opencode-empty-"));
+  t.after(registerStatusCommand(ctx));
+  commands[0]!.run();
+  await eventually(() => dialogs.length > 0, t);
+  assert.deepEqual(dialogs.map(dialog => [dialog.kind, dialog.options]), [["alert", { title: "PDD Kit", message: "No verification in progress in this project." }]]);
 });

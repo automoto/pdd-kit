@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { PluginAPI, StatusItem } from "@ampcode/plugin";
-import { astGrepTool, progressDisplay, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
+import { astGrepTool, progressDisplay, progressView, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
 
 export const description = "PDD Kit: plan a spec with you, prove your code against it, and search code by its syntax tree with ast_grep.";
 
@@ -47,8 +47,22 @@ async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
 }
 
 /**
+ * The checklist of the project `cwd` is in, as Markdown for a dialog: in a code block, so its columns stay aligned,
+ * fenced with more backticks than any run in it. Without a record it says so in a plain line.
+ */
+async function statusMessage(cwd: string): Promise<string> {
+  const view = await progressView(cwd);
+  if (view === undefined) return "No verification in progress in this project.";
+  if (view.checklist.length === 0) return view.line;
+  const text = view.checklist.join("\n");
+  const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(run => run[0].length + 1)));
+  return `${fence}text\n${text}\n${fence}`;
+}
+
+/**
  * PDD Kit for Amp: `ast_grep` as a plugin tool, searching the workspace Amp has open, the PDD Kit skills, registered
- * from the plugin's own `skills/` folder, and the project's verification progress in the status line.
+ * from the plugin's own `skills/` folder, the project's verification progress in the status line, and its checklist
+ * in a dialog from the command palette's `PDD Kit: pdd-status`.
  */
 export default async function pddKit(amp: PluginAPI): Promise<void> {
   const workspace = amp.system.workspaceRoot;
@@ -70,5 +84,8 @@ export default async function pddKit(amp: PluginAPI): Promise<void> {
       amp.logger.log(`PDD Kit: Amp refused the ${name} skill: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  amp.registerCommand("pdd-status", { title: "pdd-status", category: "PDD Kit", description: "Where verification stands in this project" }, async ctx => {
+    await ctx.ui.confirm({ title: "PDD Kit", message: await statusMessage(cwd), confirmButtonText: "Close" });
+  });
   await showProgress(amp, cwd);
 }

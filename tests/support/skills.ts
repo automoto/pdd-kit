@@ -11,6 +11,13 @@ export const skillsRoot = fileURLToPath(new URL("../../apps/skills", import.meta
 /** The Agent Skills frontmatter fields (agentskills.io/specification); an agent may refuse any other. */
 export const frontmatterFields = new Set(["name", "description", "license", "compatibility", "metadata", "allowed-tools"]);
 
+/**
+ * Fields an agent-only skill (apps/skills/.agent-only) may add to the Agent Skills format: Copilot CLI and Claude Code
+ * read `disable-model-invocation`, which keeps the model from starting a command the person types, and the agents the
+ * skill ships to ignore what they don't read.
+ */
+export const agentOnlyFrontmatterFields = new Set(["disable-model-invocation"]);
+
 export interface Skill {
   /** The skill's folder name, which its `name` must equal. */
   name: string;

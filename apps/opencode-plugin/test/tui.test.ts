@@ -122,6 +122,7 @@ test("OpenCode 2: the line is under a session's prompt and in the home screen's 
     location: { directory: project.folder },
     renderer,
     theme: openCode2Theme,
+    keymap: { layer() {} },
     ui: { slot: ({ append, render }: { append: string; render: (input?: { sessionID?: string }) => unknown }) => { claims.set(append, render); return () => void claims.delete(append); } },
   } as never);
   assert.deepEqual([...claims.keys()].sort(), ["home.footer.status", "prompt.footer.status"]);
@@ -146,7 +147,7 @@ test("what needs the person is in the theme's warning colour, a stopped run in i
   const project = projectAt("tones", "plan.ready");
   const { views, plugin } = fakeViews();
   const claims = new Map<string, () => unknown>();
-  const cleanup = plugin.setup({ location: { directory: project.folder }, renderer: terminal(200), theme: openCode2Theme, ui: { slot: ({ append, render }: { append: string; render: () => unknown }) => { claims.set(append, render); return () => {}; } } } as never);
+  const cleanup = plugin.setup({ location: { directory: project.folder }, renderer: terminal(200), theme: openCode2Theme, keymap: { layer() {} }, ui: { slot: ({ append, render }: { append: string; render: () => unknown }) => { claims.set(append, render); return () => {}; } } } as never);
   t.after(cleanup);
   await eventually(() => views[1]!.line, { signal: t.signal });
   assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <warning>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</>");
@@ -163,7 +164,7 @@ test("what needs the person is in the theme's warning colour, a stopped run in i
 test("a project with no progress record shows no line until a record appears", async t => {
   const project = projectAt("no-record");
   const { views, plugin } = fakeViews();
-  const cleanup = plugin.setup({ location: { directory: project.folder }, renderer: terminal(120), theme: openCode2Theme, ui: { slot: () => () => {} } } as never);
+  const cleanup = plugin.setup({ location: { directory: project.folder }, renderer: terminal(120), theme: openCode2Theme, keymap: { layer() {} }, ui: { slot: () => () => {} } } as never);
   t.after(cleanup);
   await eventually(() => views.every(view => view.shown.length > 0), { signal: t.signal });
   assert.deepEqual(views.map(view => view.shown), [[undefined], [undefined]]);

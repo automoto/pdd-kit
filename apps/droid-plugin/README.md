@@ -8,6 +8,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Droid. You as
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Droid uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it. An MCP server is a helper program that gives Droid tools.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 - **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
+- **`/pdd-status`**: Droid shows the checklist of where verification stands. See [See the checklist](#see-the-checklist).
 
 <details>
 <summary>What each skill does</summary>
@@ -121,6 +122,29 @@ Droid has no timer for the status line. It runs the command again after each mod
 If you already have a status line, it keeps showing, above PDD Kit's line, and setup gives the status line one more row, up to 3. Setup keeps its `padding`. Setup saves your command in `~/.pdd-kit/statusline/droid.json`, and PDD Kit's command runs it first. Only you can read the saved command, and setup never prints it. On Windows, setup keeps your status line and adds nothing.
 
 `pdd-kit uninstall` puts back the `statusLine` setting that was there, or removes the setting if there was none, and changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting. To remove PDD Kit's status line yourself, delete `statusLine` from the settings file.
+
+## See the checklist
+
+Type `/pdd-status` in Droid. The menu lists it as `Show where the verification run stands`. Droid runs `pdd-kit tool progress show --format checklist` in the project folder and replies with its output in a code block:
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+- `/pdd-status links` numbers each step and answer that opens part of the chat.
+- `/pdd-status 3` shows what number 3 opens: what happened at that step, and the chat around it.
+
+Droid gives a plugin no way to show text without the model, so the model runs the command and repeats what it prints. That costs a model turn, the command may ask for your approval like any shell command, and the model could change the text, though the command tells it not to. If the command fails or prints nothing, the reply is one line that says so.
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Droid, in the project folder.
 
 ## Try it
 

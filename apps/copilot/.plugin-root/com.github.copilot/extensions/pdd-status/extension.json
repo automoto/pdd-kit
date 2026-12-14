@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "commands": [
+    { "name": "pdd-status", "description": "Show where PDD Kit's verification run stands" }
+  ]
+}

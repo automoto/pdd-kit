@@ -8,6 +8,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Claude Code. 
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Claude uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it, and Claude Code lists it as `mcp__plugin_pdd-kit_pdd-kit__ast_grep`. An MCP server is a helper program that gives Claude tools.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 - **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
+- **`/pdd-status`**: the checklist of where verification stands, in a pane, without asking Claude. See [See the checklist](#see-the-checklist).
 
 <details>
 <summary>What each skill does</summary>
@@ -129,6 +130,31 @@ If you already have a status line, it keeps showing, above PDD Kit's line. Setup
 On Windows, Claude Code runs the status line with Git Bash, or with PowerShell when Git Bash is missing. Setup writes the command so that both read it: a path from `~`, with forward slashes and no quotes, such as `~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude`. If the `pdd-kit` command is in a folder that no such path can name, setup changes nothing and says why.
 
 `pdd-kit uninstall` puts back the `statusLine` setting that was there, or removes the setting if there was none, and changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting. To remove PDD Kit's status line yourself, delete `statusLine` from the settings file.
+
+## See the checklist
+
+Type `/pdd-status` in Claude Code. A pane opens with the checklist of the run in this project: what is happening now and next, then each stage and its steps.
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+The pane scrolls with the arrow keys and Page Up and Page Down, and Esc closes it. Claude doesn't see it, and no model turn runs. With `claude -p "/pdd-status"`, the checklist prints as text instead.
+
+- `/pdd-status links` numbers each step and answer that opens part of the chat.
+- `/pdd-status 3` shows what number 3 opens: what happened at that step, and the chat around it.
+
+`/pdd-status` comes from a mod, code that the plugin loads into Claude Code, checked with Claude Code 2.1.346. Claude Code doesn't load mods with `--safe-mode`, `--bare` or `disableAllHooks`, or when your organization allows only managed mods. Then `/pdd-status` doesn't exist, and you can run `pdd-kit tool progress show --format checklist` in a terminal instead. A `/pdd-status` that you type while Claude is working waits for the turn to end. On Windows, `/pdd-status` isn't tested yet.
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Claude Code, in the project folder.
 
 ## Try it
 

@@ -115,6 +115,27 @@ test("show --links lists the answered questions, numbers each row that opens, an
   assert.match(shown.out, /● What it should do, and how to check it\s+now · chat #1\n/);
   assert.match(shown.out, /\nDecisions\s+1 answered\n  Rounding\s+#2\n/);
   assert.doesNotMatch((await progress(root, "show", "--format", "checklist")).out, /Decisions|chat|#1/, "without --links the checklist is as before");
+  const json = await progress(root, "show", "--format", "json", "--links");
+  assert.equal(json.code, 0, json.err);
+  const { opens } = JSON.parse(json.out);
+  assert.deepEqual(opens.map(({ digest, ...row }: { digest: string }) => row), [
+    { number: 1, kind: "step", label: "What it should do, and how to check it", chat: true },
+    { number: 2, kind: "decision", label: "Rounding", chat: false },
+  ]);
+  for (const { number, label, digest } of opens) {
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    const opened = await progress(root, "open", String(number), "--expect", digest);
+    assert.equal(opened.code, 0, opened.err);
+    assert.equal(opened.out.split("\n")[0], label);
+  }
+  assert.equal(JSON.parse((await progress(root, "show", "--format", "json")).out).opens, undefined);
+  await progress(root, "record", "refunds", "plan.backend", "--backend", "verus");
+  assert.equal((await progress(root, "record", "refunds", "plan.spec")).code, 0);
+  const changed = await progress(root, "open", "2", "--expect", opens[1].digest);
+  assert.equal(changed.code, 1);
+  assert.equal(changed.out, "");
+  assert.match(changed.err, /changed/);
+  assert.equal((await progress(root, "open", "1", "--expect", "bad")).code, 2);
 });
 
 test("open prints the card and the chat around its mark, or why it can't, and refuses a number it doesn't have", native, async t => {

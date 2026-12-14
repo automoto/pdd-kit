@@ -1,5 +1,5 @@
 import { cpSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { distinctNames } from "../packages/core/src/agent-variable-rules.ts";
@@ -7,6 +7,12 @@ import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts"
 
 export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 export const coreSkillsDir = join(repoRoot, "apps", "skills", "core");
+/**
+ * Skills that only some plugins ship, such as `pdd-status` for the agents with no other way to add the command. The folder
+ * is hidden, so tools that collect skills from every `skills/` folder don't find them, and Atomic and Pi, which read
+ * `apps/skills/core`, never get them.
+ */
+export const agentSkillsDir = join(repoRoot, "apps", "skills", ".agent-only");
 export const launcherDir = "apps/claude-code-plugin/.plugin-root/scripts";
 export const mcpLauncher = `${launcherDir}/pdd-kit-mcp.mjs`;
 export const agentVariablesScript = "agent-variables.mjs";
@@ -29,16 +35,18 @@ export interface Plugin {
   readonly projectDirVariable?: string;
   /** The variable that names the file the agent reads the session's environment from. */
   readonly envFileVariable?: string;
+  /** Skills from `apps/skills/.agent-only` that this plugin ships beside the core skills. */
+  readonly agentSkills?: readonly string[];
 }
 
 export const plugins: readonly Plugin[] = [
   { root: "apps/amp-plugin/.plugin-root" },
   { root: "apps/claude-code-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, projectDirVariable: "CLAUDE_PROJECT_DIR", envFileVariable: "CLAUDE_ENV_FILE" },
-  { root: "apps/codex/.plugin-root" },
-  { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD" },
+  { root: "apps/codex/.plugin-root", agentSkills: ["pdd-status"] },
+  { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD", agentSkills: ["pdd-status"] },
   { root: "apps/droid-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, envFileVariable: "CLAUDE_ENV_FILE" },
   { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true, progressHook: true },
-  { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true },
+  { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true, agentSkills: ["pdd-status"] },
 ];
 
 export const pluginsWithSkillCopies = plugins.map((plugin) => plugin.root);
@@ -71,11 +79,12 @@ export function coreSkillNames(): string[] {
 }
 
 export function syncSkillCopies(): void {
-  for (const plugin of pluginsWithSkillCopies) {
-    const skills = join(repoRoot, plugin, "skills");
+  for (const plugin of plugins) {
+    const skills = join(repoRoot, plugin.root, "skills");
     rmSync(skills, { recursive: true, force: true });
-    for (const name of coreSkillNames()) {
-      cpSync(join(coreSkillsDir, name), join(skills, name), { recursive: true });
+    const sources = [...coreSkillNames().map((name) => join(coreSkillsDir, name)), ...(plugin.agentSkills ?? []).map((name) => join(agentSkillsDir, name))];
+    for (const source of sources) {
+      cpSync(source, join(skills, basename(source)), { recursive: true });
     }
   }
   writeFileSync(join(repoRoot, launcherDir, agentVariablesScript), agentVariablesModule());
@@ -99,5 +108,6 @@ export function syncSkillCopies(): void {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   syncSkillCopies();
-  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.map(printedPath).join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.map(printedPath).join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.map(printedPath).join(", ")}, the session-start hook into ${pluginsWithSessionHook.map(printedPath).join(", ")}, and the progress hook into ${pluginsWithProgressHook.map(printedPath).join(", ")}.`);
+  const agentOnly = plugins.filter((plugin) => plugin.agentSkills?.length).map((plugin) => `${plugin.agentSkills!.join(", ")} into ${printedPath(plugin.root)}`);
+  console.log(`Copied ${coreSkillNames().length} skills into ${pluginsWithSkillCopies.map(printedPath).join(", ")}, ${agentOnly.join(", ")}, the pdd-kit launcher scripts into ${pluginsWithMcpLauncher.map(printedPath).join(", ")}, the scripts that start it into ${pluginsWithMcpStartScripts.map(printedPath).join(", ")}, the session-start hook into ${pluginsWithSessionHook.map(printedPath).join(", ")}, and the progress hook into ${pluginsWithProgressHook.map(printedPath).join(", ")}.`);
 }

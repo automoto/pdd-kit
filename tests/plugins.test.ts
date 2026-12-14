@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
-import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithProgressHook, pluginsWithSessionHook, pluginsWithSkillCopies, progressHookScripts, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
+import { agentSkillsDir, agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithProgressHook, pluginsWithSessionHook, pluginsWithSkillCopies, progressHookScripts, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 import { sessionFolders } from "../packages/core/src/session-rules.ts";
 
 type Json = Record<string, any>;
@@ -110,15 +110,29 @@ test("Copilot CLI: the plugin's one hook runs scripts/progress-hook after each t
 });
 
 test("every plugin with skill copies ships each core skill byte for byte (run npm run sync:skill-copies after editing apps/skills/core)", () => {
-  const expected = coreSkillNames().flatMap((name) => filesUnder(join(coreSkillsDir, name)).map((file) => `${name}/${file}`)).sort();
-  for (const plugin of pluginsWithSkillCopies) {
-    const skills = join(repoRoot, plugin, "skills");
-    const actual = filesUnder(skills);
-    assert.deepEqual(actual, expected, `${plugin}/skills has the same files as apps/skills/core`);
-    for (const file of expected) {
-      assert.ok(readFileSync(join(skills, file)).equals(readFileSync(join(coreSkillsDir, file))), `${plugin}/skills/${file} matches apps/skills/core`);
+  const filesOf = (dir: string, names: readonly string[]) => names.flatMap((name) => filesUnder(join(dir, name)).map((file) => [`${name}/${file}`, join(dir, name, file)] as const));
+  const core = filesOf(coreSkillsDir, coreSkillNames());
+  for (const plugin of plugins) {
+    const expected = [...core, ...filesOf(agentSkillsDir, plugin.agentSkills ?? [])];
+    const skills = join(repoRoot, plugin.root, "skills");
+    assert.deepEqual(filesUnder(skills), expected.map(([file]) => file).sort(), `${plugin.root}/skills has the same files as apps/skills/core, and the agent-only skills its entry names`);
+    for (const [file, source] of expected) {
+      assert.ok(readFileSync(join(skills, file)).equals(readFileSync(source)), `${plugin.root}/skills/${file} matches ${relative(repoRoot, source)}`);
     }
   }
+});
+
+test("the pdd-status skill ships only in the Copilot CLI, Codex and Kiro CLI plugins, never with the core skills that Atomic and Pi read, and only the person can start it", () => {
+  assert.deepEqual(
+    plugins.filter((plugin) => plugin.agentSkills?.includes("pdd-status")).map((plugin) => plugin.root),
+    ["apps/codex/.plugin-root", "apps/copilot/.plugin-root", "apps/kiro-cli/.plugin-root"],
+  );
+  // Gemini CLI prefixes an extension's skills, so a pdd-status skill would sit beside its /pdd-status command.
+  assert.ok(!coreSkillNames().includes("pdd-status"), "Atomic and Pi have their own /pdd-status, and read apps/skills/core");
+  const skill = readFileSync(join(agentSkillsDir, "pdd-status", "SKILL.md"), "utf8");
+  // Copilot CLI reads disable-model-invocation; Codex reads its policy from agents/openai.yaml.
+  assert.match(skill, /^---\nname: pdd-status\ndescription: .+\ndisable-model-invocation: true\n---\n/);
+  assert.equal(readFileSync(join(agentSkillsDir, "pdd-status", "agents", "openai.yaml"), "utf8"), "policy:\n  allow_implicit_invocation: false\n");
 });
 
 const scriptCopies = [
@@ -628,6 +642,284 @@ test("the session hook writes to the env file the proved rule picks: the first o
   }
 });
 
+const claudeRoot = pluginDir(".claude-plugin/marketplace.json");
+
+/** An installed pdd-kit whose entry script prints the words it got and its folder, or `stderr` and `status` when given. */
+const writeProgressPrinter = (dir: string, { status = 0, stdout = true, stderr = "" } = {}) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, posix ? "pdd-kit" : "pdd-kit.cmd"), "");
+  writeFileSync(
+    join(dir, "pdd-kit.mjs"),
+    `${stdout ? 'process.stdout.write([process.argv.slice(2).join(" "), process.cwd()].join("|") + "\\n");\n' : ""}process.stderr.write(${JSON.stringify(stderr)});\nprocess.exitCode = ${status};\n`,
+  );
+};
+
+test("Claude Code: hooks.json keeps the session-start hook and names the /pdd-status mod, which ships in the plugin's hooks folder", () => {
+  const hooks = readJson(`${claudeRoot}/hooks/hooks.json`);
+  assert.deepEqual(Object.keys(hooks).sort(), ["hooks", "modules"]);
+  // Claude Code takes one hooks module per plugin, relative to hooks/.
+  assert.deepEqual(hooks.modules, ["./pdd-status.js"]);
+  assert.ok(statSync(join(repoRoot, claudeRoot, "hooks", "pdd-status.js")).isFile());
+});
+
+/** Claude Code's /pdd-status mod, registered against a fake `$` that answers as Claude Code does in a terminal (`placed`) or in `claude -p`. */
+const claudeMod = async (placed: boolean, run: (argv: string[]) => Promise<Json>) => {
+  const { register } = await import(pathToFileURL(join(repoRoot, claudeRoot, "hooks", "pdd-status.js")).href);
+  const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+  register((event: string, filterOrHandler: any, handler?: any) => handlers.set(event, handler ?? filterOrHandler));
+  const calls: Json[] = [];
+  const $ = {
+    plugin: { root: "/plugin root" },
+    command: { register: async (spec: Json) => { calls.push({ register: spec }); } },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PROJECT_DIR: "/project" }),
+      run: async (argv: string[], init: Json) => { calls.push({ run: argv, init }); return run(argv); },
+    },
+    ui: {
+      open: async (spec: Json) => { calls.push({ open: spec }); return { isPlaced: placed }; },
+      invalidate: () => {},
+      resolve: () => ({ Box: (props: Json) => ({ Box: props }), Text: (props: Json) => ({ Text: props.children.join("") }) }),
+    },
+  };
+  return { handlers, calls, $ };
+};
+
+const paneTexts = (tree: Json): string[] => tree.Text !== undefined ? [tree.Text] : (tree.Box.children as Json[]).flatMap(paneTexts);
+
+test("Claude Code's /pdd-status mod registers the command, and passes links or a number to scripts/pdd-status in the plugin folder with the session's variables", async () => {
+  const { handlers, calls, $ } = await claudeMod(false, async () => ({ exitCode: 0, stdout: "refunds · 6% done\n", stderr: "" }));
+  assert.equal(await handlers.get("session.start")!($, {}, async () => "started"), "started");
+  assert.deepEqual(calls.shift(), { register: { name: "pdd-status", description: "Show where the verification run stands", argumentHint: "[links | <number>]" } });
+  for (const [args, words] of [["", []], [" links ", ["links"]], ["3", ["3"]]] as const) {
+    await handlers.get("command.run")!($, { args });
+    assert.deepEqual(calls.shift(), { run: ["/plugin root/scripts/pdd-status", ...words], init: { cwd: "/plugin root", env: { CLAUDE_PROJECT_DIR: "/project" }, timeoutMs: 30000 } });
+    calls.shift();
+  }
+});
+
+test("Claude Code's /pdd-status mod shows what scripts/pdd-status prints in a pane that Esc closes, and as text for the person alone where no pane can open", async () => {
+  const output = async () => ({ exitCode: 0, stdout: "refunds · 6% done\n\n● Plan   0 of 5 done\n", stderr: "" });
+  const printed = await claudeMod(false, output);
+  assert.deepEqual(await printed.handlers.get("command.run")!(printed.$, { args: "" }), { text: "refunds · 6% done\n\n● Plan   0 of 5 done", isTextDisplayOnly: true });
+  const pane = await claudeMod(true, output);
+  assert.deepEqual(await pane.handlers.get("command.run")!(pane.$, { args: "" }), {});
+  // It asks for a dock as wide as the widest line; Claude Code gives at most 45% of the terminal.
+  assert.deepEqual(pane.calls.at(-1), { open: { id: "pdd-status", title: "PDD status", focus: true, closeOnEscape: true, columns: 21 } });
+  const render = pane.handlers.get("ui.render")!;
+  const texts = paneTexts(await render(pane.$, { requestId: "pdd-status", props: { bodyColumns: 60 } }, async () => "another pane"));
+  assert.deepEqual(texts.slice(0, 3), ["refunds · 6% done", " ", "● Plan   0 of 5 done"]);
+  assert.match(texts.at(-1)!, /^Esc closes/);
+  assert.equal(await render(pane.$, { requestId: "someone else's" }, async () => "another pane"), "another pane");
+});
+
+test("Claude Code's /pdd-status mod has pdd-kit fit the checklist again to a pane narrower than its widest line", async () => {
+  const fitted = (argv: string[]) => argv.includes("--width") ? "fitted to 12" : "a line wider than twelve";
+  const pane = await claudeMod(true, async (argv) => ({ exitCode: 0, stdout: `${fitted(argv)}\n`, stderr: "" }));
+  await pane.handlers.get("command.run")!(pane.$, { args: "links" });
+  const render = pane.handlers.get("ui.render")!;
+  assert.deepEqual(paneTexts(await render(pane.$, { requestId: "pdd-status", props: { bodyColumns: 12 } }, async () => undefined))[0], "a line wider than twelve");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(pane.calls.filter((call) => call.run).map((call) => call.run.slice(1)), [["links"], ["links", "--width", "12"]]);
+  assert.deepEqual(paneTexts(await render(pane.$, { requestId: "pdd-status", props: { bodyColumns: 12 } }, async () => undefined))[0], "fitted to 12");
+  assert.equal(pane.calls.filter((call) => call.run).length, 2, "a pane already fitted to its width runs pdd-kit no more");
+});
+
+test("Claude Code: a late resize of the links checklist cannot replace the step just opened", async () => {
+  const resize = Promise.withResolvers<Json>();
+  const { handlers, $ } = await claudeMod(true, async argv => {
+    if (argv.includes("--width")) return resize.promise;
+    return { stdout: argv.includes("2") ? "step two" : "a checklist wider than twelve" };
+  });
+  const run = handlers.get("command.run")!;
+  const render = () => handlers.get("ui.render")!($, { requestId: "pdd-status", props: { bodyColumns: 12 } });
+  await run($, { args: "links" });
+  await render();
+  await run($, { args: "2" });
+  resize.resolve({ stdout: "old list" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(paneTexts(await render())[0], "step two");
+});
+
+test("Claude Code's /pdd-status mod says in one line when scripts/pdd-status can't start or prints nothing", async () => {
+  for (const [run, expected] of [
+    [async () => { throw new Error("spawn failed"); }, "PDD Kit can't show progress: Error: spawn failed"],
+    [async () => ({ exitCode: 0, stdout: "\n", stderr: "" }), "PDD Kit can't show progress: it printed nothing."],
+  ] as const) {
+    const { handlers, $ } = await claudeMod(false, run);
+    assert.deepEqual(await handlers.get("command.run")!($, { args: "" }), { text: expected, isTextDisplayOnly: true });
+  }
+});
+
+const runPddStatus = (args: string[], path: string, project: string) =>
+  spawnSync(process.execPath, [join(repoRoot, claudeRoot, "scripts", "pdd-status.mjs"), ...args], {
+    cwd: scratch("plugin root"),
+    encoding: "utf8",
+    env: { SystemRoot: process.env.SystemRoot ?? "", ComSpec: process.env.ComSpec ?? "", PATH: path, CLAUDE_PROJECT_DIR: project },
+    timeout: 30_000,
+  });
+
+test("Claude Code's scripts/pdd-status runs the checklist, the checklist with links, or open <number> in the project folder", () => {
+  const bin = join(scratch("install"), "bin");
+  writeProgressPrinter(bin);
+  const project = scratch("project");
+  for (const [args, words] of [
+    [[], "tool progress show --format checklist"],
+    [["links"], "tool progress show --format checklist --links"],
+    [["12"], "tool progress open 12"],
+    [["something"], "tool progress show --format checklist"],
+    [["links", "--width", "40"], "tool progress show --format checklist --links --width 40"],
+    [["3", "--width", "40"], "tool progress open 3 --width 40"],
+  ] as const) {
+    const result = runPddStatus([...args], bin, project);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [0, `${words}|${project}\n`, ""], args.join(" "));
+  }
+});
+
+test("Claude Code's scripts/pdd-status prints pdd-kit's error, or one line when pdd-kit prints nothing or no absolute PATH folder has it", () => {
+  const install = scratch("install");
+  writeProgressPrinter(join(install, "refusing"), { status: 2, stdout: false, stderr: "There is no number 9: pdd-kit tool progress show --format checklist --links numbers 1 to 3.\n" });
+  writeProgressPrinter(join(install, "silent"), { stdout: false });
+  const project = scratch("project");
+  writeProgressPrinter(project);
+  for (const [path, expected] of [
+    [join(install, "refusing"), "There is no number 9: pdd-kit tool progress show --format checklist --links numbers 1 to 3.\n"],
+    [join(install, "silent"), "PDD Kit can't show progress: pdd-kit printed nothing.\n"],
+    [[".", scratch("empty")].join(delimiter), "PDD Kit can't show progress: pdd-kit isn't in an absolute folder on PATH.\n"],
+  ] as const) {
+    const result = runPddStatus(["9"], path, project);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [0, expected, ""], path);
+  }
+});
+
+test("Claude Code's scripts/pdd-status start script runs pdd-status.mjs with the Node in the first absolute PATH folder that has one, and says so without one", { skip: posix ? false : "Claude Code's mod runs the sh script on macOS and Linux" }, () => {
+  const index = spawnSync("git", ["ls-files", "-s", "--", `${claudeRoot}/scripts/pdd-status`], { cwd: repoRoot, encoding: "utf8" }).stdout;
+  assert.match(index, /^100755 /, "scripts/pdd-status is executable in git");
+  const record = join(scratch("record"), "record.txt");
+  const scripts = join(scratch("plugin root"), "scripts");
+  mkdirSync(scripts);
+  copyFileSync(join(repoRoot, claudeRoot, "scripts", "pdd-status"), join(scripts, "pdd-status"));
+  writeFileSync(join(scripts, "pdd-status.mjs"), `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(record)}, [process.execPath, process.argv.slice(2).join(" ")].join("|") + "\\n");\n`);
+  const project = plantedProject(record);
+  const result = runStartScript(join(scripts, "pdd-status"), pathWithNode(), project, ["links"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(runs(record), [[nodeInOddFolder(), "links"]]);
+  const withoutNode = runStartScript(join(scripts, "pdd-status"), [".", "bin"].join(delimiter), project);
+  assert.deepEqual([withoutNode.status, withoutNode.stdout, withoutNode.stderr], [0, "PDD Kit can't show progress: Node.js isn't in an absolute folder on PATH.\n", ""]);
+  assert.equal(runs(record).length, 1);
+});
+
+const copilotExtension = `${pluginDir(".github/plugin/marketplace.json")}/com.github.copilot/extensions/pdd-status`;
+
+test("Copilot CLI: the plugin's extension declares /pdd-status, so Copilot starts it the first time the person runs the command", () => {
+  // Copilot CLI 1.0.126's extension-manifest schema allows no other fields, and starts an extension without this file with every session.
+  assert.deepEqual(readJson(`${copilotExtension}/extension.json`), {
+    schemaVersion: 1,
+    initialization: "module",
+    commands: [{ name: "pdd-status", description: "Show where PDD Kit's verification run stands" }],
+  });
+  const extension = readFileSync(join(repoRoot, copilotExtension, "extension.mjs"), "utf8");
+  assert.match(extension, /from "@microsoft\/copilot-sdk\/extension"/);
+  assert.match(extension, /name: "pdd-status"/);
+});
+
+const checklistWithLinks = [
+  "refunds · 19% done",
+  "● Plan                                       1 of 5 done",
+  "  ✓ What it should do, and how to check it   done · chat #1",
+  "  ● Contracts written and checked            now · #2",
+  "Decisions                                    1 answered",
+  "  Which refunds count                        chat #3",
+].join("\n");
+
+/** Copilot CLI's /pdd-status with a fake pdd-kit, a log, and a picker that answers `pick`; returns what the person saw. */
+const copilotStatus = async (args: string, { pick, failing = false, picker = true }: { pick?: (options: string[]) => string | null; failing?: boolean; picker?: boolean } = {}) => {
+  const { pddStatus } = await import(pathToFileURL(join(repoRoot, copilotExtension, "status.mjs")).href);
+  const seen: unknown[] = [];
+  const run = (words: string[]) => {
+    seen.push({ run: words.join(" ") });
+    if (failing) return { ok: false, text: "pdd-kit failed" };
+    if (words[0] === "open") return { ok: true, text: `chat of ${words[1]}` };
+    if (words.includes("json")) return { ok: true, text: JSON.stringify({ opens: [{ number: 1, kind: "step", label: "What it should do, and how to check it", chat: true }, { number: 2, kind: "step", label: "Contracts written and checked", chat: false }, { number: 3, kind: "decision", label: "Which refunds count", chat: true }] }) };
+    return { ok: true, text: words.includes("--links") ? checklistWithLinks : "refunds · 19% done" };
+  };
+  const log = async (text: string, level?: string) => { seen.push(level === undefined ? { log: text } : { log: text, level }); };
+  const select = async (message: string, options: string[]) => { seen.push({ select: message, options }); return pick?.(options) ?? null; };
+  await pddStatus(args, { run, log, ...picker ? { select } : {} });
+  return seen;
+};
+
+test("Copilot CLI's /pdd-status prints the checklist, offers each row that opens in a picker, and prints the row picked", async () => {
+  const options = ["1. What it should do, and how to check it · chat", "2. Contracts written and checked", "3. Which refunds count · chat"];
+  const select = { select: "Open what happened at a step or answer? Esc closes.", options };
+  assert.deepEqual(await copilotStatus("", { pick: (offered) => offered[1]! }), [
+    { run: "show --format checklist" }, { log: "refunds · 19% done" },
+    { run: "show --format json --links" }, select,
+    { run: "open 2" }, { log: "chat of 2" },
+  ]);
+  assert.deepEqual(await copilotStatus("links"), [{ run: "show --format checklist --links" }, { log: checklistWithLinks }, { run: "show --format json --links" }, select]);
+  assert.deepEqual(await copilotStatus("", { pick: () => " 3 " }), [
+    { run: "show --format checklist" }, { log: "refunds · 19% done" },
+    { run: "show --format json --links" }, select,
+    { run: "open 3" }, { log: "chat of 3" },
+  ]);
+});
+
+test("Copilot CLI checks the picked row's digest and shows the refusal when its number now opens another row", async () => {
+  const { pddStatus } = await import(pathToFileURL(join(repoRoot, copilotExtension, "status.mjs")).href);
+  const digest = "b".repeat(64);
+  const opens = [
+    { number: 1, kind: "step", label: "Contracts", chat: true, digest: "a".repeat(64) },
+    { number: 2, kind: "decision", label: "Rounding", chat: false, digest },
+  ];
+  const logged: unknown[] = [];
+  await pddStatus("links", {
+    run(words: string[]) {
+      if (words.includes("json")) return { ok: true, text: JSON.stringify({ opens }) };
+      if (words[0] === "show") return { ok: true, text: "Contracts · chat #1\nRounding #2" };
+      assert.deepEqual(words, ["open", "2", "--expect", digest]);
+      return { ok: false, text: "The row changed. Pick again." };
+    },
+    select: () => "2. Rounding",
+    log: (text: string, level?: string) => { logged.push([text, level]); },
+  });
+  assert.deepEqual(logged, [["Contracts · chat #1\nRounding #2", undefined], ["The row changed. Pick again.", "error"]]);
+});
+
+test("Copilot CLI's /pdd-status opens a number directly, shows no picker where Copilot can't draw one, and logs a failure as an error", async () => {
+  assert.deepEqual(await copilotStatus("7"), [{ run: "open 7" }, { log: "chat of 7" }]);
+  assert.deepEqual(await copilotStatus("", { picker: false }), [{ run: "show --format checklist" }, { log: "refunds · 19% done" }]);
+  assert.deepEqual(await copilotStatus("", { failing: true }), [{ run: "show --format checklist" }, { log: "pdd-kit failed", level: "error" }]);
+});
+
+test("Droid: commands/pdd-status.md is a plain markdown command, not a script, whose first line is the menu's description", () => {
+  const path = `${pluginDir(".factory-plugin/marketplace.json")}/commands/pdd-status.md`;
+  // Droid 1.33.0 runs a command file with an execute bit as a script, whatever its name, and reads a plugin command's
+  // description from a "# " first line, ignoring frontmatter.
+  assert.equal(statSync(join(repoRoot, path)).mode & 0o111, 0);
+  const index = spawnSync("git", ["ls-files", "-s", "--", path], { cwd: repoRoot, encoding: "utf8" }).stdout;
+  assert.match(index, /^100644 /, `${path} is not executable in git`);
+  assert.equal(readFileSync(join(repoRoot, path), "utf8").split("\n")[0], "# Show where the verification run stands");
+});
+
+/** The prompt each agent without a display of its own gives the model for /pdd-status, by the file that holds it. */
+const statusPrompts = () => ({
+  "apps/droid-plugin/.plugin-root/commands/pdd-status.md": readFileSync(join(repoRoot, "apps/droid-plugin/.plugin-root/commands/pdd-status.md"), "utf8"),
+  "apps/gemini/.plugin-root/commands/pdd-status.toml": readFileSync(join(repoRoot, "apps/gemini/.plugin-root/commands/pdd-status.toml"), "utf8"),
+  "apps/skills/.agent-only/pdd-status/SKILL.md": readFileSync(join(agentSkillsDir, "pdd-status", "SKILL.md"), "utf8"),
+});
+
+test("where the model shows /pdd-status, the command asks for pdd-kit's output exactly, the right command for links or a number, and one line when it fails", () => {
+  for (const [file, prompt] of Object.entries(statusPrompts())) {
+    for (const expected of [
+      "- nothing: `pdd-kit tool progress show --format checklist`",
+      "- a number, such as `3`: `pdd-kit tool progress open 3`",
+      "- `links`: `pdd-kit tool progress show --format checklist --links`",
+      "Reply with its output exactly, in one fenced `text` code block. Add nothing before or after it, and change nothing in it.",
+      "If the command fails or prints nothing, reply with one plain line that says so, and nothing else.",
+    ]) assert.ok(prompt.includes(expected), `${file} says: ${expected}`);
+  }
+});
+
 const claudeAvailable = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;
 
 test("Claude Code accepts the plugin and its marketplace", { skip: claudeAvailable ? false : "claude isn't installed" }, () => {
@@ -643,8 +935,13 @@ test("Claude Code accepts the plugin and its marketplace", { skip: claudeAvailab
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
   };
   mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
-  for (const target of [pluginDir(".claude-plugin/marketplace.json"), "."]) {
+  for (const target of [claudeRoot, "."]) {
     const result = spawnSync("claude", ["plugin", "validate", target], { cwd: repoRoot, encoding: "utf8", env, timeout: 60_000 });
     assert.equal(result.status, 0, `claude plugin validate ${target}\n${result.stdout}\n${result.stderr}`);
+    if (target === claudeRoot) {
+      // The static read of the mod: it registers /pdd-status and answers it itself, with no model turn.
+      assert.match(result.stdout, /modules: hooks\/pdd-status\.js/);
+      assert.match(result.stdout, /\.\/pdd-status\.js answers its own command: command\.run\{command=pdd-status\}/);
+    }
   }
 });

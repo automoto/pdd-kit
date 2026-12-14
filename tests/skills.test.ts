@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  brokenLinks, findings, frontmatterFields, headingAnchor, listSkills, matchingLines, parseSkillFrontmatter,
+  agentOnlyFrontmatterFields, brokenLinks, findings, frontmatterFields, headingAnchor, listSkills, matchingLines, parseSkillFrontmatter,
   singleAgentTerms, skillFiles, skillsRoot, type Finding,
 } from "./support/skills.ts";
 
@@ -17,7 +17,8 @@ test("every skill's frontmatter follows the Agent Skills format, so every agent 
   const problems: string[] = [];
   for (const { name, skillPath, frontmatter, body } of skills) {
     const where = skillPath.slice(skillsRoot.length + 1);
-    for (const key of Object.keys(frontmatter)) if (!frontmatterFields.has(key)) problems.push(`${where}: unknown frontmatter field "${key}"`);
+    const allowed = (key: string) => frontmatterFields.has(key) || (where.split(/[\\/]/)[0] === ".agent-only" && agentOnlyFrontmatterFields.has(key));
+    for (const key of Object.keys(frontmatter)) if (!allowed(key)) problems.push(`${where}: unknown frontmatter field "${key}"`);
     if (frontmatter.name !== name) problems.push(`${where}: name "${String(frontmatter.name)}" isn't its folder's name "${name}"`);
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 64) problems.push(`${where}: "${name}" isn't 1-64 lowercase letters, digits and single hyphens`);
     const description = frontmatter.description;

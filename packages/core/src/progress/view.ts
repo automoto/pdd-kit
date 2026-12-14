@@ -43,7 +43,7 @@ export async function progressViewAt(root: string, width?: number, style: Render
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);
     return {
-      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
+      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles),
       now, ...next === undefined ? {} : { next },
       ...title === undefined ? {} : { title },
       ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
@@ -303,7 +303,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     selected = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
     host.requestRender();
   };
-  const height = () => Math.max(6, host.rows?.() ?? 24);
+  const height = () => Math.max(3, host.rows?.() ?? 24);
   return {
     render: width => open === undefined ? panelRows(content, width, host, selected) : previewRows(open.preview, width, height(), open.scroll, host),
     invalidate() {},
@@ -315,7 +315,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
-        const page = height() - 3;
+        const page = Math.max(1, height() - 3);
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page : key === "page-up" ? -page : 0;
         if (by !== 0) {
           open.scroll = Math.max(0, open.scroll + by);

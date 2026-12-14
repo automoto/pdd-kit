@@ -7,6 +7,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Copilot CLI. 
 - **The PDD Kit skills**: instructions that Copilot loads when your request needs them. Describe what you want, and Copilot picks the skill.
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Copilot uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` MCP server serves it. An MCP server is a helper program that gives Copilot tools.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+- **`/pdd-status`**: the checklist of where verification stands. See [See the checklist](#see-the-checklist).
 - **The proof tools**, such as Verus: start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`, and the commands that Copilot runs find them.
 
 <details>
@@ -19,6 +20,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Copilot CLI. 
 | `pdd-prove` | Proves the code, and two adversaries test for what the proof can't show. |
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
+| `pdd-status` | Shows the checklist of where verification stands, only when you run it. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
@@ -164,6 +166,27 @@ To turn them off:
 
 - **The status line:** run `/settings unset statusLine` in Copilot CLI, or remove `statusLine` from the settings file. `pdd-kit uninstall` puts back the status line that you had before setup.
 - **The line in the chat:** Copilot CLI has no setting that turns off one plugin's hook. To turn off hooks in one project, add `"disableAllHooks": true` to the project's `.github/copilot/settings.local.json`. This also stops the project's other hooks and your own hooks there. Copilot CLI reads this file only in a folder that you trust.
+
+## See the checklist
+
+How you see the checklist of the run in this project depends on whether Copilot CLI's experimental features are on.
+
+- **With experimental features on** (`copilot --experimental`, or `/settings experimental on`): type `/pdd-status`. The plugin's extension prints the checklist in the chat, without asking the model. The first time, Copilot asks whether to launch the extension `plugin:pdd-kit:pdd-status`; choose **Yes, and always allow** to skip the question next time in this project. Then a list offers each step and answer that opens part of the chat. Pick one to see what happened there, or press Esc. If your choice changed while the list was open, run `/pdd-status` again and pick from the new list. `/pdd-status links` numbers the rows, and `/pdd-status 3` opens the current number 3 directly.
+- **Without them:** type `/pdd-kit:pdd-status`. Copilot names a plugin's skill after the plugin. The model runs `pdd-kit tool progress show --format checklist` in the project folder and replies with its output in a code block. Add `links` or a number as above. This costs a model turn, the command may ask for your approval like any shell command, and the model could change the text, though the skill tells it not to. The model doesn't start this skill on its own.
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Copilot CLI, in the project folder.
 
 ## Update
 

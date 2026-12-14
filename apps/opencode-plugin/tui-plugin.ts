@@ -50,8 +50,19 @@ function statusOptions(view: ProgressView | undefined, decisions: readonly Decis
   });
 }
 
-/** A preview as plain lines for OpenCode's alert dialog, under the dialog's own title. */
-const previewText = (preview: Preview) => previewSpans(preview, dialogColumns).slice(1).map(spans => spans.map(span => span.text).join("")).join("\n");
+/** What the status dialog lists for the project at `root`: its heading and rows, and the words shown when it has no rows. */
+async function statusList(root: string): Promise<{ heading: string; options: StatusOption[]; empty: string }> {
+  const view = await progressViewAt(root).catch(() => undefined);
+  const decisions = view?.plan === undefined ? [] : await planDecisions(root, view.plan).catch(() => []);
+  return {
+    heading: `PDD Kit${view?.title === undefined ? "" : ` · ${view.title}`}${view?.now === undefined ? "" : ` · ${view.now}`}`,
+    options: statusOptions(view, decisions),
+    empty: view === undefined ? "No verification in progress in this project." : view.line,
+  };
+}
+
+/** A preview as plain lines `columns` wide for OpenCode's dialog, under the dialog's own title. */
+const previewText = (preview: Preview, columns = dialogColumns) => previewSpans(preview, columns).slice(1).map(spans => spans.map(span => span.text).join("")).join("\n");
 
 /**
  * Registers /pdd-status in OpenCode 1: a dialog that lists each recorded step and each answered question of the project
@@ -84,15 +95,12 @@ export function registerStatusDialog(api: OpenCode1TuiApi): (() => void) | undef
     if (disposed) return;
     const list = beginDialog();
     const at = await root;
-    const view = await progressViewAt(at).catch(() => undefined);
-    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
+    const { heading, options, empty } = await statusList(at);
     if (list.signal.aborted) return;
-    const options = statusOptions(view, decisions);
     if (options.length === 0) {
-      ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: view === undefined ? "No verification in progress in this project." : view.line }), () => list.abort());
+      ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: empty }), () => list.abort());
       return;
     }
-    const heading = `PDD Kit${view?.title === undefined ? "" : ` · ${view.title}`}${view?.now === undefined ? "" : ` · ${view.now}`}`;
     ui.dialog.replace(() => ui.DialogSelect({
       title: heading,
       skipFilter: true,
@@ -126,9 +134,81 @@ interface OpenCode2TuiContext {
   location: { directory: string } | undefined;
   renderer: Terminal;
   theme: { text: { muted: unknown; feedback: { warning: { base: unknown }; error: { base: unknown } } } };
+  /** A layer's commands: one with a `slash` name is a slash command, and `palette` lists it in the command palette too. */
+  keymap: { layer(factory: () => { mode: "global"; commands: { id: string; title: string; group: string; palette: true; slash: { name: string }; run(): void }[] }): void };
   ui: {
     slot(claim: { append: "prompt.footer.status"; render: (input: { sessionID?: string }) => unknown }): () => void;
     slot(claim: { append: "home.footer.status"; render: () => unknown }): () => void;
+    /**
+     * OpenCode 2's dialogs. Each replaces the one shown, at the medium size, and its promise settles once: with the
+     * choice, or undefined when the dialog closes any other way (Esc, or another dialog replacing it).
+     */
+    dialog: {
+      set(options: { size: "large" }): void;
+      alert(options: { title: string; message: string }): Promise<void>;
+      confirm(options: { title: string; message: string; label: { confirm: string; cancel: string } }): Promise<boolean | undefined>;
+      select<Value>(options: { title: string; options: { title: string; value: Value; footer: string; category: string }[] }): Promise<Value | undefined>;
+    };
+  };
+}
+
+/** OpenCode 2's large dialog is 88 columns, but never wider than the terminal less 2, and has 3 columns of padding each side. */
+const largeDialogColumns = (terminal: Terminal) => Math.min(88, terminal.width - 2) - 6;
+
+/**
+ * Registers /pdd-status in OpenCode 2, also in its command palette: the same list as OpenCode 1's, in OpenCode 2's
+ * large dialogs. A card's Back returns to the list, and its Close or Esc closes it. The returned function stops any
+ * work still under way, such as a chat being read.
+ */
+export function registerStatusCommand(ctx: OpenCode2TuiContext): () => void {
+  const { dialog } = ctx.ui;
+  const directory = ctx.location?.directory ?? process.cwd();
+  const root = progressRoot(directory).catch(() => directory);
+  let disposed = false;
+  let active: AbortController | undefined;
+  const beginDialog = () => {
+    active?.abort();
+    active = new AbortController();
+    return active;
+  };
+  const large = <T>(shown: Promise<T>) => {
+    dialog.set({ size: "large" });
+    return shown;
+  };
+  const showPreview = async (preview: Preview, at: string): Promise<void> => {
+    const card = beginDialog();
+    if (preview.chat.state === "loading") {
+      void findChatPlace(preview.place, readerContext(at, card.signal)).then(found => {
+        if (!card.signal.aborted) void showPreview(previewFound(preview, found, coreReaders), at);
+      }, () => undefined);
+    }
+    const back = await large(dialog.confirm({ title: preview.title, message: previewText(preview, largeDialogColumns(ctx.renderer)), label: { confirm: "back", cancel: "close" } }));
+    if (card.signal.aborted) return;
+    card.abort();
+    if (back === true) await open();
+  };
+  const open = async (): Promise<void> => {
+    if (disposed) return;
+    const list = beginDialog();
+    const at = await root;
+    const { heading, options, empty } = await statusList(at);
+    if (list.signal.aborted) return;
+    if (options.length === 0) return dialog.alert({ title: "PDD Kit", message: empty });
+    const key = await large(dialog.select({
+      title: heading,
+      options: options.map(option => ({ title: option.title, value: option.open.key, footer: option.description, category: option.category })),
+    }));
+    const target = options.find(option => option.open.key === key)?.open;
+    if (list.signal.aborted || target === undefined) return;
+    await showPreview(previewOf(target), at);
+  };
+  ctx.keymap.layer(() => ({
+    mode: "global",
+    commands: [{ id: "pdd-kit.status", title: "PDD Kit: where verification stands", group: "PDD Kit", palette: true, slash: { name: "pdd-status" }, run: () => void open() }],
+  }));
+  return () => {
+    disposed = true;
+    active?.abort();
   };
 }
 
@@ -269,9 +349,11 @@ export function pddKitTui(lineView: (colours: () => LineColours) => LineView) {
         ctx.ui.slot({ append: "prompt.footer.status", render: input => () => input.sessionID === undefined ? undefined : session.draw() }),
         ctx.ui.slot({ append: "home.footer.status", render: home.draw }),
       ];
+      const unregister = registerStatusCommand(ctx);
       return () => {
         for (const dispose of claims) dispose();
         stop();
+        unregister();
       };
     },
   };

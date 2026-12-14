@@ -7,7 +7,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You
 - **The PDD Kit skills**: instructions that Kiro loads when your request needs them. Describe what you want, and Kiro picks the skill.
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Kiro uses it to find code. Ask for it, for example: "Use ast_grep to list every function in /home/you/project/src." The `pdd-kit` MCP server serves it. An MCP server is a helper program that gives Kiro tools. Give `ast_grep` full paths, such as `/home/you/project/src`, because Kiro does not tell it your project folder.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
-- **Progress in the chat only**: Kiro CLI has no status line, and a hook's output reaches only the agent, so PDD Kit's progress shows only in the agent's replies.
+- **Progress in the chat only**: Kiro CLI has no status line, and a hook's output reaches only the agent, so PDD Kit's progress shows only in the agent's replies, and in `/pdd-status`. See [See the checklist](#see-the-checklist).
 
 <details>
 <summary>What each skill does</summary>
@@ -19,6 +19,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You
 | `pdd-prove` | Proves the code, and two adversaries test for what the proof can't show. |
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
+| `pdd-status` | Shows the checklist of where verification stands, when you run `/pdd-status`. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
@@ -110,6 +111,29 @@ For one small, pure function, it skips the plan.
 The report starts with the outcome. A **pass** means that each part is proven, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as proven, tested or trusted. After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
 
 </details>
+
+## See the checklist
+
+Type `/pdd-status` in Kiro CLI. The model runs `pdd-kit tool progress show --format checklist` in the project folder and replies with its output in a code block:
+
+```text
+refunds · 6% done
+Now:  Working out what it should do
+Next: Choose how to check it
+
+● Plan                                       0 of 5 done
+  ● What it should do, and how to check it   now
+  ○ Contracts written and checked            to do
+  ...
+Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.
+```
+
+- `/pdd-status links` numbers each step and answer that opens part of the chat.
+- `/pdd-status 3` shows what number 3 opens: what happened at that step, and the chat around it.
+
+Kiro CLI gives a plugin no way to show text without the model, so the model runs the command and repeats what it prints. That costs a model turn, the command may ask for your approval like any shell command, and the model could change the text, though the command tells it not to. If the command fails or prints nothing, the reply is one line that says so. Kiro has no setting that keeps the model from starting the skill on its own, so its description tells the model to use it only when you ask.
+
+For the full panel, which follows the run while it goes on and opens each step's chat, run `pdd-kit tool progress watch` in a second terminal beside Kiro CLI, in the project folder.
 
 ## Update
 

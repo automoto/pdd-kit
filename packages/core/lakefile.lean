@@ -537,6 +537,11 @@ lean_lib VirRules where
   srcDir := "src/backends/verus"
   roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
 
+-- src/progress/watch-rules.ts and its tests
+lean_lib WatchRules where
+  srcDir := "src/progress"
+  roots := #[`«watch-rules.types», `«watch-rules.def», `«watch-rules.proof», `«watch-rules.test.types», `«watch-rules.test.def», `«watch-rules.test.proof»]
+
 -- src/zip-read-rules.ts and its tests
 lean_lib ZipReadRules where
   srcDir := "src"

@@ -25,6 +25,7 @@ after(() => rm(workspace, { recursive: true, force: true, maxRetries: 10, retryD
 /** A stand-in for Amp's plugin API: it records what the plugin registers, and keeps its status items when `statusItems` is given. */
 function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; removed: boolean }[]) {
   const tools: any[] = [];
+  const commands: { id: string; options: Record<string, unknown>; handler(ctx: unknown): Promise<void> }[] = [];
   const skills: string[] = [];
   const handlers = new Map<string, () => void>();
   const disposers: (() => void)[] = [];
@@ -34,6 +35,7 @@ function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; re
     helpers: { filePathFromURI: (uri: { fsPath: string }) => uri.fsPath },
     logger: { log() {} },
     registerTool: (definition: any) => { tools.push(definition); return subscription; },
+    registerCommand: (id: string, options: Record<string, unknown>, handler: (ctx: unknown) => Promise<void>) => { commands.push({ id, options, handler }); return subscription; },
     registerSkill: async ({ path }: { path: string }) => { skills.push(path); return subscription; },
     on: (event: string, handler: () => void) => { handlers.set(event, handler); return subscription; },
     onDispose: (callback: () => void) => { disposers.push(callback); return subscription; },
@@ -47,7 +49,7 @@ function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; re
       },
     },
   };
-  return { amp, tools, skills, events: () => [...handlers.keys()], fire: (event: string) => handlers.get(event)!(), dispose: () => { for (const callback of disposers) callback(); } };
+  return { amp, tools, commands, skills, events: () => [...handlers.keys()], fire: (event: string) => handlers.get(event)!(), dispose: () => { for (const callback of disposers) callback(); } };
 }
 
 /** A project folder with a progress record of one plan at `step`. */
@@ -127,4 +129,62 @@ test("an Amp without the experimental status items still loads the plugin and li
   await pddKit(host.amp as never);
   assert.equal(host.tools.length, 1);
   assert.deepEqual(host.events(), []);
+});
+
+/** Runs the palette's pdd-status command as Amp would, and returns each dialog it showed. */
+async function runStatusCommand(folder: string): Promise<Record<string, unknown>[]> {
+  const host = fakeAmp(folder);
+  await pddKit(host.amp as never);
+  const command = host.commands.find(entry => entry.id === "pdd-status")!;
+  const dialogs: Record<string, unknown>[] = [];
+  await command.handler({ ui: { confirm: async (options: Record<string, unknown>) => { dialogs.push(options); return true; } } });
+  host.dispose();
+  return dialogs;
+}
+
+test("the command palette's PDD Kit: pdd-status shows the project's checklist, aligned in a code block, in a dialog", async () => {
+  const host = fakeAmp(workspace);
+  await pddKit(host.amp as never);
+  assert.deepEqual(host.commands.map(command => [command.id, command.options.category, command.options.title]), [["pdd-status", "PDD Kit", "pdd-status"]]);
+  assert.deepEqual(await runStatusCommand(projectAt("status", "plan.spec").folder), [{
+    title: "PDD Kit",
+    message: [
+      "```text",
+      "refunds · 19% done",
+      "Now:  Writing and checking the contracts",
+      "Next: Reviewers check them",
+      "",
+      "● Plan                                       1 of 5 done",
+      "  ✓ What it should do, and how to check it   done",
+      "  ● Contracts written and checked            now",
+      "  ○ Reviewers agree with the contracts       to do",
+      "  ○ Plan written for you to read             to do",
+      "  ○ You approve the plan                     to do",
+      "○ Prove                                      0 of 2 done",
+      "  ○ Code and its proof                       to do",
+      "  ○ Proof passes security testing            to do",
+      "○ Ship                                       0 of 1 done",
+      "  ○ Build and CI check the proof             to do",
+      "",
+      "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.",
+      "```",
+    ].join("\n"),
+    confirmButtonText: "Close",
+  }]);
+});
+
+test("pdd-status in a project with no progress record says so in one plain line", async () => {
+  assert.deepEqual(await runStatusCommand(projectAt("status-none").folder), [{ title: "PDD Kit", message: "No verification in progress in this project.", confirmButtonText: "Close" }]);
+});
+
+test("a blocked run's note with a backtick run cannot end the code block early", async () => {
+  const project = projectAt("status-backticks");
+  writeFileSync(join(project.folder, ".pdd-kit", "state", "progress.json"), JSON.stringify({
+    version: 1, setup: [], active: { kind: "plan", slug: "refunds" },
+    plans: [{ slug: "refunds", step: "blocked", note: "run ```make``` first", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }],
+  }));
+  const [dialog] = await runStatusCommand(project.folder);
+  const message = String(dialog!.message);
+  assert.match(message, /^````text\nrefunds · 81% done\nNow:  Blocked: run ```make``` first\n/);
+  assert.match(message, /\n````$/);
 });
