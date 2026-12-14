@@ -8,11 +8,11 @@ Keep PDD Kit's version at `0.0.0` on `main`. Don't open a pull request to bump i
 
 Before you tag a release, prepare its notes in a pull request. [Prepare a checkout](../../CONTRIBUTING.md#prepare-a-checkout) with Node.js 24.20 or later, including `npm run build:native` for collection. Run the commands from the repository root.
 
-1. Run `npm run changelog:check` to validate the [fragments](../../AGENTS.md#changelog) without writing files.
+1. Run `npm run changelog:check` to validate the [fragments](../../CONTRIBUTING.md#fragment-format) without writing files.
 1. Run `npm run changelog:collect`. It appends entries in filename order to the matching subsections of `## [Unreleased]` in each `CHANGELOG.md` and deletes the collected fragments. Review the entries and deletions together.
 1. For a stable release, copy in all the entries from its prereleases, even if an app or package has no further changes. Include each change once under its original subsection. Never change a released section.
 1. Insert a dated heading such as `## [0.0.1] - 2026-12-13` before the entries in the root changelog and in each app or package with changes. Use the exact tag and the UTC release date. Leave `## [Unreleased]` empty at the top.
-1. Write one [release summary](../../AGENTS.md#changelog) in the [root changelog](../../CHANGELOG.md), immediately under the version heading. Include the highlights from all the apps and packages, not a separate summary for each one.
+1. Write one summary in the [root changelog](../../CHANGELOG.md), between the version heading and the first subsection. Start with a sentence about the release theme. Group changes across packages and apps by theme. Give each change one bullet with a bold lead, the benefit, and links to the relevant issues or pull requests. If any package or app has breaking changes, include a **Breaking change:** line. Do not repeat prerelease summaries or refer readers to earlier notes.
 1. Preview the notes for the exact version. For example, to preview the first stable version, run:
 
    ```bash

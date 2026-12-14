@@ -177,10 +177,25 @@ node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-
 If someone who uses PDD Kit can notice your change, include a changelog fragment in your pull request. Each fragment has its own filename, so contributors don't have to edit the same lines of `CHANGELOG.md`.
 
 1. Create a uniquely named `.md` file in the `changelog.d/` folder beside the affected changelog. For example, use `packages/core/changelog.d/check-refutations.md` for the command or `changelog.d/install-tag.md` for the installer. For a change specific to one agent, use that agent's folder under `apps/`. For a shared skill, use `apps/skills/changelog.d/`, not each plugin's copy.
-1. Describe what changes for the reader and what to do, if anything. Use the [headings, example and attribution rules](AGENTS.md#changelog). Leave version headings and summaries to the release maintainer.
+1. Describe what changes for the reader and what to do, if anything. See [Fragment format](#fragment-format). Leave version headings and summaries to the release maintainer.
 1. From the repository root, run `npm run changelog:check`. It validates the fragments without writing any files. Fix any error it reports and commit the fragment with your change.
 
 Optional: run `npm run changelog:remind -- --base origin/main` to compare your committed changes with `origin/main`. CI also warns about changes that might need a fragment. If the change is internal, you don't need one.
+
+### Fragment format
+
+Use each applicable heading once, in this order: `### Breaking Changes`, `### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security`. For breaking changes, include migration steps.
+
+Write one bullet per change. End each bullet with a link to the issue or pull request. For example:
+
+```markdown
+### Fixed
+
+- LemmaScript checks `pdd_refute` examples in tests without `pdd_spot`.
+  ([#641](https://github.com/githubnext/pdd-kit/pull/641))
+```
+
+For external contributions, credit the author inside the parentheses after the pull request link. Use `by [@USERNAME](https://github.com/USERNAME)`. Replace `USERNAME` with the author’s GitHub login.
 
 ## Open a pull request
 
