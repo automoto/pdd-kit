@@ -31,13 +31,14 @@ test("a pull request builds only the families whose scripts read what it changes
 
 test("a family that a changed family's zips feed builds too, with every family whose zips it needs from the run", () => {
   assert.deepEqual(changing("scripts/tools/verus/pins.mjs"), ["fstar", "pal", "verus"], "pal builds with Verus's Rust and F*'s release");
-  assert.deepEqual(changing("scripts/tools/palcs/pins.mjs"), ["fstar-source", "palcs"], "pal-csharp builds with F* built from source");
+  assert.deepEqual(changing("scripts/tools/palcs/pins.mjs"), ["fstar-source", "palcs"], "pal-csharp uses the pinned F* nightly");
+  assert.deepEqual(changing("packages/core/src/backends/pulse-csharp/setup.ts"), ["fstar-source", "palcs"]);
   assert.deepEqual(changing("packages/core/src/backends/pulse-c/pal.ts"), ["fstar", "pal", "verus"]);
   assert.deepEqual(changing("scripts/tools/fstar/lib.sh"), ["fstar", "fstar-source", "pal", "palcs", "verus"], "both F* rows share the fstar folder");
 });
 
 test("every family builds for a change to a file every family reads, or more than one, to the plan or the workflows, or for a deleted script", () => {
-  for (const path of ["scripts/tools/unzip.sh", "scripts/tools/pack-staged.sh", "scripts/tools/inventory.mjs", "packages/core/src/backends/install.ts", "packages/core/scripts/artifact-install.mjs", "packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/pulse-csharp/setup.ts", ".github/workflows/tools.yml", ".github/workflows/tools-family.yml", ".github/scripts/tools-plan.ts", "package-lock.json", "package.json", "packages/core/package.json", "packages/setup/package.json", "apps/amp-plugin/package.json"]) {
+  for (const path of ["scripts/tools/unzip.sh", "scripts/tools/pack-staged.sh", "scripts/tools/inventory.mjs", "packages/core/src/backends/install.ts", "packages/core/scripts/artifact-install.mjs", "packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/pulse-csharp/nightly.ts", ".github/workflows/tools.yml", ".github/workflows/tools-family.yml", ".github/scripts/tools-plan.ts", "package-lock.json", "package.json", "packages/core/package.json", "packages/setup/package.json", "apps/amp-plugin/package.json"]) {
     assert.equal(changing(path), "every", path);
   }
   assert.match((familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }]) as { why: string }).why, /deletes packages\/core\/src\/backends\/tla\/old\.ts/);

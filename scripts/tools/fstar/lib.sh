@@ -25,7 +25,7 @@ fetch() { # <name> <url> <sha256> <file> [<mirror>]: downloaded once, checked, a
 	check "$1 ($2)" "$(hash "$4")" "$3"
 	record "$1|$2|sha256|$3"
 }
-source_input() { # <name> <url> <commit>: a source checkout the build verified by its commit
+source_input() {
 	record "$1|$2|commit|$3"
 }
 download() { printf '%s' "$work/downloads/$1"; }
@@ -172,7 +172,6 @@ bundle_darwin_libraries() { # <stage> <program, relative to stage>...
 }
 
 # pdd-kit-build.json in the stage, and <asset>.inputs.json and <asset>.checks.json beside it, from $row's inputs.
-# FSTAR_BUILD_EXTRA, a JSON object, adds its fields to pdd-kit-build.json (the source row's admit and source_tree).
 write_outputs() { # <stage> <base> <version> <checked file, relative to stage>...
 	local stage="$1" base="$2" row_version="$3" extra="${FSTAR_BUILD_EXTRA:-}"; shift 3
 	[ -n "$extra" ] || extra='{}'
@@ -204,12 +203,12 @@ run_offline() { # <command>...
 			if unshare -rn true 2>/dev/null; then
 				echo "offline: the stage phase runs in a network namespace of its own (unshare -rn)"
 				# Root there maps to this user alone, so tar mustn't try to give files their archive's owners.
-				TAR_OPTIONS=--no-same-owner OPAMROOTISOK=1 unshare -rn "$@"
+				TAR_OPTIONS=--no-same-owner unshare -rn "$@"
 			elif sudo -n true 2>/dev/null; then
 				# Where unprivileged namespaces are off (Ubuntu 24.04's AppArmor), root makes the namespace and the phase
 				# runs in it as this user again, with this environment's own settings.
 				local settings=() name
-				while IFS= read -r name; do settings+=("$name=${!name}"); done < <(compgen -e | grep -E '^(PATH|HOME|PLATFORM|OUT|ZIPS|ROW|SOURCE_DATE_EPOCH|FSTAR_[A-Z_]+|OPAM[A-Z_]+|GIT_CONFIG_[A-Z_]+)$')
+				while IFS= read -r name; do settings+=("$name=${!name}"); done < <(compgen -e | grep -E '^(PATH|HOME|PLATFORM|OUT|ZIPS|ROW|SOURCE_DATE_EPOCH|FSTAR_[A-Z_]+)$')
 				echo "offline: the stage phase runs in a network namespace of its own (sudo unshare -n, as $(id -un))"
 				sudo -n unshare -n setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs --reset-env -- env "${settings[@]}" "$@"
 			else

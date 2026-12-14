@@ -42,12 +42,12 @@ fi
 
 smoke_row() { # <row>
 	local row="$1" pins zip checks sha256 root url libraries written compiler program
-	pins="$(node "$here/pins.mjs" "$row" "$PLATFORM")" || { echo "SMOKE SKIP ($PLATFORM, $row): no pin for this platform"; return 0; }
+	pins="$(node "$here/pins.mjs" "$row" "$PLATFORM")" || fail "cannot load the $row pins"
 	eval "$pins"
 	label="fstar $version"
 	zip="$ZIPS/$tool-$version-$PLATFORM.zip"
 	if [ ! -f "$zip" ]; then
-		[ "$row" = release ] && fail "ZIPS holds no $(basename "$zip")"
+		if [ -n "${ROW:-}" ] || [ "$row" = release ]; then fail "ZIPS holds no $(basename "$zip")"; fi
 		echo "SMOKE SKIP ($PLATFORM, $label): ZIPS holds no $(basename "$zip")"
 		return 0
 	fi
@@ -94,7 +94,9 @@ EOF
 		grep -q "^F\* $version" "$scratch/version.txt" || fail "fstar.exe --version doesn't name F* $version"
 		pass "fstar.exe runs and names F* $version"
 	else
-		grep -q "commit=$commit" "$scratch/version.txt" || fail "fstar.exe --version doesn't name commit $commit"
+		grep -Fxq "F* $nightly_tag" "$scratch/version.txt" || fail "fstar.exe --version doesn't name $nightly_tag"
+		grep -Fxq "commit=$commit" "$scratch/version.txt" || fail "fstar.exe --version doesn't name commit $commit"
+		[ "$(node "$here/sha256.mjs" file "$root/lib/fstar/z3-$z3/bin/z3")" = "$release_z3_sha256" ] || fail "the installed Z3 isn't the pinned $z3"
 		[ "$(tr -d '\r\n' <"$root/version.txt")" = "$commit" ] || fail "version.txt doesn't name $commit"
 		pass "fstar.exe runs and names commit $commit"
 	fi
@@ -135,7 +137,15 @@ EOF
 	echo "SMOKE OK ($PLATFORM on $host): $label from $(basename "$zip")"
 }
 
-label=release
-smoke_row release
-label=source
-smoke_row source
+label=${ROW:-release}
+case "${ROW:-}" in
+	release|source) smoke_row "$ROW" ;;
+	"")
+		smoke_row release
+		if ! $windows; then
+			label=source
+			smoke_row source
+		fi
+		;;
+	*) fail "unknown F* row: $ROW" ;;
+esac

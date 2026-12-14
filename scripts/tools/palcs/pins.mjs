@@ -1,4 +1,5 @@
 #!/usr/bin/env node
-import { dotnetRuntimePin, palcsFStar, palcsPackages, palcsPin, palcsSdkPin } from "../../../packages/core/src/backends/pulse-csharp/setup.ts";
+import { palcsNightly, palcsPulseCommit } from "../../../packages/core/src/backends/pulse-csharp/nightly.ts";
+import { dotnetRuntimePin, palcsPackages, palcsPin, palcsSdkPin } from "../../../packages/core/src/backends/pulse-csharp/setup.ts";
 
-process.stdout.write(`${JSON.stringify({ palcsPin, palcsFStar, palcsSdkPin, dotnetRuntimePin, palcsPackages })}\n`);
+process.stdout.write(`${JSON.stringify({ palcsPin, palcsNightly, palcsPulseCommit, palcsSdkPin, dotnetRuntimePin, palcsPackages })}\n`);

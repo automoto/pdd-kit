@@ -2,9 +2,9 @@
 # Stages every row of the palcs family for one platform (scripts/tools/README.md, "Families"):
 #   dotnet-runtime-<version>-<platform>: Microsoft.NETCore.App from Microsoft's own archive, on all six platforms.
 #   pal-csharp-<commit>-<platform>: palcs, framework-dependent, and pal-csharp's Pulse library checked by
-#   fstar/<palcsFStar.commit>, on the platforms that F* row has: linux-x64, linux-arm64, darwin-arm64 and darwin-x64.
+#   fstar/<palcsNightly.commit>, on the platforms that F* row has: linux-x64, linux-arm64, darwin-arm64 and darwin-x64.
 # Env: PLATFORM (a platform key, or `any`: this family has no platform-independent row), OUT, ZIPS (holds
-# fstar-<palcsFStar.commit>-<platform>.zip for a platform with a pal-csharp row), JOBS (F* processes at once).
+# fstar-<palcsNightly.commit>-<platform>.zip for a platform with a pal-csharp row), JOBS (F* processes at once).
 # It fetches everything first, then builds with no network: under a network namespace on Linux, and with dotnet's
 # --no-restore and F*'s local-only checks elsewhere. It doesn't pack. pal-csharp builds with the .NET SDK palcsSdkPin
 # names, from Microsoft's archive of it, checked by its SHA-256 and SHA-512 before it's unpacked: never a dotnet the
@@ -85,9 +85,10 @@ node "$HERE/fetch.mjs" "$runtime_url" "$runtime_archive" "$runtime_sha256" "$run
 with_pal_csharp=false
 case "$pal_csharp_platforms" in *" $PLATFORM "*) with_pal_csharp=true ;; esac
 if $with_pal_csharp; then
-  : "${ZIPS:?set ZIPS to the folder holding fstar-$(pin palcsFStar.commit)-$PLATFORM.zip}"
+  fstar_commit="$(pin palcsNightly.commit)"
+  : "${ZIPS:?set ZIPS to the folder holding fstar-$fstar_commit-$PLATFORM.zip}"
   commit="$(pin palcsPin.version)"
-  fstar_commit="$(pin palcsFStar.commit)"
+  pulse_commit="$(pin palcsPulseCommit)"
   sdk_version="$(pin palcsSdkPin.version)"
   sdk_url="$(pin "palcsSdkPin.archives.$PLATFORM.url")"
   sdk_sha256="$(pin "palcsSdkPin.archives.$PLATFORM.sha256")"
@@ -103,8 +104,9 @@ if $with_pal_csharp; then
   src="$WORK/pal-csharp"
   git init -q "$src"
   git -C "$src" config core.autocrlf false
-  git -C "$src" fetch -q --depth 1 "$(pin palcsPin.source)" "$commit"
-  git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  git -C "$src" fetch -q --depth 1 "$(pin palcsPin.source)" "$commit" "$pulse_commit"
+  git -C "$src" -c advice.detachedHead=false checkout -q "$commit"
+  git -C "$src" diff --exit-code --name-only "$commit" "$pulse_commit" -- LICENSE pulse/fstar.include 'pulse/*.fsti' || { echo "the Pulse library and translator must have the same interfaces, includes and license" >&2; exit 1; }
   [ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || { echo "pal-csharp checked out at $(git -C "$src" rev-parse HEAD), not $commit" >&2; exit 1; }
   [ -z "$(git -C "$src" submodule status --recursive)" ] || { echo "pal-csharp $commit has submodules, which this build doesn't check" >&2; exit 1; }
   printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$sdk_version" > "$src/global.json"
@@ -138,12 +140,20 @@ if $with_pal_csharp; then
   (cd "$src" && offline env -u PLATFORM -u HOST_PLATFORM DOTNET_ROOT="$sdk_home" DOTNET_MULTILEVEL_LOOKUP=0 "$sdk_home/dotnet" publish src/Pal.Tool/Pal.Tool.csproj -c Debug --no-restore --self-contained false -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -o "$stage/palcs")
   [ -f "$stage/palcs/palcs.dll" ] && [ -f "$stage/palcs/Pal.Annotations.dll" ] || { echo "dotnet publish wrote no palcs.dll or Pal.Annotations.dll" >&2; exit 1; }
   nuget_inputs="$(node "$HERE/nuget.mjs" "$NUGET_PACKAGES" "$stage/licenses")"
-  cp "$src"/pulse/*.fst "$src"/pulse/*.fsti "$src/pulse/fstar.include" "$stage/pulse/"
+  git -C "$src" archive "$pulse_commit" 'pulse/*.fst' 'pulse/*.fsti' pulse/fstar.include | tar -xf - -C "$stage"
   offline node "$ROOT/scripts/tools/check-fstar-lib.mjs" --fstar "$fstar_home/bin/fstar.exe" --library "$stage/pulse" --include "$stage/pulse" \
     --already-cached "Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore" ${JOBS:+--jobs "$JOBS"}
   cp "$src/LICENSE" "$stage/licenses/pal-csharp/LICENSE"
   write_build "$stage" "$base" pal-csharp "$commit" \
-    "$(node -e 'process.stdout.write(JSON.stringify([{ name: "FStarLang/pal-csharp", url: process.argv[1], commit: process.argv[2] }, { name: "Microsoft .NET SDK", url: process.argv[4], sha256: process.argv[5], sha512: process.argv[6] }, ...JSON.parse(process.argv[3])]))' "$(pin palcsPin.source)" "$commit" "$nuget_inputs" "$sdk_url" "$sdk_sha256" "$sdk_sha512")" \
+    "$(node -e '
+      const [url, commit, pulse, sdk, sha256, sha512, nuget] = process.argv.slice(1);
+      process.stdout.write(JSON.stringify([
+        { name: "FStarLang/pal-csharp", url, commit },
+        { name: "FStarLang/pal-csharp/pulse", url, commit: pulse },
+        { name: "Microsoft .NET SDK", url: sdk, sha256, sha512 },
+        ...JSON.parse(nuget),
+      ]));
+    ' "$(pin palcsPin.source)" "$commit" "$pulse_commit" "$sdk_url" "$sdk_sha256" "$sdk_sha512" "$nuget_inputs")" \
     "$(node -e 'process.stdout.write(JSON.stringify([{ tool: "fstar", version: process.argv[1] }, { tool: "dotnet-runtime", version: process.argv[2] }]))' "$fstar_commit" "$runtime_version")" \
     "$(node -e 'process.stdout.write(JSON.stringify({ builtWith: { "dotnet-sdk": process.argv[1] } }))' "$sdk")"
   echo "staged $stage"

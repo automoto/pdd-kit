@@ -110,6 +110,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin`, `lscLock` (the SHA-256 of `lsc-lock.json`) |
 | PAL, and the LLVM it builds with | `src/backends/pulse-c/pal.ts`, `src/backends/pulse-c/llvm.ts` | `palPin`, `palLlvmMajor`, `palLlvmAptKey`, `palLlvmDarwinX64`, `palWindowsSources` |
 | pal-csharp, the F\* it builds and its Z3s, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |
+| F\* nightly and Pulse library for the C# verifier archives | `src/backends/pulse-csharp/nightly.ts` | `palcsNightly`, `palcsPulseCommit` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `fstarReleases`, `fstarDarwinLibraries`, `fstarLicenseInputs`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
 

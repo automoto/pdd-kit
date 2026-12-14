@@ -63,7 +63,7 @@ Each folder here builds one family of tools:
 | --- | --- |
 | `verus/` | Verus, and the Rust toolchain it runs on |
 | `lean/` | Lean and elan, LemmaScript, and LemmaScript's Lake packages |
-| `fstar/` | F\* (with Z3 and KaRaMeL), and the F\* that pal-csharp builds from source |
+| `fstar/` | The F\* release for PAL and the prebuilt F\* nightly for pal-csharp |
 | `tla/` | The TLA+ tools, Apalache, and the Java runtime |
 | `palcs/` | pal-csharp, and the .NET runtime it runs on |
 | `pal/` | PAL, as PAL's own package build (`make package`) makes it, with its F\* and z3 inside |

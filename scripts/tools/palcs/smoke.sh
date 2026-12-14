@@ -7,7 +7,7 @@
 #   library; the same method with a false postcondition must be refused.
 # Env: PLATFORM (the archives' platform), HOST_PLATFORM (only when the runner is another platform, such as
 # win32-arm64 running win32-x64's archives), ZIPS (or DIST): the folder with every zip of PLATFORM, including the
-# fstar-<palcsFStar.commit>-<PLATFORM>.zip pal-csharp uses.
+# fstar-<palcsNightly.commit>-<PLATFORM>.zip pal-csharp uses.
 set -euo pipefail
 
 : "${PLATFORM:?set PLATFORM}"
@@ -26,7 +26,7 @@ echo "archives for $PLATFORM on ${HOST_PLATFORM:-$PLATFORM}"
 
 runtime="$(pin dotnetRuntimePin.version)"
 commit="$(pin palcsPin.version)"
-fstar_commit="$(pin palcsFStar.commit)"
+fstar_commit="$(pin palcsNightly.commit)"
 T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" PDD_KIT_TOOLS_HOME="$T/tools"
@@ -58,9 +58,11 @@ installed() {
       if (!build.inputs.some(input => input.url === archive.url && input.sha256 === archive.sha256 && input.sha512 === archive.sha512)) problems.push(`its inputs don’t name ${archive.url} at the pinned digests`);
     } else {
       const uses = new Map(build.uses.map(use => [use.tool, use.version]));
-      if (uses.get("fstar") !== pins.palcsFStar.commit) problems.push(`its Pulse library was checked by fstar ${uses.get("fstar")}, not ${pins.palcsFStar.commit}`);
+      if (uses.get("fstar") !== pins.palcsNightly.commit) problems.push(`its Pulse library was checked by fstar ${uses.get("fstar")}, not ${pins.palcsNightly.commit}`);
       if (uses.get("dotnet-runtime") !== pins.dotnetRuntimePin.version) problems.push(`it runs on dotnet-runtime ${uses.get("dotnet-runtime")}, not ${pins.dotnetRuntimePin.version}`);
-      if (!build.inputs.some(input => input.commit === pins.palcsPin.version)) problems.push(`its inputs name no pal-csharp commit ${pins.palcsPin.version}`);
+      for (const [name, commit] of [["FStarLang/pal-csharp", pins.palcsPin.version], ["FStarLang/pal-csharp/pulse", pins.palcsPulseCommit]]) {
+        if (!build.inputs.some(input => input.name === name && input.url === pins.palcsPin.source && input.commit === commit)) problems.push(`its inputs don’t name ${name} at ${commit}`);
+      }
       for (const pkg of pins.palcsPackages) if (!build.inputs.some(input => input.name === `nuget:${pkg.id}/${pkg.version}` && input.sha256 === pkg.sha256)) problems.push(`its inputs don’t name ${pkg.id} ${pkg.version} at the pinned SHA-256`);
     }
     if (problems.length) { console.error(`${folder}:\n${problems.join("\n")}`); process.exit(1); }
@@ -78,7 +80,7 @@ echo "PASS: dotnet-runtime $runtime starts from the tools folder"
 
 if [ ! -f "$ZIPS/pal-csharp-$commit-$PLATFORM.zip" ]; then
   case "$PLATFORM" in
-    win32-*) echo "pal-csharp has no $PLATFORM row: pal-csharp's F* has no Windows build"; echo "smoke ok: dotnet-runtime $runtime on $PLATFORM"; exit 0 ;;
+    win32-*) echo "pal-csharp has no $PLATFORM row"; echo "smoke ok: dotnet-runtime $runtime on $PLATFORM"; exit 0 ;;
     *) echo "missing $ZIPS/pal-csharp-$commit-$PLATFORM.zip" >&2; exit 1 ;;
   esac
 fi
