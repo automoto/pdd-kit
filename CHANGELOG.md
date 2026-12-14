@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-14
+
+PDD Kit 0.0.3 updates the Atomic extension for Atomic 0.12.10.
+
+- **Atomic compatibility.** The extension now uses matching versions of Atomic and its terminal interface for development and testing. Other agent integrations are unchanged. ([#656](https://github.com/githubnext/pdd-kit/pull/656))
+
 ## [0.0.2] - 2026-12-13
 
 PDD Kit 0.0.2 protects your other settings when it updates or removes its status line.

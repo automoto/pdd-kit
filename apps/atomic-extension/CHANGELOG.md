@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-14
+
+### Changed
+
+- The Atomic extension now targets Atomic 0.12.10. Use `atomic --version` to check your installation. ([#656](https://github.com/githubnext/pdd-kit/pull/656))
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

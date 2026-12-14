@@ -32,7 +32,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 
 ## Requirements
 
-- [Atomic](https://github.com/bastani-inc/atomic) 0.12.4 or later. To check, run `atomic --version`.
+- [Atomic](https://github.com/bastani-inc/atomic) 0.12.10 or later. To check, run `atomic --version`.
 - Node.js 24.20 or later. To check, run `node --version`.
 
 ## Install
